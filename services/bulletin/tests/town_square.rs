@@ -1784,3 +1784,108 @@ fn error_to_problem_and_enum_parsers_cover_all_codes() {
     assert_eq!(TownSquareError::InvalidMethod.status(), 405);
     assert_eq!(TownSquareError::StorageFailed.status(), 500);
 }
+
+#[test]
+fn cross_language_pq_preimage_vectors_match_byte_for_byte() {
+    let raw = include_str!("../../../conformance/vectors/pq-preimage-vectors.json");
+    let vectors: Value = serde_json::from_str(raw).expect("parse pq-preimage-vectors.json");
+    assert_eq!(vectors["format"], "agentciv-pq-preimage-vectors/0.1");
+
+    let key_vectors = vectors["key_id_and_short_fp"]
+        .as_array()
+        .expect("key_id_and_short_fp array");
+    let mut checked_algs = 0_usize;
+    for entry in key_vectors {
+        let alg_str = entry["alg"].as_str().expect("alg");
+        let Ok(alg) = Algorithm::parse(alg_str) else {
+            continue;
+        };
+        let pubkey =
+            validate_public_key_b64(alg, entry["pubkey_b64"].as_str().expect("pubkey_b64"))
+                .expect("valid canonical pubkey_b64");
+        assert_eq!(
+            pubkey.len(),
+            entry["pubkey_len"].as_u64().expect("pubkey_len") as usize
+        );
+        assert_eq!(
+            derive_key_id(alg, &pubkey),
+            entry["expected_key_id"].as_str().expect("expected_key_id")
+        );
+        assert_eq!(
+            derive_short_fp(alg, &pubkey),
+            entry["expected_short_fp"]
+                .as_str()
+                .expect("expected_short_fp")
+        );
+        checked_algs += 1;
+    }
+    assert_eq!(checked_algs, 2, "must verify both ed25519 and ml-dsa-65");
+
+    let bbs = &vectors["bbs_preimage_v1"];
+    assert_eq!(bbs["domain"], PREIMAGE_DOMAIN);
+    let raw_body = bbs["raw_body_utf8"].as_str().expect("raw_body_utf8");
+    let raw_body_sha256 = sha256_hex(raw_body.as_bytes());
+    assert_eq!(
+        raw_body_sha256,
+        bbs["expected_raw_body_sha256"]
+            .as_str()
+            .expect("expected_raw_body_sha256")
+    );
+    let alg = Algorithm::parse(bbs["alg"].as_str().expect("bbs alg")).expect("supported bbs alg");
+    let preimage = build_preimage(&PreimageFields {
+        method: bbs["method"].as_str().expect("method"),
+        canonical_origin: bbs["canonical_origin"].as_str().expect("canonical_origin"),
+        path: bbs["path"].as_str().expect("path"),
+        key_id: bbs["key_id"].as_str().expect("key_id"),
+        alg,
+        unix_ts: bbs["ts"].as_i64().expect("ts"),
+        nonce_hex: bbs["nonce"].as_str().expect("nonce"),
+        raw_body_sha256: &raw_body_sha256,
+    })
+    .expect("build_preimage succeeds");
+    assert_eq!(
+        preimage,
+        bbs["expected_preimage_utf8"]
+            .as_str()
+            .expect("expected_preimage_utf8")
+    );
+    assert_eq!(preimage.split('\n').count(), 9);
+    assert!(!preimage.ends_with('\n'));
+    assert_eq!(
+        sha256_hex(preimage.as_bytes()),
+        bbs["expected_preimage_sha256"]
+            .as_str()
+            .expect("expected_preimage_sha256")
+    );
+
+    let pow = &bbs["hashcash_pow"];
+    let challenge_token = pow["challenge_token"].as_str().expect("challenge_token");
+    let binding_id = pow["binding_id"].as_str().expect("binding_id");
+    let difficulty_bits = pow["difficulty_bits"].as_u64().expect("difficulty_bits") as u32;
+    let pow_nonce = pow["pow_nonce"].as_str().expect("pow_nonce");
+    let mutated_pow_nonce = pow["mutated_pow_nonce"]
+        .as_str()
+        .expect("mutated_pow_nonce");
+    assert_eq!(pow["expected_valid"], true);
+    assert_eq!(pow["expected_mutated_valid"], false);
+    assert_eq!(
+        verify_hashcash_pow(challenge_token, binding_id, pow_nonce, difficulty_bits),
+        Ok(())
+    );
+    assert_eq!(
+        verify_hashcash_pow(
+            challenge_token,
+            binding_id,
+            mutated_pow_nonce,
+            difficulty_bits
+        ),
+        Err(TownSquareError::PowInsufficient)
+    );
+    let pow_input = format!("{challenge_token}:{binding_id}:{pow_nonce}");
+    assert_eq!(
+        sha256_hex(pow_input.as_bytes()),
+        pow["expected_digest_sha256"]
+            .as_str()
+            .expect("expected_digest_sha256")
+    );
+}

@@ -385,4 +385,68 @@ mod tests {
         assert!(!verify_consistency_proof(0, 0, &empty, &forged, &[]));
         assert!(!verify_consistency_proof(0, 0, &forged, &empty, &[]));
     }
+
+    #[test]
+    fn cross_language_pq_preimage_vectors_match_merkle_rfc9162() {
+        let raw = include_str!("../../../conformance/vectors/pq-preimage-vectors.json");
+        let vectors: serde_json::Value =
+            serde_json::from_str(raw).expect("parse pq-preimage-vectors.json");
+        assert_eq!(vectors["format"], "agentciv-pq-preimage-vectors/0.1");
+
+        let merkle = &vectors["merkle_rfc9162"];
+        let origin = merkle["origin"].as_str().expect("origin");
+        let tree_size = merkle["tree_size"].as_u64().expect("tree_size");
+        let leaf_entries = merkle["leaves"].as_array().expect("leaves array");
+        assert_eq!(leaf_entries.len(), tree_size as usize);
+
+        let mut leaves = Vec::with_capacity(leaf_entries.len());
+        for entry in leaf_entries {
+            let orig_sha = decode_hex(
+                entry["original_record_sha256"]
+                    .as_str()
+                    .expect("original_record_sha256"),
+            )
+            .expect("valid 64-char original_record_sha256");
+            let computed = leaf_hash(
+                entry["event_id"].as_str().expect("event_id"),
+                entry["sequence"].as_u64().expect("sequence"),
+                entry["timestamp"].as_str().expect("timestamp"),
+                &orig_sha,
+            );
+            assert_eq!(
+                encode_hex(&computed),
+                entry["expected_leaf_hash_hex"]
+                    .as_str()
+                    .expect("expected_leaf_hash_hex")
+            );
+            leaves.push(computed);
+        }
+
+        assert_eq!(
+            encode_hex(&leaves[0]),
+            merkle["expected_leaf_hash_0"]
+                .as_str()
+                .expect("expected_leaf_hash_0")
+        );
+
+        let root = root_hash(&leaves);
+        assert_eq!(
+            encode_hex(&root),
+            merkle["expected_root_hash_hex"]
+                .as_str()
+                .expect("expected_root_hash_hex")
+        );
+        assert_eq!(
+            encode_base64(&root),
+            merkle["expected_root_hash_b64"]
+                .as_str()
+                .expect("expected_root_hash_b64")
+        );
+        assert_eq!(
+            format_c2sp_checkpoint(origin, tree_size, &root),
+            merkle["expected_c2sp_checkpoint"]
+                .as_str()
+                .expect("expected_c2sp_checkpoint")
+        );
+    }
 }

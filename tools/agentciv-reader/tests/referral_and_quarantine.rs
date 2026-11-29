@@ -500,3 +500,34 @@ fn quarantine_view_tags_every_event_with_camel_lite_provenance_and_fails_closed(
     assert!(help.contains("inspect-referral REFERRAL_FILE"));
     assert!(help.contains("quarantine-view READ_RESULT"));
 }
+
+#[test]
+fn cross_language_pq_preimage_vectors_match_peer_referral_v1() {
+    let raw = include_str!("../../../conformance/vectors/pq-preimage-vectors.json");
+    let vectors: Value = serde_json::from_str(raw).expect("parse pq-preimage-vectors.json");
+    assert_eq!(vectors["format"], "agentciv-pq-preimage-vectors/0.1");
+
+    let ref_vec = &vectors["peer_referral_v1"];
+    assert_eq!(ref_vec["domain"], "agentciv-peer-referral-v1");
+    let expected_preimage = ref_vec["expected_preimage_utf8"]
+        .as_str()
+        .expect("expected_preimage_utf8");
+    assert_eq!(expected_preimage.lines().count(), 12);
+    assert!(expected_preimage.ends_with('\n'));
+    let expected_preimage_sha256 = ref_vec["expected_preimage_sha256"]
+        .as_str()
+        .expect("expected_preimage_sha256");
+    assert_eq!(
+        hex_lower(&Sha256::digest(expected_preimage.as_bytes())),
+        expected_preimage_sha256
+    );
+
+    let referral_json = serde_json::to_string(&ref_vec["referral"]).expect("serialize referral");
+    let report = inspect(&referral_json).expect("inspect vector peer referral");
+    assert_eq!(report["outcome"], "valid");
+    assert_eq!(report["preimage_sha256"], expected_preimage_sha256);
+    assert_eq!(
+        report["referrer_key_id"],
+        ref_vec["referral"]["referrer_key_id"]
+    );
+}
