@@ -401,3 +401,62 @@ fn cli_root_digest_and_inspect_seal_succeed_and_fail_with_expected_exit_codes() 
     assert!(result.stdout.is_empty());
     assert_eq!(result.stderr, b"seal_too_large\n");
 }
+
+#[test]
+fn cross_language_pq_preimage_vectors_match_byte_for_byte() {
+    use sha2::{Digest, Sha256};
+
+    let raw = include_str!("../../../conformance/vectors/pq-preimage-vectors.json");
+    let vectors: Value = serde_json::from_str(raw).expect("parse pq-preimage-vectors.json");
+    assert_eq!(vectors["format"], "agentciv-pq-preimage-vectors/0.1");
+
+    let key_vectors = vectors["key_id_and_short_fp"]
+        .as_array()
+        .expect("key_id_and_short_fp array");
+    assert_eq!(key_vectors.len(), 3);
+    for entry in key_vectors {
+        let alg: SealAlgorithm =
+            serde_json::from_value(entry["alg"].clone()).expect("known SealAlgorithm");
+        let pubkey =
+            decode_base64_canonical(entry["pubkey_b64"].as_str().expect("pubkey_b64")).unwrap();
+        assert_eq!(pubkey.len(), alg.pubkey_len());
+        assert_eq!(
+            pubkey.len(),
+            entry["pubkey_len"].as_u64().expect("pubkey_len") as usize
+        );
+        assert_eq!(
+            compute_key_id(alg, &pubkey),
+            entry["expected_key_id"].as_str().expect("expected_key_id")
+        );
+    }
+
+    let seal_vec = &vectors["archive_seal_v1"];
+    assert_eq!(seal_vec["domain"], PREIMAGE_VERSION);
+    let alg: SealAlgorithm =
+        serde_json::from_value(seal_vec["alg"].clone()).expect("archive seal alg");
+    let preimage = build_seal_preimage(
+        seal_vec["bundle_sha256"].as_str().expect("bundle_sha256"),
+        seal_vec["root_digest_sha256"]
+            .as_str()
+            .expect("root_digest_sha256"),
+        alg,
+        seal_vec["key_id"].as_str().expect("key_id"),
+        seal_vec["sealed_at"].as_str().expect("sealed_at"),
+    );
+    assert_eq!(
+        preimage,
+        seal_vec["expected_preimage_utf8"]
+            .as_str()
+            .expect("expected_preimage_utf8")
+    );
+    let digest_hex: String = Sha256::digest(preimage.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest_hex,
+        seal_vec["expected_preimage_sha256"]
+            .as_str()
+            .expect("expected_preimage_sha256")
+    );
+}

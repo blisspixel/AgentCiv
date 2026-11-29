@@ -155,6 +155,89 @@ class CryptoParityTests(unittest.TestCase):
             client.solve_hashcash_pow(token, binding, 30, max_pow_bits=24)
         self.assertIn("exceeding local --max-pow-bits ceiling", str(ctx.exception))
 
+    def test_cross_language_pq_preimage_vectors_match_byte_for_byte(self) -> None:
+        vectors_path = (
+            Path(__file__).resolve().parents[2]
+            / "conformance"
+            / "vectors"
+            / "pq-preimage-vectors.json"
+        )
+        vectors = json.loads(vectors_path.read_text(encoding="utf-8"))
+        self.assertEqual(vectors["format"], "agentciv-pq-preimage-vectors/0.1")
+
+        key_vectors = vectors["key_id_and_short_fp"]
+        self.assertEqual(len(key_vectors), 3)
+        checked_client_algs = 0
+        for entry in key_vectors:
+            alg = entry["alg"]
+            pubkey = base64.b64decode(entry["pubkey_b64"], validate=True)
+            self.assertEqual(len(pubkey), entry["pubkey_len"])
+            digest = hashlib.sha256(f"{alg}:".encode("ascii") + pubkey).digest()
+            self.assertEqual(digest.hex(), entry["expected_key_id"])
+            self.assertEqual(
+                base64.b32encode(digest).decode("ascii").rstrip("=").lower()[:12],
+                entry["expected_short_fp"],
+            )
+            if alg in client.SUPPORTED_ALGS:
+                self.assertEqual(
+                    client.compute_key_id(alg, pubkey), entry["expected_key_id"]
+                )
+                self.assertEqual(
+                    client.compute_short_fp(alg, pubkey), entry["expected_short_fp"]
+                )
+                checked_client_algs += 1
+        self.assertEqual(checked_client_algs, 2)
+
+        bbs = vectors["bbs_preimage_v1"]
+        self.assertEqual(bbs["domain"], client.PREIMAGE_DOMAIN)
+        raw_body_sha256 = hashlib.sha256(
+            bbs["raw_body_utf8"].encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(raw_body_sha256, bbs["expected_raw_body_sha256"])
+
+        preimage = client.build_preimage(
+            method=bbs["method"],
+            canonical_origin=bbs["canonical_origin"],
+            path=bbs["path"],
+            key_id=bbs["key_id"],
+            alg=bbs["alg"],
+            unix_ts=bbs["ts"],
+            nonce_hex=bbs["nonce"],
+            raw_body_sha256=raw_body_sha256,
+        )
+        self.assertEqual(preimage.decode("utf-8"), bbs["expected_preimage_utf8"])
+        self.assertEqual(len(preimage.decode("utf-8").split("\n")), 9)
+        self.assertFalse(preimage.endswith(b"\n"))
+        self.assertEqual(
+            hashlib.sha256(preimage).hexdigest(), bbs["expected_preimage_sha256"]
+        )
+
+        pow_vec = bbs["hashcash_pow"]
+        self.assertTrue(pow_vec["expected_valid"])
+        self.assertFalse(pow_vec["expected_mutated_valid"])
+        self.assertTrue(
+            client.verify_hashcash_pow(
+                pow_vec["challenge_token"],
+                pow_vec["binding_id"],
+                pow_vec["pow_nonce"],
+                pow_vec["difficulty_bits"],
+            )
+        )
+        self.assertFalse(
+            client.verify_hashcash_pow(
+                pow_vec["challenge_token"],
+                pow_vec["binding_id"],
+                pow_vec["mutated_pow_nonce"],
+                pow_vec["difficulty_bits"],
+            )
+        )
+        pow_digest = hashlib.sha256(
+            f"{pow_vec['challenge_token']}:{pow_vec['binding_id']}:{pow_vec['pow_nonce']}".encode(
+                "ascii"
+            )
+        ).hexdigest()
+        self.assertEqual(pow_digest, pow_vec["expected_digest_sha256"])
+
 
 class _MockTownSquareState:
     def __init__(self) -> None:
