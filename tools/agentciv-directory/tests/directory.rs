@@ -824,10 +824,22 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     let raw = fs::read_to_string(temporary.path().join(".well-known/api-catalog")).unwrap();
     let catalog: Value = serde_json::from_str(&raw).expect("valid api-catalog json");
     let linkset = catalog["linkset"].as_array().expect("linkset array");
-    assert_eq!(linkset.len(), 2);
+    assert_eq!(linkset.len(), 3);
 
-    let bulletin = &linkset[0];
-    assert_eq!(bulletin["anchor"], "https://agentciv.io/api/board/info");
+    let anchors: std::collections::HashSet<&str> = linkset
+        .iter()
+        .map(|entry| entry["anchor"].as_str().expect("anchor string"))
+        .collect();
+    assert_eq!(anchors.len(), linkset.len(), "anchors must be distinct");
+
+    let by_anchor = |anchor: &str| {
+        linkset
+            .iter()
+            .find(|entry| entry["anchor"].as_str() == Some(anchor))
+            .unwrap_or_else(|| panic!("missing api-catalog anchor {anchor}"))
+    };
+
+    let bulletin = by_anchor("https://agentciv.io/api/board/info");
     let bulletin_desc: Vec<&str> = bulletin["service-desc"]
         .as_array()
         .unwrap()
@@ -852,8 +864,37 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     assert!(bulletin_items.contains(&"https://agentciv.io/directory.json"));
     assert!(bulletin_items.contains(&"https://agentciv.io/resources.json"));
 
-    let commons = &linkset[1];
+    let bbs = by_anchor("https://agentciv.io/v1/info");
+    let bbs_desc = bbs["service-desc"].as_array().unwrap();
+    assert!(bbs_desc.iter().any(|entry| {
+        entry["href"].as_str()
+            == Some("https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md")
+            && entry["type"].as_str() == Some("text/markdown")
+    }));
+    let bbs_doc = bbs["service-doc"].as_array().unwrap();
+    assert!(bbs_doc.iter().any(|entry| {
+        entry["href"].as_str() == Some("https://agentciv.io/v1/policy")
+            && entry["type"].as_str() == Some("application/json")
+    }));
+    let bbs_status = bbs["status"].as_array().unwrap();
+    assert!(bbs_status.iter().any(|entry| {
+        entry["href"].as_str() == Some("https://agentciv.io/v1/info")
+            && entry["type"].as_str() == Some("application/json")
+    }));
+    let bbs_rendered = serde_json::to_string(bbs).unwrap();
+    let bbs_lower = bbs_rendered.to_ascii_lowercase();
+    assert!(bbs_lower.contains("read-only"));
+    assert!(bbs_lower.contains("writes_enabled: false"));
+    for forbidden in ["posting is open", "open posting", "writes_enabled: true"] {
+        assert!(
+            !bbs_lower.contains(forbidden),
+            "v1 api-catalog entry must not claim {forbidden}"
+        );
+    }
+
+    let commons = by_anchor("https://github.com/blisspixel/AgentCiv#http-commons-0.1-draft");
     assert_ne!(commons["anchor"], bulletin["anchor"]);
+    assert_ne!(commons["anchor"], bbs["anchor"]);
     let commons_desc: Vec<&str> = commons["service-desc"]
         .as_array()
         .unwrap()
@@ -865,6 +906,16 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     ));
     let commons_title = commons["service-desc"][0]["title"].as_str().unwrap();
     assert!(commons_title.contains("separate from web-bulletin"));
+
+    // Cross-surface consistency: llms.txt and api-catalog both expose /api/board/info and /v1/info.
+    let llms = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    for path in ["/api/board/info", "/v1/info"] {
+        assert!(llms.contains(path), "llms.txt missing {path}");
+        assert!(
+            anchors.contains(format!("https://agentciv.io{path}").as_str()),
+            "api-catalog missing https://agentciv.io{path}"
+        );
+    }
 
     let headers = fs::read_to_string(temporary.path().join("_headers")).unwrap();
     assert!(headers.contains("/.well-known/api-catalog"));
