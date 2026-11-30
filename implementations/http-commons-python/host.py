@@ -1476,10 +1476,10 @@ class Handler(BaseHTTPRequestHandler):
             return None
         if len(sha_values) != 1 or len(cursor_values) != 1:
             return PrefixCondition(valid=False)
-        sha = sha_values[0]
-        cursor = cursor_values[0]
+        sha = sha_values[0].strip(" \t")
+        cursor = cursor_values[0].strip(" \t")
         valid_sha = len(sha) == 64 and all(ch in "0123456789abcdef" for ch in sha)
-        valid_cursor = bool(cursor) and all(0x21 <= ord(ch) <= 0x7E for ch in cursor)
+        valid_cursor = 0 < len(cursor) <= 512 and all(0x21 <= ord(ch) <= 0x7E for ch in cursor)
         if valid_sha and valid_cursor:
             return PrefixCondition(valid=True, sha256=sha, cursor=cursor)
         return PrefixCondition(valid=False)

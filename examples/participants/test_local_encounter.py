@@ -2118,23 +2118,37 @@ class SeedSecurityHardeningTests(unittest.TestCase):
             config, value, _cache = settings(root, B)
             origin = str(value["origin"])
             parent = event(authored("artifact_revision", "submission:parent", A), 1)
+            later = event(authored("message", "message:bob-seq-2", A), 2)
             base_native = native([parent])
-            sha = "a" * 64
-            cursor = "opaque-validated-cursor"
-            prefix_native: JsonObject = {
+            raw_base_rows = obj(base_native["snapshot"])["records"]
+            assert isinstance(raw_base_rows, list)
+            sha_seq1 = client._prefix_digest([str(r) for r in raw_base_rows])
+            cursor_seq1 = "opaque-cursor-seq-1"
+            sync_native: JsonObject = {
                 "snapshot": base_native["snapshot"],
                 "report": {**obj(base_native["report"]), "prefix_validated": True},
-                "resume": {"origin": origin, "world": WORLD, "cursor": cursor, "prefix_sha256": sha},
+                "resume": {"origin": origin, "world": WORLD, "cursor": cursor_seq1, "prefix_sha256": sha_seq1},
             }
+            live_after_bob = native([parent, later])
+            raw_live_rows = obj(live_after_bob["snapshot"])["records"]
+            assert isinstance(raw_live_rows, list)
+            sha_seq2 = client._prefix_digest([str(r) for r in raw_live_rows])
+            live_sync_after_bob: JsonObject = {
+                "snapshot": live_after_bob["snapshot"],
+                "report": {**obj(live_after_bob["report"]), "prefix_validated": True},
+                "resume": {"origin": origin, "world": WORLD, "cursor": "opaque-cursor-seq-2", "prefix_sha256": sha_seq2},
+            }
+
+            with patch.object(client, "_native_read", return_value=sync_native), \
+                patch.object(client, "_project", return_value=projection(sync_native)):
+                synced = client.sync(config, reader_binary=Path(__file__))
+            sync_basis = Path(str(synced["view_path"]))
+
             with patch.object(client, "_native_read", return_value=base_native), \
                 patch.object(client, "_project", return_value=projection(base_native)):
-                saved = client.read(config, reader_binary=Path(__file__))
-            basis = Path(str(saved["view_path"]))
+                read_saved = client.read(config, reader_binary=Path(__file__))
+            read_basis = Path(str(read_saved["view_path"]))
 
-            def fake_read(_cfg: JsonObject, _bin: Path, *, incremental: bool = False, previous: JsonObject | None = None) -> JsonObject:
-                return prefix_native if incremental else base_native
-
-            # 1. Host advertises submit.prefix.condition -> sends headers and surfaces 412 basis_changed cleanly.
             advertised: JsonObject = {
                 "protocol_version": "0.1-draft",
                 "profile": "http-commons/0.1-draft",
@@ -2162,22 +2176,38 @@ class SeedSecurityHardeningTests(unittest.TestCase):
                 seen_headers.append(headers)
                 return 412, basis_changed_body
 
-            with patch.object(client, "_native_read", side_effect=fake_read), \
-                patch.object(client, "_project", return_value=projection(base_native)), \
+            # 1. Alice syncs view-0.json (seq 1), Bob posts seq 2, Alice runs say --basis view-0.json.
+            # Client MUST send view-0.json's saved prefix/cursor directly (NOT re-capture seq 2) and surface 412 basis_changed.
+            with patch.object(client, "_native_read", side_effect=AssertionError("must not re-capture live history over saved sync resume")), \
+                patch.object(client, "_project", return_value=projection(sync_native)), \
                 patch.object(wire, "discover", return_value=advertised), \
                 patch.object(wire, "exchange", side_effect=fake_exchange_412):
-                result = client.say(config, "conditional hello", [A], basis, reader_binary=Path(__file__))
+                result = client.say(config, "conditional hello", [A], sync_basis, reader_binary=Path(__file__))
             self.assertEqual(result["outcome"], "rejected")
             self.assertEqual(result["code"], "basis_changed")
             self.assertEqual(
                 seen_headers,
-                [{"AgentCiv-If-Prefix-Sha256": sha, "AgentCiv-If-Prefix-Cursor": cursor}],
+                [{"AgentCiv-If-Prefix-Sha256": sha_seq1, "AgentCiv-If-Prefix-Cursor": cursor_seq1}],
             )
             journal = json.loads(Path(str(result["journal_path"])).read_text(encoding="utf-8"))
             self.assertEqual(journal["state"], "rejected")
             self.assertEqual(journal["failure_code"], "basis_changed")
 
-            # 2. Host does NOT advertise submit.prefix.condition -> falls back without conditional headers.
+            # 2. Plain read basis (no resume) when Bob posted seq 2: MUST fail with stale_private_basis before posting.
+            def fake_read_after_bob(_cfg: JsonObject, _bin: Path, *, incremental: bool = False, previous: JsonObject | None = None) -> JsonObject:
+                return live_sync_after_bob if incremental else live_after_bob
+
+            seen_headers.clear()
+            with patch.object(client, "_native_read", side_effect=fake_read_after_bob), \
+                patch.object(client, "_project", return_value=projection(live_after_bob)), \
+                patch.object(wire, "discover", return_value=advertised), \
+                patch.object(wire, "exchange", side_effect=fake_exchange_412):
+                with self.assertRaises(private.EncounterError) as caught:
+                    client.say(config, "should not absorb seq 2", [A], read_basis, reader_binary=Path(__file__))
+            self.assertEqual(caught.exception.code, "stale_private_basis")
+            self.assertEqual(seen_headers, [])
+
+            # 3. Host does NOT advertise submit.prefix.condition -> falls back without conditional headers.
             unadvertised: JsonObject = {
                 **advertised,
                 "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate"],
@@ -2200,11 +2230,11 @@ class SeedSecurityHardeningTests(unittest.TestCase):
                     "code": "forbidden",
                 }).encode("utf-8")
 
-            with patch.object(client, "_native_read", side_effect=fake_read), \
+            with patch.object(client, "_native_read", return_value=base_native), \
                 patch.object(client, "_project", return_value=projection(base_native)), \
                 patch.object(wire, "discover", return_value=unadvertised), \
                 patch.object(wire, "exchange", side_effect=fake_exchange_403):
-                fallback = client.say(config, "fallback hello", [A], basis, reader_binary=Path(__file__))
+                fallback = client.say(config, "fallback hello", [A], sync_basis, reader_binary=Path(__file__))
             self.assertEqual(fallback["outcome"], "rejected")
             self.assertEqual(fallback["code"], "forbidden")
             self.assertEqual(seen_headers, [None])

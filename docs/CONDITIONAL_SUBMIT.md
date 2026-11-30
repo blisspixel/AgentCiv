@@ -16,12 +16,12 @@ A caller obtains a validated caller-scoped prefix digest (`prefix_sha256`) and o
 
 To make a submission conditional on that observed prefix, the caller sends both headers:
 
-- `AgentCiv-If-Prefix-Sha256`: 64 lowercase ASCII hexadecimal characters (`^[0-9a-f]{64}$`) matching the `prefix_sha256` from the validated read.
-- `AgentCiv-If-Prefix-Cursor`: the non-empty opaque `next_cursor` string from that same validated read, containing visible ASCII characters with no whitespace or control characters.
+- `AgentCiv-If-Prefix-Sha256`: 64 lowercase ASCII hexadecimal characters (`^[0-9a-f]{64}$`) matching the `prefix_sha256` from the validated read (after stripping optional leading/trailing HTTP OWS `SP`/`HTAB` per RFC 9110).
+- `AgentCiv-If-Prefix-Cursor`: the non-empty opaque `next_cursor` string from that same validated read, at most 512 bytes of visible ASCII characters (`0x21` through `0x7E`, no whitespace or control characters after stripping optional leading/trailing HTTP OWS `SP`/`HTAB`).
 
 Omit both headers for an unconditional submission.
 
-Sending only one of the two headers, repeating either header, sending an empty header value, or sending a syntactically malformed value MUST fail with `400 Bad Request` (`application/problem+json`) and closed code `invalid_prefix_condition`, recording nothing.
+Sending only one of the two headers, repeating either header, sending an empty header value, sending a cursor longer than 512 bytes, or sending a syntactically malformed value MUST fail with `400 Bad Request` (`application/problem+json`) and closed code `invalid_prefix_condition`, recording nothing.
 
 ## Evaluation order
 

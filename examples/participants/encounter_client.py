@@ -689,15 +689,45 @@ def _supports_prefix_condition(settings: JsonObject) -> bool:
     )
 
 
-def _basis(path: Path | None, current: JsonObject, settings: JsonObject, binary: Path, record: JsonObject) -> None:
-    if path is not None:
-        previous = civic.decode(private.read_bounded(path, MAX_OUTPUT))
-        _validate_view(previous, settings)
-        # Revalidate the copied syntax too; a cached report is not a current credential grant.
-        _project({"snapshot": previous["snapshot"], "report": previous["transport"]}, binary, Path(str(settings["cache_directory"])))
-        current_rows = {str(_decode(row.encode())["id"]): row for row in _originals(current)}
-        if any(current_rows.get(str(_decode(row.encode())["id"])) != row for row in _originals(previous)):
-            raise private.EncounterError("stale_private_basis")
+def _prefix_digest(rows: list[str]) -> str:
+    digest = hashlib.sha256(b"agentciv-prefix/0.1\0")
+    for raw in rows:
+        encoded = raw.encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    return digest.hexdigest()
+
+
+def _load_basis_view(path: Path, settings: JsonObject, binary: Path) -> JsonObject:
+    previous = civic.decode(private.read_bounded(path, MAX_OUTPUT))
+    _validate_view(previous, settings)
+    # Revalidate the copied syntax too; a cached report is not a current credential grant.
+    _project({"snapshot": previous["snapshot"], "report": previous["transport"]}, binary, Path(str(settings["cache_directory"])))
+    return previous
+
+
+def _saved_prefix_condition(previous: JsonObject, settings: JsonObject) -> dict[str, str] | None:
+    if "resume" not in previous:
+        return None
+    resume = _object(previous.get("resume"))
+    prefix_sha256 = resume.get("prefix_sha256")
+    prefix_cursor = resume.get("cursor")
+    if (
+        resume.get("origin") != settings["origin"]
+        or resume.get("world") != settings["world"]
+        or not isinstance(prefix_sha256, str)
+        or not isinstance(prefix_cursor, str)
+        or not prefix_cursor
+        or prefix_sha256 != _prefix_digest(_originals(previous))
+    ):
+        raise private.EncounterError("invalid_private_view")
+    return {
+        "AgentCiv-If-Prefix-Sha256": prefix_sha256,
+        "AgentCiv-If-Prefix-Cursor": prefix_cursor,
+    }
+
+
+def _check_targets(current: JsonObject, record: JsonObject) -> None:
     targets: list[JsonObject] = []
     if record["type"] == "artifact_revision" and "derived_from" in record:
         targets.append(_object(record["derived_from"]))
@@ -716,6 +746,23 @@ def _basis(path: Path | None, current: JsonObject, settings: JsonObject, binary:
                 found = True
         if not found:
             raise private.EncounterError("source_unavailable")
+
+
+def _basis(
+    path: Path | None,
+    current: JsonObject,
+    settings: JsonObject,
+    binary: Path,
+    record: JsonObject,
+    *,
+    previous: JsonObject | None = None,
+) -> None:
+    if path is not None:
+        loaded = _load_basis_view(path, settings, binary) if previous is None else previous
+        current_rows = {str(_decode(row.encode())["id"]): row for row in _originals(current)}
+        if any(current_rows.get(str(_decode(row.encode())["id"])) != row for row in _originals(loaded)):
+            raise private.EncounterError("stale_private_basis")
+    _check_targets(current, record)
 
 
 def _receipt(raw: bytes, record: JsonObject, settings: JsonObject) -> JsonObject:
@@ -900,23 +947,46 @@ def _publish(settings: JsonObject, raw: bytes, basis: Path | None, reader_binary
         directory = Path(str(settings["cache_directory"]))
         binary = _binary(reader_binary)
         with private.lock(directory):
-            before = _capture(settings, binary)
-            _basis(basis, before, settings, binary, authored)
-            endpoint, capability = _endpoint(settings, authored)
-            use_condition = basis is not None and _supports_prefix_condition(settings)
+            use_condition = False
             condition_headers: dict[str, str] | None = None
-            if use_condition:
-                before = _capture(settings, binary, incremental=True)
-                _basis(basis, before, settings, binary, authored)
-                resume = _object(before.get("resume"))
-                prefix_sha256 = resume.get("prefix_sha256")
-                prefix_cursor = resume.get("cursor")
-                if not isinstance(prefix_sha256, str) or not isinstance(prefix_cursor, str) or not prefix_cursor:
-                    raise private.EncounterError("prefix_validation_failed")
-                condition_headers = {
-                    "AgentCiv-If-Prefix-Sha256": prefix_sha256,
-                    "AgentCiv-If-Prefix-Cursor": prefix_cursor,
-                }
+            if basis is None:
+                before = _capture(settings, binary)
+                _check_targets(before, authored)
+                endpoint, capability = _endpoint(settings, authored)
+            else:
+                previous = _load_basis_view(basis, settings, binary)
+                saved_headers = _saved_prefix_condition(previous, settings)
+                if saved_headers is not None:
+                    endpoint, capability = _endpoint(settings, authored)
+                    if _supports_prefix_condition(settings):
+                        _check_targets(previous, authored)
+                        before = previous
+                        use_condition = True
+                        condition_headers = saved_headers
+                    else:
+                        before = _capture(settings, binary)
+                        _basis(basis, before, settings, binary, authored, previous=previous)
+                else:
+                    before = _capture(settings, binary)
+                    _basis(basis, before, settings, binary, authored, previous=previous)
+                    endpoint, capability = _endpoint(settings, authored)
+                    if _supports_prefix_condition(settings):
+                        expected_sha = _prefix_digest(_originals(previous))
+                        if _prefix_digest(_originals(before)) != expected_sha:
+                            raise private.EncounterError("stale_private_basis")
+                        before = _capture(settings, binary, incremental=True)
+                        resume = _object(before.get("resume"))
+                        prefix_sha256 = resume.get("prefix_sha256")
+                        prefix_cursor = resume.get("cursor")
+                        if not isinstance(prefix_sha256, str) or not isinstance(prefix_cursor, str) or not prefix_cursor:
+                            raise private.EncounterError("prefix_validation_failed")
+                        if prefix_sha256 != expected_sha:
+                            raise private.EncounterError("stale_private_basis")
+                        use_condition = True
+                        condition_headers = {
+                            "AgentCiv-If-Prefix-Sha256": prefix_sha256,
+                            "AgentCiv-If-Prefix-Cursor": prefix_cursor,
+                        }
             journal_path = directory / f"journal-{uuid.uuid4().hex}.json"
             journal: JsonObject = {"format": JOURNAL_FORMAT, "world": settings["world"], "principal": settings["principal"],
                 "record_id": authored["id"], "record_type": authored["type"], "request_utf8": raw.decode("utf-8"),

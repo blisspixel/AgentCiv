@@ -1874,6 +1874,19 @@ fn conditional_submit_enforces_prefix_retry_visibility_auth_and_restart() {
     assert_eq!(dup_hdr.status(), 400);
     assert_eq!(body_json(dup_hdr)["code"], "invalid_prefix_condition");
 
+    let oversized_cursor = "a".repeat(513);
+    let oversized_hdr = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &oversized_cursor)
+        .body(message("message:bad-hdr-4", "bad"))
+        .send()
+        .expect("oversized cursor");
+    assert_eq!(oversized_hdr.status(), 400);
+    assert_eq!(body_json(oversized_hdr)["code"], "invalid_prefix_condition");
+
     // 7. Unknown cursor and foreign cursor -> 410 cursor_expired; legacy cursor -> 410 prefix_unavailable.
     let unknown_resp = http
         .post(format!("{origin}/submit"))

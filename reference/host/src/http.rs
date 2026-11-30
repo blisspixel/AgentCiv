@@ -438,6 +438,8 @@ fn reject_condition(error: PrefixConditionError) -> SubmitRejection {
     }
 }
 
+const MAX_PREFIX_CURSOR_BYTES: usize = 512;
+
 fn parse_prefix_condition(headers: &HeaderMap) -> Option<PrefixCondition> {
     let sha_values: Vec<_> = headers
         .get_all("agentciv-if-prefix-sha256")
@@ -453,15 +455,18 @@ fn parse_prefix_condition(headers: &HeaderMap) -> Option<PrefixCondition> {
     if sha_values.len() != 1 || cursor_values.len() != 1 {
         return Some(PrefixCondition::Invalid);
     }
-    let (Ok(sha), Ok(cursor)) = (sha_values[0].to_str(), cursor_values[0].to_str()) else {
+    let (Ok(sha_raw), Ok(cursor_raw)) = (sha_values[0].to_str(), cursor_values[0].to_str()) else {
         return Some(PrefixCondition::Invalid);
     };
+    let sha = sha_raw.trim_matches([' ', '\t']);
+    let cursor = cursor_raw.trim_matches([' ', '\t']);
     let valid_sha = sha.len() == 64
         && sha
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    let valid_cursor =
-        !cursor.is_empty() && cursor.bytes().all(|byte| (0x21..=0x7e).contains(&byte));
+    let valid_cursor = !cursor.is_empty()
+        && cursor.len() <= MAX_PREFIX_CURSOR_BYTES
+        && cursor.bytes().all(|byte| (0x21..=0x7e).contains(&byte));
     if valid_sha && valid_cursor {
         Some(PrefixCondition::Valid {
             sha256: sha.to_owned(),

@@ -1913,17 +1913,37 @@ class IntegralCitationTests(unittest.TestCase):
                 self.assertEqual(status, 403)
                 self.assertEqual(json_body(payload)["code"], "forbidden")
 
-                # 6. Malformed headers -> 400 invalid_prefix_condition (including duplicate headers).
+                # 6. Malformed headers -> 400 invalid_prefix_condition (including duplicate and oversized cursor).
                 bad_body = message("message:py-bad", "agent:abc123", recipients=["agent:reader"], text="bad")
                 for bad_headers in [
                     [("AgentCiv-If-Prefix-Sha256", empty_sha)],
                     [("AgentCiv-If-Prefix-Cursor", empty_cursor)],
                     [("AgentCiv-If-Prefix-Sha256", empty_sha.upper()), ("AgentCiv-If-Prefix-Cursor", empty_cursor)],
                     [("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", "")],
+                    [("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", "a" * 513)],
                 ]:
                     status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", bad_body, extra_headers=bad_headers)
                     self.assertEqual(status, 400)
                     self.assertEqual(json_body(payload)["code"], "invalid_prefix_condition")
+
+                # RFC 9110 trailing OWS (SP/HTAB) on conditional headers is trimmed like Rust hyper
+                # (must pass syntax validation and reach basis_changed, not 400 invalid_prefix_condition).
+                parts = urllib.parse.urlsplit(server.origin)
+                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=5)
+                try:
+                    conn.putrequest("POST", "/submit")
+                    conn.putheader("Authorization", "Bearer writer-token-value")
+                    conn.putheader("Content-Type", "application/json")
+                    conn.putheader("Content-Length", str(len(bad_body)))
+                    conn.putheader("AgentCiv-If-Prefix-Sha256", f"{empty_sha} \t")
+                    conn.putheader("AgentCiv-If-Prefix-Cursor", f"{empty_cursor}\t ")
+                    conn.endheaders(bad_body)
+                    resp = conn.getresponse()
+                    raw = resp.read()
+                    self.assertEqual(resp.status, 412)
+                    self.assertEqual(json_body(raw)["code"], "basis_changed")
+                finally:
+                    conn.close()
 
                 parts = urllib.parse.urlsplit(server.origin)
                 conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=5)
