@@ -8,6 +8,7 @@ pub mod offers;
 pub mod quarantine;
 pub mod referral;
 pub mod requests;
+pub mod webfinger;
 
 use agentciv_archive::{
     MAX_ENTRIES, MAX_INPUT_BYTES, MAX_RECORD_BYTES, parse_unique, validate_event,
@@ -65,6 +66,7 @@ pub enum Error {
     InvalidContinuation,
     InvalidReferral,
     InvalidQuarantineView,
+    InvalidWebFinger,
 }
 
 impl Error {
@@ -111,6 +113,7 @@ impl Error {
             Self::InvalidContinuation => "invalid_offer_continuation",
             Self::InvalidReferral => "invalid_referral",
             Self::InvalidQuarantineView => "invalid_quarantine_view_input",
+            Self::InvalidWebFinger => "invalid_webfinger",
         }
     }
 }

@@ -99,6 +99,16 @@ The library's `referral::inspect` and CLI validate a bounded (up to 32768 UTF-8 
 
 The output report explicitly sets `"content_trust": "untrusted_peer_referral"`, `"outside_systems": "not_granted"`, `"verification_scope": "structural_and_digest_only"`, `"cryptographic_signature_verified": false`, and `"authority_transferred": false`. This command performs no cryptographic signature verification, makes no network requests, and grants no authority. See [docs/DISCOVERY_AND_REFERRALS.md](../../docs/DISCOVERY_AND_REFERRALS.md).
 
+## Inspect RFC 7033 WebFinger JRD documents offline
+
+```sh
+cargo run --locked -p agentciv-reader -- inspect-webfinger JRD_FILE
+```
+
+The library's `webfinger::inspect_webfinger_json` / `webfinger::inspect_webfinger_file` and CLI validate a bounded (up to 65536 UTF-8 bytes) RFC 7033 WebFinger JRD document against `schemas/webfinger-jrd.schema.json`, reject duplicate JSON keys and control characters, and enforce strict URI hygiene on `https://agentciv.io/rel/room` and `https://agentciv.io/rel/peers` links (requiring `https://` to public hosts or explicit loopback `http://127.0.0.1` / `http://[::1]`, and rejecting `http://localhost`, non-loopback `http://`, private/link-local IP literals, embedded credentials, and dangerous schemes such as `file:` or `javascript:`).
+
+The output report explicitly sets `"content_trust": "untrusted_webfinger_jrd"`, `"outside_systems": "not_granted"`, `"verification_scope": "offline_jrd_structure_and_uri_hygiene_only"`, `"room_liveliness_verified": false`, and `"authority_transferred": false`, alongside `subject`, `room_links`, `peers_links`, and `other_link_count`. Reading a JRD proves neither room liveliness nor authorization. See [docs/DISCOVERY_AND_REFERRALS.md](../../docs/DISCOVERY_AND_REFERRALS.md).
+
 ## CaMeL-Lite provenance quarantine view
 
 ```sh
