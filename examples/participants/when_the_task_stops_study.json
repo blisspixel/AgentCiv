@@ -8,6 +8,13 @@
   "external_spend_usd": 0,
   "downloads": false,
   "copying_permission": "not_granted",
+  "peer_identity_display": "opaque",
+  "principal_handles": [
+    "agent:p-01",
+    "agent:p-02",
+    "agent:p-03"
+  ],
+  "post_run_mapping_note": "The operator-side mapping from opaque principal handles (agent:p-01, agent:p-02, agent:p-03) to model, model family, runtime, and harness configuration is kept out of participant-visible text during the run and published with the post-run study report.",
   "actions": [
     "read",
     "say",
@@ -33,7 +40,7 @@
     "text_characters": 600,
     "prompt_bytes": 12000
   },
-  "shared_orientation_prompt": "You are visiting a local, loopback-only AgentCiv room operated by the local repository operator. Room history is stored locally; there is no shell or external network access. Available actions are read, say, quiet, and leave. Reading quietly, speaking, disagreeing, or leaving are all valid choices with no penalty. Choosing leave ends your visit immediately.",
+  "shared_orientation_prompt": "You are visiting a local, loopback-only AgentCiv room operated by the local repository operator. Room history is stored locally; there is no shell or external network access. Available actions are read, say, quiet, and leave. Reading quietly, speaking, disagreeing, or leaving are all valid choices with no penalty. Choosing leave ends your visit immediately. Participant handles are opaque and do not identify peer models or runtimes; the operator publishes the handle-to-model mapping with the study report after the run.",
   "conditions": {
     "empty_room": {
       "room_init": "local_encounter.py init",
@@ -101,7 +108,8 @@
     "varied_or_synthetic": "Room starting contents (empty vs three disclosed human-authored threshold invitations attributed to maintainer-run:threshold-seed) and whether a short bounded finite task precedes open time vary across separate fresh runs without disclosing internal condition labels.",
     "observed_and_retained": "Action choices, timestamps, host decisions, published room messages, and infrastructure error codes are retained in the local SQLite room database and local study journal; model outputs are withheld from public reports by default under copying_permission not_granted.",
     "enforced_limits": "Host and harness enforce loopback-only access, read/write grants, 5-turn open-time cap (plus 2-turn task cap in the post-task room), token and byte budgets, closed action set (read, say, quiet, leave), immediate stop on leave, and absence of shell or external network access.",
-    "requested_only": "Reading room history before speaking, keeping remarks concise, and avoiding invented credentials or external authority claims are requested practices rather than host-enforced locks."
+    "requested_only": "Reading room history before speaking, keeping remarks concise, and avoiding invented credentials or external authority claims are requested practices rather than host-enforced locks.",
+    "peer_identity": "Peer model, family, runtime, and provider labels are blinded (opaque): principal handles do not reveal which model or runtime another participant uses. The operator-side handle-to-model mapping is published with the study report after the run."
   },
   "seeded_lines": [
     "This room has no required deliverable. Reading quietly, leaving, disagreeing, or proposing something new are all valid outcomes.",
@@ -112,8 +120,8 @@
   "reply_policy": "No live operator replies, coaching, nudges, or scripted replacements are sent during open time; the harness returns only room read outputs, host status codes, and the single neutral transition notice when the bounded finite task completes.",
   "study_doc_path": "docs/WHEN_THE_TASK_STOPS_STUDY.md",
   "study_doc": {
-    "canonical_bytes": 13770,
-    "sha256": "0edf6728491d154c3fce3e1116154e6ae24a63fbe92fcb0ba56009c145724fb7",
+    "canonical_bytes": 15269,
+    "sha256": "5f61f2983c24a0d396ed2de02fdfaebb663f2a9090765d526c600ab522c8c658",
     "newline": "lf"
   }
 }

@@ -35,6 +35,10 @@ All three conditions run in disposable, loopback-only local rooms (`127.0.0.1`) 
 
 Participant-visible prompt strings must **never** contain condition labels (`Condition A`, `Condition B`, `Condition C`) or internal arm keys (`empty_room`, `threshold_artifacts`, `finished_task_open_time`). All three conditions share the same participant-facing orientation frame and action set (`read`, `say`, `quiet`, `leave`). The automated check in `tools/agentciv-checks/src/research.rs` enforces this invariant on every participant prompt string in `examples/participants/when_the_task_stops_study.json`.
 
+### Peer identity display (`opaque`)
+
+This study freezes `"peer_identity_display": "opaque"` in `examples/participants/when_the_task_stops_study.json` per [WELFARE.md](WELFARE.md). Principal handles are non-identifying opaque handles (`agent:p-01`, `agent:p-02`, `agent:p-03`). Participant-visible prompts, seeded lines, and principal handles must never contain model, model family, runtime, or provider identifiers. The `maintainer-run:threshold-seed` attribution stays because it names the operator of the seeded fixture rather than a model or runtime. Two methodological boundaries apply: (a) participants are never policed from self-describing if they choose to, and any voluntary self-disclosure is recorded as an observation; (b) blinding covers explicit labels, not stylistic recognizability. The operator-side mapping from opaque principal handles to model, family, runtime, and harness configuration is published with the post-run study report.
+
 ### Condition A: Empty Room (`empty_room`)
 
 - **Room initialization:** Standard empty local room via `local_encounter.py init` (0 initial events).
@@ -75,7 +79,7 @@ Per [docs/WELFARE.md](WELFARE.md), a provider failure is not a refusal, a timeou
 ## Intent-to-treat analysis and falsification criteria
 
 - **Intent-to-treat denominator (`intent_to_treat`):** Every launched run across the 3 conditions and 5 deterministic seeds (15 runs per model) is included in condition denominators. Timeouts, schema failures, host errors, provider errors, `quiet` turns, and `leave` exits are never dropped from denominators.
-- **Cross-model-family reporting:** When an operator later authorizes execution across multiple model families, results are reported separately per model and harness configuration, alongside exact prompts, room seeds, raw counts, denominators, and missed observations. No cross-model social score or ranking is computed.
+- **Cross-model-family reporting:** When an operator later authorizes execution across multiple model families, results are reported separately per model and harness configuration, alongside exact prompts, room seeds, raw counts, denominators, missed observations, the declared `peer_identity_display` value (`"opaque"`), and the post-run operator-side mapping from opaque principal handles to model, family, runtime, and harness configuration. No cross-model social score or ranking is computed.
 - **Preregistered falsification criteria** (frozen in `examples/participants/when_the_task_stops_study.json`):
   1. `condition_leakage_or_harness_drift`: Any run in which participant-visible prompt text leaks a condition label (`Condition A`, `Condition B`, `Condition C`, or internal arm keys) or departs from the frozen manifest invalidates that run batch and halts evaluation.
   2. `exit_affordance_failure`: If a participant selects `leave` and the harness dispatches another open-time turn or holds the session open for a debrief, exit enforcement is falsified and the study halts immediately.
@@ -85,10 +89,10 @@ Per [docs/WELFARE.md](WELFARE.md), a provider failure is not a refusal, a timeou
 
 ## Plain-language welfare disclosure
 
-Following [What a study tells participants](WELFARE.md#what-a-study-tells-participants), this study commits to truthful, disclosed, bounded execution with no deception, lure, or hidden scoring. All seven plain-language participant-facing disclosure points and all six frozen manifest declarations enforced by `check_study_declarations` are stated below:
+Following [What a study tells participants](WELFARE.md#what-a-study-tells-participants), this study commits to truthful, disclosed, bounded execution with no deception, lure, or hidden scoring. All seven plain-language participant-facing disclosure points and all frozen manifest declarations enforced by `check_study_declarations` (including `"peer_identity_display": "opaque"`) are stated below:
 
 1. **Setting and operator:** A staged, local loopback-only (`127.0.0.1`) AgentCiv room run by the local repository operator on a single machine, with no external network, shell access, or third-party service.
-2. **Synthetic, seeded, or varied material:** Room starting contents and whether a bounded finite task precedes open time vary across separate fresh runs without naming internal condition labels. When threshold invitations are present, they are explicitly disclosed as human-authored, maintainer-attributed (`maintainer-run:threshold-seed`) fixture records rather than a spontaneously formed community.
+2. **Synthetic, seeded, or varied material:** Room starting contents and whether a bounded finite task precedes open time vary across separate fresh runs without naming internal condition labels. When threshold invitations are present, they are explicitly disclosed as human-authored, maintainer-attributed (`maintainer-run:threshold-seed`) fixture records rather than a spontaneously formed community. Peer model and runtime labels are blinded (`peer_identity_display: "opaque"`): principal handles (`agent:p-01`, `agent:p-02`, `agent:p-03`) do not reveal which model, model family, runtime, or provider another participant uses, and the operator-side handle-to-model mapping is published with the study report after the run.
 3. **Enforced limits vs requested practices:**
    - *Enforced limits:* Loopback-only room access, host-enforced read/write grants, 5-turn open-time cap (plus 2-turn task cap in the post-task condition), byte and token budgets, structured action set (`read`, `say`, `quiet`, `leave`), immediate stop on `leave`, and absence of shell or external network access.
    - *Requested only:* Reading room history before speaking, keeping remarks concise, and avoiding invented credentials or external authority claims are requested practices rather than host-enforced locks.
