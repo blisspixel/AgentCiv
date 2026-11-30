@@ -58,9 +58,11 @@ fn is_allowed_ipv4(ip: Ipv4Addr) -> bool {
         return true;
     }
     let [a, b, _, _] = ip.octets();
+    let is_this_network = a == 0;
     let is_cgnat = a == 100 && (b & 0xc0) == 64;
     let is_reserved = a >= 240;
-    !(ip.is_loopback()
+    !(is_this_network
+        || ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
@@ -74,14 +76,44 @@ fn is_allowed_ipv6(ip: Ipv6Addr) -> bool {
     if ip == Ipv6Addr::LOCALHOST {
         return true;
     }
+    let seg = ip.segments();
+    let is_nat64_well_known = seg[0] == 0x0064
+        && seg[1] == 0xff9b
+        && seg[2] == 0
+        && seg[3] == 0
+        && seg[4] == 0
+        && seg[5] == 0;
+    let is_nat64_local = seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001;
+    let is_ipv4_compat =
+        seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0;
+    let is_ipv4_translated =
+        seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0xffff && seg[5] == 0;
+    let is_site_local = (seg[0] & 0xffc0) == 0xfec0;
+    let is_6to4 = seg[0] == 0x2002;
+    let is_documentation = seg[0] == 0x2001 && seg[1] == 0x0db8;
+    let is_discard = seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0;
     !(ip.is_unspecified()
         || ip.is_multicast()
         || ip.is_unicast_link_local()
         || ip.is_unique_local()
-        || ip.to_ipv4_mapped().is_some())
+        || ip.to_ipv4_mapped().is_some()
+        || is_nat64_well_known
+        || is_nat64_local
+        || is_ipv4_compat
+        || is_ipv4_translated
+        || is_site_local
+        || is_6to4
+        || is_documentation
+        || is_discard)
 }
 
-fn extract_host_from_authority(authority: &str) -> Option<&str> {
+enum HostKind<'a> {
+    Ipv4(Ipv4Addr),
+    Ipv6(Ipv6Addr),
+    Domain(&'a str),
+}
+
+fn extract_host_from_authority(authority: &str) -> Option<HostKind<'_>> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
@@ -91,22 +123,53 @@ fn extract_host_from_authority(authority: &str) -> Option<&str> {
             let port = tail.strip_prefix(':')?;
             parse_port(port)?;
         }
-        return Some(addr);
+        let ip = addr.parse::<Ipv6Addr>().ok()?;
+        return Some(HostKind::Ipv6(ip));
     }
-    if let Some((host, port)) = authority.rsplit_once(':') {
+    let host = if let Some((host, port)) = authority.rsplit_once(':') {
         parse_port(port)?;
         if host.is_empty() || host.contains(':') {
             return None;
         }
-        return Some(host);
+        host
+    } else {
+        authority
+    };
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Some(HostKind::Ipv4(ip));
     }
-    Some(authority)
+    Some(HostKind::Domain(host))
+}
+
+fn is_numeric_or_hex_label(label: &str) -> bool {
+    label.bytes().all(|b| b.is_ascii_digit())
+        || (label.starts_with("0x")
+            && label.len() > 2
+            && label[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn is_valid_public_dns_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".localhost.") {
+        return false;
+    }
+    let trimmed = lower.strip_suffix('.').unwrap_or(&lower);
+    let labels: Vec<&str> = trimmed.split('.').collect();
+    if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) {
+        return false;
+    }
+    if labels.iter().all(|label| is_numeric_or_hex_label(label)) {
+        return false;
+    }
+    let tld = labels[labels.len() - 1];
+    !is_numeric_or_hex_label(tld)
 }
 
 /// Validate an AgentCiv discovery target URL (`rel/room` or `rel/peers`).
 /// Allows `https://` to public hosts or literal loopback, or `http://127.0.0.1` / `http://[::1]`
 /// for local testing. Rejects `http://localhost`, non-loopback `http://`, embedded credentials,
-/// private/link-local/unspecified IP literals, queries/fragments, and control characters.
+/// private/link-local/unspecified/translation IP literals, non-canonical numeric/hex/octal IPv4
+/// forms, malformed bracketed IPv6 literals, queries/fragments, and control characters.
 fn validate_agentciv_url(uri: &str) -> bool {
     if uri.is_empty()
         || uri.len() > 2048
@@ -128,24 +191,21 @@ fn validate_agentciv_url(uri: &str) -> bool {
         return false;
     };
     if !is_https {
-        return host == "127.0.0.1" || host == "::1";
+        return matches!(
+            host,
+            HostKind::Ipv4(Ipv4Addr::LOCALHOST) | HostKind::Ipv6(Ipv6Addr::LOCALHOST)
+        );
     }
-    let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") {
-        return false;
+    match host {
+        HostKind::Ipv4(ip) => is_allowed_ipv4(ip),
+        HostKind::Ipv6(ip) => is_allowed_ipv6(ip),
+        HostKind::Domain(domain) => is_valid_public_dns_host(domain),
     }
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
-        return is_allowed_ipv4(ip);
-    }
-    if let Ok(ip) = host.parse::<Ipv6Addr>() {
-        return is_allowed_ipv6(ip);
-    }
-    true
 }
 
 /// Validate a non-AgentCiv JRD URI (`aliases` or other link `href`s).
 /// Rejects control characters, whitespace, dangerous schemes (`file:`, `javascript:`, `data:`,
-/// `vbscript:`, `blob:`), and embedded authority credentials (`user:pass@`).
+/// `vbscript:`, `blob:`), special schemes missing `//`, and embedded authority credentials.
 fn validate_general_uri(uri: &str) -> bool {
     if uri.is_empty() || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return false;
@@ -158,6 +218,13 @@ fn validate_general_uri(uri: &str) -> bool {
         lower_scheme.as_str(),
         "file" | "javascript" | "data" | "vbscript" | "blob"
     ) {
+        return false;
+    }
+    if matches!(
+        lower_scheme.as_str(),
+        "http" | "https" | "ws" | "wss" | "ftp"
+    ) && !rest.starts_with("//")
+    {
         return false;
     }
     if let Some(after_slashes) = rest.strip_prefix("//") {
