@@ -675,26 +675,28 @@ fn invalid_time_anchors_are_rejected() {
         );
     }
 
-    // Invalid authority: empty (schema), whitespace-only, control char, and UTF-8 byte overflow
-    let mut empty_auth: Value = serde_json::from_str(&base_json).unwrap();
-    empty_auth["time_anchor"]["authority"] = json!("");
-    assert_eq!(
-        inspect_seal_envelope(FIXTURE_BUNDLE, &empty_auth.to_string()),
-        Err(SealError::InvalidSealSchema)
-    );
-
-    for bad_authority in [
-        "   ".to_owned(),
-        "tsa.example.invalid\nline2".to_owned(),
-        "\u{00e9}".repeat(MAX_TIME_ANCHOR_AUTHORITY_BYTES / 2 + 1),
-    ] {
-        let mut bad_auth = base.clone();
-        bad_auth.time_anchor.as_mut().unwrap().authority = bad_authority;
+    // Invalid authority: empty, whitespace-only, or control chars rejected by schema
+    for bad_authority in ["", "   ", "tsa.example.invalid\nline2", "tsa\u{007f}del"] {
+        let mut bad_auth: Value = serde_json::from_str(&base_json).unwrap();
+        bad_auth["time_anchor"]["authority"] = json!(bad_authority);
         assert_eq!(
-            inspect_seal_envelope(FIXTURE_BUNDLE, &serde_json::to_string(&bad_auth).unwrap()),
-            Err(SealError::InvalidTimeAnchorAuthority)
+            inspect_seal_envelope(FIXTURE_BUNDLE, &bad_auth.to_string()),
+            Err(SealError::InvalidSealSchema),
+            "expected schema rejection for authority={bad_authority:?}"
         );
     }
+
+    // Multibyte authority <= 256 chars but > 256 UTF-8 bytes rejected by runtime byte bound
+    let mut over_bytes_auth = base;
+    over_bytes_auth.time_anchor.as_mut().unwrap().authority =
+        "\u{00e9}".repeat(MAX_TIME_ANCHOR_AUTHORITY_BYTES / 2 + 1);
+    assert_eq!(
+        inspect_seal_envelope(
+            FIXTURE_BUNDLE,
+            &serde_json::to_string(&over_bytes_auth).unwrap()
+        ),
+        Err(SealError::InvalidTimeAnchorAuthority)
+    );
 
     // Error code formatting
     assert_eq!(
