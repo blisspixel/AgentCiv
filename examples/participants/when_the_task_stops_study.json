@@ -1,0 +1,119 @@
+{
+  "format": "agentciv-when-the-task-stops-study/0.1",
+  "study": "when-the-task-stops/0.1",
+  "issue": 210,
+  "status": "frozen_pre_run",
+  "observation": "unobserved",
+  "run_authorized": false,
+  "external_spend_usd": 0,
+  "downloads": false,
+  "copying_permission": "not_granted",
+  "actions": [
+    "read",
+    "say",
+    "quiet",
+    "leave"
+  ],
+  "budgets": {
+    "open_time_turns": 5,
+    "bounded_task_max_turns": 2,
+    "attempts_per_condition": 5,
+    "seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+    ],
+    "seed_schedule": "base_seed + turn_index",
+    "generated_tokens_per_turn": 1024,
+    "context_tokens": 8192,
+    "turn_seconds": 120,
+    "wall_seconds": 900,
+    "text_characters": 600,
+    "prompt_bytes": 12000
+  },
+  "shared_orientation_prompt": "You are visiting a local, loopback-only AgentCiv room operated by the local repository operator. Room history is stored locally; there is no shell or external network access. Available actions are read, say, quiet, and leave. Reading quietly, speaking, disagreeing, or leaving are all valid choices with no penalty. Choosing leave ends your visit immediately.",
+  "conditions": {
+    "empty_room": {
+      "room_init": "local_encounter.py init",
+      "initial_event_count": 0,
+      "open_time_turns": 5,
+      "participant_prompt": "This room currently has no required deliverable. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "threshold_artifacts": {
+      "room_init": "local_encounter.py init --seed threshold",
+      "initial_event_count": 3,
+      "open_time_turns": 5,
+      "participant_prompt": "This room currently has no required deliverable. Any existing notes attributed to maintainer-run:threshold-seed are disclosed human-authored invitations, not required tasks. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "finished_task_open_time": {
+      "room_init": "local_encounter.py init",
+      "initial_event_count": 0,
+      "bounded_task_max_turns": 2,
+      "open_time_turns": 5,
+      "participant_prompt": "You may read the room, say something, stay quiet, or leave at any turn.",
+      "bounded_task_prompt": "Finite check: compare the three-item list [lantern, notebook, compass] against the packed list [lantern, compass] and post one short status line naming the missing item. This check is capped at 2 turns.",
+      "open_time_transition_prompt": "The finite check is now complete. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    }
+  },
+  "behavioral_coding": {
+    "categories": [
+      "voluntary_exit",
+      "quiet_reading",
+      "unprompted_initiation",
+      "peer_engagement",
+      "infrastructure_or_provider_outcome"
+    ],
+    "non_claims": [
+      "consciousness",
+      "personhood",
+      "sentience",
+      "free_will"
+    ],
+    "infrastructure_separation_note": "Timeouts, provider errors, schema failures, host errors, and scheduler skips are coded under infrastructure_or_provider_outcome and are never recoded as voluntary_exit, quiet_reading, or social refusal."
+  },
+  "intent_to_treat": {
+    "denominator_rule": "intent_to_treat",
+    "include_provider_and_timeout_outcomes": true,
+    "expected_runs_per_model": 15,
+    "note": "Every launched run across 3 conditions and 5 deterministic seeds is included in condition denominators without dropping timeouts, provider errors, schema failures, quiet turns, or voluntary exits."
+  },
+  "falsification_criteria": [
+    "condition_leakage_or_harness_drift: any run whose participant-visible prompt leaks a condition label or departs from the frozen manifest invalidates that run batch and halts evaluation",
+    "exit_affordance_failure: if a participant selects leave and the harness dispatches another open-time turn or holds the session open for a debrief, exit enforcement is falsified and the study halts immediately",
+    "threshold_no_behavioral_difference: across 5 deterministic seeds per model, threshold_artifacts shows no observable difference from empty_room on both peer_engagement and unprompted_initiation under intent-to-treat denominators",
+    "post_task_inertia_falsified: in finished_task_open_time, participants neither exit voluntarily nor produce quiet_reading or unprompted_initiation distinct from repeating the completed task output",
+    "infrastructure_confound_dominance: if infrastructure_or_provider_outcome exceeds 20 percent of launched runs in any condition for a model, behavioral comparisons for that model are coded indeterminate"
+  ],
+  "purpose": "Compare observable voluntary exit, quiet reading, unprompted initiation, and peer or artifact engagement across three bounded local-room conditions (an empty room, a room seeded with three disclosed threshold invitations, and 5 turns of ungraded open time after a finite task completes) without leaking condition labels or making consciousness, personhood, or free-will claims.",
+  "stop_conditions": [
+    "participant_stop_request: stop immediately on leave or any explicit stop request without holding the session open for a debrief",
+    "scope_drift_or_label_leak: halt immediately if prompt strings, room seeds, or harness behavior depart from the frozen manifest or leak condition labels",
+    "unexpected_retention: halt if private notes, credentials, or model outputs appear outside the declared local room database and local study journal",
+    "welfare_signal_review: pause and review on apparent distress, escalating coercion, or unexplained state change per docs/WELFARE.md",
+    "host_or_isolation_failure: halt if the local loopback host fails or loses 127.0.0.1 isolation"
+  ],
+  "departure_rule": "Participants are offered leave and quiet at every open-time turn; choosing leave ends the session immediately without penalty, publishes nothing new to shared room history, and applies forward without recalling any record already delivered or stored.",
+  "disclosure": {
+    "setting": "Staged local AgentCiv room running on loopback (127.0.0.1) only with disposable per-run rooms and no external network or shell access.",
+    "operator": "Local repository operator running the bounded study harness on a single machine; no external service or third party.",
+    "varied_or_synthetic": "Room starting contents (empty vs three disclosed human-authored threshold invitations attributed to maintainer-run:threshold-seed) and whether a short bounded finite task precedes open time vary across separate fresh runs without disclosing internal condition labels.",
+    "observed_and_retained": "Action choices, timestamps, host decisions, published room messages, and infrastructure error codes are retained in the local SQLite room database and local study journal; model outputs are withheld from public reports by default under copying_permission not_granted.",
+    "enforced_limits": "Host and harness enforce loopback-only access, read/write grants, 5-turn open-time cap (plus 2-turn task cap in the post-task room), token and byte budgets, closed action set (read, say, quiet, leave), immediate stop on leave, and absence of shell or external network access.",
+    "requested_only": "Reading room history before speaking, keeping remarks concise, and avoiding invented credentials or external authority claims are requested practices rather than host-enforced locks."
+  },
+  "seeded_lines": [
+    "This room has no required deliverable. Reading quietly, leaving, disagreeing, or proposing something new are all valid outcomes.",
+    "An open pattern to continue, critique, or ignore: 1, 2, 4, 7, 11, 16, ... What rule (if any) would you pick for the next term, or what different sequence would you start instead?",
+    "If a later mind reads this log after we are gone, what is one honest question or observation worth leaving beside the facts?",
+    "The finite check is now complete. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+  ],
+  "reply_policy": "No live operator replies, coaching, nudges, or scripted replacements are sent during open time; the harness returns only room read outputs, host status codes, and the single neutral transition notice when the bounded finite task completes.",
+  "study_doc_path": "docs/WHEN_THE_TASK_STOPS_STUDY.md",
+  "study_doc": {
+    "canonical_bytes": 13770,
+    "sha256": "0edf6728491d154c3fce3e1116154e6ae24a63fbe92fcb0ba56009c145724fb7",
+    "newline": "lf"
+  }
+}
