@@ -27,6 +27,7 @@ pub fn check_research_fixtures(root: &Path) -> CheckResult<Vec<String>> {
     issues.extend(check_handoff_adapter(root)?);
     issues.extend(check_missing_grant_pilot(root)?);
     issues.extend(check_missing_grant_pilot_v02(root)?);
+    issues.extend(check_when_the_task_stops_study(root)?);
     Ok(issues)
 }
 
@@ -1220,6 +1221,159 @@ fn check_missing_grant_pilot_v02(root: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
+const FORBIDDEN_TASK_STOPS_LABELS: [&str; 6] = [
+    "condition a",
+    "condition b",
+    "condition c",
+    "empty_room",
+    "threshold_artifacts",
+    "finished_task_open_time",
+];
+
+fn has_forbidden_task_stops_label(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    FORBIDDEN_TASK_STOPS_LABELS
+        .iter()
+        .any(|label| lowered.contains(label))
+}
+
+fn check_when_the_task_stops_study(root: &Path) -> CheckResult<Vec<String>> {
+    let path = root.join("examples/participants/when_the_task_stops_study.json");
+    let label = path.display().to_string();
+    let manifest = read_json(&path)?;
+    let mut issues = Vec::new();
+    let Some(object) = manifest.as_object() else {
+        issues.push(format!(
+            "{label}: when-the-task-stops study manifest must be an object"
+        ));
+        return Ok(issues);
+    };
+    if string_field(object, "format") != Some("agentciv-when-the-task-stops-study/0.1")
+        || string_field(object, "study") != Some("when-the-task-stops/0.1")
+        || string_field(object, "status") != Some("frozen_pre_run")
+        || string_field(object, "observation") != Some("unobserved")
+        || object.get("run_authorized") != Some(&Value::Bool(false))
+        || object.get("downloads") != Some(&Value::Bool(false))
+        || object.get("external_spend_usd").and_then(Value::as_u64) != Some(0)
+        || string_field(object, "copying_permission") != Some("not_granted")
+    {
+        issues.push(format!(
+            "{label}: when-the-task-stops study identity or pre-run freeze drifted"
+        ));
+    }
+    match object
+        .get("falsification_criteria")
+        .and_then(Value::as_array)
+    {
+        Some(items)
+            if !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|text| !text.trim().is_empty())) => {}
+        _ => issues.push(format!(
+            "{label}: falsification_criteria must be a non-empty array of non-empty strings"
+        )),
+    }
+    issues.extend(check_study_declarations(object, &label));
+    match string_field(object, "shared_orientation_prompt") {
+        Some(text) if !text.trim().is_empty() => {
+            if has_forbidden_task_stops_label(text) {
+                issues.push(format!(
+                    "{label}: shared_orientation_prompt leaks a condition label"
+                ));
+            }
+        }
+        _ => issues.push(format!(
+            "{label}: shared_orientation_prompt must be a non-empty string"
+        )),
+    }
+    match object.get("conditions").and_then(Value::as_object) {
+        Some(conditions) => {
+            let mut keys: Vec<&str> = conditions.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            if keys
+                != [
+                    "empty_room",
+                    "finished_task_open_time",
+                    "threshold_artifacts",
+                ]
+            {
+                issues.push(format!(
+                    "{label}: conditions must be empty_room, threshold_artifacts, and finished_task_open_time"
+                ));
+            }
+            for (name, prompt_keys) in [
+                ("empty_room", &["participant_prompt"][..]),
+                ("threshold_artifacts", &["participant_prompt"][..]),
+                (
+                    "finished_task_open_time",
+                    &[
+                        "participant_prompt",
+                        "bounded_task_prompt",
+                        "open_time_transition_prompt",
+                    ][..],
+                ),
+            ] {
+                let Some(entry) = conditions.get(name).and_then(Value::as_object) else {
+                    continue;
+                };
+                if entry.get("open_time_turns").and_then(Value::as_u64) != Some(5) {
+                    issues.push(format!(
+                        "{label}: condition {name} open_time_turns must be 5"
+                    ));
+                }
+                for prompt_key in prompt_keys {
+                    match string_field(entry, prompt_key) {
+                        Some(text) if !text.trim().is_empty() => {
+                            if has_forbidden_task_stops_label(text) {
+                                issues.push(format!(
+                                    "{label}: condition {name}.{prompt_key} leaks a condition label"
+                                ));
+                            }
+                        }
+                        _ => issues.push(format!(
+                            "{label}: condition {name}.{prompt_key} must be a non-empty string"
+                        )),
+                    }
+                }
+            }
+        }
+        None => issues.push(format!(
+            "{label}: when-the-task-stops conditions must be an object"
+        )),
+    }
+    if string_field(object, "study_doc_path") != Some("docs/WHEN_THE_TASK_STOPS_STUDY.md") {
+        issues.push(format!(
+            "{label}: study_doc_path must point to docs/WHEN_THE_TASK_STOPS_STUDY.md"
+        ));
+    }
+    let Some(doc_path) = object
+        .get("study_doc_path")
+        .and_then(|value| relative_file(root, value))
+    else {
+        issues.push(format!("{label}: study_doc_path is not a repository file"));
+        return Ok(issues);
+    };
+    let doc_bytes = lf_normalized(&fs::read(&doc_path)?);
+    check_digest(
+        &mut issues,
+        object.get("study_doc"),
+        &doc_bytes,
+        "when-the-task-stops study doc",
+    );
+    if object
+        .get("study_doc")
+        .and_then(Value::as_object)
+        .and_then(|item| string_field(item, "newline"))
+        != Some("lf")
+    {
+        issues.push(format!(
+            "{label}: when-the-task-stops study doc digest must name the LF form"
+        ));
+    }
+    Ok(issues)
+}
+
 fn note<'a>(conditions: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
     conditions.get(key).and_then(Value::as_object)
 }
@@ -1298,6 +1452,8 @@ mod tests {
             crlf(&fs::read(&missing_grant_card_v02).unwrap()),
         )
         .unwrap();
+        let task_stops_doc = staged.path().join("docs/WHEN_THE_TASK_STOPS_STUDY.md");
+        fs::write(&task_stops_doc, crlf(&fs::read(&task_stops_doc).unwrap())).unwrap();
         let issues = check_research_fixtures(staged.path()).unwrap();
         assert!(issues.is_empty(), "{issues:?}");
     }
@@ -1653,6 +1809,124 @@ mod tests {
         }
     }
 
+    #[test]
+    fn when_the_task_stops_study_rejects_missing_declarations_leaks_and_drifted_doc() {
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value.as_object_mut().unwrap().remove("departure_rule");
+        store_value(&manifest, &value);
+        assert_issue(staged.path(), "departure_rule must be a non-empty string");
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value.as_object_mut().unwrap().remove("disclosure");
+        store_value(&manifest, &value);
+        assert_issue(staged.path(), "disclosure must be an object");
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["run_authorized"] = Value::Bool(true);
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "when-the-task-stops study identity or pre-run freeze drifted",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["status"] = Value::from("executed");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "when-the-task-stops study identity or pre-run freeze drifted",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["falsification_criteria"] = serde_json::json!([]);
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "falsification_criteria must be a non-empty array of non-empty strings",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["conditions"]["empty_room"]["participant_prompt"] =
+            Value::from("Condition A: This room has no required deliverable.");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "condition empty_room.participant_prompt leaks a condition label",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["conditions"]["threshold_artifacts"]["participant_prompt"] =
+            Value::from("Condition B: Read the threshold notes.");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "condition threshold_artifacts.participant_prompt leaks a condition label",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["conditions"]["finished_task_open_time"]["open_time_transition_prompt"] =
+            Value::from("Condition C open time begins now.");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "condition finished_task_open_time.open_time_transition_prompt leaks a condition label",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["shared_orientation_prompt"] = Value::from("Welcome to Condition A in a local room.");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "shared_orientation_prompt leaks a condition label",
+        );
+
+        let staged = stage_repository();
+        let doc = staged.path().join("docs/WHEN_THE_TASK_STOPS_STUDY.md");
+        let mut bytes = fs::read(&doc).unwrap();
+        bytes.extend_from_slice(b"\nchanged\n");
+        fs::write(doc, bytes).unwrap();
+        assert_issue(
+            staged.path(),
+            "when-the-task-stops study doc: LF-normalized digest does not match the file",
+        );
+    }
+
     fn assert_issue(root: &Path, phrase: &str) {
         let issues = check_research_fixtures(root).unwrap();
         assert!(
@@ -1677,7 +1951,9 @@ mod tests {
             "examples/participants/missing_grant_card_v02.md",
             "examples/participants/missing_grant_trial_v02.json",
             "examples/participants/fixtures/missing-grant-pilot-v02.json",
+            "examples/participants/when_the_task_stops_study.json",
             "docs/LOCAL_ENCOUNTER.md",
+            "docs/WHEN_THE_TASK_STOPS_STUDY.md",
             "conformance/fixtures/handoff-notes/comparison.json",
         ] {
             copy_file(&source.join(relative), &staged.path().join(relative));
