@@ -829,7 +829,7 @@ fn text_contains_identity_token(text: &str, token: &str) -> bool {
         if left_ok && right_ok {
             return true;
         }
-        start = idx + 1;
+        start = idx + haystack[idx..].chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -848,6 +848,43 @@ fn find_identity_token_leak(text: &str, manifest_tokens: &[String]) -> Option<St
     None
 }
 
+fn find_handle_identity_token_leak(handle: &str, manifest_tokens: &[String]) -> Option<String> {
+    if let Some(token) = find_identity_token_leak(handle, manifest_tokens) {
+        return Some(token);
+    }
+    let lowered = handle.to_ascii_lowercase();
+    for token in manifest_tokens {
+        let needle = token.trim().to_ascii_lowercase();
+        if needle.len() >= 3 && lowered.contains(&needle) {
+            return Some(token.clone());
+        }
+    }
+    for token in BASELINE_IDENTITY_TOKENS {
+        if lowered.contains(token) {
+            return Some(token.to_owned());
+        }
+    }
+    None
+}
+
+fn check_opaque_handle(
+    handle: &str,
+    manifest_tokens: &[String],
+    label: &str,
+    issues: &mut Vec<String>,
+) {
+    if !handle.bytes().all(|byte| byte.is_ascii_graphic()) {
+        issues.push(format!(
+            "{label}: principal handle '{handle}' must use printable ASCII without whitespace or non-ASCII lookalikes under opaque peer_identity_display"
+        ));
+    }
+    if let Some(token) = find_handle_identity_token_leak(handle, manifest_tokens) {
+        issues.push(format!(
+            "{label}: principal handle '{handle}' leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+        ));
+    }
+}
+
 fn check_opaque_peer_identity(object: &Map<String, Value>, label: &str, issues: &mut Vec<String>) {
     let manifest_tokens = collect_manifest_identity_tokens(object);
 
@@ -861,12 +898,8 @@ fn check_opaque_peer_identity(object: &Map<String, Value>, label: &str, issues: 
                         }) =>
                 {
                     for item in items {
-                        if let Some(handle) = item.as_str()
-                            && let Some(token) = find_identity_token_leak(handle, &manifest_tokens)
-                        {
-                            issues.push(format!(
-                                "{label}: principal handle '{handle}' leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
-                            ));
+                        if let Some(handle) = item.as_str() {
+                            check_opaque_handle(handle, &manifest_tokens, label, issues);
                         }
                     }
                 }
@@ -879,11 +912,7 @@ fn check_opaque_peer_identity(object: &Map<String, Value>, label: &str, issues: 
     for key in ["peer_mapping", "handle_mapping"] {
         if let Some(map) = object.get(key).and_then(Value::as_object) {
             for handle in map.keys() {
-                if let Some(token) = find_identity_token_leak(handle, &manifest_tokens) {
-                    issues.push(format!(
-                        "{label}: principal handle '{handle}' leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
-                    ));
-                }
+                check_opaque_handle(handle, &manifest_tokens, label, issues);
             }
         }
     }
@@ -960,8 +989,13 @@ fn check_opaque_peer_identity(object: &Map<String, Value>, label: &str, issues: 
 
     if let Some(disclosure) = object.get("disclosure").and_then(Value::as_object) {
         let mut combined = String::new();
-        for value in disclosure.values() {
+        for (field, value) in disclosure {
             if let Some(text) = value.as_str() {
+                if let Some(token) = find_identity_token_leak(text, &manifest_tokens) {
+                    issues.push(format!(
+                        "{label}: disclosure.{field} leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                    ));
+                }
                 combined.push(' ');
                 combined.push_str(&text.to_ascii_lowercase());
             }
@@ -2311,12 +2345,18 @@ mod tests {
             "valid opaque manifest with legitimate words (metadata, philosophical, maintainer-run) should pass"
         );
 
-        // (a) Model/runtime name in a principal handle (baseline token and manifest-declared token)
+        // (a) Model/runtime name in a principal handle (baseline, compound, and manifest-declared tokens)
         for bad_handle in [
             "agent:claude-01",
             "agent:gpt4",
             "agent:ollama-peer",
             "agent:custom-model-x",
+            "agent:deepseekv3",
+            "agent:o3mini",
+            "agent:claudebot",
+            "agent:gptbot",
+            "agent:ollamabot",
+            "agent:qwencoder",
         ] {
             let mut value = base_opaque.clone();
             value["principal_handles"] = serde_json::json!(["agent:p-01", bad_handle]);
@@ -2328,6 +2368,41 @@ mod tests {
                 "expected handle leak for {bad_handle}, got {issues:?}"
             );
         }
+
+        // Non-ASCII lookalike (Cyrillic) and zero-width handles must be rejected under opaque
+        for non_ascii_handle in ["agent:\u{0441}laude-01", "agent:p-01\u{200b}", "agent:p 01"] {
+            let mut value = base_opaque.clone();
+            value["principal_handles"] = serde_json::json!(["agent:p-01", non_ascii_handle]);
+            let issues = check_study_declarations(value.as_object().unwrap(), "non-ascii-handle");
+            assert!(
+                issues.iter().any(|issue| issue
+                    .contains("printable ASCII without whitespace or non-ASCII lookalikes")),
+                "expected non-ASCII/whitespace handle rejection for {non_ascii_handle:?}, got {issues:?}"
+            );
+        }
+
+        // Multi-byte UTF-8 token with failed boundary check must not panic
+        assert!(!text_contains_identity_token(
+            "prefix\u{03bb}modelx suffix",
+            "\u{03bb}model"
+        ));
+        assert!(text_contains_identity_token(
+            "prefix \u{03bb}model suffix",
+            "\u{03bb}model"
+        ));
+
+        // Disclosure text leaking a model/runtime/provider identifier under opaque must fail
+        let mut leaky_disclosure = base_opaque.clone();
+        leaky_disclosure["disclosure"]["operator"] =
+            Value::from("Local operator running Ollama on loopback.");
+        let issues =
+            check_study_declarations(leaky_disclosure.as_object().unwrap(), "disclosure-leak");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("disclosure.operator") && issue.contains("ollama")),
+            "{issues:?}"
+        );
 
         // Also check handle key inside peer_mapping
         let mut bad_mapping_key = base_opaque.clone();
