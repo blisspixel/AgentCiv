@@ -100,7 +100,7 @@ agentciv-archive-seal-v1
 <sealed_at>
 ```
 
-`signer_note` is excluded from the signed preimage and is explicitly untrusted display metadata.
+`signer_note` and `time_anchor` are excluded from the signed preimage. `signer_note` is untrusted display metadata. `time_anchor` is an optional detached timestamp receipt or log inclusion proof bound to the SHA-256 of the exact ASCII seal preimage.
 
 ### Seal fields and supported algorithms
 
@@ -118,6 +118,23 @@ The seal JSON document is bounded to 64 KiB, rejects duplicate JSON member names
 | `signature_b64` | yes | Canonical RFC 4648 standard base64 detached signature bytes over the ASCII preimage |
 | `sealed_at` | yes | RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
 | `signer_note` | no | Optional plain-text string, at most 256 UTF-8 bytes; untrusted metadata |
+| `time_anchor` | no | Optional external trusted-time anchor object bound to `SHA-256(seal_preimage)` |
+
+### Optional trusted-time anchor (`time_anchor`)
+
+A signature alone shows which key signed a seal, not when it was signed: a signer with a private key can backdate `sealed_at` at any later time. For records kept as evidence beyond their live window, an optional `time_anchor` object carries an offline external receipt or transparency log inclusion proof that bounds when the seal preimage existed. Existing seals without `time_anchor` remain valid and backward-compatible.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `kind` | yes | One of `rfc3161_tsa`, `roughtime`, or `transparency_log_inclusion` |
+| `anchored_digest_sha256` | yes | 64-char lowercase hex SHA-256 that must equal `SHA-256` of the exact ASCII seal preimage (`agentciv-archive-seal-v1\n...`) |
+| `observed_at` | yes | RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) reported by the external time authority or log |
+| `authority` | yes | Non-empty identifier for the TSA, Roughtime server, or transparency log origin (at most 256 UTF-8 bytes, no ASCII control characters) |
+| `proof_base64` | yes | Non-empty canonical RFC 4648 standard base64 offline receipt or inclusion proof bytes (at most 16384 decoded bytes) |
+
+`time_anchor` rejects unknown fields (`additionalProperties: false`). Binding `anchored_digest_sha256` to `SHA-256(seal_preimage)` ties the external timestamp to both the archive bundle bytes and root digest (`bundle_sha256`, `root_digest_sha256`) and the seal's algorithm, key identity, and claimed `sealed_at` value without modifying the signed preimage.
+
+Stage D1.5 validates `time_anchor` schema shape, authority bounds, canonical base64 proof bounds, and exact `anchored_digest_sha256` binding only. It does NOT verify the cryptographic TSA signature, Roughtime delegation chain, or transparency log inclusion proof. Cryptographic time-anchor verification lands in Stage D2 alongside `ed25519-dalek` and `pq-seal`.
 
 Exact decoded key and signature byte lengths per algorithm:
 
@@ -132,11 +149,14 @@ Base64 fields must use canonical RFC 4648 standard encoding (`+`, `/`, mandatory
 
 ### Structural inspection vs. cryptographic verification
 
-`agentciv-archive inspect-seal BUNDLE SEAL` (and `inspect_seal_envelope` in the Rust library) checks bundle validity, schema shape, duplicate JSON keys, seal file size, canonical base64, exact algorithm key and signature byte lengths, `key_id` derivation, `bundle_sha256`, and `root_digest_sha256`. It does NOT execute cryptographic signature verification and explicitly reports:
+`agentciv-archive inspect-seal BUNDLE SEAL` (and `inspect_seal_envelope` in the Rust library) checks bundle validity, schema shape, duplicate JSON keys, seal file size, canonical base64, exact algorithm key and signature byte lengths, `key_id` derivation, `bundle_sha256`, `root_digest_sha256`, and (when `time_anchor` is present) time-anchor schema shape, authority/proof bounds, and `anchored_digest_sha256` binding to `SHA-256(seal_preimage)`. It does NOT execute cryptographic signature verification or cryptographic time-anchor verification and explicitly reports:
 
 - `"verification_scope": "structural_and_digest_only"`
 - `"cryptographic_signature_verified": false`
+- `"time_anchor_present": false` (or `true` when present)
+- `"time_anchor_verification_scope": null` (or `"structural_and_digest_binding_only"` when present)
+- `"time_anchor_cryptographically_verified": false`
 - `"source_authenticity": "unverified"`
 - `"authority_transferred": false`
 
-Cryptographic signature verification requires supplying a `SealVerifier` backend (via `verify_seal_envelope`). Even when a cryptographic backend verifies a signature over the preimage, that proves only possession of the key matching `key_id` for those bytes; it does not establish real-world identity, truth, copying permission, or authority.
+Cryptographic signature verification requires supplying a `SealVerifier` backend (via `verify_seal_envelope`). Even when a cryptographic backend verifies a signature over the preimage, that proves only possession of the key matching `key_id` for those bytes; it does not establish real-world identity, truth, copying permission, or authority. Similarly, `time_anchor_cryptographically_verified` stays `false` until a Stage D2 cryptographic time-anchor verifier checks the receipt or inclusion proof against a caller-supplied trust root.

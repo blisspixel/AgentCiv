@@ -1,7 +1,9 @@
 use agentciv_archive::{
-    ArchiveSeal, MAX_SEAL_BYTES, PREIMAGE_VERSION, SEAL_VERSION, SealAlgorithm, SealError,
-    SealVerifier, build_seal_preimage, compute_key_id, compute_root_digest,
-    decode_base64_canonical, encode_base64, inspect_seal_envelope, verify_seal_envelope,
+    ArchiveSeal, MAX_SEAL_BYTES, MAX_TIME_ANCHOR_AUTHORITY_BYTES, MAX_TIME_ANCHOR_PROOF_BYTES,
+    PREIMAGE_VERSION, SEAL_VERSION, SealAlgorithm, SealError, SealVerifier,
+    TIME_ANCHOR_STRUCTURAL_SCOPE, TimeAnchor, TimeAnchorKind, build_seal_preimage, compute_key_id,
+    compute_root_digest, compute_seal_preimage_sha256, decode_base64_canonical, encode_base64,
+    inspect_seal_envelope, verify_seal_envelope,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -11,6 +13,7 @@ const FIXTURE_BUNDLE: &str =
     include_str!("../../../conformance/fixtures/valid/archive-bundle.json");
 const FIXTURE_SEAL: &str = include_str!("../../../conformance/fixtures/valid/archive-seal.json");
 const SEALED_AT: &str = "2026-11-26T00:00:00Z";
+const ANCHORED_AT: &str = "2026-11-30T00:00:00Z";
 
 fn cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_agentciv-archive"))
@@ -35,6 +38,29 @@ fn synthetic_seal(bundle_input: &str, alg: SealAlgorithm, note: Option<&str>) ->
         signature_b64: encode_base64(&signature),
         sealed_at: SEALED_AT.to_owned(),
         signer_note: note.map(str::to_owned),
+        time_anchor: None,
+    }
+}
+
+fn synthetic_time_anchor(seal: &ArchiveSeal, kind: TimeAnchorKind) -> TimeAnchor {
+    let preimage = build_seal_preimage(
+        &seal.bundle_sha256,
+        &seal.root_digest_sha256,
+        seal.alg,
+        &seal.key_id,
+        &seal.sealed_at,
+    );
+    let authority = match kind {
+        TimeAnchorKind::Rfc3161Tsa => "https://tsa.example.invalid/rfc3161",
+        TimeAnchorKind::Roughtime => "roughtime.example.invalid:2002",
+        TimeAnchorKind::TransparencyLogInclusion => "example.invalid/transparency-log/v1",
+    };
+    TimeAnchor {
+        kind,
+        anchored_digest_sha256: compute_seal_preimage_sha256(&preimage),
+        observed_at: ANCHORED_AT.to_owned(),
+        authority: authority.to_owned(),
+        proof_base64: encode_base64(&[0x5au8; 32]),
     }
 }
 
@@ -160,6 +186,10 @@ fn valid_seals_for_all_four_algorithms_pass_structural_inspection() {
         assert_eq!(report.record_count, 1);
         assert_eq!(report.verification_scope, "structural_and_digest_only");
         assert!(!report.cryptographic_signature_verified);
+        assert!(!report.time_anchor_present);
+        assert_eq!(report.time_anchor_verification_scope, None);
+        assert!(!report.time_anchor_cryptographically_verified);
+        assert_eq!(report.time_anchor, None);
         assert_eq!(report.source_authenticity, "unverified");
         assert!(!report.authority_transferred);
     }
@@ -374,8 +404,68 @@ fn cli_root_digest_and_inspect_seal_succeed_and_fail_with_expected_exit_codes() 
     assert_eq!(report["alg"], "slh-dsa-sha2-128s");
     assert_eq!(report["verification_scope"], "structural_and_digest_only");
     assert_eq!(report["cryptographic_signature_verified"], false);
+    assert_eq!(report["time_anchor_present"], false);
+    assert!(report["time_anchor_verification_scope"].is_null());
+    assert_eq!(report["time_anchor_cryptographically_verified"], false);
+    assert!(report.get("time_anchor").is_none());
     assert_eq!(report["source_authenticity"], "unverified");
     assert_eq!(report["authority_transferred"], false);
+
+    // inspect-seal valid with optional time_anchor
+    let mut anchored_seal = synthetic_seal(FIXTURE_BUNDLE, SealAlgorithm::Ed25519, None);
+    anchored_seal.time_anchor = Some(synthetic_time_anchor(
+        &anchored_seal,
+        TimeAnchorKind::Rfc3161Tsa,
+    ));
+    let anchored_seal_path = dir.path().join("anchored-seal.json");
+    fs::write(
+        &anchored_seal_path,
+        serde_json::to_vec_pretty(&anchored_seal).unwrap(),
+    )
+    .unwrap();
+    let result = cli(&[
+        "inspect-seal",
+        bundle_path.to_str().unwrap(),
+        anchored_seal_path.to_str().unwrap(),
+    ]);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty());
+    let anchored_report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(anchored_report["valid"], true);
+    assert_eq!(anchored_report["time_anchor_present"], true);
+    assert_eq!(
+        anchored_report["time_anchor_verification_scope"],
+        TIME_ANCHOR_STRUCTURAL_SCOPE
+    );
+    assert_eq!(
+        anchored_report["time_anchor_cryptographically_verified"],
+        false
+    );
+    assert_eq!(anchored_report["time_anchor"]["kind"], "rfc3161_tsa");
+    assert_eq!(anchored_report["time_anchor"]["observed_at"], ANCHORED_AT);
+    assert_eq!(anchored_report["time_anchor"]["proof_bytes"], 32);
+
+    // inspect-seal fails cleanly on mismatched time_anchor digest
+    let mut bad_anchored_seal = anchored_seal;
+    bad_anchored_seal
+        .time_anchor
+        .as_mut()
+        .unwrap()
+        .anchored_digest_sha256 = "0".repeat(64);
+    let bad_anchored_path = dir.path().join("bad-anchored-seal.json");
+    fs::write(
+        &bad_anchored_path,
+        serde_json::to_vec_pretty(&bad_anchored_seal).unwrap(),
+    )
+    .unwrap();
+    let result = cli(&[
+        "inspect-seal",
+        bundle_path.to_str().unwrap(),
+        bad_anchored_path.to_str().unwrap(),
+    ]);
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert_eq!(result.stderr, b"time_anchor_digest_mismatch\n");
 
     // inspect-seal tampered bundle
     let tampered_path = dir.path().join("tampered.json");
@@ -458,5 +548,167 @@ fn cross_language_pq_preimage_vectors_match_byte_for_byte() {
         seal_vec["expected_preimage_sha256"]
             .as_str()
             .expect("expected_preimage_sha256")
+    );
+    assert_eq!(compute_seal_preimage_sha256(&preimage), digest_hex);
+}
+
+#[test]
+fn optional_time_anchor_accepts_all_kinds_and_reports_honest_scope() {
+    for kind in TimeAnchorKind::ALL {
+        let mut seal = synthetic_seal(FIXTURE_BUNDLE, SealAlgorithm::Ed25519MlDsa65, None);
+        let anchor = synthetic_time_anchor(&seal, kind);
+        let expected_digest = anchor.anchored_digest_sha256.clone();
+        let expected_authority = anchor.authority.clone();
+        seal.time_anchor = Some(anchor);
+        let seal_json = serde_json::to_string_pretty(&seal).unwrap();
+
+        let report = inspect_seal_envelope(FIXTURE_BUNDLE, &seal_json).unwrap();
+        assert!(report.valid);
+        assert!(!report.cryptographic_signature_verified);
+        assert!(report.time_anchor_present);
+        assert_eq!(
+            report.time_anchor_verification_scope.as_deref(),
+            Some(TIME_ANCHOR_STRUCTURAL_SCOPE)
+        );
+        assert!(!report.time_anchor_cryptographically_verified);
+        let summary = report.time_anchor.expect("time_anchor summary");
+        assert_eq!(summary.kind, kind);
+        assert_eq!(summary.kind.as_str(), kind.as_str());
+        assert_eq!(summary.anchored_digest_sha256, expected_digest);
+        assert_eq!(summary.observed_at, ANCHORED_AT);
+        assert_eq!(summary.authority, expected_authority);
+        assert_eq!(summary.proof_bytes, 32);
+
+        // Even with a cryptographic signature verifier, time_anchor remains structurally verified only.
+        let accepting = MockVerifier {
+            expected_alg: SealAlgorithm::Ed25519MlDsa65,
+            accept: true,
+        };
+        let verified = verify_seal_envelope(FIXTURE_BUNDLE, &seal_json, &accepting).unwrap();
+        assert!(verified.cryptographic_signature_verified);
+        assert!(verified.time_anchor_present);
+        assert_eq!(
+            verified.time_anchor_verification_scope.as_deref(),
+            Some(TIME_ANCHOR_STRUCTURAL_SCOPE)
+        );
+        assert!(!verified.time_anchor_cryptographically_verified);
+    }
+}
+
+#[test]
+fn invalid_time_anchors_are_rejected() {
+    let mut base = synthetic_seal(FIXTURE_BUNDLE, SealAlgorithm::Ed25519, None);
+    base.time_anchor = Some(synthetic_time_anchor(&base, TimeAnchorKind::Roughtime));
+    let base_json = serde_json::to_string(&base).unwrap();
+
+    // Mismatched anchored_digest_sha256 (e.g. using bundle_sha256 instead of SHA-256(preimage))
+    let mut bad_digest = base.clone();
+    bad_digest
+        .time_anchor
+        .as_mut()
+        .unwrap()
+        .anchored_digest_sha256 = base.bundle_sha256.clone();
+    assert_eq!(
+        inspect_seal_envelope(FIXTURE_BUNDLE, &serde_json::to_string(&bad_digest).unwrap()),
+        Err(SealError::TimeAnchorDigestMismatch)
+    );
+
+    // Non-canonical base64 in proof_base64 (non-zero trailing pad bits)
+    let mut non_canon_proof = base.clone();
+    non_canon_proof.time_anchor.as_mut().unwrap().proof_base64 = "AB==".to_owned();
+    assert_eq!(
+        inspect_seal_envelope(
+            FIXTURE_BUNDLE,
+            &serde_json::to_string(&non_canon_proof).unwrap()
+        ),
+        Err(SealError::InvalidBase64)
+    );
+
+    // Invalid base64 characters rejected by schema
+    let mut bad_b64: Value = serde_json::from_str(&base_json).unwrap();
+    bad_b64["time_anchor"]["proof_base64"] = json!("not-valid-base64!");
+    assert_eq!(
+        inspect_seal_envelope(FIXTURE_BUNDLE, &bad_b64.to_string()),
+        Err(SealError::InvalidSealSchema)
+    );
+
+    // Oversized decoded proof (> MAX_TIME_ANCHOR_PROOF_BYTES while still <= 21848 base64 chars)
+    let mut oversized_proof = base.clone();
+    oversized_proof.time_anchor.as_mut().unwrap().proof_base64 =
+        encode_base64(&vec![0x11u8; MAX_TIME_ANCHOR_PROOF_BYTES + 1]);
+    assert_eq!(
+        inspect_seal_envelope(
+            FIXTURE_BUNDLE,
+            &serde_json::to_string(&oversized_proof).unwrap()
+        ),
+        Err(SealError::TimeAnchorProofTooLarge)
+    );
+
+    // Invalid kind rejected by schema
+    let mut bad_kind: Value = serde_json::from_str(&base_json).unwrap();
+    bad_kind["time_anchor"]["kind"] = json!("blockchain_anchor");
+    assert_eq!(
+        inspect_seal_envelope(FIXTURE_BUNDLE, &bad_kind.to_string()),
+        Err(SealError::InvalidSealSchema)
+    );
+
+    // Unknown extra property inside time_anchor rejected by schema
+    let mut extra_field: Value = serde_json::from_str(&base_json).unwrap();
+    extra_field["time_anchor"]["unexpected"] = json!(true);
+    assert_eq!(
+        inspect_seal_envelope(FIXTURE_BUNDLE, &extra_field.to_string()),
+        Err(SealError::InvalidSealSchema)
+    );
+
+    // Invalid observed_at timestamp rejected by schema
+    for bad_ts in [
+        "2026-13-45T99:99:99Z",
+        "2026-11-30T00:00:00+00:00",
+        "2026-11-30T00:00:00.123Z",
+    ] {
+        let mut bad_time: Value = serde_json::from_str(&base_json).unwrap();
+        bad_time["time_anchor"]["observed_at"] = json!(bad_ts);
+        assert_eq!(
+            inspect_seal_envelope(FIXTURE_BUNDLE, &bad_time.to_string()),
+            Err(SealError::InvalidSealSchema),
+            "expected rejection for observed_at={bad_ts:?}"
+        );
+    }
+
+    // Invalid authority: empty, whitespace-only, or control chars rejected by schema
+    for bad_authority in ["", "   ", "tsa.example.invalid\nline2", "tsa\u{007f}del"] {
+        let mut bad_auth: Value = serde_json::from_str(&base_json).unwrap();
+        bad_auth["time_anchor"]["authority"] = json!(bad_authority);
+        assert_eq!(
+            inspect_seal_envelope(FIXTURE_BUNDLE, &bad_auth.to_string()),
+            Err(SealError::InvalidSealSchema),
+            "expected schema rejection for authority={bad_authority:?}"
+        );
+    }
+
+    // Multibyte authority <= 256 chars but > 256 UTF-8 bytes rejected by runtime byte bound
+    let mut over_bytes_auth = base;
+    over_bytes_auth.time_anchor.as_mut().unwrap().authority =
+        "\u{00e9}".repeat(MAX_TIME_ANCHOR_AUTHORITY_BYTES / 2 + 1);
+    assert_eq!(
+        inspect_seal_envelope(
+            FIXTURE_BUNDLE,
+            &serde_json::to_string(&over_bytes_auth).unwrap()
+        ),
+        Err(SealError::InvalidTimeAnchorAuthority)
+    );
+
+    // Error code formatting
+    assert_eq!(
+        SealError::TimeAnchorDigestMismatch.to_string(),
+        "time_anchor_digest_mismatch"
+    );
+    assert_eq!(
+        SealError::InvalidTimeAnchorAuthority.to_string(),
+        "invalid_time_anchor_authority"
+    );
+    assert_eq!(
+        SealError::TimeAnchorProofTooLarge.to_string(),
+        "time_anchor_proof_too_large"
     );
 }
