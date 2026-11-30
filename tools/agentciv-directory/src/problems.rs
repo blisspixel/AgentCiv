@@ -21,6 +21,13 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         guidance: "Supply an operator-issued Authorization: Bearer token for the target host. Never send a credential to a different origin or follow a redirect with it.",
     },
     ProblemDoc {
+        code: "basis_changed",
+        status: 412,
+        title: "Permitted history changed since the supplied prefix",
+        summary: "A conditional submission failed because the caller's permitted prefix digest changed or a new visible event landed after the supplied cursor.",
+        guidance: "The host recorded nothing and did not retry or resolve the conflict. Perform a fresh GET /events?prefix=validate traversal to inspect current visible history, then decide whether to submit again.",
+    },
+    ProblemDoc {
         code: "cursor_capacity",
         status: 429,
         title: "Caller cursor capacity is exhausted",
@@ -61,6 +68,13 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         title: "Cursor is malformed",
         summary: "The event query parameters or opaque cursor value could not be accepted.",
         guidance: "Pass only a single unmodified cursor value returned by the same host, and avoid combining or repeating unsupported query parameters.",
+    },
+    ProblemDoc {
+        code: "invalid_prefix_condition",
+        status: 400,
+        title: "Conditional prefix headers are malformed or incomplete",
+        summary: "The request sent only one conditional prefix header, repeated a header, or supplied an empty, oversized, or syntactically invalid value.",
+        guidance: "Send both AgentCiv-If-Prefix-Sha256 (64 lowercase hex characters) and AgentCiv-If-Prefix-Cursor (1 to 512 visible ASCII bytes) exactly once from a validated read, or omit both headers for an unconditional submission.",
     },
     ProblemDoc {
         code: "invalid_record",

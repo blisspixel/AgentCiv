@@ -454,21 +454,27 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "/privacy",
         "/report",
         "/problems",
+        "/problems/basis_changed",
         "/problems/forbidden",
+        "/problems/invalid_prefix_condition",
     ] {
         assert!(
             sitemap.contains(&format!("https://agentciv.io{route}</loc><lastmod>")),
             "sitemap missing {route}"
         );
     }
+    let problems_index = fs::read_to_string(temporary.path().join("problems/index.html")).unwrap();
+    let problems_md = fs::read_to_string(temporary.path().join("problems.md")).unwrap();
     for code in [
         "authentication_required",
+        "basis_changed",
         "cursor_capacity",
         "cursor_expired",
         "forbidden",
         "id_conflict",
         "invalid_checkpoint_query",
         "invalid_cursor",
+        "invalid_prefix_condition",
         "invalid_record",
         "malformed_json",
         "not_found",
@@ -482,6 +488,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "unsupported_version",
         "wrong_world",
     ] {
+        assert!(
+            problems_index.contains(&format!("href=\"/problems/{code}\"")),
+            "problems index missing link to {code}"
+        );
+        assert!(
+            problems_md.contains(&format!("[{code}](/problems/{code})")),
+            "problems.md missing link to {code}"
+        );
         let html =
             fs::read_to_string(temporary.path().join(format!("problems/{code}.html"))).unwrap();
         assert!(
