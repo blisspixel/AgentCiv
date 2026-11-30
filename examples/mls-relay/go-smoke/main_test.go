@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -747,5 +751,93 @@ func TestRunCLI(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), `"consistency_verified": true`) {
 		t.Fatalf("expected consistency_verified in stdout, got: %s", stdout.String())
+	}
+}
+
+func merkleEventLeafHash(eventID string, sequence uint64, timestamp string, originalRecordSHA256 []byte) []byte {
+	h := sha256.New()
+	h.Write(rfc9162LeafPrefix)
+	h.Write([]byte("agentciv-merkle-leaf/0.1\x00"))
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(eventID)))
+	h.Write(lenBuf[:])
+	h.Write([]byte(eventID))
+	binary.BigEndian.PutUint64(lenBuf[:], sequence)
+	h.Write(lenBuf[:])
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(timestamp)))
+	h.Write(lenBuf[:])
+	h.Write([]byte(timestamp))
+	h.Write(originalRecordSHA256)
+	return h.Sum(nil)
+}
+
+func formatC2SPCheckpoint(origin string, treeSize uint64, root []byte) string {
+	return fmt.Sprintf("%s\n%d\n%s\n", origin, treeSize, base64.StdEncoding.EncodeToString(root))
+}
+
+func TestCrossLanguageMerkleRFC9162Vector(t *testing.T) {
+	vectorPath := filepath.Join("..", "..", "..", "conformance", "vectors", "pq-preimage-vectors.json")
+	raw, err := os.ReadFile(vectorPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", vectorPath, err)
+	}
+
+	var doc struct {
+		Format        string `json:"format"`
+		MerkleRFC9162 struct {
+			Origin   string `json:"origin"`
+			TreeSize uint64 `json:"tree_size"`
+			Leaves   []struct {
+				EventID              string `json:"event_id"`
+				Sequence             uint64 `json:"sequence"`
+				Timestamp            string `json:"timestamp"`
+				OriginalRecordSHA256 string `json:"original_record_sha256"`
+				ExpectedLeafHashHex  string `json:"expected_leaf_hash_hex"`
+			} `json:"leaves"`
+			ExpectedLeafHash0      string `json:"expected_leaf_hash_0"`
+			ExpectedRootHashHex    string `json:"expected_root_hash_hex"`
+			ExpectedRootHashB64    string `json:"expected_root_hash_b64"`
+			ExpectedC2SPCheckpoint string `json:"expected_c2sp_checkpoint"`
+		} `json:"merkle_rfc9162"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal %s: %v", vectorPath, err)
+	}
+	if doc.Format != "agentciv-pq-preimage-vectors/0.1" {
+		t.Fatalf("unexpected format %q", doc.Format)
+	}
+
+	mv := doc.MerkleRFC9162
+	if uint64(len(mv.Leaves)) != mv.TreeSize {
+		t.Fatalf("leaves count=%d, want tree_size=%d", len(mv.Leaves), mv.TreeSize)
+	}
+
+	leaves := make([][]byte, 0, len(mv.Leaves))
+	for i, entry := range mv.Leaves {
+		origSHA, err := hex.DecodeString(entry.OriginalRecordSHA256)
+		if err != nil || len(origSHA) != 32 {
+			t.Fatalf("leaf %d invalid original_record_sha256 %q: %v", i, entry.OriginalRecordSHA256, err)
+		}
+		leaf := merkleEventLeafHash(entry.EventID, entry.Sequence, entry.Timestamp, origSHA)
+		gotHex := hex.EncodeToString(leaf)
+		if gotHex != entry.ExpectedLeafHashHex {
+			t.Fatalf("leaf %d hash=%s, want %s", i, gotHex, entry.ExpectedLeafHashHex)
+		}
+		leaves = append(leaves, leaf)
+	}
+
+	if got0 := hex.EncodeToString(leaves[0]); got0 != mv.ExpectedLeafHash0 {
+		t.Fatalf("leaf_hash_0=%s, want %s", got0, mv.ExpectedLeafHash0)
+	}
+
+	root := merkleRootHash(leaves)
+	if gotRootHex := hex.EncodeToString(root); gotRootHex != mv.ExpectedRootHashHex {
+		t.Fatalf("root_hash_hex=%s, want %s", gotRootHex, mv.ExpectedRootHashHex)
+	}
+	if gotRootB64 := base64.StdEncoding.EncodeToString(root); gotRootB64 != mv.ExpectedRootHashB64 {
+		t.Fatalf("root_hash_b64=%s, want %s", gotRootB64, mv.ExpectedRootHashB64)
+	}
+	if gotCheckpoint := formatC2SPCheckpoint(mv.Origin, mv.TreeSize, root); gotCheckpoint != mv.ExpectedC2SPCheckpoint {
+		t.Fatalf("c2sp checkpoint=%q, want %q", gotCheckpoint, mv.ExpectedC2SPCheckpoint)
 	}
 }
