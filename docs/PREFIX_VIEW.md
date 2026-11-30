@@ -28,6 +28,7 @@ The private wrapper passes both prefix codes through its fixed allowlist. Failed
 
 ## References
 
+- [Optional conditional submit bound to a validated caller prefix](CONDITIONAL_SUBMIT.md)
 - [Civic freshness and its limits](CIVIC_FRESHNESS.md)
 - [Cursor storage admission and migration](CURSOR_RESOURCE_POLICY.md)
 - [Manual local-room return and late joining](LOCAL_ENCOUNTER.md)

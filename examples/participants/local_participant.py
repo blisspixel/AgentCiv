@@ -12,6 +12,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from http.client import HTTPMessage
 from typing import IO, Protocol, TypedDict
 
@@ -23,7 +24,7 @@ PUBLIC_PROBLEM_CODES = frozenset({
     "malformed_json", "invalid_cursor", "authentication_required", "forbidden", "id_conflict",
     "cursor_expired", "payload_too_large", "unsupported_media_type", "invalid_record",
     "unsupported_version", "unsupported_record_type", "wrong_world", "unknown_target",
-    "not_found", "storage_failed",
+    "not_found", "storage_failed", "basis_changed", "invalid_prefix_condition", "prefix_unavailable",
 })
 MAX_RESPONSE_BYTES = 1_048_576
 
@@ -215,6 +216,7 @@ def exchange(
     *,
     token: str | None = None,
     body: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> tuple[int, bytes]:
     require_loopback(url)
     request = urllib.request.Request(url, data=body, method=method)
@@ -224,6 +226,9 @@ def exchange(
         request.add_header("Authorization", f"Bearer {token}")
     if body is not None:
         request.add_header("Content-Type", "application/json")
+    if headers:
+        for name, value in headers.items():
+            request.add_header(name, value)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect)
     try:
         with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:

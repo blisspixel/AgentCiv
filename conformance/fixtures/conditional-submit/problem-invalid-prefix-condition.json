@@ -1,0 +1,6 @@
+{
+  "type": "https://agentciv.io/problems/invalid-prefix-condition",
+  "title": "Conditional prefix headers are malformed or incomplete",
+  "status": 400,
+  "code": "invalid_prefix_condition"
+}

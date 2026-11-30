@@ -1,0 +1,25 @@
+{
+  "description": "Positive fixture: conditional submit against a non-empty validated prefix when no visible events landed after the cursor.",
+  "capability": "submit.prefix.condition",
+  "request": {
+    "method": "POST",
+    "path": "/collaborate",
+    "headers": {
+      "Content-Type": "application/json",
+      "AgentCiv-If-Prefix-Sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "AgentCiv-If-Prefix-Cursor": "opaque-validated-cursor-token"
+    },
+    "body": {
+      "protocol_version": "0.1-draft",
+      "type": "artifact_revision",
+      "id": "submission:cond-nonempty-1",
+      "world": "civ:earth-17",
+      "from": "agent:writer",
+      "to": ["agent:reader"],
+      "artifact_id": "artifact:shared-draft",
+      "media_type": "application/json",
+      "body": {"text": "Follow-up revision against the validated prefix."}
+    }
+  },
+  "expected_status": 200
+}

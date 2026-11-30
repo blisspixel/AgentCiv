@@ -50,6 +50,7 @@ REASONS = {
     405: "Method Not Allowed",
     409: "Conflict",
     410: "Gone",
+    412: "Precondition Failed",
     413: "Payload Too Large",
     415: "Unsupported Media Type",
     422: "Unprocessable Content",
@@ -101,6 +102,21 @@ class PrefixUnavailable(Exception):
 
 class CursorCapacity(Exception):
     pass
+
+
+class InvalidPrefixCondition(Exception):
+    pass
+
+
+class BasisChanged(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class PrefixCondition:
+    valid: bool
+    sha256: str = ""
+    cursor: str = ""
 
 
 @dataclass(frozen=True)
@@ -679,15 +695,28 @@ class Store:
             if column not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
-    def submit(self, principal: str, body: bytes) -> JsonObject:
+    def submit(
+        self,
+        principal: str,
+        body: bytes,
+        *,
+        condition: PrefixCondition | None = None,
+    ) -> JsonObject:
         with self._lock:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                receipt = self._submit(connection, principal, body)
+                receipt = self._submit(connection, principal, body, condition)
                 connection.execute("COMMIT")
                 return receipt
-            except (Conflict, StorageFailure):
+            except (
+                Conflict,
+                InvalidPrefixCondition,
+                CursorExpired,
+                PrefixUnavailable,
+                BasisChanged,
+                StorageFailure,
+            ):
                 _rollback(connection)
                 raise
             except (sqlite3.Error, ValueError) as error:
@@ -696,7 +725,13 @@ class Store:
             finally:
                 connection.close()
 
-    def _submit(self, connection: sqlite3.Connection, principal: str, body: bytes) -> JsonObject:
+    def _submit(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        body: bytes,
+        condition: PrefixCondition | None = None,
+    ) -> JsonObject:
         message = parse_object(body)
         message_id = message.get("id")
         if not _nonempty_string(message_id):
@@ -720,6 +755,8 @@ class Store:
                 "DELETE FROM retries WHERE principal = ? AND message_id = ?",
                 (principal, message_id),
             )
+        if condition is not None:
+            self._check_prefix_condition(connection, principal, condition)
         sequence_row = connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events"
         ).fetchone()
@@ -780,16 +817,32 @@ class Store:
         )
         return receipt
 
-    def collaborate(self, principal: str, body: bytes, *, can_read: bool = True) -> JsonObject:
+    def collaborate(
+        self,
+        principal: str,
+        body: bytes,
+        *,
+        can_read: bool = True,
+        condition: PrefixCondition | None = None,
+    ) -> JsonObject:
         """Without a read grant a principal sees only its own records, as in an event read."""
         with self._lock:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                receipt = self._collaborate(connection, principal, body, can_read)
+                receipt = self._collaborate(connection, principal, body, can_read, condition)
                 connection.execute("COMMIT")
                 return receipt
-            except (Conflict, UnknownTarget, NotAuthor, StorageFailure):
+            except (
+                Conflict,
+                UnknownTarget,
+                NotAuthor,
+                InvalidPrefixCondition,
+                CursorExpired,
+                PrefixUnavailable,
+                BasisChanged,
+                StorageFailure,
+            ):
                 _rollback(connection)
                 raise
             except (sqlite3.Error, ValueError) as error:
@@ -799,7 +852,12 @@ class Store:
                 connection.close()
 
     def _collaborate(
-        self, connection: sqlite3.Connection, principal: str, body: bytes, can_read: bool
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        body: bytes,
+        can_read: bool,
+        condition: PrefixCondition | None = None,
     ) -> JsonObject:
         record = parse_object(body)
         if not exact_citation_revision(body):
@@ -822,6 +880,10 @@ class Store:
             and bytes(saved["request_bytes"]) == body
         ):
             return parse_object(str(saved["receipt_json"]))
+        if condition is not None:
+            if saved is not None and saved["created_unix"] + retention > now:
+                raise Conflict
+            self._check_prefix_condition(connection, principal, condition)
         self._ensure_collaboration_target(connection, principal, can_read, record)
         if saved is not None and saved["created_unix"] + retention > now:
             raise Conflict
@@ -1122,6 +1184,45 @@ class Store:
             digest.update(raw)
         return digest.hexdigest()
 
+    def _check_prefix_condition(
+        self, connection: sqlite3.Connection, principal: str, condition: PrefixCondition
+    ) -> None:
+        if not condition.valid:
+            raise InvalidPrefixCondition
+        visibility = self._required_meta(connection, "visibility")
+        revision = int(self._required_meta(connection, "policy_revision"))
+        owner = connection.execute(
+            "SELECT view_revision FROM cursor_owners WHERE principal = ?", (principal,)
+        ).fetchone()
+        if owner is not None and owner[0] is not None:
+            revision = int(owner[0])
+        row = connection.execute(
+            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?",
+            (condition.cursor,),
+        ).fetchone()
+        if row is None or row["principal"] != principal or int(row["revision"]) != revision:
+            raise CursorExpired
+        saved_prefix = row["prefix_sha256"]
+        if saved_prefix is None:
+            raise PrefixUnavailable
+        last_sequence = int(row["last_sequence"])
+        actual_prefix = self._prefix_digest(connection, principal, visibility, last_sequence)
+        if saved_prefix != actual_prefix or condition.sha256 != actual_prefix:
+            raise BasisChanged
+        rows = connection.execute(
+            "SELECT actor, message_json FROM events WHERE sequence > ? ORDER BY sequence ASC",
+            (last_sequence,),
+        )
+        try:
+            for item in rows:
+                actor = item["actor"]
+                if not isinstance(actor, str):
+                    raise StorageFailure
+                if visible_to(visibility, principal, actor, parse_object(str(item["message_json"]))):
+                    raise BasisChanged
+        finally:
+            rows.close()
+
     def _admit_cursor_owner(self, connection: sqlite3.Connection, principal: str) -> None:
         known = connection.execute("SELECT 1 FROM cursor_owners WHERE principal = ?", (principal,)).fetchone()
         if known is not None:
@@ -1258,7 +1359,13 @@ class CommonsServer(ThreadingHTTPServer):
             "type": "world",
             "id": self.config.world_id,
             "title": self.config.title,
-            "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate"],
+            "capabilities": [
+                "events.read",
+                "messages.submit",
+                "collaboration.submit",
+                "events.prefix.validate",
+                "submit.prefix.condition",
+            ],
             "endpoints": {
                 "events": f"{self.origin}/events",
                 "submit": f"{self.origin}/submit",
@@ -1362,6 +1469,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, page)
 
+    def _parse_prefix_condition(self) -> PrefixCondition | None:
+        sha_values = self.headers.get_all("AgentCiv-If-Prefix-Sha256") or []
+        cursor_values = self.headers.get_all("AgentCiv-If-Prefix-Cursor") or []
+        if not sha_values and not cursor_values:
+            return None
+        if len(sha_values) != 1 or len(cursor_values) != 1:
+            return PrefixCondition(valid=False)
+        sha = sha_values[0].strip(" \t")
+        cursor = cursor_values[0].strip(" \t")
+        valid_sha = len(sha) == 64 and all(ch in "0123456789abcdef" for ch in sha)
+        valid_cursor = 0 < len(cursor) <= 512 and all(0x21 <= ord(ch) <= 0x7E for ch in cursor)
+        if valid_sha and valid_cursor:
+            return PrefixCondition(valid=True, sha256=sha, cursor=cursor)
+        return PrefixCondition(valid=False)
+
     def _submit(self) -> None:
         server = self._commons()
         credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
@@ -1370,6 +1492,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not credential.write:
             self._problem(403, "forbidden", "Write access is required")
+            return
+        condition = self._parse_prefix_condition()
+        if condition is not None and not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
             return
         try:
             body, too_large = self._read_limited(server.config.max_payload_bytes)
@@ -1406,9 +1532,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._problem(403, "forbidden", "Message sender does not match the credential")
                 return
         try:
-            receipt = server.store.submit(credential.principal, body)
+            receipt = server.store.submit(credential.principal, body, condition=condition)
         except Conflict:
             self._problem(409, "id_conflict", "Message id was already used for different bytes")
+            return
+        except InvalidPrefixCondition:
+            self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
+            return
+        except CursorExpired:
+            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+            return
+        except PrefixUnavailable:
+            self._problem(410, "prefix_unavailable", "Earlier permitted history could not be validated")
+            return
+        except BasisChanged:
+            self._problem(412, "basis_changed", "Permitted history changed since the supplied prefix")
             return
         except StorageFailure:
             self._problem(500, "storage_failed", "The message was not recorded")
@@ -1423,6 +1561,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not credential.write:
             self._problem(403, "forbidden", "Write access is required")
+            return
+        condition = self._parse_prefix_condition()
+        if condition is not None and not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
             return
         try:
             body, too_large = self._read_limited(server.config.max_payload_bytes)
@@ -1459,7 +1601,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._problem(403, "forbidden", "Record sender does not match the credential")
                 return
         try:
-            receipt = server.store.collaborate(credential.principal, body, can_read=credential.read)
+            receipt = server.store.collaborate(
+                credential.principal, body, can_read=credential.read, condition=condition
+            )
         except Conflict:
             self._problem(409, "id_conflict", "Record id was already used for different bytes")
             return
@@ -1468,6 +1612,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         except NotAuthor:
             self._problem(403, "forbidden", "Only the author can withdraw this revision")
+            return
+        except InvalidPrefixCondition:
+            self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
+            return
+        except CursorExpired:
+            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+            return
+        except PrefixUnavailable:
+            self._problem(410, "prefix_unavailable", "Earlier permitted history could not be validated")
+            return
+        except BasisChanged:
+            self._problem(412, "basis_changed", "Permitted history changed since the supplied prefix")
             return
         except StorageFailure:
             self._problem(500, "storage_failed", "The record was not recorded")

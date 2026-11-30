@@ -583,9 +583,10 @@ async fn public_http_covers_recording_refusal_and_restart() {
     })
     .await
     .expect("runner");
-    assert_eq!(report.cases.len(), 74, "{report:?}");
+    assert_eq!(report.cases.len(), 81, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
+        "conditional_submit.hidden",
         "collaborate.hidden_visibility",
         "collaborate.hidden_derivation",
         "collaborate.hidden_objection",
@@ -1692,4 +1693,416 @@ fn wire_vectors_round_trip_opaquely_and_reject_negative_cases() {
         assert_eq!(event["id"].as_str(), Some(expected_event_id.as_str()));
         assert_eq!(event["sequence"].as_u64(), Some(*expected_sequence));
     }
+}
+
+#[test]
+fn conditional_submit_enforces_prefix_retry_visibility_auth_and_restart() {
+    let dir = tempdir().expect("temp");
+    let mut cfg = config(dir.path(), Visibility::Addressed);
+    cfg.credentials.push(Credential {
+        principal: "agent:peer".to_owned(),
+        token: "token-peer".to_owned(),
+        read: true,
+        write: true,
+    });
+    cfg.credentials.push(Credential {
+        principal: "agent:writeonly".to_owned(),
+        token: "token-writeonly".to_owned(),
+        read: false,
+        write: true,
+    });
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let host = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("host");
+    let origin = host
+        .discovery
+        .trim_end_matches("/.well-known/agentciv")
+        .to_owned();
+    let http = client();
+
+    // 0. Capability is advertised.
+    let discovery = body_json(
+        http.get(format!("{origin}/.well-known/agentciv"))
+            .send()
+            .expect("discover"),
+    );
+    assert!(
+        discovery["capabilities"]
+            .as_array()
+            .expect("capabilities")
+            .iter()
+            .any(|cap| cap == "submit.prefix.condition")
+    );
+
+    // 1. Empty-room conditional submit succeeds.
+    let empty_page = body_json(
+        http.get(format!("{origin}/events?prefix=validate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("empty prefix read"),
+    );
+    let empty_sha = empty_page["prefix_sha256"]
+        .as_str()
+        .expect("sha")
+        .to_owned();
+    let empty_cursor = empty_page["next_cursor"]
+        .as_str()
+        .expect("cursor")
+        .to_owned();
+    assert_eq!(
+        empty_sha,
+        "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101"
+    );
+
+    let first_body = message("message:cond-1", "first conditional message");
+    let resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(first_body.clone())
+        .send()
+        .expect("cond empty submit");
+    assert_eq!(resp.status(), 200);
+    let first_receipt = body_json(resp);
+    assert_eq!(first_receipt["record_id"], "message:cond-1");
+
+    // 2. Byte-identical retry inside retry window returns original receipt even though prefix changed.
+    let retry_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(first_body)
+        .send()
+        .expect("cond retry");
+    assert_eq!(retry_resp.status(), 200);
+    assert_eq!(body_json(retry_resp), first_receipt);
+
+    // 3. Conflicting retry with different bytes returns 409 id_conflict.
+    let conflict_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(message("message:cond-1", "different bytes"))
+        .send()
+        .expect("cond conflict");
+    assert_eq!(conflict_resp.status(), 409);
+    assert_eq!(body_json(conflict_resp)["code"], "id_conflict");
+
+    // 4. Stale empty-room basis with a new message ID fails with 412 basis_changed and no leakage.
+    let stale_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(message("message:cond-stale", "should fail"))
+        .send()
+        .expect("cond stale");
+    assert_eq!(stale_resp.status(), 412);
+    let stale_problem = body_json(stale_resp);
+    assert_eq!(stale_problem["code"], "basis_changed");
+    assert!(stale_problem.get("events").is_none());
+    assert!(stale_problem.get("sequence").is_none());
+    assert!(stale_problem.get("count").is_none());
+
+    // 5. Write-only principal sending conditional headers gets 403 BEFORE header syntax or condition.
+    let writeonly_msg = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "message",
+        "id": "message:wo-1",
+        "world": "civ:local",
+        "from": "agent:writeonly",
+        "to": ["agent:reader"],
+        "body": {"text": "probe"}
+    }))
+    .expect("wo msg");
+    let wo_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writeonly")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", "not-even-hex")
+        .body(writeonly_msg)
+        .send()
+        .expect("wo cond");
+    assert_eq!(wo_resp.status(), 403);
+    assert_eq!(body_json(wo_resp)["code"], "forbidden");
+
+    // 6. Malformed headers (missing cursor, uppercase digest, duplicate header) -> 400 invalid_prefix_condition.
+    let missing_cursor = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .body(message("message:bad-hdr-1", "bad"))
+        .send()
+        .expect("missing cursor");
+    assert_eq!(missing_cursor.status(), 400);
+    assert_eq!(
+        body_json(missing_cursor)["code"],
+        "invalid_prefix_condition"
+    );
+
+    let upper_digest = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", empty_sha.to_uppercase())
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(message("message:bad-hdr-2", "bad"))
+        .send()
+        .expect("upper digest");
+    assert_eq!(upper_digest.status(), 400);
+    assert_eq!(body_json(upper_digest)["code"], "invalid_prefix_condition");
+
+    let dup_hdr = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &empty_cursor)
+        .body(message("message:bad-hdr-3", "bad"))
+        .send()
+        .expect("dup hdr");
+    assert_eq!(dup_hdr.status(), 400);
+    assert_eq!(body_json(dup_hdr)["code"], "invalid_prefix_condition");
+
+    let oversized_cursor = "a".repeat(513);
+    let oversized_hdr = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &oversized_cursor)
+        .body(message("message:bad-hdr-4", "bad"))
+        .send()
+        .expect("oversized cursor");
+    assert_eq!(oversized_hdr.status(), 400);
+    assert_eq!(body_json(oversized_hdr)["code"], "invalid_prefix_condition");
+
+    // 7. Unknown cursor and foreign cursor -> 410 cursor_expired; legacy cursor -> 410 prefix_unavailable.
+    let unknown_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header("AgentCiv-If-Prefix-Cursor", "no-such-cursor")
+        .body(message("message:unknown-cursor", "bad"))
+        .send()
+        .expect("unknown cursor");
+    assert_eq!(unknown_resp.status(), 410);
+    assert_eq!(body_json(unknown_resp)["code"], "cursor_expired");
+
+    let peer_page = body_json(
+        http.get(format!("{origin}/events?prefix=validate"))
+            .header(AUTHORIZATION, "Bearer token-peer")
+            .send()
+            .expect("peer prefix"),
+    );
+    let foreign_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header(
+            "AgentCiv-If-Prefix-Cursor",
+            peer_page["next_cursor"].as_str().expect("peer cursor"),
+        )
+        .body(message("message:foreign-cursor", "bad"))
+        .send()
+        .expect("foreign cursor");
+    assert_eq!(foreign_resp.status(), 410);
+    assert_eq!(body_json(foreign_resp)["code"], "cursor_expired");
+
+    let legacy_page = body_json(
+        http.get(format!("{origin}/events"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("legacy read"),
+    );
+    let legacy_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &empty_sha)
+        .header(
+            "AgentCiv-If-Prefix-Cursor",
+            legacy_page["next_cursor"].as_str().expect("legacy cursor"),
+        )
+        .body(message("message:legacy-cursor", "bad"))
+        .send()
+        .expect("legacy cursor");
+    assert_eq!(legacy_resp.status(), 410);
+    assert_eq!(body_json(legacy_resp)["code"], "prefix_unavailable");
+
+    // 8. Refresh prefix, then peer appends a HIDDEN event -> writer's conditional submit MUST succeed.
+    let current_page = body_json(
+        http.get(format!("{origin}/events?prefix=validate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("current prefix"),
+    );
+    let cur_sha = current_page["prefix_sha256"]
+        .as_str()
+        .expect("sha")
+        .to_owned();
+    let cur_cursor = current_page["next_cursor"]
+        .as_str()
+        .expect("cursor")
+        .to_owned();
+
+    let hidden_msg = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "message",
+        "id": "message:hidden-peer",
+        "world": "civ:local",
+        "from": "agent:peer",
+        "to": ["agent:peer"],
+        "body": {"text": "private peer note"}
+    }))
+    .expect("hidden msg");
+    assert_eq!(
+        http.post(format!("{origin}/submit"))
+            .header(AUTHORIZATION, "Bearer token-peer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(hidden_msg)
+            .send()
+            .expect("hidden submit")
+            .status(),
+        200
+    );
+
+    let artifact_body = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:cond-art-1",
+        "world": "civ:local",
+        "from": "agent:abc123",
+        "to": ["agent:reader"],
+        "artifact_id": "artifact:cond",
+        "media_type": "application/json",
+        "body": {"text": "artifact after hidden peer event"}
+    }))
+    .expect("artifact");
+    let art_resp = http
+        .post(format!("{origin}/collaborate"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &cur_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &cur_cursor)
+        .body(artifact_body)
+        .send()
+        .expect("cond collaborate after hidden");
+    assert_eq!(art_resp.status(), 200);
+
+    // 9. Withdrawal of earlier visible event invalidates saved prefix -> 412 basis_changed.
+    let after_art = body_json(
+        http.get(format!("{origin}/events?prefix=validate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("after art"),
+    );
+    let art_sha = after_art["prefix_sha256"].as_str().expect("sha").to_owned();
+    let art_cursor = after_art["next_cursor"]
+        .as_str()
+        .expect("cursor")
+        .to_owned();
+
+    let withdrawal = serde_json::to_vec(&json!({
+        "protocol_version": "0.1-draft",
+        "type": "withdrawal",
+        "id": "withdrawal:cond-art-1",
+        "world": "civ:local",
+        "from": "agent:abc123",
+        "target_from": "agent:abc123",
+        "artifact_id": "artifact:cond",
+        "revision": 1
+    }))
+    .expect("withdrawal");
+    assert_eq!(
+        http.post(format!("{origin}/collaborate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(withdrawal)
+            .send()
+            .expect("withdraw")
+            .status(),
+        200
+    );
+
+    let after_withdraw_resp = http
+        .post(format!("{origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &art_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &art_cursor)
+        .body(message("message:after-withdraw", "should fail"))
+        .send()
+        .expect("after withdraw");
+    assert_eq!(after_withdraw_resp.status(), 412);
+    assert_eq!(body_json(after_withdraw_resp)["code"], "basis_changed");
+
+    // 10. Host restart between validated read and conditional submit still works!
+    let pre_restart = body_json(
+        http.get(format!("{origin}/events?prefix=validate"))
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .send()
+            .expect("pre restart"),
+    );
+    let restart_sha = pre_restart["prefix_sha256"]
+        .as_str()
+        .expect("sha")
+        .to_owned();
+    let restart_cursor = pre_restart["next_cursor"]
+        .as_str()
+        .expect("cursor")
+        .to_owned();
+    drop(host);
+
+    let restarted = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("restarted host");
+    let restarted_origin = restarted
+        .discovery
+        .trim_end_matches("/.well-known/agentciv")
+        .to_owned();
+    let post_restart_resp = http
+        .post(format!("{restarted_origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &restart_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &restart_cursor)
+        .body(message("message:post-restart", "survives restart"))
+        .send()
+        .expect("post restart submit");
+    assert_eq!(post_restart_resp.status(), 200);
+    drop(restarted);
+
+    // 11. Expired cursor after policy revision change -> 410 cursor_expired.
+    let mut changed_cfg = cfg;
+    changed_cfg.retention_seconds = 120;
+    let changed_host = runtime
+        .block_on(start_test_host(changed_cfg))
+        .expect("changed host");
+    let changed_origin = changed_host
+        .discovery
+        .trim_end_matches("/.well-known/agentciv");
+    let expired_resp = http
+        .post(format!("{changed_origin}/submit"))
+        .header(AUTHORIZATION, "Bearer token-writer")
+        .header(CONTENT_TYPE, "application/json")
+        .header("AgentCiv-If-Prefix-Sha256", &restart_sha)
+        .header("AgentCiv-If-Prefix-Cursor", &restart_cursor)
+        .body(message("message:expired-cursor", "should expire"))
+        .send()
+        .expect("expired cursor");
+    assert_eq!(expired_resp.status(), 410);
+    assert_eq!(body_json(expired_resp)["code"], "cursor_expired");
 }

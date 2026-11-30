@@ -1,0 +1,13 @@
+{
+  "description": "Negative fixture: sending AgentCiv-If-Prefix-Sha256 without AgentCiv-If-Prefix-Cursor must fail with 400 invalid_prefix_condition.",
+  "request": {
+    "method": "POST",
+    "path": "/submit",
+    "headers": [
+      ["Content-Type", "application/json"],
+      ["AgentCiv-If-Prefix-Sha256", "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101"]
+    ]
+  },
+  "expected_status": 400,
+  "expected_code": "invalid_prefix_condition"
+}

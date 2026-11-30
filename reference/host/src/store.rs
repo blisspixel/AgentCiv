@@ -29,9 +29,25 @@ pub enum StoreError {
     CursorOwnersFull,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefixCondition {
+    Valid { sha256: String, cursor: String },
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixConditionError {
+    Invalid,
+    CursorExpired,
+    PrefixUnavailable,
+    BasisChanged,
+    Storage,
+}
+
 #[derive(Debug)]
 pub enum SubmitError {
     Conflict,
+    Condition(PrefixConditionError),
     Storage,
 }
 
@@ -40,6 +56,7 @@ pub enum CollaborateError {
     Conflict,
     UnknownTarget,
     Forbidden,
+    Condition(PrefixConditionError),
     Storage,
 }
 
@@ -189,17 +206,29 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub fn submit(
         &self,
         principal: &str,
         world_id: &str,
         bytes: &[u8],
     ) -> Result<Value, SubmitError> {
-        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, None))
+        self.submit_conditional(principal, world_id, bytes, None)
+    }
+
+    pub fn submit_conditional(
+        &self,
+        principal: &str,
+        world_id: &str,
+        bytes: &[u8],
+        condition: Option<&PrefixCondition>,
+    ) -> Result<Value, SubmitError> {
+        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, None, condition))
     }
 
     /// `can_read` is the credential's read grant. Without it, a principal sees only its own
     /// records, so a write-only citation cannot reveal whether someone else's revision exists.
+    #[cfg(test)]
     pub fn collaborate(
         &self,
         principal: &str,
@@ -207,7 +236,20 @@ impl Store {
         world_id: &str,
         bytes: &[u8],
     ) -> Result<Value, CollaborateError> {
-        self.with_write(|conn| collaborate_tx(conn, principal, can_read, world_id, bytes, None))
+        self.collaborate_conditional(principal, can_read, world_id, bytes, None)
+    }
+
+    pub fn collaborate_conditional(
+        &self,
+        principal: &str,
+        can_read: bool,
+        world_id: &str,
+        bytes: &[u8],
+        condition: Option<&PrefixCondition>,
+    ) -> Result<Value, CollaborateError> {
+        self.with_write(|conn| {
+            collaborate_tx(conn, principal, can_read, world_id, bytes, None, condition)
+        })
     }
 
     #[cfg(test)]
@@ -218,7 +260,7 @@ impl Store {
         bytes: &[u8],
         now: i64,
     ) -> Result<Value, SubmitError> {
-        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, Some(now)))
+        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, Some(now), None))
     }
 
     /// Insert a row and roll it back. Used to prove a failed commit is not reported as recorded.
@@ -476,6 +518,7 @@ fn submit_tx(
     world_id: &str,
     bytes: &[u8],
     now_override: Option<i64>,
+    condition: Option<&PrefixCondition>,
 ) -> Result<Value, SubmitError> {
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|_| SubmitError::Storage)?;
@@ -504,6 +547,9 @@ fn submit_tx(
                 params![principal, message_id],
             )
             .map_err(|_| SubmitError::Storage)?;
+        }
+        if let Some(condition) = condition {
+            check_prefix_condition(conn, principal, condition).map_err(SubmitError::Condition)?;
         }
         let (receipt, _) = insert_event(conn, principal, world_id, bytes, now)?;
         conn.execute(
@@ -591,6 +637,7 @@ fn collaborate_tx(
     world_id: &str,
     bytes: &[u8],
     now_override: Option<i64>,
+    condition: Option<&PrefixCondition>,
 ) -> Result<Value, CollaborateError> {
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|_| CollaborateError::Storage)?;
@@ -620,6 +667,7 @@ fn collaborate_tx(
             .to_owned();
         let saved = retry_row(conn, principal, &record_id).map_err(|error| match error {
             SubmitError::Conflict => CollaborateError::Conflict,
+            SubmitError::Condition(err) => CollaborateError::Condition(err),
             SubmitError::Storage => CollaborateError::Storage,
         })?;
         let retention = policy(conn)?.retention_seconds;
@@ -628,6 +676,15 @@ fn collaborate_tx(
             && saved.bytes == bytes
         {
             return Ok(saved.receipt.clone());
+        }
+        if let Some(condition) = condition {
+            if let Some(saved) = saved.as_ref()
+                && saved.created.saturating_add(retention) > now
+            {
+                return Err(CollaborateError::Conflict);
+            }
+            check_prefix_condition(conn, principal, condition)
+                .map_err(CollaborateError::Condition)?;
         }
         ensure_collaboration_target(conn, principal, can_read, &lookup)?;
         if let Some(saved) = saved.as_ref() {
@@ -1262,6 +1319,76 @@ fn prefix_digest(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect())
+}
+
+fn check_prefix_condition(
+    conn: &Connection,
+    principal: &str,
+    condition: &PrefixCondition,
+) -> Result<(), PrefixConditionError> {
+    let PrefixCondition::Valid { sha256, cursor } = condition else {
+        return Err(PrefixConditionError::Invalid);
+    };
+    let mut current = policy(conn).map_err(|_| PrefixConditionError::Storage)?;
+    current.revision = conn
+        .query_row(
+            "SELECT view_revision FROM cursor_owners WHERE principal = ?1",
+            params![principal],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()
+        .map_err(|_| PrefixConditionError::Storage)?
+        .flatten()
+        .unwrap_or(current.revision);
+    let row = conn
+        .query_row(
+            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1",
+            params![cursor],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|_| PrefixConditionError::Storage)?;
+    let Some((owner, last_sequence, revision, saved_prefix)) = row else {
+        return Err(PrefixConditionError::CursorExpired);
+    };
+    if owner != principal || revision != current.revision {
+        return Err(PrefixConditionError::CursorExpired);
+    }
+    let Some(saved_prefix) = saved_prefix else {
+        return Err(PrefixConditionError::PrefixUnavailable);
+    };
+    let actual_prefix =
+        prefix_digest(conn, principal, current.visibility, last_sequence).map_err(|error| {
+            match error {
+                ReadError::PrefixUnavailable => PrefixConditionError::PrefixUnavailable,
+                _ => PrefixConditionError::Storage,
+            }
+        })?;
+    if saved_prefix != actual_prefix || sha256 != &actual_prefix {
+        return Err(PrefixConditionError::BasisChanged);
+    }
+    let mut statement = conn
+        .prepare("SELECT actor, message_json FROM events WHERE sequence > ?1 ORDER BY sequence ASC")
+        .map_err(|_| PrefixConditionError::Storage)?;
+    let rows = statement
+        .query_map(params![last_sequence], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|_| PrefixConditionError::Storage)?;
+    for row in rows {
+        let (actor, message_json) = row.map_err(|_| PrefixConditionError::Storage)?;
+        if visible_to(current.visibility, principal, &actor, &message_json) {
+            return Err(PrefixConditionError::BasisChanged);
+        }
+    }
+    Ok(())
 }
 
 fn admit_cursor_owner(conn: &Connection, principal: &str) -> Result<(), ReadError> {
