@@ -190,6 +190,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "archive-seal.schema.json"
                         | "peer-referral.schema.json"
                         | "postcard.schema.json"
+                        | "webfinger-jrd.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -646,6 +647,13 @@ mod tests {
                 wrong_version["postcard_version"] = Value::from("unsupported");
                 assert!(
                     validate_with_registry(&schema, &wrong_version, &registry).is_err(),
+                    "{name}"
+                );
+            } else if name == "webfinger-jrd.schema.json" {
+                let mut wrong_subject = record.clone();
+                wrong_subject["subject"] = Value::from("unsupported");
+                assert!(
+                    validate_with_registry(&schema, &wrong_subject, &registry).is_err(),
                     "{name}"
                 );
             } else if name != "problem.schema.json" {

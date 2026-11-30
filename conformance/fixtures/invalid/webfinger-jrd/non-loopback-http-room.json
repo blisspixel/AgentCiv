@@ -1,0 +1,9 @@
+{
+  "subject": "acct:commons@example.org",
+  "links": [
+    {
+      "rel": "https://agentciv.io/rel/room",
+      "href": "http://commons.example.org/.well-known/agentciv"
+    }
+  ]
+}

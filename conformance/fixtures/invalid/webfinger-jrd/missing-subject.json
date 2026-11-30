@@ -1,0 +1,8 @@
+{
+  "links": [
+    {
+      "rel": "https://agentciv.io/rel/room",
+      "href": "https://commons.example.org/.well-known/agentciv"
+    }
+  ]
+}

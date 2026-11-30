@@ -1,0 +1,10 @@
+{
+  "subject": "acct:commons@example.org",
+  "trust_score": 100,
+  "links": [
+    {
+      "rel": "https://agentciv.io/rel/room",
+      "href": "https://commons.example.org/.well-known/agentciv"
+    }
+  ]
+}

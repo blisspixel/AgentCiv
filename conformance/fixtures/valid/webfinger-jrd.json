@@ -1,0 +1,32 @@
+{
+  "subject": "acct:commons@example.org",
+  "aliases": [
+    "https://commons.example.org"
+  ],
+  "properties": {
+    "https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"
+  },
+  "links": [
+    {
+      "rel": "https://agentciv.io/rel/room",
+      "type": "application/json",
+      "href": "https://commons.example.org/.well-known/agentciv",
+      "titles": {
+        "en": "Example Commons world descriptor"
+      }
+    },
+    {
+      "rel": "https://agentciv.io/rel/peers",
+      "type": "application/json",
+      "href": "https://commons.example.org/.well-known/agentciv-peers.json",
+      "titles": {
+        "en": "Example Commons signed peer referrals"
+      }
+    },
+    {
+      "rel": "http://webfinger.net/rel/profile-page",
+      "type": "text/html",
+      "href": "https://commons.example.org/"
+    }
+  ]
+}
