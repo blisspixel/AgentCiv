@@ -677,6 +677,18 @@ def _endpoint(settings: JsonObject, record: JsonObject) -> tuple[str, str]:
     return collaborate, "collaboration.submit"
 
 
+def _supports_prefix_condition(settings: JsonObject) -> bool:
+    descriptor = wire.discover(str(settings["origin"]))
+    if descriptor.get("id") != settings["world"]:
+        raise private.EncounterError("world_changed")
+    capabilities = descriptor.get("capabilities")
+    return (
+        isinstance(capabilities, list)
+        and "submit.prefix.condition" in capabilities
+        and "events.prefix.validate" in capabilities
+    )
+
+
 def _basis(path: Path | None, current: JsonObject, settings: JsonObject, binary: Path, record: JsonObject) -> None:
     if path is not None:
         previous = civic.decode(private.read_bounded(path, MAX_OUTPUT))
@@ -778,7 +790,7 @@ def _verify_readback(record: JsonObject, receipt: JsonObject, before: JsonObject
     return raw
 
 
-def _rejection(status: int, raw: bytes, capability: str) -> str | None:
+def _rejection(status: int, raw: bytes, capability: str, *, conditional: bool = False) -> str | None:
     """A malformed or contradictory error cannot establish nonpublication."""
     problem = _decode(raw)
     problem_type = problem.get("type")
@@ -799,7 +811,7 @@ def _rejection(status: int, raw: bytes, capability: str) -> str | None:
     for index, char in enumerate(problem_type):
         if char == "%" and (index + 2 >= len(problem_type) or any(part not in "0123456789ABCDEFabcdef" for part in problem_type[index + 1:index + 3])):
             return None
-    submission_codes = {
+    submission_codes: dict[int, set[str]] = {
         400: {"malformed_json"},
         401: {"authentication_required"},
         403: {"forbidden"},
@@ -810,6 +822,10 @@ def _rejection(status: int, raw: bytes, capability: str) -> str | None:
     }
     if capability == "collaboration.submit":
         submission_codes[422].add("unknown_target")
+    if conditional:
+        submission_codes[400].add("invalid_prefix_condition")
+        submission_codes[410] = {"cursor_expired", "prefix_unavailable"}
+        submission_codes[412] = {"basis_changed"}
     return code if code in submission_codes.get(status, set()) else None
 
 
@@ -887,6 +903,20 @@ def _publish(settings: JsonObject, raw: bytes, basis: Path | None, reader_binary
             before = _capture(settings, binary)
             _basis(basis, before, settings, binary, authored)
             endpoint, capability = _endpoint(settings, authored)
+            use_condition = basis is not None and _supports_prefix_condition(settings)
+            condition_headers: dict[str, str] | None = None
+            if use_condition:
+                before = _capture(settings, binary, incremental=True)
+                _basis(basis, before, settings, binary, authored)
+                resume = _object(before.get("resume"))
+                prefix_sha256 = resume.get("prefix_sha256")
+                prefix_cursor = resume.get("cursor")
+                if not isinstance(prefix_sha256, str) or not isinstance(prefix_cursor, str) or not prefix_cursor:
+                    raise private.EncounterError("prefix_validation_failed")
+                condition_headers = {
+                    "AgentCiv-If-Prefix-Sha256": prefix_sha256,
+                    "AgentCiv-If-Prefix-Cursor": prefix_cursor,
+                }
             journal_path = directory / f"journal-{uuid.uuid4().hex}.json"
             journal: JsonObject = {"format": JOURNAL_FORMAT, "world": settings["world"], "principal": settings["principal"],
                 "record_id": authored["id"], "record_type": authored["type"], "request_utf8": raw.decode("utf-8"),
@@ -897,9 +927,23 @@ def _publish(settings: JsonObject, raw: bytes, basis: Path | None, reader_binary
             result: JsonObject = {"outcome": "uncertain", "world": settings["world"], "principal": settings["principal"],
                 "record_id": authored["id"], "journal_path": str(journal_path)}
             try:
-                status, response = wire.exchange("POST", endpoint, token=str(settings["token"]), body=raw)
+                if condition_headers is not None:
+                    status, response = wire.exchange(
+                        "POST",
+                        endpoint,
+                        token=str(settings["token"]),
+                        body=raw,
+                        headers=condition_headers,
+                    )
+                else:
+                    status, response = wire.exchange(
+                        "POST",
+                        endpoint,
+                        token=str(settings["token"]),
+                        body=raw,
+                    )
                 if status != 200:
-                    rejection = _rejection(status, response, capability)
+                    rejection = _rejection(status, response, capability, conditional=use_condition)
                     journal.update({"state": "rejected" if rejection is not None else "uncertain",
                         "failure_code": rejection if rejection is not None else "publication_outcome_unverified"})
                     if rejection is not None:

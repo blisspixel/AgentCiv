@@ -1,0 +1,14 @@
+{
+  "description": "Negative fixture: non-64-lowercase-hex AgentCiv-If-Prefix-Sha256 must fail with 400 invalid_prefix_condition.",
+  "request": {
+    "method": "POST",
+    "path": "/submit",
+    "headers": [
+      ["Content-Type", "application/json"],
+      ["AgentCiv-If-Prefix-Sha256", "25026C53A3A16970C241F98C3425D9523DF83FA8B02F984288007A439A8EC101"],
+      ["AgentCiv-If-Prefix-Cursor", "opaque-cursor-token"]
+    ]
+  },
+  "expected_status": 400,
+  "expected_code": "invalid_prefix_condition"
+}

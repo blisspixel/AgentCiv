@@ -1152,3 +1152,44 @@ fn complete_history_accepts_zero_start_and_rejects_cross_page_repeats_and_decrea
         }
     }
 }
+
+#[test]
+fn conditional_submit_skips_cleanly_when_capability_absent() {
+    let client = Client::new();
+    let events = Url::parse("http://127.0.0.1:1/events").unwrap();
+    let collaborate = Url::parse("http://127.0.0.1:1/collaborate").unwrap();
+    let submit = Url::parse("http://127.0.0.1:1/submit").unwrap();
+    let world = json!({
+        "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate"]
+    });
+    let ctx = CollaborationRun {
+        client: &client,
+        world_id: "civ:test",
+        visibility: "addressed",
+        events: &events,
+        collaborate,
+        writer: Party {
+            principal: "agent:writer",
+            token: "writer-token",
+        },
+        reader: Party {
+            principal: "agent:reader",
+            token: "reader-token",
+        },
+        peer: None,
+        audience: vec!["agent:reader".to_owned()],
+    };
+    let mut cases = Vec::new();
+    conditional_submit::run(&world, &ctx, &submit, &mut cases);
+    assert_eq!(cases.len(), 7);
+    assert!(
+        cases
+            .iter()
+            .all(|case| case.status == CaseStatus::Skipped && !case.required)
+    );
+    let report = Report {
+        cases,
+        scope: "credentialed-extended",
+    };
+    assert!(report.passed());
+}

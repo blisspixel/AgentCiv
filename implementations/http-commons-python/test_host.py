@@ -7,6 +7,7 @@ conformance command as a black box.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
@@ -94,6 +95,7 @@ def request(
     token: str | None = None,
     body: bytes | None = None,
     content_type: str | None = "application/json",
+    extra_headers: list[tuple[str, str]] | None = None,
 ) -> tuple[int, dict[str, str], bytes]:
     req = urllib.request.Request(url, data=body, method=method)
     req.add_header("Accept", "application/json")
@@ -101,6 +103,9 @@ def request(
         req.add_header("Authorization", f"Bearer {token}")
     if body is not None and content_type is not None:
         req.add_header("Content-Type", content_type)
+    if extra_headers:
+        for name, value in extra_headers:
+            req.add_header(name, value)
     try:
         with urllib.request.urlopen(req, timeout=5) as response:
             status = response.status
@@ -1445,17 +1450,18 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(summary["skipped"], 6)
-        self.assertEqual(summary["passed"], 68)
+        self.assertEqual(summary["skipped"], 7)
+        self.assertEqual(summary["passed"], 74)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 74)
+        self.assertEqual(len(ids), 81)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
         self.assertIn("events.empty_cursor", ids)
         hidden_ids = {
             "prefix.hidden",
+            "conditional_submit.hidden",
             "collaborate.hidden_visibility",
             "collaborate.hidden_derivation",
             "collaborate.hidden_objection",
@@ -1853,6 +1859,185 @@ class IntegralCitationTests(unittest.TestCase):
         for raw in [b"not json", b"[]", b'{"type":"artifact_revision","derived_from":null}',
                     b'{"revision":true}', b'{"revision":1e999}', b'{"revision":"1"}', b'{"revision":NaN}']:
             self.assertFalse(host.exact_citation_revision(raw))
+
+    def test_conditional_submit_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            server = host.start_server(config(root, visibility="addressed"))
+            try:
+                status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+                self.assertEqual(status, 200)
+                self.assertIn("submit.prefix.condition", expect_list(json_body(payload)["capabilities"]))
+
+                status, _, payload = request("GET", f"{server.origin}/events?prefix=validate", "writer-token-value")
+                self.assertEqual(status, 200)
+                empty_page = json_body(payload)
+                empty_sha = expect_str(empty_page["prefix_sha256"])
+                empty_cursor = expect_str(empty_page["next_cursor"])
+                self.assertEqual(empty_sha, "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101")
+
+                # 1. Empty-room conditional submit succeeds.
+                first_body = message("message:py-cond-1", "agent:abc123", recipients=["agent:reader"], text="first")
+                hdrs = [("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", empty_cursor)]
+                status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", first_body, extra_headers=hdrs)
+                self.assertEqual(status, 200)
+                first_receipt = json_body(payload)
+
+                # 2. Byte-identical retry inside window returns original receipt even after prefix changed.
+                status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", first_body, extra_headers=hdrs)
+                self.assertEqual(status, 200)
+                self.assertEqual(json_body(payload), first_receipt)
+
+                # 3. Conflicting retry returns 409 id_conflict.
+                conflict_body = message("message:py-cond-1", "agent:abc123", recipients=["agent:reader"], text="changed")
+                status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", conflict_body, extra_headers=hdrs)
+                self.assertEqual(status, 409)
+                self.assertEqual(json_body(payload)["code"], "id_conflict")
+
+                # 4. Stale basis with new ID returns 412 basis_changed and no leakage.
+                stale_body = message("message:py-cond-stale", "agent:abc123", recipients=["agent:reader"], text="stale")
+                status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", stale_body, extra_headers=hdrs)
+                self.assertEqual(status, 412)
+                problem = json_body(payload)
+                self.assertEqual(problem["code"], "basis_changed")
+                self.assertNotIn("events", problem)
+                self.assertNotIn("sequence", problem)
+                self.assertNotIn("count", problem)
+
+                # 5. Write-only principal gets 403 BEFORE header syntax or condition evaluation.
+                wo_body = message("message:py-wo", "agent:writer-only", recipients=["agent:reader"], text="probe")
+                status, _, payload = request(
+                    "POST", f"{server.origin}/submit", "writer-only-token", wo_body,
+                    extra_headers=[("AgentCiv-If-Prefix-Sha256", "not-hex")],
+                )
+                self.assertEqual(status, 403)
+                self.assertEqual(json_body(payload)["code"], "forbidden")
+
+                # 6. Malformed headers -> 400 invalid_prefix_condition (including duplicate headers).
+                bad_body = message("message:py-bad", "agent:abc123", recipients=["agent:reader"], text="bad")
+                for bad_headers in [
+                    [("AgentCiv-If-Prefix-Sha256", empty_sha)],
+                    [("AgentCiv-If-Prefix-Cursor", empty_cursor)],
+                    [("AgentCiv-If-Prefix-Sha256", empty_sha.upper()), ("AgentCiv-If-Prefix-Cursor", empty_cursor)],
+                    [("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", "")],
+                ]:
+                    status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", bad_body, extra_headers=bad_headers)
+                    self.assertEqual(status, 400)
+                    self.assertEqual(json_body(payload)["code"], "invalid_prefix_condition")
+
+                parts = urllib.parse.urlsplit(server.origin)
+                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=5)
+                try:
+                    conn.putrequest("POST", "/submit")
+                    conn.putheader("Authorization", "Bearer writer-token-value")
+                    conn.putheader("Content-Type", "application/json")
+                    conn.putheader("Content-Length", str(len(bad_body)))
+                    conn.putheader("AgentCiv-If-Prefix-Sha256", empty_sha)
+                    conn.putheader("AgentCiv-If-Prefix-Sha256", empty_sha)
+                    conn.putheader("AgentCiv-If-Prefix-Cursor", empty_cursor)
+                    conn.endheaders(bad_body)
+                    resp = conn.getresponse()
+                    raw = resp.read()
+                    self.assertEqual(resp.status, 400)
+                    self.assertEqual(json_body(raw)["code"], "invalid_prefix_condition")
+                finally:
+                    conn.close()
+
+                # 7. Unknown/foreign cursor -> 410 cursor_expired; legacy cursor -> 410 prefix_unavailable.
+                status, _, payload = request(
+                    "POST", f"{server.origin}/submit", "writer-token-value", bad_body,
+                    extra_headers=[("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", "unknown-token")],
+                )
+                self.assertEqual(status, 410)
+                self.assertEqual(json_body(payload)["code"], "cursor_expired")
+
+                _, _, peer_raw = request("GET", f"{server.origin}/events?prefix=validate", "second-writer-token")
+                peer_cursor = expect_str(json_body(peer_raw)["next_cursor"])
+                status, _, payload = request(
+                    "POST", f"{server.origin}/submit", "writer-token-value", bad_body,
+                    extra_headers=[("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", peer_cursor)],
+                )
+                self.assertEqual(status, 410)
+                self.assertEqual(json_body(payload)["code"], "cursor_expired")
+
+                _, _, legacy_raw = request("GET", f"{server.origin}/events", "writer-token-value")
+                legacy_cursor = expect_str(json_body(legacy_raw)["next_cursor"])
+                status, _, payload = request(
+                    "POST", f"{server.origin}/submit", "writer-token-value", bad_body,
+                    extra_headers=[("AgentCiv-If-Prefix-Sha256", empty_sha), ("AgentCiv-If-Prefix-Cursor", legacy_cursor)],
+                )
+                self.assertEqual(status, 410)
+                self.assertEqual(json_body(payload)["code"], "prefix_unavailable")
+
+                # 8. Hidden-only append MUST NOT conflict on conditional collaborate.
+                _, _, cur_raw = request("GET", f"{server.origin}/events?prefix=validate", "writer-token-value")
+                cur_page = json_body(cur_raw)
+                cur_hdrs = [
+                    ("AgentCiv-If-Prefix-Sha256", expect_str(cur_page["prefix_sha256"])),
+                    ("AgentCiv-If-Prefix-Cursor", expect_str(cur_page["next_cursor"])),
+                ]
+                hidden = message("message:py-hidden", "agent:two", recipients=["agent:two"], text="hidden")
+                status, _, _ = request("POST", f"{server.origin}/submit", "second-writer-token", hidden)
+                self.assertEqual(status, 200)
+
+                art = json.dumps(artifact_revision("sub:py-cond-art", "agent:abc123", ["agent:reader"])).encode()
+                status, _, _ = request("POST", f"{server.origin}/collaborate", "writer-token-value", art, extra_headers=cur_hdrs)
+                self.assertEqual(status, 200)
+
+                # 9. Earlier withdrawal invalidates prefix -> 412 basis_changed.
+                _, _, art_raw = request("GET", f"{server.origin}/events?prefix=validate", "writer-token-value")
+                art_page = json_body(art_raw)
+                art_hdrs = [
+                    ("AgentCiv-If-Prefix-Sha256", expect_str(art_page["prefix_sha256"])),
+                    ("AgentCiv-If-Prefix-Cursor", expect_str(art_page["next_cursor"])),
+                ]
+                withdrawal = json.dumps({
+                    "protocol_version": "0.1-draft",
+                    "type": "withdrawal",
+                    "id": "withdrawal:py-cond-art",
+                    "world": "civ:local",
+                    "from": "agent:abc123",
+                    "target_from": "agent:abc123",
+                    "artifact_id": "artifact:plan",
+                    "revision": 1,
+                }).encode()
+                status, _, _ = request("POST", f"{server.origin}/collaborate", "writer-token-value", withdrawal)
+                self.assertEqual(status, 200)
+
+                status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", bad_body, extra_headers=art_hdrs)
+                self.assertEqual(status, 412)
+                self.assertEqual(json_body(payload)["code"], "basis_changed")
+
+                # 10. Host restart preserves valid conditional cursor/prefix.
+                _, _, pre_raw = request("GET", f"{server.origin}/events?prefix=validate", "writer-token-value")
+                pre_page = json_body(pre_raw)
+                pre_hdrs = [
+                    ("AgentCiv-If-Prefix-Sha256", expect_str(pre_page["prefix_sha256"])),
+                    ("AgentCiv-If-Prefix-Cursor", expect_str(pre_page["next_cursor"])),
+                ]
+            finally:
+                server.shutdown()
+                server.server_close()
+
+            restarted = host.start_server(config(root, visibility="addressed"))
+            try:
+                post_body = message("message:py-post-restart", "agent:abc123", recipients=["agent:reader"], text="after restart")
+                status, _, _ = request("POST", f"{restarted.origin}/submit", "writer-token-value", post_body, extra_headers=pre_hdrs)
+                self.assertEqual(status, 200)
+            finally:
+                restarted.shutdown()
+                restarted.server_close()
+
+            # 11. Policy change expires cursor -> 410 cursor_expired.
+            changed = host.start_server(config(root, visibility="addressed", retention_seconds=120))
+            try:
+                exp_body = message("message:py-expired", "agent:abc123", recipients=["agent:reader"], text="expired")
+                status, _, payload = request("POST", f"{changed.origin}/submit", "writer-token-value", exp_body, extra_headers=pre_hdrs)
+                self.assertEqual(status, 410)
+                self.assertEqual(json_body(payload)["code"], "cursor_expired")
+            finally:
+                changed.shutdown()
+                changed.server_close()
 
 
 if __name__ == "__main__":

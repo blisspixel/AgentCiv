@@ -1,0 +1,23 @@
+{
+  "description": "Positive fixture: conditional submit on an empty visible room using the empty-prefix SHA-256 and empty-room cursor from GET /events?prefix=validate.",
+  "capability": "submit.prefix.condition",
+  "request": {
+    "method": "POST",
+    "path": "/submit",
+    "headers": {
+      "Content-Type": "application/json",
+      "AgentCiv-If-Prefix-Sha256": "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101",
+      "AgentCiv-If-Prefix-Cursor": "opaque-empty-room-cursor-token"
+    },
+    "body": {
+      "protocol_version": "0.1-draft",
+      "type": "message",
+      "id": "message:cond-empty-1",
+      "world": "civ:earth-17",
+      "from": "agent:writer",
+      "to": ["agent:reader"],
+      "body": {"text": "First note on an observed empty room."}
+    }
+  },
+  "expected_status": 200
+}

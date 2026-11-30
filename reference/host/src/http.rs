@@ -13,7 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::store::{CheckpointError, CollaborateError, ReadError, Store, SubmitError};
+use crate::store::{
+    CheckpointError, CollaborateError, PrefixCondition, PrefixConditionError, ReadError, Store,
+    SubmitError,
+};
 use crate::validate::{
     collaboration_error, exact_integers, message_error, parse_unique_json, world_matches,
 };
@@ -59,7 +62,13 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         "type": "world",
         "id": app.world_id,
         "title": app.title,
-        "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate"],
+        "capabilities": [
+            "events.read",
+            "messages.submit",
+            "collaboration.submit",
+            "events.prefix.validate",
+            "submit.prefix.condition"
+        ],
         "endpoints": endpoints,
         "history": {
             "visibility": app.visibility.as_str(),
@@ -100,6 +109,14 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
             "Write access is required",
         );
     }
+    let condition = parse_prefix_condition(&headers);
+    if condition.is_some() && !credential.read {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Read access is required",
+        );
+    }
     let bytes = match read_body(body, app.max_payload).await {
         Ok(bytes) => bytes,
         Err(response) => return *response,
@@ -115,7 +132,7 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
     let world_id = app.world_id.clone();
     let store = app.store.clone();
     let submitted = tokio::task::spawn_blocking(move || {
-        accept_submission(&store, &principal, &world_id, &bytes)
+        accept_submission(&store, &principal, &world_id, &bytes, condition.as_ref())
     })
     .await;
     match submitted {
@@ -148,6 +165,14 @@ async fn collaborate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body
             "Write access is required",
         );
     }
+    let condition = parse_prefix_condition(&headers);
+    if condition.is_some() && !credential.read {
+        return problem(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Read access is required",
+        );
+    }
     let bytes = match read_body(body, app.max_payload).await {
         Ok(bytes) => bytes,
         Err(response) => return *response,
@@ -164,7 +189,14 @@ async fn collaborate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body
     let world_id = app.world_id.clone();
     let store = app.store.clone();
     let submitted = tokio::task::spawn_blocking(move || {
-        accept_collaboration(&store, &principal, can_read, &world_id, &bytes)
+        accept_collaboration(
+            &store,
+            &principal,
+            can_read,
+            &world_id,
+            &bytes,
+            condition.as_ref(),
+        )
     })
     .await;
     match submitted {
@@ -380,11 +412,72 @@ fn parse_request(bytes: &[u8]) -> Result<Value, SubmitRejection> {
     Ok(record)
 }
 
+fn reject_condition(error: PrefixConditionError) -> SubmitRejection {
+    match error {
+        PrefixConditionError::Invalid => reject(
+            StatusCode::BAD_REQUEST,
+            "invalid_prefix_condition",
+            "Conditional prefix headers are malformed or incomplete",
+        ),
+        PrefixConditionError::CursorExpired => reject(
+            StatusCode::GONE,
+            "cursor_expired",
+            "Cursor can no longer resume",
+        ),
+        PrefixConditionError::PrefixUnavailable => reject(
+            StatusCode::GONE,
+            "prefix_unavailable",
+            "Earlier permitted history could not be validated",
+        ),
+        PrefixConditionError::BasisChanged => reject(
+            StatusCode::PRECONDITION_FAILED,
+            "basis_changed",
+            "Permitted history changed since the supplied prefix",
+        ),
+        PrefixConditionError::Storage => SubmitRejection::Storage,
+    }
+}
+
+fn parse_prefix_condition(headers: &HeaderMap) -> Option<PrefixCondition> {
+    let sha_values: Vec<_> = headers
+        .get_all("agentciv-if-prefix-sha256")
+        .iter()
+        .collect();
+    let cursor_values: Vec<_> = headers
+        .get_all("agentciv-if-prefix-cursor")
+        .iter()
+        .collect();
+    if sha_values.is_empty() && cursor_values.is_empty() {
+        return None;
+    }
+    if sha_values.len() != 1 || cursor_values.len() != 1 {
+        return Some(PrefixCondition::Invalid);
+    }
+    let (Ok(sha), Ok(cursor)) = (sha_values[0].to_str(), cursor_values[0].to_str()) else {
+        return Some(PrefixCondition::Invalid);
+    };
+    let valid_sha = sha.len() == 64
+        && sha
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    let valid_cursor =
+        !cursor.is_empty() && cursor.bytes().all(|byte| (0x21..=0x7e).contains(&byte));
+    if valid_sha && valid_cursor {
+        Some(PrefixCondition::Valid {
+            sha256: sha.to_owned(),
+            cursor: cursor.to_owned(),
+        })
+    } else {
+        Some(PrefixCondition::Invalid)
+    }
+}
+
 fn accept_submission(
     store: &Store,
     principal: &str,
     world_id: &str,
     bytes: &[u8],
+    condition: Option<&PrefixCondition>,
 ) -> Result<Value, SubmitRejection> {
     let record = parse_request(bytes)?;
     if let Some(code) = message_error(&record) {
@@ -409,13 +502,14 @@ fn accept_submission(
             "Message sender does not match the credential",
         ));
     }
-    match store.submit(principal, world_id, bytes) {
+    match store.submit_conditional(principal, world_id, bytes, condition) {
         Ok(receipt) => Ok(receipt),
         Err(SubmitError::Conflict) => Err(reject(
             StatusCode::CONFLICT,
             "id_conflict",
             "Message id was already used for different bytes",
         )),
+        Err(SubmitError::Condition(error)) => Err(reject_condition(error)),
         Err(SubmitError::Storage) => Err(SubmitRejection::Storage),
     }
 }
@@ -426,6 +520,7 @@ fn accept_collaboration(
     can_read: bool,
     world_id: &str,
     bytes: &[u8],
+    condition: Option<&PrefixCondition>,
 ) -> Result<Value, SubmitRejection> {
     let record = parse_request(bytes)?;
     if let Some(code) = collaboration_error(&record, bytes) {
@@ -450,7 +545,7 @@ fn accept_collaboration(
             "Record sender does not match the credential",
         ));
     }
-    match store.collaborate(principal, can_read, world_id, bytes) {
+    match store.collaborate_conditional(principal, can_read, world_id, bytes, condition) {
         Ok(receipt) => Ok(receipt),
         Err(CollaborateError::Conflict) => Err(reject(
             StatusCode::CONFLICT,
@@ -467,6 +562,7 @@ fn accept_collaboration(
             "forbidden",
             "Only the author can withdraw this revision",
         )),
+        Err(CollaborateError::Condition(error)) => Err(reject_condition(error)),
         Err(CollaborateError::Storage) => Err(SubmitRejection::Storage),
     }
 }

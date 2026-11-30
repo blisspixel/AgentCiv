@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICIES = ("members", "addressed", "sender_only")
 HIDDEN_CASES = {
     "prefix.hidden",
+    "conditional_submit.hidden",
     "collaborate.hidden_visibility",
     "collaborate.hidden_derivation",
     "collaborate.hidden_objection",

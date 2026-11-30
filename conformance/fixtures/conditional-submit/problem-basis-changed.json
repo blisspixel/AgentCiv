@@ -1,0 +1,6 @@
+{
+  "type": "https://agentciv.io/problems/basis-changed",
+  "title": "Permitted history changed since the supplied prefix",
+  "status": 412,
+  "code": "basis_changed"
+}

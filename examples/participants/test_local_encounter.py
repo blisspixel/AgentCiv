@@ -2112,6 +2112,103 @@ class SeedSecurityHardeningTests(unittest.TestCase):
             sink.shutdown()
             sink.server_close()
 
+    def test_basis_sends_conditional_headers_and_falls_back_when_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            config, value, _cache = settings(root, B)
+            origin = str(value["origin"])
+            parent = event(authored("artifact_revision", "submission:parent", A), 1)
+            base_native = native([parent])
+            sha = "a" * 64
+            cursor = "opaque-validated-cursor"
+            prefix_native: JsonObject = {
+                "snapshot": base_native["snapshot"],
+                "report": {**obj(base_native["report"]), "prefix_validated": True},
+                "resume": {"origin": origin, "world": WORLD, "cursor": cursor, "prefix_sha256": sha},
+            }
+            with patch.object(client, "_native_read", return_value=base_native), \
+                patch.object(client, "_project", return_value=projection(base_native)):
+                saved = client.read(config, reader_binary=Path(__file__))
+            basis = Path(str(saved["view_path"]))
+
+            def fake_read(_cfg: JsonObject, _bin: Path, *, incremental: bool = False, previous: JsonObject | None = None) -> JsonObject:
+                return prefix_native if incremental else base_native
+
+            # 1. Host advertises submit.prefix.condition -> sends headers and surfaces 412 basis_changed cleanly.
+            advertised: JsonObject = {
+                "protocol_version": "0.1-draft",
+                "profile": "http-commons/0.1-draft",
+                "type": "world",
+                "id": WORLD,
+                "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate", "submit.prefix.condition"],
+                "endpoints": {"events": f"{origin}/events", "submit": f"{origin}/submit", "collaborate": f"{origin}/collaborate"},
+            }
+            seen_headers: list[object] = []
+            basis_changed_body = json.dumps({
+                "type": "https://agentciv.io/problems/basis-changed",
+                "title": "Permitted history changed since the supplied prefix",
+                "status": 412,
+                "code": "basis_changed",
+            }).encode("utf-8")
+
+            def fake_exchange_412(
+                method: str,
+                url: str,
+                *,
+                token: str | None = None,
+                body: bytes | None = None,
+                headers: object = None,
+            ) -> tuple[int, bytes]:
+                seen_headers.append(headers)
+                return 412, basis_changed_body
+
+            with patch.object(client, "_native_read", side_effect=fake_read), \
+                patch.object(client, "_project", return_value=projection(base_native)), \
+                patch.object(wire, "discover", return_value=advertised), \
+                patch.object(wire, "exchange", side_effect=fake_exchange_412):
+                result = client.say(config, "conditional hello", [A], basis, reader_binary=Path(__file__))
+            self.assertEqual(result["outcome"], "rejected")
+            self.assertEqual(result["code"], "basis_changed")
+            self.assertEqual(
+                seen_headers,
+                [{"AgentCiv-If-Prefix-Sha256": sha, "AgentCiv-If-Prefix-Cursor": cursor}],
+            )
+            journal = json.loads(Path(str(result["journal_path"])).read_text(encoding="utf-8"))
+            self.assertEqual(journal["state"], "rejected")
+            self.assertEqual(journal["failure_code"], "basis_changed")
+
+            # 2. Host does NOT advertise submit.prefix.condition -> falls back without conditional headers.
+            unadvertised: JsonObject = {
+                **advertised,
+                "capabilities": ["events.read", "messages.submit", "collaboration.submit", "events.prefix.validate"],
+            }
+            seen_headers.clear()
+
+            def fake_exchange_403(
+                method: str,
+                url: str,
+                *,
+                token: str | None = None,
+                body: bytes | None = None,
+                headers: object = None,
+            ) -> tuple[int, bytes]:
+                seen_headers.append(headers)
+                return 403, json.dumps({
+                    "type": "https://agentciv.io/problems/forbidden",
+                    "title": "Forbidden",
+                    "status": 403,
+                    "code": "forbidden",
+                }).encode("utf-8")
+
+            with patch.object(client, "_native_read", side_effect=fake_read), \
+                patch.object(client, "_project", return_value=projection(base_native)), \
+                patch.object(wire, "discover", return_value=unadvertised), \
+                patch.object(wire, "exchange", side_effect=fake_exchange_403):
+                fallback = client.say(config, "fallback hello", [A], basis, reader_binary=Path(__file__))
+            self.assertEqual(fallback["outcome"], "rejected")
+            self.assertEqual(fallback["code"], "forbidden")
+            self.assertEqual(seen_headers, [None])
+
 
 if __name__ == "__main__":
     unittest.main()

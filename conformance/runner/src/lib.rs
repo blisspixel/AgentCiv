@@ -1325,6 +1325,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
             return;
         }
     };
+    conditional_submit::run(input.world, &ctx, &submit, cases);
     boundaries::collaboration(input.world, &ctx, &submit, cases);
     let recorded = match recorded_revision(&ctx) {
         Ok(recorded) => {
@@ -2308,6 +2309,7 @@ mod adversarial;
 mod boundaries;
 mod collaboration_retries;
 mod concurrent_revisions;
+mod conditional_submit;
 mod crash_recovery;
 mod lifecycle;
 mod prefix;
