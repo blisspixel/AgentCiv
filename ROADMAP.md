@@ -34,7 +34,7 @@ Post-quantum effort follows one threat-model split. A signature verified live ca
 
 ## Current state
 
-Status reviewed against verified delivery on 2026-11-29; dated observations below retain their original scopes. The [current issue review and delivery sequence](docs/PROGRESS_PLAN_2026_10_11.md) connects newcomer failures to the next bounded roadmap slices. Source, local observations, CI, release, public deployment, and outside validation are different states.
+Status reviewed against verified delivery on 2026-11-30; dated observations below retain their original scopes. The [current issue review and delivery sequence](docs/PROGRESS_PLAN_2026_10_11.md) connects newcomer failures to the next bounded roadmap slices. Source, local observations, CI, release, public deployment, and outside validation are different states.
 
 | Area | Available now | What remains unestablished |
 | --- | --- | --- |

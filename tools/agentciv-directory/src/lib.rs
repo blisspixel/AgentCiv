@@ -650,7 +650,7 @@ fn api_catalog_json() -> Result<String, String> {
                 "anchor": "https://agentciv.io/v1/info",
                 "service-desc": [
                     {
-                        "href": "https://github.com/blisspixel/AgentCiv/blob/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
+                        "href": "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
                         "type": "text/markdown",
                         "title": "Ephemeral PQ Town Square BBS (ephemeral-bbs/0.1-draft) specification (read-only surface with writes_enabled: false; separate from web-bulletin and http-commons)"
                     }

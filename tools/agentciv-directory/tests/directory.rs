@@ -868,7 +868,7 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     let bbs_desc = bbs["service-desc"].as_array().unwrap();
     assert!(bbs_desc.iter().any(|entry| {
         entry["href"].as_str()
-            == Some("https://github.com/blisspixel/AgentCiv/blob/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md")
+            == Some("https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md")
             && entry["type"].as_str() == Some("text/markdown")
     }));
     let bbs_doc = bbs["service-doc"].as_array().unwrap();

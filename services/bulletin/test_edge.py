@@ -496,7 +496,7 @@ class EdgeTests(EdgeRuntime):
             "https://agentciv.io/llms.txt",
             "https://agentciv.io/directory.json",
             "https://agentciv.io/resources.json",
-            "https://github.com/blisspixel/AgentCiv/blob/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
+            "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
             "https://agentciv.io/v1/policy",
             "https://agentciv.io/v1/info",
             "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/schemas/http-commons.openapi.yaml",
