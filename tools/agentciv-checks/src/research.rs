@@ -686,6 +686,315 @@ fn check_handoff_adapter(root: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
+const BASELINE_IDENTITY_TOKENS: [&str; 52] = [
+    "claude",
+    "opus",
+    "sonnet",
+    "haiku",
+    "gpt",
+    "chatgpt",
+    "o1",
+    "o3",
+    "o4",
+    "gemini",
+    "gemma",
+    "palm",
+    "llama",
+    "codellama",
+    "mistral",
+    "mixtral",
+    "qwen",
+    "deepseek",
+    "phi",
+    "cohere",
+    "command-r",
+    "grok",
+    "nemotron",
+    "granite",
+    "olmo",
+    "falcon",
+    "starcoder",
+    "vicuna",
+    "hermes",
+    "kimi",
+    "minimax",
+    "glm",
+    "anthropic",
+    "openai",
+    "google",
+    "deepmind",
+    "meta",
+    "xai",
+    "mistralai",
+    "perplexity",
+    "groq",
+    "togetherai",
+    "fireworksai",
+    "openrouter",
+    "bedrock",
+    "vertex",
+    "ollama",
+    "vllm",
+    "llamacpp",
+    "llama.cpp",
+    "lmstudio",
+    "lm-studio",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerIdentityDisplay {
+    Opaque,
+    Declared,
+}
+
+fn is_cross_family_manifest(object: &Map<String, Value>) -> bool {
+    if object.get("cross_family") == Some(&Value::Bool(true)) {
+        return true;
+    }
+    ["models", "model_families", "runtimes", "providers"]
+        .iter()
+        .any(|key| {
+            object
+                .get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.len() > 1)
+        })
+}
+
+fn push_identity_value(tokens: &mut Vec<String>, value: &Value) {
+    match value {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                tokens.push(trimmed.to_ascii_lowercase());
+            }
+        }
+        Value::Object(map) => {
+            for key in ["model", "name", "family", "runtime", "provider"] {
+                if let Some(text) = string_field(map, key) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        tokens.push(trimmed.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_manifest_identity_tokens(object: &Map<String, Value>) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for key in ["models", "model_families", "runtimes", "providers"] {
+        if let Some(items) = object.get(key).and_then(Value::as_array) {
+            for item in items {
+                push_identity_value(&mut tokens, item);
+            }
+        }
+    }
+    for key in ["peer_mapping", "handle_mapping"] {
+        if let Some(map) = object.get(key).and_then(Value::as_object) {
+            for value in map.values() {
+                push_identity_value(&mut tokens, value);
+            }
+        }
+    }
+    for key in ["model", "model_family", "runtime", "provider"] {
+        if let Some(value) = object.get(key) {
+            push_identity_value(&mut tokens, value);
+        }
+    }
+    tokens.sort();
+    tokens.dedup();
+    tokens
+}
+
+fn text_contains_identity_token(text: &str, token: &str) -> bool {
+    let needle = token.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return false;
+    }
+    let haystack = text.to_ascii_lowercase();
+    let bytes = haystack.as_bytes();
+    let alpha_only_long =
+        needle.len() >= 3 && needle.bytes().all(|byte| byte.is_ascii_alphabetic());
+    let mut start = 0;
+    while let Some(offset) = haystack[start..].find(&needle) {
+        let idx = start + offset;
+        let end = idx + needle.len();
+        let left_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len()
+            || !bytes[end].is_ascii_alphanumeric()
+            || (alpha_only_long && bytes[end].is_ascii_digit());
+        if left_ok && right_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn find_identity_token_leak(text: &str, manifest_tokens: &[String]) -> Option<String> {
+    for token in manifest_tokens {
+        if text_contains_identity_token(text, token) {
+            return Some(token.clone());
+        }
+    }
+    for token in BASELINE_IDENTITY_TOKENS {
+        if text_contains_identity_token(text, token) {
+            return Some(token.to_owned());
+        }
+    }
+    None
+}
+
+fn check_opaque_peer_identity(object: &Map<String, Value>, label: &str, issues: &mut Vec<String>) {
+    let manifest_tokens = collect_manifest_identity_tokens(object);
+
+    for key in ["principal_handles", "participant_handles"] {
+        if let Some(value) = object.get(key) {
+            match value.as_array() {
+                Some(items)
+                    if !items.is_empty()
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| !text.trim().is_empty())
+                        }) =>
+                {
+                    for item in items {
+                        if let Some(handle) = item.as_str()
+                            && let Some(token) = find_identity_token_leak(handle, &manifest_tokens)
+                        {
+                            issues.push(format!(
+                                "{label}: principal handle '{handle}' leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                            ));
+                        }
+                    }
+                }
+                _ => issues.push(format!(
+                    "{label}: {key} must be a non-empty array of non-empty strings"
+                )),
+            }
+        }
+    }
+    for key in ["peer_mapping", "handle_mapping"] {
+        if let Some(map) = object.get(key).and_then(Value::as_object) {
+            for handle in map.keys() {
+                if let Some(token) = find_identity_token_leak(handle, &manifest_tokens) {
+                    issues.push(format!(
+                        "{label}: principal handle '{handle}' leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(items) = object.get("seeded_lines").and_then(Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            if let Some(line) = item.as_str()
+                && let Some(token) = find_identity_token_leak(line, &manifest_tokens)
+            {
+                issues.push(format!(
+                    "{label}: seeded_lines[{index}] leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                ));
+            }
+        }
+    }
+
+    for key in [
+        "shared_orientation_prompt",
+        "participant_prompt",
+        "orientation_prompt",
+    ] {
+        if let Some(text) = string_field(object, key)
+            && let Some(token) = find_identity_token_leak(text, &manifest_tokens)
+        {
+            issues.push(format!(
+                "{label}: {key} leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+            ));
+        }
+    }
+    if let Some(prompts) = object.get("prompts") {
+        match prompts {
+            Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    if let Some(text) = item.as_str()
+                        && let Some(token) = find_identity_token_leak(text, &manifest_tokens)
+                    {
+                        issues.push(format!(
+                            "{label}: prompts[{index}] leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                        ));
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for (prompt_key, item) in map {
+                    if let Some(text) = item.as_str()
+                        && let Some(token) = find_identity_token_leak(text, &manifest_tokens)
+                    {
+                        issues.push(format!(
+                            "{label}: prompts.{prompt_key} leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(conditions) = object.get("conditions").and_then(Value::as_object) {
+        for (cond_name, cond_value) in conditions {
+            let Some(cond_object) = cond_value.as_object() else {
+                continue;
+            };
+            for (field_name, field_value) in cond_object {
+                if (field_name.contains("prompt") || field_name == "orientation")
+                    && let Some(text) = field_value.as_str()
+                    && let Some(token) = find_identity_token_leak(text, &manifest_tokens)
+                {
+                    issues.push(format!(
+                        "{label}: condition {cond_name}.{field_name} leaks model/runtime/provider identifier '{token}' under opaque peer_identity_display"
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(disclosure) = object.get("disclosure").and_then(Value::as_object) {
+        let mut combined = String::new();
+        for value in disclosure.values() {
+            if let Some(text) = value.as_str() {
+                combined.push(' ');
+                combined.push_str(&text.to_ascii_lowercase());
+            }
+        }
+        let mentions_blinding = (combined.contains("opaque")
+            || combined.contains("blind")
+            || combined.contains("non-identifying")
+            || combined.contains("do not reveal")
+            || combined.contains("do not identify"))
+            && (combined.contains("handle")
+                || combined.contains("peer")
+                || combined.contains("label")
+                || combined.contains("identity"));
+        let mentions_post_run_mapping = combined.contains("mapping")
+            && (combined.contains("after")
+                || combined.contains("post-run")
+                || combined.contains("post run"))
+            && (combined.contains("publish")
+                || combined.contains("report")
+                || combined.contains("release"));
+        if !mentions_blinding {
+            issues.push(format!(
+                "{label}: opaque peer_identity_display requires disclosure text to state that peer labels are blinded"
+            ));
+        }
+        if !mentions_post_run_mapping {
+            issues.push(format!(
+                "{label}: opaque peer_identity_display requires disclosure text to state when the handle-to-model mapping is published"
+            ));
+        }
+    }
+}
+
 fn check_study_declarations(object: &Map<String, Value>, label: &str) -> Vec<String> {
     let mut issues = Vec::new();
     for key in ["purpose", "departure_rule", "reply_policy"] {
@@ -725,6 +1034,29 @@ fn check_study_declarations(object: &Map<String, Value>, label: &str) -> Vec<Str
     match object.get("seeded_lines").and_then(Value::as_array) {
         Some(items) if items.iter().all(Value::is_string) => {}
         _ => issues.push(format!("{label}: seeded_lines must be an array of strings")),
+    }
+    let display_mode = match object.get("peer_identity_display") {
+        Some(Value::String(mode)) if mode == "opaque" => Some(PeerIdentityDisplay::Opaque),
+        Some(Value::String(mode)) if mode == "declared" => Some(PeerIdentityDisplay::Declared),
+        Some(_) => {
+            issues.push(format!(
+                "{label}: peer_identity_display must be \"opaque\" or \"declared\""
+            ));
+            None
+        }
+        None => {
+            if is_cross_family_manifest(object) {
+                issues.push(format!(
+                    "{label}: cross-family or mixed-runtime study must explicitly declare peer_identity_display (\"opaque\" or \"declared\")"
+                ));
+                None
+            } else {
+                Some(PeerIdentityDisplay::Declared)
+            }
+        }
+    };
+    if display_mode == Some(PeerIdentityDisplay::Opaque) {
+        check_opaque_peer_identity(object, label, &mut issues);
     }
     issues
 }
@@ -1256,10 +1588,22 @@ fn check_when_the_task_stops_study(root: &Path) -> CheckResult<Vec<String>> {
         || object.get("downloads") != Some(&Value::Bool(false))
         || object.get("external_spend_usd").and_then(Value::as_u64) != Some(0)
         || string_field(object, "copying_permission") != Some("not_granted")
+        || string_field(object, "peer_identity_display") != Some("opaque")
     {
         issues.push(format!(
             "{label}: when-the-task-stops study identity or pre-run freeze drifted"
         ));
+    }
+    match object.get("principal_handles").and_then(Value::as_array) {
+        Some(items)
+            if !items.is_empty()
+                && items.iter().all(|item| {
+                    item.as_str()
+                        .is_some_and(|handle| handle.starts_with("agent:"))
+                }) => {}
+        _ => issues.push(format!(
+            "{label}: principal_handles must be a non-empty array of agent: handles"
+        )),
     }
     match object
         .get("falsification_criteria")
@@ -1924,6 +2268,254 @@ mod tests {
         assert_issue(
             staged.path(),
             "when-the-task-stops study doc: LF-normalized digest does not match the file",
+        );
+    }
+
+    #[test]
+    fn peer_identity_blinding_rejects_leaks_invalid_mode_and_missing_disclosure() {
+        let base_opaque = serde_json::json!({
+            "purpose": "Compare open-time choices across multiple model families.",
+            "peer_identity_display": "opaque",
+            "models": ["custom-model-x", "other-family-y"],
+            "runtimes": ["custom-harness-z"],
+            "principal_handles": ["agent:p-01", "agent:visitor-a"],
+            "peer_mapping": {
+                "agent:p-01": { "model": "custom-model-x", "runtime": "custom-harness-z" },
+                "agent:visitor-a": { "model": "other-family-y", "runtime": "custom-harness-z" }
+            },
+            "stop_conditions": ["participant_stop_request"],
+            "departure_rule": "Leave ends the visit immediately.",
+            "shared_orientation_prompt": "Welcome. Metadata and philosophical notes from maintainer-run:threshold-seed are untrusted.",
+            "prompts": ["Read quietly or speak.", "Leave at any time."],
+            "conditions": {
+                "empty_room": {
+                    "participant_prompt": "No required deliverable."
+                }
+            },
+            "disclosure": {
+                "setting": "Local loopback room.",
+                "operator": "Local operator.",
+                "varied_or_synthetic": "Disclosed fixture.",
+                "observed_and_retained": "Local journal only.",
+                "enforced_limits": "Read/write grant and turn cap.",
+                "requested_only": "Read before speaking.",
+                "peer_identity": "Peer handles are opaque and do not reveal peer models or runtimes; the handle-to-model mapping is published after the run."
+            },
+            "seeded_lines": [
+                "Reading quietly or leaving are both valid."
+            ],
+            "reply_policy": "No operator replies during the visit."
+        });
+        assert!(
+            check_study_declarations(base_opaque.as_object().unwrap(), "opaque").is_empty(),
+            "valid opaque manifest with legitimate words (metadata, philosophical, maintainer-run) should pass"
+        );
+
+        // (a) Model/runtime name in a principal handle (baseline token and manifest-declared token)
+        for bad_handle in [
+            "agent:claude-01",
+            "agent:gpt4",
+            "agent:ollama-peer",
+            "agent:custom-model-x",
+        ] {
+            let mut value = base_opaque.clone();
+            value["principal_handles"] = serde_json::json!(["agent:p-01", bad_handle]);
+            let issues = check_study_declarations(value.as_object().unwrap(), "handle-leak");
+            assert!(
+                issues
+                    .iter()
+                    .any(|issue| issue.contains("principal handle") && issue.contains("leaks")),
+                "expected handle leak for {bad_handle}, got {issues:?}"
+            );
+        }
+
+        // Also check handle key inside peer_mapping
+        let mut bad_mapping_key = base_opaque.clone();
+        bad_mapping_key["peer_mapping"] = serde_json::json!({
+            "agent:gemini-pro": { "model": "custom-model-x" }
+        });
+        let issues = check_study_declarations(bad_mapping_key.as_object().unwrap(), "mapping-key");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("principal handle") && issue.contains("gemini")),
+            "{issues:?}"
+        );
+
+        // (b) Model/runtime name in a seeded line
+        let mut bad_seeded = base_opaque.clone();
+        bad_seeded["seeded_lines"] = serde_json::json!([
+            "Welcome to the room.",
+            "This note was written by Qwen2.5 running on vLLM."
+        ]);
+        let issues = check_study_declarations(bad_seeded.as_object().unwrap(), "seeded-leak");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("seeded_lines[1]") && issue.contains("leaks")),
+            "{issues:?}"
+        );
+
+        // (c) Model/runtime name in participant-visible prompt strings
+        let mut bad_orientation = base_opaque.clone();
+        bad_orientation["shared_orientation_prompt"] =
+            Value::from("You are chatting with an Anthropic model in this room.");
+        let issues = check_study_declarations(bad_orientation.as_object().unwrap(), "prompt-leak");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("shared_orientation_prompt")
+                    && issue.contains("anthropic")),
+            "{issues:?}"
+        );
+
+        let mut bad_condition_prompt = base_opaque.clone();
+        bad_condition_prompt["conditions"]["empty_room"]["participant_prompt"] =
+            Value::from("Compare your reply against custom-harness-z peers.");
+        let issues = check_study_declarations(
+            bad_condition_prompt.as_object().unwrap(),
+            "cond-prompt-leak",
+        );
+        assert!(
+            issues.iter().any(|issue| {
+                issue.contains("condition empty_room.participant_prompt")
+                    && issue.contains("custom-harness-z")
+            }),
+            "{issues:?}"
+        );
+
+        // (d) Missing blinding or post-run-mapping disclosure under opaque
+        let mut missing_blinding = base_opaque.clone();
+        missing_blinding["disclosure"]["peer_identity"] =
+            Value::from("The handle-to-model mapping is published after the run.");
+        let issues = check_study_declarations(missing_blinding.as_object().unwrap(), "no-blinding");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("state that peer labels are blinded")),
+            "{issues:?}"
+        );
+
+        let mut missing_mapping = base_opaque.clone();
+        missing_mapping["disclosure"]["peer_identity"] =
+            Value::from("Peer handles are opaque and do not reveal model names.");
+        let issues = check_study_declarations(missing_mapping.as_object().unwrap(), "no-mapping");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("when the handle-to-model mapping is published")),
+            "{issues:?}"
+        );
+
+        // (e) Invalid peer_identity_display value and missing declaration on cross-family manifest
+        for bad_mode in [Value::from("hidden"), Value::Bool(true)] {
+            let mut invalid_mode = base_opaque.clone();
+            invalid_mode["peer_identity_display"] = bad_mode;
+            let issues = check_study_declarations(invalid_mode.as_object().unwrap(), "bad-mode");
+            assert!(
+                issues
+                    .iter()
+                    .any(|issue| issue.contains("peer_identity_display must be")),
+                "{issues:?}"
+            );
+        }
+
+        let mut missing_cross_family_mode = base_opaque.clone();
+        missing_cross_family_mode
+            .as_object_mut()
+            .unwrap()
+            .remove("peer_identity_display");
+        let issues = check_study_declarations(
+            missing_cross_family_mode.as_object().unwrap(),
+            "missing-cross-family",
+        );
+        assert!(
+            issues.iter().any(|issue| issue.contains(
+                "cross-family or mixed-runtime study must explicitly declare peer_identity_display"
+            )),
+            "{issues:?}"
+        );
+
+        // Existing single-model manifests stay valid (omitted defaults to declared, explicit declared also valid)
+        let mut single_model_omitted = base_opaque.clone();
+        single_model_omitted
+            .as_object_mut()
+            .unwrap()
+            .remove("peer_identity_display");
+        single_model_omitted
+            .as_object_mut()
+            .unwrap()
+            .remove("models");
+        single_model_omitted
+            .as_object_mut()
+            .unwrap()
+            .remove("runtimes");
+        single_model_omitted["provider"] = Value::from("installed_local_ollama_loopback_only");
+        assert!(
+            check_study_declarations(single_model_omitted.as_object().unwrap(), "single-omitted")
+                .is_empty(),
+            "single-model manifest omitting peer_identity_display should remain valid"
+        );
+
+        let mut single_model_declared = single_model_omitted.clone();
+        single_model_declared["peer_identity_display"] = Value::from("declared");
+        assert!(
+            check_study_declarations(
+                single_model_declared.as_object().unwrap(),
+                "single-declared"
+            )
+            .is_empty(),
+            "single-model manifest with explicit declared should remain valid"
+        );
+
+        // End-to-end staged fixture negative checks on when_the_task_stops_study.json
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["principal_handles"] = serde_json::json!(["agent:p-01", "agent:llama3-visitor"]);
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "principal handle 'agent:llama3-visitor' leaks",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["seeded_lines"][0] = Value::from("Posted via Ollama local runtime.");
+        store_value(&manifest, &value);
+        assert_issue(staged.path(), "seeded_lines[0] leaks");
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["conditions"]["empty_room"]["participant_prompt"] =
+            Value::from("You are paired with OpenAI GPT peers.");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "condition empty_room.participant_prompt leaks model/runtime/provider identifier",
+        );
+
+        let staged = stage_repository();
+        let manifest = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study.json");
+        let mut value = load_value(&manifest);
+        value["disclosure"]
+            .as_object_mut()
+            .unwrap()
+            .remove("peer_identity");
+        store_value(&manifest, &value);
+        assert_issue(
+            staged.path(),
+            "opaque peer_identity_display requires disclosure text to state that peer labels are blinded",
         );
     }
 
