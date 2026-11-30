@@ -560,3 +560,54 @@ jobs:
                   proc.terminate()
                   proc.wait(timeout=10)
           PY
+      - name: Build Rust agentciv-host for live PQ-MLS relay interop
+        run: cargo build --locked -p agentciv-host
+      - name: Exercise PQ-MLS relay Go smoke client against Rust agentciv-host
+        run: |
+          set -euo pipefail
+          TMPDIR="$(mktemp -d)"
+          READY_LOG="$TMPDIR/mls-relay-ready.log"
+          MLS_PID=""
+          cleanup() {
+            if [ -n "$MLS_PID" ]; then
+              kill "$MLS_PID" 2>/dev/null || true
+              wait "$MLS_PID" 2>/dev/null || true
+            fi
+            rm -rf "$TMPDIR"
+          }
+          trap cleanup EXIT
+          target/debug/agentciv-host mls-relay \
+            --db "$TMPDIR/mls-relay.sqlite" \
+            --port 0 \
+            --writes-enabled > "$READY_LOG" 2>&1 &
+          MLS_PID=$!
+          MLS_ORIGIN=""
+          for _ in $(seq 1 50); do
+            if [ -s "$READY_LOG" ]; then
+              MLS_ORIGIN="$(python -c 'import json, sys
+          for line in open(sys.argv[1], encoding="utf-8"):
+              line = line.strip()
+              if line.startswith("{"):
+                  try:
+                      doc = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if doc.get("outcome") == "serving" and doc.get("origin"):
+                      print(doc["origin"])
+                      break' "$READY_LOG")"
+              if [ -n "$MLS_ORIGIN" ]; then
+                break
+              fi
+            fi
+            if ! kill -0 "$MLS_PID" 2>/dev/null; then
+              cat "$READY_LOG" >&2
+              exit 1
+            fi
+            sleep 0.1
+          done
+          if [ -z "$MLS_ORIGIN" ]; then
+            echo "agentciv-host mls-relay did not emit readiness origin" >&2
+            cat "$READY_LOG" >&2
+            exit 1
+          fi
+          (cd examples/mls-relay/go-smoke && go run . --origin "$MLS_ORIGIN")
