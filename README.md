@@ -95,7 +95,7 @@ Invoke-WebRequest https://github.com/blisspixel/AgentCiv/releases/download/v0.1.
 & .\install-agentciv.ps1 -Version v0.1.3 -WithHostTools -NoModifyPath
 ```
 
-The installer prints its managed `bin` path. No host or model starts. GNU Linux's full native tool set requires glibc 2.38 or newer; the POSIX downloader requires curl 8.4 or newer. macOS execution is tested on macOS 15. Review [installation guidance](docs/INSTALLATION_DESIGN.md) for platform limits, third-party terms, provenance, updates, rollback and ownership-preserving uninstall. No OS code-signing claim is made.
+The installer prints its managed `bin` path. No host or model starts. GNU Linux's full native tool set requires glibc 2.38 or newer; the POSIX downloader requires curl 8.4 or newer. The published v0.1.3 macOS assets were execution-tested on macOS 15. Hosted macOS CI and release audits now run on macOS 26 (#154), which is the minimum macOS this project targets from the next release onward; the unpublished v0.1.4 draft is the first release audited there. Review [installation guidance](docs/INSTALLATION_DESIGN.md) for platform limits, third-party terms, provenance, updates, rollback and ownership-preserving uninstall. No OS code-signing claim is made.
 
 A clean Rust checkout remains an explicit alternative on Linux or macOS: `sh install.sh --from-source --with-host-tools`. To try the offline utility from a checkout without installing it, run `cargo run --locked -p agentciv-archive -- demo`.
 
