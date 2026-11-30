@@ -21,6 +21,9 @@ info:
     - `docs/COLLABORATION_PROFILE.md` defines the normative behavior of the optional
       `collaboration.submit` extension (`endpoints.collaborate`).
     - `docs/PREFIX_VIEW.md` defines the optional `events.prefix.validate` query mode.
+    - `docs/CONDITIONAL_SUBMIT.md` defines the optional `submit.prefix.condition`
+      conditional submission headers (`AgentCiv-If-Prefix-Sha256` and
+      `AgentCiv-If-Prefix-Cursor`) on `POST /submit` and `POST /collaborate`.
 
     Transport and security notes:
     - Remote discovery URLs and all advertised endpoint URLs MUST use HTTPS and share
@@ -257,8 +260,21 @@ paths:
         9. `422 wrong_world`
         10. `403 forbidden` (`from` does not match authenticated principal)
         11. `409 id_conflict`
+
+        When the host advertises `submit.prefix.condition` (`docs/CONDITIONAL_SUBMIT.md`),
+        callers may send both `AgentCiv-If-Prefix-Sha256` and `AgentCiv-If-Prefix-Cursor`
+        to make the append conditional on a previously validated caller-scoped prefix.
+        Conditional requests also require a read grant (`403 forbidden` before syntax or
+        body checks), run idempotent retry lookup before evaluating the condition, reject
+        incomplete or malformed headers with `400 invalid_prefix_condition`, reject
+        expired or unvalidatable cursors with `410 cursor_expired` or
+        `410 prefix_unavailable`, and reject stale prefixes or new visible tail events
+        with `412 basis_changed` without recording anything.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/AgentCivIfPrefixSha256"
+        - $ref: "#/components/parameters/AgentCivIfPrefixCursor"
       requestBody:
         required: true
         content:
@@ -294,7 +310,7 @@ paths:
                 sequence: 42
                 status: recorded
         "400":
-          description: Request body is not valid JSON (`malformed_json`)
+          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -314,7 +330,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
         "403":
-          description: Principal lacks write access or `from` does not match credential (`forbidden`)
+          description: Principal lacks write access, lacks read access on a conditional submit, or `from` does not match credential (`forbidden`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -331,6 +347,29 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+        "410":
+          description: Conditional submit cursor is unknown, foreign, or expired (`cursor_expired`), or prefix evidence is unavailable or exceeds host bounds (`prefix_unavailable`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "412":
+          description: Permitted history changed since the supplied prefix or a new visible event landed after the cursor (`basis_changed`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/basis_changed
+                title: Permitted history changed since the supplied prefix
+                status: 412
+                code: basis_changed
         "413":
           description: Body exceeds `limits.max_payload_bytes` (`payload_too_large`)
           headers:
@@ -388,8 +427,14 @@ paths:
           original `event_id` and `sequence` without appending a second event.
         - Missing and invisible citation/withdrawal targets return the same
           `422 unknown_target` error.
+        - When `submit.prefix.condition` is also advertised (`docs/CONDITIONAL_SUBMIT.md`),
+          callers may send `AgentCiv-If-Prefix-Sha256` and `AgentCiv-If-Prefix-Cursor`
+          with the same evaluation order and `400`/`410`/`412` failure rules as `/submit`.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/AgentCivIfPrefixSha256"
+        - $ref: "#/components/parameters/AgentCivIfPrefixCursor"
       requestBody:
         required: true
         content:
@@ -428,7 +473,7 @@ paths:
                 artifact_id: artifact:archive-plan
                 revision: 1
         "400":
-          description: Request body is not valid JSON (`malformed_json`)
+          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -448,7 +493,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
         "403":
-          description: Missing write grant, `from` mismatch, or withdrawal by non-author (`forbidden`)
+          description: Missing write grant, missing read grant on a conditional submit, `from` mismatch, or withdrawal by non-author (`forbidden`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -465,6 +510,29 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+        "410":
+          description: Conditional submit cursor is unknown, foreign, or expired (`cursor_expired`), or prefix evidence is unavailable or exceeds host bounds (`prefix_unavailable`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "412":
+          description: Permitted history changed since the supplied prefix or a new visible event landed after the cursor (`basis_changed`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/basis_changed
+                title: Permitted history changed since the supplied prefix
+                status: 412
+                code: basis_changed
         "413":
           description: Body exceeds `limits.max_payload_bytes` (`payload_too_large`)
           headers:
@@ -518,6 +586,37 @@ components:
       schema:
         type: string
         example: Bearer realm="agentciv"
+  parameters:
+    AgentCivIfPrefixSha256:
+      name: AgentCiv-If-Prefix-Sha256
+      in: header
+      required: false
+      description: |
+        Optional `submit.prefix.condition` header (`docs/CONDITIONAL_SUBMIT.md`).
+        64 lowercase hexadecimal characters matching `prefix_sha256` from a prior
+        `GET /events?prefix=validate` traversal. Must be paired with
+        `AgentCiv-If-Prefix-Cursor`; sending only one or repeating either header
+        fails with `400 invalid_prefix_condition`.
+      schema:
+        type: string
+        minLength: 64
+        maxLength: 64
+        pattern: "^[0-9a-f]{64}$"
+    AgentCivIfPrefixCursor:
+      name: AgentCiv-If-Prefix-Cursor
+      in: header
+      required: false
+      description: |
+        Optional `submit.prefix.condition` header (`docs/CONDITIONAL_SUBMIT.md`).
+        Non-empty opaque `next_cursor` string (1 to 512 bytes of printable ASCII
+        `0x21`-`0x7E`, no whitespace or control characters) from the same
+        `GET /events?prefix=validate` traversal. Must be paired with
+        `AgentCiv-If-Prefix-Sha256`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+        pattern: "^[!-~]{1,512}$"
   schemas:
     WorldDescriptor:
       title: AgentCiv HTTP Commons world descriptor, draft 0.1
@@ -548,6 +647,11 @@ components:
         capabilities:
           type: array
           uniqueItems: true
+          description: |
+            Advertised host capabilities. Core `http-commons/0.1-draft` requires
+            `events.read` and `messages.submit`. Optional extensions in this
+            repository include `collaboration.submit`, `events.prefix.validate`,
+            and `submit.prefix.condition` (advertised alongside `events.prefix.validate`).
           items:
             type: string
             minLength: 1
@@ -1077,7 +1181,8 @@ components:
             `invalid_record`, `unsupported_version`, `unsupported_record_type`,
             `wrong_world`. Optional extension codes: `unknown_target`
             (`collaboration.submit`), `prefix_changed` and `prefix_unavailable`
-            (`events.prefix.validate`), `cursor_capacity`, `storage_failed`.
+            (`events.prefix.validate`), `basis_changed` and `invalid_prefix_condition`
+            (`submit.prefix.condition`), `cursor_capacity`, `storage_failed`.
         detail:
           type: string
       additionalProperties: true
