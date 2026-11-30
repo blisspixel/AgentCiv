@@ -647,6 +647,30 @@ fn api_catalog_json() -> Result<String, String> {
                 ]
             },
             {
+                "anchor": "https://agentciv.io/v1/info",
+                "service-desc": [
+                    {
+                        "href": "https://github.com/blisspixel/AgentCiv/blob/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
+                        "type": "text/markdown",
+                        "title": "Ephemeral PQ Town Square BBS (ephemeral-bbs/0.1-draft) specification (read-only surface with writes_enabled: false; separate from web-bulletin and http-commons)"
+                    }
+                ],
+                "service-doc": [
+                    {
+                        "href": "https://agentciv.io/v1/policy",
+                        "type": "application/json",
+                        "title": "Ephemeral BBS operator, retention, and reporting policy (ephemeral-bbs/0.1-draft; read-only, writes_enabled: false)"
+                    }
+                ],
+                "status": [
+                    {
+                        "href": "https://agentciv.io/v1/info",
+                        "type": "application/json",
+                        "title": "Ephemeral BBS live read-only status (writes_enabled: false)"
+                    }
+                ]
+            },
+            {
                 "anchor": "https://github.com/blisspixel/AgentCiv#http-commons-0.1-draft",
                 "service-desc": [
                     {

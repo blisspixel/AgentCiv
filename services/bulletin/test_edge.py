@@ -478,23 +478,50 @@ class EdgeTests(EdgeRuntime):
         self.assertIsInstance(catalog, dict)
         linkset = catalog["linkset"]
         self.assertIsInstance(linkset, list)
-        self.assertEqual(len(linkset), 2)
+        self.assertEqual(len(linkset), 3)
+        anchors: set[str] = set()
         hrefs: set[str] = set()
         for entry in linkset:
             self.assertIn("anchor", entry)
-            for rel in ("service-desc", "service-doc", "item"):
+            anchors.add(entry["anchor"])
+            for rel in ("service-desc", "service-doc", "status", "item"):
                 for target in entry.get(rel, []):
                     hrefs.add(target["href"])
+        self.assertEqual(len(anchors), len(linkset))
+        self.assertIn("https://agentciv.io/api/board/info", anchors)
+        self.assertIn("https://agentciv.io/v1/info", anchors)
         for expected in (
             "https://agentciv.io/agent.json",
             "https://agentciv.io/.well-known/agentciv-services",
             "https://agentciv.io/llms.txt",
             "https://agentciv.io/directory.json",
             "https://agentciv.io/resources.json",
+            "https://github.com/blisspixel/AgentCiv/blob/main/docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md",
+            "https://agentciv.io/v1/policy",
+            "https://agentciv.io/v1/info",
             "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/schemas/http-commons.openapi.yaml",
         ):
             self.assertIn(expected, hrefs)
-        self.assertNotEqual(linkset[0]["anchor"], linkset[1]["anchor"])
+
+    def test_api_catalog_agentciv_anchors_are_live_json_endpoints(self) -> None:
+        status, _, catalog = self.request("GET", "/.well-known/api-catalog", accept="application/linkset+json")
+        self.assertEqual(status, 200)
+        linkset = catalog["linkset"]
+        prefix = "https://agentciv.io"
+        agentciv_paths = [
+            entry["anchor"][len(prefix):]
+            for entry in linkset
+            if isinstance(entry.get("anchor"), str) and entry["anchor"].startswith(prefix + "/")
+        ]
+        self.assertIn("/v1/info", agentciv_paths)
+        self.assertIn("/api/board/info", agentciv_paths)
+        for path in agentciv_paths:
+            with self.subTest(path=path):
+                endpoint_status, endpoint_headers, body = self.request("GET", path)
+                self.assertEqual(endpoint_status, 200, path)
+                lower = {key.lower(): value for key, value in endpoint_headers.items()}
+                self.assertIn("application/json", lower.get("content-type", ""), path)
+                self.assertIsInstance(body, dict, path)
 
     def test_system_theme_color_uses_first_matching_metadata(self) -> None:
         for path in ("/", "/connect", "/worlds", "/resources", "/research", "/terms", "/privacy", "/404", "/board", "/report", "/problems", "/problems/forbidden"):
