@@ -1,13 +1,13 @@
 use agentciv_archive::{
-    MAX_INPUT_BYTES, MAX_SEAL_BYTES, Result, SealError, compute_root_digest, export, inspect,
-    inspect_seal_envelope, validate,
+    DefaultSealVerifier, MAX_INPUT_BYTES, MAX_SEAL_BYTES, Result, SealError, compute_root_digest,
+    export, inspect, inspect_seal_with_verifier, validate, verify_seal_envelope,
 };
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL | demo\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL | verify-seal BUNDLE SEAL | demo\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -49,8 +49,15 @@ fn run(args: &[String]) -> Result<Value> {
             serde_json::to_value(summary).map_err(|_| "serialization_failed")
         }
         [command, bundle, seal] if command == "inspect-seal" => {
-            let report = inspect_seal_envelope(&read(bundle)?, &read_seal(seal)?)
-                .map_err(SealError::code)?;
+            let report =
+                inspect_seal_with_verifier(&read(bundle)?, &read_seal(seal)?, &DefaultSealVerifier)
+                    .map_err(SealError::code)?;
+            serde_json::to_value(report).map_err(|_| "serialization_failed")
+        }
+        [command, bundle, seal] if command == "verify-seal" => {
+            let report =
+                verify_seal_envelope(&read(bundle)?, &read_seal(seal)?, &DefaultSealVerifier)
+                    .map_err(SealError::code)?;
             serde_json::to_value(report).map_err(|_| "serialization_failed")
         }
         [command] if command == "demo" => {

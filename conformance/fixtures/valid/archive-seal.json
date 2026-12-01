@@ -4,9 +4,9 @@
   "root_digest_sha256": "bc224d697588335d506c348475b162b4e8a7100d4bd631e9a293510bcb289acc",
   "preimage_version": "agentciv-archive-seal-v1",
   "alg": "ed25519",
-  "key_id": "e469e588b7ee7248b6787c6b9343436b61d4ef0c049209b19253acb9709ab82b",
-  "pubkey_b64": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
-  "signature_b64": "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA==",
-  "sealed_at": "2026-11-26T00:00:00Z",
-  "signer_note": "Synthetic structural fixture; signature bytes are placeholder data."
+  "key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447",
+  "pubkey_b64": "LAXGEOGg+3pTJ9LcJ06+CpKAby3TD3zJvVJiG7kK9+E=",
+  "signature_b64": "bvsSu0QQpcIXS+EqfeRmDAEkI4ur+Dtv2ftymKaE4dRukNQoXQ/5E8N6ll8qmUxgBEU+uGmz0E4ZIoxFL+dCAw==",
+  "sealed_at": "2026-12-01T00:00:00Z",
+  "signer_note": "Public test key from archive-seal-crypto-vectors; never use it to seal real records."
 }

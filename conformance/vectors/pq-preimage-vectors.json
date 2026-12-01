@@ -2,7 +2,7 @@
   "format": "agentciv-pq-preimage-vectors/0.1",
   "notes": [
     "Language-neutral deterministic test vectors for cross-tier PQ key_id/short_fp derivation, ASCII signing preimages, Hashcash PoW, and RFC 9162 Merkle / c2sp.org/tlog-checkpoint formatting.",
-    "All public key and signature bytes are synthetic deterministic fixtures for structural and digest parity only; they do not represent real cryptographic keypairs or signatures.",
+    "All public key and signature bytes are synthetic deterministic fixtures for structural and digest parity only; they do not represent real cryptographic keypairs or signatures. The synthetic ed25519+ml-dsa-65 key bytes do not follow any component layout; real composite keys use the RFC 10073 order (ML-DSA-65 key first). Real archive seal signatures are in archive-seal-crypto-vectors.json.",
     "Implementations in Rust, Python, and any future language must match these outputs byte-for-byte."
   ],
   "key_id_and_short_fp": [
