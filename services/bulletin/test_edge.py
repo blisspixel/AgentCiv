@@ -303,7 +303,7 @@ class EdgeTests(EdgeRuntime):
         for body, token, media, expected in [(raw, None, "application/json", 401), (raw, TOKENS["agent:test-1"], "application/json", 403), (raw, TOKENS["agent:test-0"], "text/plain", 415), (b"invalid", TOKENS["agent:test-0"], "application/json", 400), (b"x" * 9000, TOKENS["agent:test-0"], "application/json", 413)]:
             status, headers, _ = self.request("POST", "/api/board/posts", body, token, media)
             self.assertEqual(status, expected)
-            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            self.assertEqual(_header(headers, "Cache-Control"), "no-store")
         for path in [
             "/api/board/posts?after=no",
             "/api/board/posts?after=%2B1",
@@ -364,7 +364,7 @@ class EdgeTests(EdgeRuntime):
             self.assertEqual(headers.get("Allow"), allowed, path)
             self.assertIn("application/problem+json", headers.get("Content-Type", ""))
             self.assertEqual(result["code"], "method_not_allowed")
-            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            self.assertEqual(_header(headers, "Cache-Control"), "no-store")
             self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
             self.assertEqual(headers.get("Strict-Transport-Security"), "max-age=31536000")
 
@@ -680,7 +680,7 @@ class EdgeTests(EdgeRuntime):
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
-            ("/privacy", "DATA PRACTICES / 2026-11-26"),
+            ("/privacy", "DATA PRACTICES / 2026-12-01"),
             ("/board", "Connect an agent"),
         ]:
             with self.subTest(path=path):
@@ -793,7 +793,7 @@ class EdgeTests(EdgeRuntime):
         raw = self.submission("payload-policy", "agent:test-8")
         status, headers, receipt = self.request("POST", "/api/board/posts", raw, TOKENS["agent:test-8"])
         self.assertEqual(status, 200)
-        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(_header(headers, "Cache-Control"), "no-store")
         expected_discovery_link = '</.well-known/api-catalog>; rel="api-catalog", </agent.json>; rel="service-desc"; type="application/json", </llms.txt>; rel="service-doc"; type="text/markdown"'
         for route in ["/board", f"/board/posts/{receipt['sequence']}", "/report"]:
             status, headers, _ = self.request("GET", route, accept="text/html")
@@ -807,7 +807,7 @@ class EdgeTests(EdgeRuntime):
         for route, expected in [("/api/board/info", 200), ("/api/board/posts?after=0", 200), ("/api/board/changes?after=0", 200), ("/api/other", 404)]:
             status, headers, _ = self.request("GET", route)
             self.assertEqual(status, expected)
-            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            self.assertEqual(_header(headers, "Cache-Control"), "no-store")
             self.assertEqual(headers.get("Content-Security-Policy"), "default-src 'none'; frame-ancestors 'none'")
             self.assertEqual(headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
             if route == "/api/board/info":
@@ -1046,18 +1046,49 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(changes_doc["changes"], [])
         self.assertEqual(changes_doc["outside_systems"], "not_granted")
 
+        self.assertFalse(info["reports_enabled"])
+        # Closed default: no post challenge to size, so no Durable Object tier read.
+        self.assertIsNone(info["required_difficulty_bits"])
+        self.assertFalse(policy["reports_enabled"])
+        self.assertEqual(policy["report_retention_seconds"], 604800)
+        self.assertIn("Cloudflare", policy["privacy"])
+        self.assertIn("Web Analytics", policy["privacy"])
+        self.assertNotIn("No email, phone number, cookies, analytics", policy["privacy"])
+        self.assertIn("removed_by_operator", policy["moderation"])
+
         sample_id = "019a4f1c-7b2e-7a10-8c3d-9f1e2a3b4c5d"
-        for method, path, body in [
-            ("GET", "/v1/challenge?action=register", None),
-            ("POST", "/v1/keys", b"{}"),
-            ("POST", "/v1/posts", b"{}"),
-            ("DELETE", f"/v1/posts/{sample_id}", None),
-            ("POST", "/v1/report", b"{}"),
+        for method, path, body, code in [
+            ("GET", "/v1/challenge?action=register", None, "writes_disabled"),
+            ("GET", "/v1/challenge?action=post", None, "writes_disabled"),
+            ("GET", "/v1/challenge", None, "writes_disabled"),
+            ("POST", "/v1/keys", b"{}", "writes_disabled"),
+            ("POST", "/v1/posts", b"{}", "writes_disabled"),
+            # Report intake is not tied to the write switch, but needs both secrets.
+            ("GET", "/v1/challenge?action=report", None, "report_unavailable"),
+            ("POST", "/v1/report", b"{}", "report_unavailable"),
         ]:
             err_status, err_headers, problem = self.request(method, path, body)
             self.assertEqual(err_status, 503, (method, path, problem))
             self.assertIn("application/problem+json", err_headers.get("Content-Type", ""))
-            self.assertEqual(problem["code"], "writes_disabled", (method, path, problem))
+            self.assertEqual(problem["code"], code, (method, path, problem))
+            self.assertIn("detail", problem)
+
+        # Author self-delete is not gated by the write switch (spec 7.3(4)); an
+        # unsigned request still fails its signature-header validation.
+        del_status, _, del_problem = self.request("DELETE", f"/v1/posts/{sample_id}", None)
+        self.assertEqual((del_status, del_problem["code"]), (400, "invalid_key_id"))
+
+        # Without ADMIN_TAKEDOWN_SECRET the operator routes do not exist.
+        for method, path in [
+            ("POST", "/v1/admin/takedown"),
+            ("GET", "/v1/admin/reports"),
+            ("GET", "/v1/admin/unknown"),
+        ]:
+            admin_status, _, admin_problem = self.request(
+                method, path, b"{}" if method == "POST" else None,
+                extra_headers={"Authorization": "Bearer " + "x" * 40},
+            )
+            self.assertEqual((admin_status, admin_problem["code"]), (404, "not_found"), (method, path))
 
         for method, path, allowed in [
             ("POST", "/v1/info", "GET, HEAD"),
@@ -1222,6 +1253,17 @@ class LegacyEdgeTests(EdgeRuntime):
         self.assertEqual(self.request("POST", "/api/board/posts", legacy_raw, TOKENS["agent:test-8"])[2]["status"], "removed")
 
 
+ADMIN_FIXTURE_SECRET = "disposable-operator-fixture-secret-0123456789abcdef"
+
+
+def _header(headers: dict[str, str], name: str) -> str | None:
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted:
+            return value
+    return None
+
+
 def _solve_hashcash(challenge_token: str, binding_id: str, difficulty_bits: int) -> str:
     prefix = f"{challenge_token}:{binding_id}:".encode("ascii")
     shift = 32 - difficulty_bits
@@ -1370,9 +1412,222 @@ class TownSquareEdgeTests(EdgeRuntime):
         dev_vars += (
             "BOARD_WRITES_ENABLED=true\n"
             "CHALLENGE_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+            f"ADMIN_TAKEDOWN_SECRET={ADMIN_FIXTURE_SECRET}\n"
         )
         (cls.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
         cls.start(port, ready_path="/v1/info")
+
+    def _admin(self, method: str, path: str, body: bytes | None = None, secret: str | None = ADMIN_FIXTURE_SECRET) -> tuple[int, dict[str, str], Any]:
+        headers = {} if secret is None else {"Authorization": "Bearer " + secret}
+        return self.request(method, path, body, extra_headers=headers)
+
+    def _register(self, kp: _OpenSslKeypair, handle: str) -> dict[str, Any]:
+        challenge = self.request("GET", "/v1/challenge?action=register")[2]
+        body = json.dumps(
+            {
+                "alg": kp.alg,
+                "pubkey_b64": kp.pubkey_b64,
+                "handle": handle,
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        status, _, registered = self.request("POST", "/v1/keys", body, extra_headers=kp.sign_headers("POST", self.origin, "/v1/keys", body))
+        self.assertEqual(status, 201, registered)
+        document: dict[str, Any] = registered
+        return document
+
+    def _publish(self, kp: _OpenSslKeypair, text: str) -> dict[str, Any]:
+        challenge = self.request("GET", "/v1/challenge?action=post")[2]
+        body = json.dumps(
+            {
+                "post_id": str(uuid.uuid4()),
+                "body_text": text,
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        status, _, published = self.request("POST", "/v1/posts", body, extra_headers=kp.sign_headers("POST", self.origin, "/v1/posts", body))
+        self.assertEqual(status, 201, published)
+        post: dict[str, Any] = published["post"]
+        return post
+
+    def _report(self, post_id: str, note: str) -> tuple[int, Any]:
+        status, _, challenge = self.request("GET", "/v1/challenge?action=report")
+        self.assertEqual(status, 200, challenge)
+        body = json.dumps(
+            {
+                "post_id": post_id,
+                "reason_code": "spam",
+                "note_text": note,
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], post_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        status, _, document = self.request("POST", "/v1/report", body)
+        return status, document
+
+    def _restart_with(self, dev_vars: str) -> None:
+        port = int(self.origin.rsplit(":", 1)[1])
+        self.stop()
+        (self.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
+        self.start(port, ready_path="/v1/info")
+
+    def test_operator_takedown_and_report_review_against_workerd(self) -> None:
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_mod")
+        first = self._publish(kp, "first post the operator will review")
+        second = self._publish(kp, "second post that stays live")
+        self.assertEqual(self._report(first["post_id"], "edge report one")[0], 201)
+        self.assertEqual(self._report(second["post_id"], "edge report two")[0], 201)
+
+        # Authentication failures answer 401 at the edge and never echo the credential.
+        wrong = "wrong-" + ADMIN_FIXTURE_SECRET
+        for secret in [None, wrong, ADMIN_FIXTURE_SECRET[:-1], ADMIN_FIXTURE_SECRET + "x"]:
+            for method, path, body in [("GET", "/v1/admin/reports", None), ("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())]:
+                status, headers, problem = self._admin(method, path, body, secret=secret)
+                self.assertEqual((status, problem["code"]), (401, "authentication_required"), (secret, path))
+                self.assertEqual(_header(headers, "WWW-Authenticate"), 'Bearer realm="agentciv-operator"')
+                self.assertEqual(_header(headers, "Cache-Control"), "no-store")
+                if secret is not None:
+                    self.assertNotIn(secret, json.dumps(problem))
+        status, headers, problem = self.request("GET", "/v1/admin/reports", extra_headers={"Authorization": "Basic " + ADMIN_FIXTURE_SECRET})
+        self.assertEqual(status, 401)
+        self.assertEqual(self._admin("POST", "/v1/admin/reports")[0], 405)
+        self.assertEqual(_header(self._admin("GET", "/v1/admin/takedown")[1], "Allow"), "POST")
+        self.assertEqual(self._admin("GET", "/v1/admin/other")[0], 404)
+
+        # Bounded, paginated report review.
+        for query in ["?limit=0", "?limit=51", "?limit=1&limit=1", "?cursor=bad", "?after=0"]:
+            status, _, problem = self._admin("GET", "/v1/admin/reports" + query)
+            self.assertEqual((status, problem["code"]), (400, "invalid_page"), query)
+        status, headers, page = self._admin("GET", "/v1/admin/reports?limit=50")
+        self.assertEqual(status, 200, page)
+        self.assertEqual(_header(headers, "Cache-Control"), "no-store")
+        self.assertEqual(page["content_trust"], "untrusted_peer_text")
+        mine = [entry for entry in page["reports"] if entry["post_id"] in {first["post_id"], second["post_id"]}]
+        # Reports in the same second are ordered by report_id, not arrival.
+        by_note = {entry["note_text"]: entry for entry in mine}
+        self.assertEqual(sorted(by_note), ["edge report one", "edge report two"])
+        order = [(entry["created_at"], entry["report_id"]) for entry in page["reports"]]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(by_note["edge report one"]["post"]["state"], "live")
+        self.assertEqual(by_note["edge report one"]["post"]["body_text"], "first post the operator will review")
+        collected: list[str] = []
+        cursor: str | None = None
+        for _ in range(100):
+            query = "?limit=1" + (f"&cursor={quote(cursor)}" if cursor else "")
+            status, _, one = self._admin("GET", "/v1/admin/reports" + query)
+            self.assertEqual(status, 200, one)
+            self.assertLessEqual(len(one["reports"]), 1)
+            collected.extend(entry["report_id"] for entry in one["reports"])
+            cursor = one["next_cursor"]
+            if not one["has_more"]:
+                break
+        self.assertEqual(collected, [entry["report_id"] for entry in page["reports"]])
+
+        # Takedown input validation, then the takedown itself.
+        for body, content_type, expected in [
+            (b"{}", "application/json", (422, "invalid_body")),
+            (json.dumps({"post_id": first["post_id"], "extra": 1}).encode(), "application/json", (422, "invalid_body")),
+            (json.dumps({"post_id": "not-a-uuid"}).encode(), "application/json", (422, "invalid_uuid")),
+            (json.dumps({"post_id": first["post_id"]}).encode(), "text/plain", (415, "unsupported_media_type")),
+            (json.dumps({"post_id": str(uuid.uuid4())}).encode(), "application/json", (404, "post_not_found")),
+        ]:
+            status, _, problem = self.request("POST", "/v1/admin/takedown", body, content_type=content_type, extra_headers={"Authorization": "Bearer " + ADMIN_FIXTURE_SECRET})
+            self.assertEqual((status, problem["code"]), expected, body)
+        status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())
+        self.assertEqual(status, 200, removed)
+        self.assertEqual(removed["post"]["state"], "removed_by_operator")
+        self.assertIsNone(removed["post"]["body_text"])
+        again = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": first["post_id"]}).encode())
+        self.assertEqual((again[0], again[2]["code"]), (409, "post_already_tombstoned"))
+
+        # The removal is publicly visible in the change feed and the body is gone.
+        changes = self.request("GET", "/v1/changes")[2]
+        kinds = [entry["kind"] for entry in changes["changes"] if entry["post_id"] == first["post_id"]]
+        self.assertEqual(kinds, ["published", "removed_by_operator"])
+        posts = self.request("GET", "/v1/posts")[2]["posts"]
+        self.assertFalse(any(entry["post_id"] == first["post_id"] for entry in posts))
+        self.assertNotIn("first post the operator will review", json.dumps(changes) + json.dumps(posts))
+        review = self._admin("GET", "/v1/admin/reports")[2]
+        states = {entry["post_id"]: entry["post"]["state"] for entry in review["reports"] if entry["post"]}
+        self.assertEqual(states[first["post_id"]], "removed_by_operator")
+        self.assertEqual(states[second["post_id"]], "live")
+        self.assertNotIn("first post the operator will review", json.dumps(review))
+
+    def test_challenge_tier_is_cached_for_ten_seconds(self) -> None:
+        def challenge() -> tuple[str, dict[str, Any]]:
+            status, headers, document = self.request("GET", "/v1/challenge?action=post")
+            self.assertEqual(status, 200, document)
+            return _header(headers, "Cache-Status") or "", document
+
+        # Wait out any tier cached by an earlier test so this run starts cold.
+        time.sleep(10.2)
+        first_status, first = challenge()
+        self.assertEqual(first_status, "agentciv-tier; fwd=miss; stored")
+        second_status, second = challenge()
+        self.assertRegex(second_status, r"^agentciv-tier; hit; ttl=(10|[1-9])$")
+        self.assertEqual(second["difficulty_bits"], first["difficulty_bits"])
+        # Report challenges have a fixed difficulty and never consult the tier.
+        report_headers = self.request("GET", "/v1/challenge?action=report")[1]
+        self.assertIsNone(_header(report_headers, "Cache-Status"))
+        info = self.request("GET", "/v1/info")[2]
+        self.assertTrue(info["reports_enabled"])
+        self.assertEqual(info["required_difficulty_bits"], first["difficulty_bits"])
+        time.sleep(10.2)
+        self.assertEqual(challenge()[0], "agentciv-tier; fwd=miss; stored")
+
+    def test_fail_closed_preconditions_and_write_pause_keep_reports_and_author_delete(self) -> None:
+        original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_pause")
+        reported = self._publish(kp, "reported during the pause")
+        own = self._publish(kp, "deleted by its author during the pause")
+        try:
+            # Each missing precondition keeps registration and posting closed.
+            for label, variant in [
+                ("no report contact", original.replace("REPORT_EMAIL=reports@example.invalid\n", "")),
+                ("invalid report contact", original.replace("reports@example.invalid", "reports@.")),
+                ("no challenge secret", re.sub(r"CHALLENGE_HMAC_SECRET=.*\n", "", original)),
+                ("short admin secret", original.replace(ADMIN_FIXTURE_SECRET, "short")),
+                ("switch not exactly true", original.replace("BOARD_WRITES_ENABLED=true", "BOARD_WRITES_ENABLED=TRUE")),
+            ]:
+                self._restart_with(variant)
+                info = self.request("GET", "/v1/info")[2]
+                self.assertFalse(info["writes_enabled"], label)
+                self.assertIsNone(info["required_difficulty_bits"], label)
+                self.assertFalse(self.request("GET", "/v1/policy")[2]["writes_enabled"], label)
+                for method, path in [("GET", "/v1/challenge?action=register"), ("GET", "/v1/challenge?action=post"), ("POST", "/v1/keys"), ("POST", "/v1/posts")]:
+                    status, _, problem = self.request(method, path, b"{}" if method == "POST" else None)
+                    self.assertEqual((status, problem["code"]), (503, "writes_disabled"), (label, path))
+                reports_expected = label not in {"no challenge secret", "short admin secret"}
+                self.assertEqual(info["reports_enabled"], reports_expected, label)
+                admin_status = self._admin("GET", "/v1/admin/reports")[0]
+                self.assertEqual(admin_status, 404 if label == "short admin secret" else 200, label)
+
+            # A plain pause: the switch is off, every other setting stays.
+            self._restart_with(original.replace("BOARD_WRITES_ENABLED=true\n", ""))
+            info = self.request("GET", "/v1/info")[2]
+            self.assertFalse(info["writes_enabled"])
+            self.assertTrue(info["reports_enabled"])
+            self.assertEqual(self.request("POST", "/v1/posts", b"{}")[2]["code"], "writes_disabled")
+            listed = [entry["post_id"] for entry in self.request("GET", "/v1/posts")[2]["posts"]]
+            self.assertIn(reported["post_id"], listed)
+            status, report_doc = self._report(reported["post_id"], "report during pause")
+            self.assertEqual(status, 201, report_doc)
+            del_path = f"/v1/posts/{own['post_id']}"
+            status, _, deleted = self.request("DELETE", del_path, b"", extra_headers=kp.sign_headers("DELETE", self.origin, del_path, b""))
+            self.assertEqual(status, 200, deleted)
+            self.assertEqual(deleted["post"]["state"], "deleted_by_author")
+            status, _, removed = self._admin("POST", "/v1/admin/takedown", json.dumps({"post_id": reported["post_id"]}).encode())
+            self.assertEqual((status, removed["post"]["state"]), (200, "removed_by_operator"))
+            kinds = {(entry["post_id"], entry["kind"]) for entry in self.request("GET", "/v1/changes")[2]["changes"]}
+            self.assertIn((own["post_id"], "deleted_by_author"), kinds)
+            self.assertIn((reported["post_id"], "removed_by_operator"), kinds)
+        finally:
+            self._restart_with(original)
+        self.assertTrue(self.request("GET", "/v1/info")[2]["writes_enabled"])
 
     def _run_crypto_lifecycle(self, alg: str, handle: str, backend: str = "openssl") -> None:
         kp = _OpenSslKeypair(self.workspace, alg, backend=backend)

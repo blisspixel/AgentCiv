@@ -1,9 +1,12 @@
-use crate::town_square::{self, Algorithm, ChallengeAction, TownSquareError, TownSquareStore};
+use crate::town_square::{
+    self, Algorithm, ChallengeAction, GatedOperation, OperatingConfig, TierCache, TownSquareError,
+    TownSquareStore,
+};
 use crate::{Binding, Database, Problem};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use worker::wasm_bindgen;
 use worker::wasm_bindgen::prelude::wasm_bindgen as wasm_bindgen_attr;
@@ -136,17 +139,84 @@ fn random_uuid_v4() -> String {
     )
 }
 
-fn board_writes_enabled(env: &Env) -> bool {
-    env.var("BOARD_WRITES_ENABLED")
-        .is_ok_and(|value| value.to_string() == "true")
+fn configured_secret(env: &Env, name: &str) -> Option<String> {
+    env.secret(name)
+        .or_else(|_| env.var(name))
+        .ok()
+        .map(|value| value.to_string())
+        .filter(|value| town_square::secret_usable(value))
 }
 
 fn challenge_hmac_secret(env: &Env) -> Option<String> {
-    env.secret("CHALLENGE_HMAC_SECRET")
-        .or_else(|_| env.var("CHALLENGE_HMAC_SECRET"))
+    configured_secret(env, "CHALLENGE_HMAC_SECRET")
+}
+
+fn admin_takedown_secret(env: &Env) -> Option<String> {
+    configured_secret(env, "ADMIN_TAKEDOWN_SECRET")
+}
+
+fn report_email(env: &Env) -> Option<String> {
+    env.var("REPORT_EMAIL")
         .ok()
         .map(|value| value.to_string())
-        .filter(|value| value.len() >= 32)
+        .filter(|value| crate::reporting_contact(value).is_some())
+}
+
+/// Read which preconditions are configured. Values never leave the Worker.
+fn operating_config(env: &Env) -> OperatingConfig {
+    OperatingConfig {
+        writes_switch_on: env
+            .var("BOARD_WRITES_ENABLED")
+            .is_ok_and(|value| value.to_string() == "true"),
+        report_contact_valid: report_email(env).is_some(),
+        challenge_secret_valid: challenge_hmac_secret(env).is_some(),
+        admin_secret_valid: admin_takedown_secret(env).is_some(),
+    }
+}
+
+static TIER_CACHE: Mutex<TierCache> = Mutex::new(TierCache::new());
+
+fn now_millis() -> i64 {
+    worker::js_sys::Date::now().floor() as i64
+}
+
+fn town_square_stub(env: &Env) -> Result<worker::Stub> {
+    env.durable_object("BOARD")?
+        .id_from_name("agentciv-public-board-v1")?
+        .get_stub()
+}
+
+/// Difficulty tier from the per-isolate 10-second cache, or one Durable Object
+/// read on a miss. Returns the tier and the cache outcome for `Cache-Status`.
+/// A failed read (including an exhausted Durable Object quota) is never
+/// cached and fails closed: no challenge is minted from a guessed tier.
+async fn cached_difficulty_tier(
+    env: &Env,
+) -> std::result::Result<(town_square::DifficultyTier, String), Problem> {
+    let now = now_millis();
+    if let Some((tier, ttl)) = TIER_CACHE.lock().ok().and_then(|cache| cache.get(now)) {
+        return Ok((tier, format!("agentciv-tier; hit; ttl={ttl}")));
+    }
+    let storage_failed = || Problem::new(500, "storage_failed");
+    let request = Request::new(
+        "https://internal.town-square/v1/_internal/tier",
+        Method::Get,
+    )
+    .map_err(|_| storage_failed())?;
+    let mut tier_response = town_square_stub(env)
+        .map_err(|_| storage_failed())?
+        .fetch_with_request(request)
+        .await
+        .map_err(|_| storage_failed())?;
+    if tier_response.status_code() != 200 {
+        return Err(storage_failed());
+    }
+    let tier: town_square::DifficultyTier =
+        tier_response.json().await.map_err(|_| storage_failed())?;
+    if let Ok(mut cache) = TIER_CACHE.lock() {
+        cache.store(tier, now_millis());
+    }
+    Ok((tier, "agentciv-tier; fwd=miss; stored".to_owned()))
 }
 
 fn canonical_origin(env: &Env, url: &worker::Url) -> String {
@@ -800,6 +870,16 @@ impl Bulletin {
                     200,
                 );
             }
+            if path == "/v1/_internal/admin/reports" {
+                let (cursor, limit) = match town_square::parse_reports_query(url.query_pairs()) {
+                    Ok(params) => params,
+                    Err(err) => return failure(err.into()),
+                };
+                return match store.list_reports(cursor.as_ref(), limit, now) {
+                    Ok(page) => response(&page.operator_json(), 200),
+                    Err(err) => failure(err.into()),
+                };
+            }
             if path == "/v1/posts" {
                 let (after_seq, limit) = match parse_ts_page_query(
                     &url,
@@ -1004,6 +1084,24 @@ impl Bulletin {
             };
         }
 
+        if path == "/v1/_internal/admin/takedown" {
+            let post_id = match town_square::parse_takedown_body(&bytes) {
+                Ok(post_id) => post_id,
+                Err(err) => return failure(err.into()),
+            };
+            return match store.remove_post_by_operator(&post_id, now) {
+                Ok(post) => response(
+                    &json!({
+                        "contract": town_square::CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                        "post": post.public_json(),
+                    }),
+                    200,
+                ),
+                Err(err) => failure(err.into()),
+            };
+        }
+
         if path == "/v1/_internal/report" {
             let payload: InternalSubmitReport = match serde_json::from_slice(&bytes) {
                 Ok(payload) => payload,
@@ -1108,7 +1206,12 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
     let head = method == Method::Head;
     let url = request.url()?;
     let origin = canonical_origin(&env, &url);
-    let writes_open = board_writes_enabled(&env);
+    let config = operating_config(&env);
+    let writes_open = config.writes_enabled();
+
+    if path.starts_with("/v1/admin/") {
+        return handle_town_square_admin(request, &env, &path, &url).await;
+    }
 
     if path == "/v1/info" {
         if !matches!(method, Method::Get | Method::Head) {
@@ -1118,10 +1221,23 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if ml_dsa_65_supported().await {
             supported_algs.push("ml-dsa-65");
         }
+        // While writes are closed there is no post challenge to size, so the
+        // closed default keeps /v1/info at zero Durable Object reads. A failed
+        // tier read reports null rather than hiding the rest of the descriptor.
+        let required_difficulty_bits = if writes_open {
+            cached_difficulty_tier(&env)
+                .await
+                .ok()
+                .and_then(|(tier, _)| tier.required_bits)
+        } else {
+            None
+        };
         let mut result = response(
             &json!({
                 "contract": town_square::CONTRACT_VERSION,
                 "writes_enabled": writes_open,
+                "reports_enabled": config.reports_enabled(),
+                "required_difficulty_bits": required_difficulty_bits,
                 "retention_seconds": town_square::RETENTION_SECONDS,
                 "supported_algs": supported_algs,
                 "content_trust": "untrusted_peer_text",
@@ -1149,11 +1265,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        let report_email = env
-            .var("REPORT_EMAIL")
-            .ok()
-            .map(|value| value.to_string())
-            .filter(|value| crate::reporting_contact(value).is_some());
+        let report_email = report_email(&env);
         let result = response(
             &json!({
                 "contract": town_square::CONTRACT_VERSION,
@@ -1169,9 +1281,11 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                     "Act lawfully.",
                     "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
                 ],
-                "moderation": "The operator may remove any post (removed_by_operator) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice.",
-                "privacy": "No email, phone number, cookies, analytics, or reader tracking are collected; only registered public keys, self-declared ASCII handles, and ephemeral 24-hour posts are stored.",
+                "moderation": "The operator may remove any post (removed_by_operator, recorded in GET /v1/changes) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
+                "privacy": "This application asks for no email or phone number, sets no cookies, and adds no analytics or reader tracking; it stores registered public keys, self-declared ASCII handles, ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
                 "report_endpoint": "/v1/report",
+                "reports_enabled": config.reports_enabled(),
+                "report_retention_seconds": town_square::REPORT_RETENTION_SECONDS,
                 "report_email": report_email,
             }),
             200,
@@ -1183,56 +1297,55 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        if !writes_open {
-            return strip_head_body(failure(Problem::new(503, "writes_disabled"))?, head);
-        }
-        let Some(secret) = challenge_hmac_secret(&env) else {
-            return strip_head_body(failure(Problem::new(503, "challenge_unavailable"))?, head);
-        };
         let mut action_val: Option<String> = None;
+        let mut duplicate_or_unknown = false;
         for (name, value) in url.query_pairs() {
             if name != "action" || action_val.is_some() {
-                return strip_head_body(failure(TownSquareError::InvalidChallenge.into())?, head);
+                duplicate_or_unknown = true;
+                break;
             }
             action_val = Some(value.into_owned());
         }
-        let action = match action_val.as_deref().map(ChallengeAction::parse) {
-            Some(Ok(action)) => action,
+        let parsed_action = action_val.as_deref().map(ChallengeAction::parse);
+        let action = match parsed_action {
+            Some(Ok(action)) if !duplicate_or_unknown => action,
+            // Without a usable action, a closed host still answers with its
+            // write state first so the closed-by-default answer is unchanged.
+            _ if !writes_open => {
+                return strip_head_body(failure(Problem::new(503, "writes_disabled"))?, head);
+            }
             _ => {
                 return strip_head_body(failure(TownSquareError::InvalidChallenge.into())?, head);
             }
         };
-        let (difficulty_bits, board_full_24h) = if action == ChallengeAction::Report {
-            (Some(town_square::DIFFICULTY_REPORT_BITS), false)
+        if let Err(problem) = config.check(GatedOperation::for_challenge(action)) {
+            return strip_head_body(failure(problem)?, head);
+        }
+        let Some(secret) = challenge_hmac_secret(&env) else {
+            return strip_head_body(failure(Problem::new(503, "challenge_unavailable"))?, head);
+        };
+        let (difficulty_bits, board_full_24h, cache_status) = if action == ChallengeAction::Report {
+            (Some(town_square::DIFFICULTY_REPORT_BITS), false, None)
         } else {
-            let tier_req = Request::new(
-                "https://internal.town-square/v1/_internal/tier",
-                Method::Get,
-            )?;
-            let mut tier_resp = env
-                .durable_object("BOARD")?
-                .id_from_name("agentciv-public-board-v1")?
-                .get_stub()?
-                .fetch_with_request(tier_req)
-                .await?;
-            if tier_resp.status_code() != 200 {
-                return strip_head_body(failure(Problem::new(500, "storage_failed"))?, head);
-            }
-            let tier_json: Value = match tier_resp.json().await {
+            let (tier, cache_status) = match cached_difficulty_tier(&env).await {
                 Ok(value) => value,
-                Err(_) => {
-                    return strip_head_body(failure(Problem::new(500, "storage_failed"))?, head);
-                }
+                Err(problem) => return strip_head_body(failure(problem)?, head),
             };
-            let full = tier_json["board_full_24h"].as_bool().unwrap_or(false);
-            let bits = tier_json["required_bits"]
-                .as_u64()
-                .and_then(|v| u32::try_from(v).ok());
-            if full && action == ChallengeAction::Register {
-                (Some(town_square::DIFFICULTY_BURST_BITS), true)
+            if tier.board_full_24h && action == ChallengeAction::Register {
+                (
+                    Some(town_square::DIFFICULTY_BURST_BITS),
+                    true,
+                    Some(cache_status),
+                )
             } else {
-                (bits, full)
+                (tier.required_bits, tier.board_full_24h, Some(cache_status))
             }
+        };
+        let with_cache_status = |mut result: Response| -> Result<Response> {
+            if let Some(value) = cache_status.as_deref() {
+                result.headers_mut().set("Cache-Status", value)?;
+            }
+            Ok(result)
         };
         let Some(bits) = difficulty_bits else {
             let result = response(
@@ -1245,7 +1358,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 }),
                 200,
             )?;
-            return strip_head_body(result, head);
+            return strip_head_body(with_cache_status(result)?, head);
         };
         let now = unix_now_seconds();
         let salt_hex = random_hex_16();
@@ -1273,7 +1386,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             }),
             200,
         )?;
-        return strip_head_body(result, head);
+        return strip_head_body(with_cache_status(result)?, head);
     }
 
     if path == "/v1/changes" {
@@ -1304,8 +1417,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if method != Method::Post {
             return method_not_allowed("POST");
         }
-        if !writes_open {
-            return failure(Problem::new(503, "writes_disabled"));
+        if let Err(problem) = config.check(GatedOperation::RegisterKey) {
+            return failure(problem);
         }
         let Some(secret) = challenge_hmac_secret(&env) else {
             return failure(Problem::new(503, "challenge_unavailable"));
@@ -1431,8 +1544,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if method != Method::Post {
             return method_not_allowed("GET, HEAD, POST");
         }
-        if !writes_open {
-            return failure(Problem::new(503, "writes_disabled"));
+        if let Err(problem) = config.check(GatedOperation::PublishPost) {
+            return failure(problem);
         }
         let Some(secret) = challenge_hmac_secret(&env) else {
             return failure(Problem::new(503, "challenge_unavailable"));
@@ -1531,8 +1644,10 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if method != Method::Delete {
             return method_not_allowed("DELETE");
         }
-        if !writes_open {
-            return failure(Problem::new(503, "writes_disabled"));
+        // Spec section 7.3(4): authors can erase their own live posts during a
+        // write pause. Ownership and the signature are still verified.
+        if let Err(problem) = config.check(GatedOperation::AuthorDelete) {
+            return failure(problem);
         }
         if url.query().is_some() || town_square::validate_write_path(&path).is_err() {
             return failure(TownSquareError::InvalidWritePath.into());
@@ -1584,8 +1699,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if method != Method::Post {
             return method_not_allowed("POST");
         }
-        if !writes_open {
-            return failure(Problem::new(503, "writes_disabled"));
+        if let Err(problem) = config.check(GatedOperation::ReportIntake) {
+            return failure(problem);
         }
         let Some(secret) = challenge_hmac_secret(&env) else {
             return failure(Problem::new(503, "challenge_unavailable"));
@@ -1656,6 +1771,69 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
     }
 
     failure(Problem::new(404, "not_found"))
+}
+
+/// Operator routes (`/v1/admin/*`). Without a usable `ADMIN_TAKEDOWN_SECRET`
+/// every path here answers `404 not_found`, the same as an unknown path. A
+/// wrong or missing credential answers `401` at the edge, before any Durable
+/// Object request, and the credential is never echoed or logged.
+async fn handle_town_square_admin(
+    mut request: Request,
+    env: &Env,
+    path: &str,
+    url: &worker::Url,
+) -> Result<Response> {
+    let configured = admin_takedown_secret(env);
+    if configured.is_none() {
+        return failure(town_square::AdminAuthError::Disabled.to_problem());
+    }
+    let (allowed, internal_path) = match path {
+        "/v1/admin/takedown" => ("POST", "/v1/_internal/admin/takedown"),
+        "/v1/admin/reports" => ("GET", "/v1/_internal/admin/reports"),
+        _ => return failure(Problem::new(404, "not_found")),
+    };
+    if request.method().to_string() != allowed {
+        return method_not_allowed(allowed);
+    }
+    let authorization = request.headers().get("Authorization")?;
+    if let Err(err) = town_square::authorize_admin(configured.as_deref(), authorization.as_deref())
+    {
+        let mut result = failure(err.to_problem())?;
+        result
+            .headers_mut()
+            .set("WWW-Authenticate", "Bearer realm=\"agentciv-operator\"")?;
+        return Ok(result);
+    }
+    if allowed == "GET" {
+        let (cursor, limit) = match town_square::parse_reports_query(url.query_pairs()) {
+            Ok(params) => params,
+            Err(err) => return failure(err.into()),
+        };
+        let mut internal = format!("https://internal.town-square{internal_path}?limit={limit}");
+        if let Some(cursor) = cursor {
+            internal.push_str("&cursor=");
+            internal.push_str(&cursor.encode());
+        }
+        return town_square_stub(env)?
+            .fetch_with_request(Request::new(&internal, Method::Get)?)
+            .await;
+    }
+    if url.query().is_some() {
+        return failure(TownSquareError::InvalidWritePath.into());
+    }
+    if !is_json_content_type(&request) {
+        return failure(Problem::new(415, "unsupported_media_type"));
+    }
+    let bytes =
+        match bounded_body_with_limit(&mut request, town_square::MAX_TAKEDOWN_BODY_BYTES).await {
+            Ok(bytes) => bytes,
+            Err(problem) => return failure(problem),
+        };
+    let post_id = match town_square::parse_takedown_body(&bytes) {
+        Ok(post_id) => post_id,
+        Err(err) => return failure(err.into()),
+    };
+    do_internal_post(env, internal_path, &json!({ "post_id": post_id })).await
 }
 
 #[event(fetch)]

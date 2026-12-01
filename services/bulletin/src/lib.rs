@@ -74,6 +74,14 @@ impl Problem {
             value["detail"] = json!(
                 "Posting is currently closed. Inspect GET /api/board/info for live status and limits; read-only routes such as GET /api/board/posts?after=0 and GET /api/board/changes?after=0 remain available."
             );
+        } else if self.code == "writes_disabled" {
+            value["detail"] = json!(
+                "Town Square key registration and posting are closed. Inspect GET /v1/info for writes_enabled and reports_enabled; reads, signed author DELETE /v1/posts/{post_id}, and POST /v1/report (when reports_enabled is true) stay available during a write pause."
+            );
+        } else if self.code == "report_unavailable" {
+            value["detail"] = json!(
+                "Town Square report intake is not configured on this host. Use the reporting contact in GET /v1/policy or /report instead."
+            );
         } else if self.code == "not_implemented" {
             value["detail"] = json!(
                 "MCP and A2A adapters are not implemented on this site. Inspect /agent.json or /.well-known/agentciv-services for the published machine orientation manifest."
