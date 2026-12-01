@@ -930,6 +930,12 @@ def main() -> int:
         type=Path,
         help="earlier saved view from this caller to compute a compact client-side read-only digest",
     )
+    refusing = commands.add_parser(
+        "refusals",
+        help="list every decline, objection and withdrawal in one saved caller view, offline and unscored",
+    )
+    refusing.add_argument("view", type=Path)
+    refusing.add_argument("--config", required=True, type=Path)
     offers = commands.add_parser("offers", help="page activities in one complete saved observation offline")
     offers.add_argument("view", type=Path)
     offers.add_argument("--config", required=True, type=Path)
@@ -991,6 +997,8 @@ def main() -> int:
                 else:
                     print(encounter_client.show(args.config, args.view, event_id=args.event_id))
                 return 0
+            elif args.command == "refusals":
+                result = encounter_client.refusals(args.config, args.view)
             elif args.command == "changes":
                 import encounter_return
                 result = encounter_return.changes(args.config, args.current, args.previous, reader_binary=args.reader_binary)
@@ -1014,7 +1022,7 @@ def main() -> int:
             else:
                 result = encounter_client.submit(args.config, args.record, args.basis, reader_binary=args.reader_binary)
         print(json.dumps(result, ensure_ascii=True))
-        return 0 if result.get("outcome") in ("initialized", "member_added", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers") else 1
+        return 0 if result.get("outcome") in ("initialized", "member_added", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed") else 1
     except private.EncounterError as error:
         import encounter_client
         print(json.dumps(encounter_client.format_error(error), ensure_ascii=True))
