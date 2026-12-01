@@ -1,5 +1,7 @@
 # October 11 issue delivery
 
+Status: historical dated record. The current work order is in the [roadmap](../ROADMAP.md).
+
 This ledger records the eight issues in the continued delivery pass. An implemented test, retained observation, green CI, merged change, deployed service, and published native release are separate states. The [roadmap](../ROADMAP.md) retains future empirical and operating work without inventing outside participation or unperformed interventions.
 
 | Issue | Concrete delivery and evidence | Scope boundary |
