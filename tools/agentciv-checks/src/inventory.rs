@@ -11,22 +11,49 @@ use serde_json::Value;
 use crate::CheckResult;
 
 const INVENTORY: &str = "conformance/requirements.json";
-const SOURCES: [&str; 3] = [
+const PART_DIRECTORY: &str = "conformance/requirements/";
+const SOURCES: [&str; 4] = [
     "PROTOCOL.md",
     "docs/COLLABORATION_PROFILE.md",
     "docs/PREFIX_VIEW.md",
+    "docs/COLLABORATION_REFERENCES.md",
 ];
+/// Each inventory file, the root and every part, is bounded separately.
 const MAX_INVENTORY_BYTES: u64 = 262_144;
+const MAX_INVENTORY_PARTS: usize = 16;
 const MAX_REFERENCE_BYTES: u64 = 1_048_576;
 
+/// The root file names the format and lists part files. Every file may hold any of the
+/// four entry lists; they are merged before one validation pass, so ids stay unique and
+/// each source clause is accounted for exactly once across all files.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Inventory {
     format: String,
     profile_complete: bool,
+    #[serde(default)]
+    parts: Vec<String>,
+    #[serde(default)]
     requirements: Vec<Requirement>,
+    #[serde(default)]
     references: Vec<Reference>,
+    #[serde(default)]
     observations: Vec<Observation>,
+    #[serde(default)]
+    gaps: Vec<Gap>,
+}
+
+/// A part cannot name further parts, a format, or a profile claim.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    #[serde(default)]
+    requirements: Vec<Requirement>,
+    #[serde(default)]
+    references: Vec<Reference>,
+    #[serde(default)]
+    observations: Vec<Observation>,
+    #[serde(default)]
     gaps: Vec<Gap>,
 }
 
@@ -362,7 +389,28 @@ fn validate(root: &Path, inventory: &Inventory) -> CheckResult<Vec<String>> {
 /// conformance. Retained passed, failed, skipped, and omitted states stay distinct.
 pub fn check_inventory(root: &Path) -> CheckResult<Vec<String>> {
     let text = bounded_text(root, INVENTORY, MAX_INVENTORY_BYTES)?;
-    let inventory: Inventory = serde_json::from_str(&text)?;
+    let mut inventory: Inventory = serde_json::from_str(&text)?;
+    if inventory.parts.len() > MAX_INVENTORY_PARTS {
+        return Err("inventory lists too many part files".into());
+    }
+    let mut seen = BTreeSet::new();
+    for path in std::mem::take(&mut inventory.parts) {
+        if !path.starts_with(PART_DIRECTORY)
+            || !path.ends_with(".json")
+            || path[PART_DIRECTORY.len()..].contains('/')
+            || !seen.insert(path.clone())
+        {
+            return Err(format!(
+                "inventory part path is not a unique {PART_DIRECTORY}*.json file: {path}"
+            )
+            .into());
+        }
+        let part: Part = serde_json::from_str(&bounded_text(root, &path, MAX_INVENTORY_BYTES)?)?;
+        inventory.requirements.extend(part.requirements);
+        inventory.references.extend(part.references);
+        inventory.observations.extend(part.observations);
+        inventory.gaps.extend(part.gaps);
+    }
     validate(root, &inventory)
 }
 
