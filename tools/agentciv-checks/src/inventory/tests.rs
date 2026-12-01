@@ -29,6 +29,11 @@ fn fixture() -> (tempfile::TempDir, Value) {
     )
     .unwrap();
     std::fs::write(
+        root.join(SOURCES[3]),
+        "# Optional capability\n\nIntroductory status.\n",
+    )
+    .unwrap();
+    std::fs::write(
         root.join("conformance/runner/src/lib.rs"),
         "const CASE: &str = \"events.recorded\";\n",
     )
@@ -295,4 +300,91 @@ fn malformed_unknown_and_oversized_inputs_fail_closed() {
     );
     assert!(bounded_text(directory.path(), "", 10).is_err());
     assert!(bounded_text(directory.path(), "checks/tests.rs", 1).is_err());
+}
+
+fn write_part(root: &Path, name: &str, value: &Value) -> String {
+    let path = format!("{PART_DIRECTORY}{name}");
+    std::fs::create_dir_all(root.join(PART_DIRECTORY)).unwrap();
+    std::fs::write(root.join(&path), serde_json::to_vec(value).unwrap()).unwrap();
+    path
+}
+
+#[test]
+fn parts_merge_into_one_validation_with_cross_file_uniqueness() {
+    let (directory, value) = fixture();
+    let root = directory.path();
+    let mut split = value.clone();
+    let moved = json!({
+        "requirements": [value["requirements"][1].clone()],
+        "observations": value["observations"].clone()
+    });
+    split["requirements"].as_array_mut().unwrap().pop();
+    split.as_object_mut().unwrap().remove("observations");
+    split["parts"] = json!([write_part(root, "extension.json", &moved)]);
+    assert!(run(root, &split).is_empty());
+
+    // The same id in two files is a duplicate, and the clause is counted twice.
+    let mut twice = split.clone();
+    twice["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(write_part(root, "again.json", &moved)));
+    let issues = run(root, &twice);
+    assert!(issues.iter().any(|issue| issue.contains("duplicate id")));
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.contains("duplicate contract"))
+    );
+
+    // Omitting the part leaves its clause unaccounted.
+    let mut omitted = split.clone();
+    omitted["parts"] = json!([]);
+    assert!(
+        run(root, &omitted)
+            .iter()
+            .any(|issue| issue.contains("unaccounted"))
+    );
+}
+
+#[test]
+fn unsafe_repeated_nested_missing_and_oversized_parts_fail_closed() {
+    let (directory, value) = fixture();
+    let root = directory.path();
+    let part = write_part(root, "empty.json", &json!({}));
+    let mut base = value.clone();
+    base["parts"] = json!([part]);
+    assert!(run(root, &base).is_empty());
+    let check = |parts: Value| {
+        let mut bad = value.clone();
+        bad["parts"] = parts;
+        std::fs::write(root.join(INVENTORY), serde_json::to_vec(&bad).unwrap()).unwrap();
+        check_inventory(root)
+    };
+    for parts in [
+        json!(["conformance/requirements.json"]),
+        json!(["conformance/requirements/../requirements.json"]),
+        json!(["conformance/requirements/nested/part.json"]),
+        json!(["conformance/requirements/part.txt"]),
+        json!([part, part]),
+        json!(["conformance/requirements/missing.json"]),
+        json!(vec![part.clone(); MAX_INVENTORY_PARTS + 1]),
+    ] {
+        assert!(check(parts.clone()).is_err(), "{parts}");
+    }
+    let nested = write_part(root, "nested.json", &json!({"parts": []}));
+    assert!(check(json!([nested])).is_err());
+    let claim = write_part(root, "claim.json", &json!({"profile_complete": true}));
+    assert!(check(json!([claim])).is_err());
+    std::fs::write(
+        root.join(PART_DIRECTORY).join("large.json"),
+        " ".repeat(MAX_INVENTORY_BYTES as usize + 1),
+    )
+    .unwrap();
+    assert!(
+        check(json!(["conformance/requirements/large.json"]))
+            .unwrap_err()
+            .to_string()
+            .contains("byte limit")
+    );
 }

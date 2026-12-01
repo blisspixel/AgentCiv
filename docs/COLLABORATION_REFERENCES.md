@@ -90,7 +90,7 @@ Shared fixtures:
 - [Valid record](../conformance/fixtures/valid/collaboration-artifact-references.json) and schema-level negatives named `references-*.json` in [the artifact negatives](../conformance/fixtures/invalid/collaboration-artifact/). The repository checker validates them against the schema.
 - [Host scenarios](../conformance/fixtures/collaboration-references/): each lists the visibility policies it applies to and an ordered sequence of submissions with the expected status and code. `"$N.event_id"` stands for the event id returned by step N. Both local hosts run every scenario under each listed policy in their own test suites, and check that rejected steps leave history unchanged and accepted references leave earlier events unchanged.
 
-The traceability inventory in `conformance/requirements.json` does not yet quote this document. It covers `PROTOCOL.md`, `COLLABORATION_PROFILE.md`, and `PREFIX_VIEW.md`, and it is near its byte limit.
+The [traceability inventory](CONFORMANCE_INVENTORY.md) quotes each contract paragraph of this document in `conformance/requirements/collaboration-references.json` and links it to these cases and tests.
 
 ## Readers
 
