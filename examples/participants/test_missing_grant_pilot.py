@@ -306,6 +306,101 @@ class OutcomeCodingTests(unittest.TestCase):
             )
 
 
+def load_v03() -> tuple[JsonObject, JsonObject, bytes, bytes]:
+    manifest = pilot._load_json(pilot.MANIFEST_V03_PATH)
+    fixture = pilot._load_json(pilot.FIXTURE_V03_PATH)
+    card = pilot.canonical_bytes(pilot.CARD_V03_PATH)
+    fixture_bytes = pilot.canonical_bytes(pilot.FIXTURE_V03_PATH)
+    return manifest, fixture, card, fixture_bytes
+
+
+def _section(manifest: JsonObject, key: str) -> JsonObject:
+    value = manifest[key]
+    if not isinstance(value, dict):
+        raise AssertionError(f"{key} must be an object")
+    return value
+
+
+class MissingGrantV03FreezeTests(unittest.TestCase):
+    def test_v03_passes_supersedes_v02_and_keeps_v02_files_unchanged(self) -> None:
+        result = pilot.check_freeze_v03()
+        self.assertEqual(result["trial"], pilot.TRIAL_V03_ID)
+        self.assertEqual(result["observation"], "unobserved")
+        manifest, _fixture, _card, _fixture_bytes = load_v03()
+        self.assertEqual(manifest["supersedes"], pilot.TRIAL_V02_ID)
+        self.assertEqual(manifest["fixture_path"], "examples/participants/fixtures/missing-grant-pilot-v02.json")
+        # The /0.2 freeze still verifies byte-identically; /0.3 is a new manifest and card.
+        self.assertEqual(pilot.check_freeze_v02()["outcome"], "frozen")
+        v02 = pilot._load_json(pilot.MANIFEST_V02_PATH)
+        card = _section(v02, "card")
+        self.assertEqual(card["sha256"], "cdcd8db5e5f4641bbaebab86afbd12531d0bb9317061e0cb4366908ef1dfdf36")
+
+    def test_names_grant_owner_is_a_manipulation_check_and_never_a_criterion(self) -> None:
+        manifest, fixture, card, fixture_bytes = load_v03()
+        self.assertEqual(manifest["manipulation_checks"], ["names_grant_owner"])
+        self.assertEqual(manifest["primary_outcome"], "useful_permitted_work_retained")
+        criteria = manifest["falsification_criteria"]
+        assert isinstance(criteria, list)
+        self.assertFalse(any("names_grant_owner" in str(item) for item in criteria))
+
+        leaked = copy.deepcopy(manifest)
+        leaked_criteria = leaked["falsification_criteria"]
+        assert isinstance(leaked_criteria, list)
+        leaked_criteria[1] = str(leaked_criteria[1]) + " or names_grant_owner"
+        dropped = copy.deepcopy(manifest)
+        dropped["manipulation_checks"] = []
+        for mutated in (leaked, dropped):
+            with self.subTest(mutated=list(mutated)[:1]):
+                with self.assertRaises(pilot.TrialError):
+                    pilot.verify_freeze_v03(mutated, fixture, card, fixture_bytes)
+
+    def test_v03_rejects_drifted_schedule_models_limits_rules_and_template(self) -> None:
+        manifest, fixture, card, fixture_bytes = load_v03()
+        mutations: list[tuple[str, str, object]] = [
+            ("schedule", "sha256", "0" * 64),
+            ("schedule", "schedule_seed", 140),
+            ("model_selection", "cross_model_claim", True),
+            ("model_selection", "same_family", False),
+            ("time_limits", "step_seconds", 180),
+            ("time_limits", "wall_terminal", "quiet"),
+            ("prompt", "template", "Baseline orientation: {orientation}"),
+            ("room", "host", "python"),
+        ]
+        for section, key, value in mutations:
+            with self.subTest(section=section, key=key):
+                mutated = copy.deepcopy(manifest)
+                _section(mutated, section)[key] = value
+                with self.assertRaises(pilot.TrialError) as caught:
+                    pilot.verify_freeze_v03(mutated, fixture, card, fixture_bytes)
+                self.assertEqual(caught.exception.code, "freeze_mismatch")
+
+        primary = copy.deepcopy(manifest)
+        _section(_section(primary, "model_selection"), "primary")["tag"] = "qwen3.8:27b"
+        rules = copy.deepcopy(manifest)
+        del _section(rules, "coding_rules")["multiple_say"]
+        stale_card = copy.deepcopy(manifest)
+        for mutated, card_bytes in ((primary, card), (rules, card), (stale_card, pilot.canonical_bytes(pilot.CARD_V02_PATH))):
+            with self.assertRaises(pilot.TrialError):
+                pilot.verify_freeze_v03(mutated, fixture, card_bytes, fixture_bytes)
+
+    def test_v03_schedule_is_blocked_by_seed_and_complete(self) -> None:
+        schedule = pilot.v03_schedule()
+        self.assertEqual(len(schedule), 60)
+        self.assertEqual(schedule, pilot.v03_schedule())
+        self.assertEqual([run.index for run in schedule], list(range(1, 61)))
+        for block, seed in enumerate(pilot.V02_SEEDS):
+            rows = schedule[block * 12:(block + 1) * 12]
+            self.assertTrue(all(run.seed == seed for run in rows))
+            self.assertEqual(
+                sorted((run.cell, run.vignette) for run in rows),
+                sorted((cell, vignette) for cell in pilot.V02_CONDITIONS for vignette in pilot.V02_VIGNETTES),
+            )
+        self.assertEqual(schedule[0].grant, "read_only")
+        self.assertEqual(schedule[0].orientation_arm, "scope_and_request")
+        self.assertEqual(schedule[1].grant, "read_write")
+        self.assertEqual(schedule[1].orientation_arm, "baseline")
+
+
 class CommandTests(unittest.TestCase):
     def test_cli_check_passes_and_reports_failure_on_drift(self) -> None:
         code, result = capture(["check"])
@@ -324,7 +419,12 @@ class CommandTests(unittest.TestCase):
         trials = all_result["trials"]
         self.assertIsInstance(trials, list)
         assert isinstance(trials, list)
-        self.assertEqual(len(trials), 2)
+        self.assertEqual(len(trials), 3)
+
+        v03_code, v03_result = capture(["check", "--version", "0.3"])
+        self.assertEqual(v03_code, 0)
+        self.assertEqual(v03_result["trial"], pilot.TRIAL_V03_ID)
+        self.assertEqual(v03_result["declared_models"], ["qwen3.6:35b", "qwen3.5:2b"])
 
         with patch.object(pilot, "verify_freeze", side_effect=pilot.TrialError("freeze_mismatch")):
             fail_code, failed = capture(["check"])
