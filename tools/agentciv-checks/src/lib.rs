@@ -12,9 +12,11 @@ use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
 mod inventory;
+mod notices;
 mod research;
 mod workflows;
 pub use inventory::check_inventory;
+pub use notices::check_notices;
 pub use research::check_research_fixtures;
 pub use workflows::check_workflows;
 

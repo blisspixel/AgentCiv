@@ -18,12 +18,13 @@ An in-repository Go smoke client strengthens multi-language wire parity testing 
 
 ## Usage
 
-Run unit tests (with an in-process mock loopback server):
+Run the CI gates and unit tests (with an in-process mock loopback server). CI pins Go 1.26.11, requires `gofmt -l .` to print nothing, and requires at least 80% statement coverage:
 
 ```sh
 cd examples/http-commons/go-smoke
+gofmt -l .
 go vet ./...
-go test -v ./...
+go test -race -cover ./...
 ```
 
 Run against a live loopback host:

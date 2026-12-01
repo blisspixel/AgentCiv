@@ -10,6 +10,7 @@ release/THIRD_PARTY_NOTICES.txt -text
 
 # Release pins and original provider documents are byte stable on all hosts.
 Cargo.lock text eol=lf
+rust-toolchain.toml text eol=lf
 website/llms.txt text eol=lf
 release/native-license-sources/*.docx -text
 

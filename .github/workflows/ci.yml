@@ -481,24 +481,46 @@ jobs:
   go-smoke:
     name: Go stdlib raw-HTTP smoke client
     runs-on: ubuntu-24.04
+    env:
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.11'
+          cache: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.15"
-      - name: Vet and test Go smoke client
-        working-directory: examples/http-commons/go-smoke
+      - name: Format, vet, and test Go clients with 80 percent statement coverage
         run: |
-          go version
-          go vet ./...
-          go test -v ./...
-      - name: Vet and test PQ-MLS relay Go smoke client
-        working-directory: examples/mls-relay/go-smoke
-        run: |
-          go test -v ./...
-          go vet ./...
+          set -euo pipefail
+          test "$(go env GOVERSION)" = go1.26.11
+          for dir in examples/http-commons/go-smoke examples/mls-relay/go-smoke; do
+            echo "== $dir"
+            unformatted="$(cd "$dir" && gofmt -l .)"
+            if [ -n "$unformatted" ]; then
+              echo "gofmt reports unformatted files in $dir:" >&2
+              echo "$unformatted" >&2
+              exit 1
+            fi
+            (cd "$dir" && go vet ./...)
+            profile="$RUNNER_TEMP/$(echo "$dir" | tr '/' '-').cover"
+            (cd "$dir" && go test -v -race -covermode=atomic -coverprofile="$profile" ./...)
+            total="$(cd "$dir" && go tool cover -func="$profile" | awk '$1 == "total:" { sub(/%/, "", $3); print $3 }')"
+            echo "$dir statement coverage: $total%"
+            if ! awk -v total="$total" 'BEGIN { exit !(total + 0 >= 80) }'; then
+              echo "$dir statement coverage $total% is below 80%" >&2
+              exit 1
+            fi
+          done
+          if [ -n "$(git ls-files '*.go' | grep -v -e '^examples/http-commons/go-smoke/' -e '^examples/mls-relay/go-smoke/')" ]; then
+            echo "Go files outside the gated modules need the same gates:" >&2
+            git ls-files '*.go' | grep -v -e '^examples/http-commons/go-smoke/' -e '^examples/mls-relay/go-smoke/' >&2
+            exit 1
+          fi
       - name: Exercise Go smoke client against the Python HTTP Commons host
         run: |
           python - <<'PY'
