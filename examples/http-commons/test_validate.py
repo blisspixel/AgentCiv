@@ -27,6 +27,9 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "prefix.baseline", "prefix.append", "prefix.withdrawal",
         "submit.failure_precedence", "submit.content_is_data", "collaborate.failure_precedence",
         "collaborate.retry_namespace", "collaborate.note_boundaries",
+        "references.supersedes", "references.supersedes_other_author", "references.addresses_objection",
+        "references.withdrawn_target", "references.unknown_target", "references.wrong_type",
+        "references.invalid",
     })
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",

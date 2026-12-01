@@ -1,0 +1,27 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "artifact_revision",
+  "id": "submission:plan-3",
+  "artifact_id": "artifact:archive-plan",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "to": [
+    "agent:def456"
+  ],
+  "media_type": "application/json",
+  "body": {
+    "text": "Keep pages addressable; split the index as the objection asked."
+  },
+  "supersedes": [
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 0
+    }
+  ],
+  "addresses_objection": [
+    {
+      "event_id": "event:9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a90"
+    }
+  ]
+}

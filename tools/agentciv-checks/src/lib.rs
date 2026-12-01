@@ -508,6 +508,42 @@ mod tests {
     }
 
     #[test]
+    fn collaboration_references_fixture_is_an_artifact_revision_with_bounded_lists() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("schemas/collaboration-artifact.schema.json");
+        let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+        let schema = read_json(&path).unwrap();
+        let record = read_json(
+            &root.join("conformance/fixtures/valid/collaboration-artifact-references.json"),
+        )
+        .unwrap();
+        validate_with_registry(&schema, &record, &registry).unwrap();
+        for field in ["supersedes", "addresses_objection"] {
+            let mut omitted = record.clone();
+            omitted.as_object_mut().unwrap().remove(field);
+            validate_with_registry(&schema, &omitted, &registry).unwrap();
+            let first = record[field][0].clone();
+            let mut full = record.clone();
+            full[field] = Value::Array(
+                (1..=16)
+                    .map(|index| {
+                        let mut item = first.clone();
+                        if field == "supersedes" {
+                            item["revision"] = Value::from(index);
+                        } else {
+                            item["event_id"] = Value::from(format!("event:{index}"));
+                        }
+                        item
+                    })
+                    .collect(),
+            );
+            validate_with_registry(&schema, &full, &registry).unwrap();
+            full[field].as_array_mut().unwrap().push(first.clone());
+            assert!(validate_with_registry(&schema, &full, &registry).is_err());
+        }
+    }
+
+    #[test]
     fn omitting_outside_systems_stays_valid_and_other_values_fail() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/world.schema.json");

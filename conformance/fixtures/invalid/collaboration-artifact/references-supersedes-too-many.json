@@ -1,0 +1,107 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "artifact_revision",
+  "id": "submission:plan-3",
+  "artifact_id": "artifact:archive-plan",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "to": [
+    "agent:def456"
+  ],
+  "media_type": "application/json",
+  "body": {
+    "text": "Keep pages addressable; split the index as the objection asked."
+  },
+  "supersedes": [
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 1
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 2
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 3
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 4
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 5
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 6
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 7
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 8
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 9
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 10
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 11
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 12
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 13
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 14
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 15
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 16
+    },
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 17
+    }
+  ],
+  "addresses_objection": [
+    {
+      "event_id": "event:9f2c4e6a8b0d1f3e5a7c9b1d3f5e7a90"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "description": "An addresses_objection event id that names a decline event is unknown_target. A decline is not an objection.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed",
+    "sender_only"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "decline",
+        "id": "submission:decline-1",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "artifact_id": "artifact:plan",
+        "target_from": "agent:author",
+        "revision": 1,
+        "body": {
+          "text": "I will not continue this."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-2",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "Second plan."
+        },
+        "addresses_objection": [
+          {
+            "event_id": "$1.event_id"
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "unknown_target"
+      }
+    }
+  ]
+}

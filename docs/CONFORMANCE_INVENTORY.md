@@ -45,6 +45,8 @@ The current runner also fails a required skipped case when deciding its scoped r
 
 The current extended runner adds required `collaborate.integer_citations` when collaboration is advertised, bringing that roster to 74 cases. It checks integral decimal/exponent citation spellings, schema-invalid numbers, unchanged history on rejection, byte-specific retries and the withdrawal's in-place tombstone. Its public-case reference is linked to the applicable citation, schema, retry and receipt clauses. No observation for this new case has been added to the 489 retained inventory entries. The historical 73-case acceptance reports below remain evidence of their named source, rather than current-source results.
 
+When discovery advertises `collaboration.references`, the extended runner also reports eight `references.*` cases from [the references contract](COLLABORATION_REFERENCES.md). That contract is a separate document; the clause inventory does not quote it yet, and no observation for those cases has been retained in it.
+
 ## Evidence map and next tests
 
 The inventory contains the exact source quotations and references. This table groups the remaining work without restating wire rules.

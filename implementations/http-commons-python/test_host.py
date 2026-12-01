@@ -1450,11 +1450,11 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(summary["skipped"], 7)
-        self.assertEqual(summary["passed"], 74)
+        self.assertEqual(summary["skipped"], 8)
+        self.assertEqual(summary["passed"], 81)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 81)
+        self.assertEqual(len(ids), 89)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1462,6 +1462,7 @@ class PublicRunnerTest(unittest.TestCase):
         hidden_ids = {
             "prefix.hidden",
             "conditional_submit.hidden",
+            "references.hidden_target",
             "collaborate.hidden_visibility",
             "collaborate.hidden_derivation",
             "collaborate.hidden_objection",
@@ -2058,6 +2059,180 @@ class IntegralCitationTests(unittest.TestCase):
             finally:
                 changed.shutdown()
                 changed.server_close()
+
+
+REFERENCE_PRINCIPALS = (("agent:author", "author-token-value"), ("agent:peer", "peer-token-value"))
+FIXTURES = Path(__file__).resolve().parents[2] / "conformance" / "fixtures"
+
+
+def substitute_event_ids(value: object, receipts: list[dict[str, object] | None]) -> object:
+    """Replace `"$N.event_id"` strings with the event id from step N's receipt."""
+    if isinstance(value, str) and value.startswith("$") and value.endswith(".event_id"):
+        receipt = receipts[int(value[1:-len(".event_id")])]
+        if receipt is None:
+            raise AssertionError("fixture cited a rejected step")
+        return receipt["event_id"]
+    if isinstance(value, list):
+        return [substitute_event_ids(item, receipts) for item in value]
+    if isinstance(value, dict):
+        return {key: substitute_event_ids(item, receipts) for key, item in value.items()}
+    return value
+
+
+class CollaborationReferenceTests(unittest.TestCase):
+    """`collaboration.references` against the shared scenario and schema fixtures."""
+
+    def start(self, directory: Path, world_id: str, visibility: str,
+              credentials: tuple[host.Credential, ...] | None = None) -> host.CommonsServer:
+        server = host.start_server(config(directory, world_id=world_id, visibility=visibility,
+                                          max_payload_bytes=8192, credentials=credentials))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    @staticmethod
+    def post(server: host.CommonsServer, token: str, raw: bytes) -> tuple[int, dict[str, object]]:
+        status, _, payload = request("POST", f"{server.origin}/collaborate", token, raw)
+        return status, json_body(payload)
+
+    def history(self, server: host.CommonsServer, token: str) -> list[dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return dicts(at(json_body(payload), "events"))
+
+    def run_scenario(self, server: host.CommonsServer, fixture: dict[str, object], label: str) -> None:
+        tokens = dict(REFERENCE_PRINCIPALS)
+        receipts: list[dict[str, object] | None] = []
+        for index, step in enumerate(dicts(fixture["steps"])):
+            principal = expect_str(step["as"])
+            record = expect_dict(substitute_event_ids(step["record"], receipts))
+            raw = json.dumps(record).encode()
+            before = {name: self.history(server, token) for name, token in REFERENCE_PRINCIPALS}
+            status, body = self.post(server, tokens[principal], raw)
+            expect = expect_dict(step["expect"])
+            if expect["status"] != 200:
+                self.assertEqual((status, body.get("code")), (expect["status"], expect["code"]), f"{label} {index}")
+                for name, token in REFERENCE_PRINCIPALS:
+                    self.assertEqual(self.history(server, token), before[name], f"{label} {index}")
+                receipts.append(None)
+                continue
+            self.assertEqual(status, 200, f"{label} {index}: {body}")
+            if record["type"] == "artifact_revision":
+                self.assertEqual(self.post(server, tokens[principal], raw), (200, body))
+                after = self.history(server, tokens[principal])
+                stored = dict(record)
+                stored["revision"] = body["revision"]
+                self.assertEqual(after[-1]["id"], body["event_id"])
+                self.assertEqual(after[-1]["kind"], "artifact.recorded")
+                self.assertEqual(at(after[-1], "body", "artifact_revision"), stored)
+                self.assertEqual(after[:-1], before[principal], f"{label} {index}: a target changed")
+            receipts.append(body)
+
+    def test_shared_reference_scenarios_hold_under_each_visibility(self) -> None:
+        credentials = tuple(host.Credential(name, token, True, True) for name, token in REFERENCE_PRINCIPALS)
+        exercised = 0
+        for path in sorted((FIXTURES / "collaboration-references").glob("*.json")):
+            fixture = expect_dict(json.loads(path.read_text(encoding="utf-8")))
+            self.assertEqual(fixture["capability"], "collaboration.references")
+            for visibility in expect_list(fixture["visibility"]):
+                with tempfile.TemporaryDirectory() as temporary:
+                    server = self.start(Path(temporary), expect_str(fixture["world"]), expect_str(visibility),
+                                        credentials)
+                    status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+                    self.assertEqual(status, 200)
+                    self.assertIn("collaboration.references", expect_list(json_body(payload)["capabilities"]))
+                    self.run_scenario(server, fixture, f"{path.name} under {visibility}")
+                    server.shutdown()
+                    server.server_close()
+                exercised += 1
+        self.assertGreaterEqual(exercised, 30)
+
+    def test_malformed_reference_fixtures_are_invalid_records_and_not_stored(self) -> None:
+        credentials = tuple(host.Credential(name, token, True, True) for name, token in REFERENCE_PRINCIPALS)
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary), "civ:references", "members", credentials)
+            seed: dict[str, object] = {
+                "protocol_version": "0.1-draft", "type": "artifact_revision", "id": "submission:seed",
+                "artifact_id": "artifact:archive-plan", "world": "civ:references", "from": "agent:author",
+                "to": ["agent:peer"], "media_type": "application/json", "body": {"text": "seed"}}
+            self.assertEqual(self.post(server, "author-token-value", json.dumps(seed).encode())[0], 200)
+            before = self.history(server, "author-token-value")
+            paths = sorted((FIXTURES / "invalid" / "collaboration-artifact").glob("references-*.json"))
+            self.assertTrue(paths)
+            for path in paths:
+                record = expect_dict(json.loads(path.read_text(encoding="utf-8")))
+                record["world"] = "civ:references"
+                record["from"] = "agent:author"
+                status, body = self.post(server, "author-token-value", json.dumps(record).encode())
+                self.assertEqual((status, body.get("code")), (422, "invalid_record"), path.name)
+            target = '{"from":"agent:author","artifact_id":"artifact:archive-plan","revision":%s}'
+            stem = json.dumps(seed)[:-1]
+            for first, second in (("1", "1.0"), ("1", "1e0"), ("10e-1", "1")):
+                raw = f'{stem}, "supersedes": [{target % first}, {target % second}]}}'
+                raw = raw.replace("submission:seed", "submission:spellings")
+                status, body = self.post(server, "author-token-value", raw.encode())
+                self.assertEqual((status, body.get("code")), (422, "invalid_record"), raw)
+            for spelling in ("1.00000000000000000001", "1e-999", "9007199254740992"):
+                raw = f'{stem}, "supersedes": [{target % spelling}]}}'.replace("submission:seed", "submission:inexact")
+                status, body = self.post(server, "author-token-value", raw.encode())
+                self.assertEqual((status, body.get("code")), (422, "invalid_record"), spelling)
+            raw = f'{stem}, "supersedes": [{target % "1.0"}]}}'.replace("submission:seed", "submission:integral")
+            self.assertEqual(self.post(server, "author-token-value", raw.encode())[0], 200)
+            after = self.history(server, "author-token-value")
+            self.assertEqual(len(after), len(before) + 1)
+            self.assertEqual(after[:-1], before)
+
+    def test_reference_targets_follow_the_read_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary), "civ:local", "members")
+            source = artifact_revision("submission:source", "agent:abc123", ["agent:reader"])
+            receipt = self.post(server, "writer-token-value", json.dumps(source).encode())[1]
+            objection = {"protocol_version": "0.1-draft", "type": "objection", "id": "submission:concern",
+                         "world": "civ:local", "from": "agent:abc123", "to": ["agent:reader"],
+                         "artifact_id": "artifact:plan", "target_from": "agent:abc123", "revision": 1,
+                         "body": {"text": "concern"}}
+            concern = self.post(server, "writer-token-value", json.dumps(objection).encode())[1]
+            foreign = artifact_revision("submission:foreign", "agent:writer-only", ["agent:reader"])
+            foreign["supersedes"] = [{"from": "agent:abc123", "artifact_id": "artifact:plan", "revision": 1}]
+            status, body = self.post(server, "writer-only-token", json.dumps(foreign).encode())
+            self.assertEqual((status, body.get("code")), (422, "unknown_target"))
+            del foreign["supersedes"]
+            foreign["addresses_objection"] = [{"event_id": concern["event_id"]}]
+            status, body = self.post(server, "writer-only-token", json.dumps(foreign).encode())
+            self.assertEqual((status, body.get("code")), (422, "unknown_target"))
+            answer = artifact_revision("submission:answer", "agent:abc123", ["agent:reader"])
+            answer["addresses_objection"] = [{"event_id": receipt["event_id"]}]
+            status, body = self.post(server, "writer-token-value", json.dumps(answer).encode())
+            self.assertEqual((status, body.get("code")), (422, "unknown_target"))
+
+    def test_reference_shapes_and_store_guards(self) -> None:
+        base = artifact_revision("submission:shape", "agent:abc123", ["agent:reader"])
+        item: dict[str, object] = {"from": "agent:abc123", "artifact_id": "artifact:plan", "revision": 1}
+        self.assertIsNone(host.collaboration_error(dict(base, supersedes=[item])))
+        self.assertEqual(host.collaboration_error(dict(base, supersedes=[item, dict(item, revision=1.0)])),
+                         "invalid_record")
+        self.assertEqual(host.collaboration_error(dict(base, supersedes=[item] * 17)), "invalid_record")
+        self.assertEqual(host.collaboration_error(dict(base, supersedes=["x"])), "invalid_record")
+        self.assertEqual(host.collaboration_error(dict(base, supersedes=[dict(item, revision=0)])),
+                         "invalid_record")
+        self.assertIsNone(host.collaboration_error(dict(base, addresses_objection=[{"event_id": "event:a"}])))
+        self.assertEqual(host.collaboration_error(dict(base, addresses_objection={"event_id": "event:a"})),
+                         "invalid_record")
+        self.assertIsNone(host.exact_supersedes_revisions(b"[]"))
+        self.assertIsNone(host.exact_supersedes_revisions(b"{}"))
+        self.assertIsNone(host.exact_supersedes_revisions(b'{"supersedes": [1]}'))
+        self.assertIsNone(host.exact_supersedes_revisions(b"not json"))
+        self.assertEqual(host.exact_supersedes_revisions(b'{"supersedes": [{"revision": 2e0}]}'), [2])
+        with tempfile.TemporaryDirectory() as temporary:
+            store = host.Store(config(Path(temporary)))
+            inexact = json.dumps(dict(base, supersedes=[dict(item, revision=1.5)])).encode()
+            with self.assertRaises(host.StorageFailure):
+                store.collaborate("agent:abc123", inexact)
+            for malformed in ({"supersedes": ["x"]}, {"addresses_objection": ["x"]},
+                              {"addresses_objection": [{"event_id": ""}]}):
+                record = json.dumps(dict(base, **malformed)).encode()
+                with self.assertRaises(host.StorageFailure):
+                    store.collaborate("agent:abc123", record)
 
 
 if __name__ == "__main__":
