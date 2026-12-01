@@ -99,7 +99,19 @@ def record_summary(event: JsonObject) -> str:
             scope = str(obj(msg_body["practice_adoption"]).get("scope", ""))
             return f"Adoption statement for scope '{scope}' by {author}"
         return f"Message by {author}"
+    if kind == "artifact.withdrawn":
+        return f"Withdrawn at sequence {event.get('sequence')} by {author}; content not shown"
     return f"Event {ident} ({kind}) by {author}"
+
+
+REFUSAL_KINDS = ("decline.recorded", "objection.recorded", "artifact.withdrawn")
+
+
+def refusal_marker(event_ids: list[str]) -> str:
+    """One line naming every refusal; empty when the observation holds none."""
+    if not event_ids:
+        return ""
+    return f"Refusals in this observation ({len(event_ids)}, unscored): " + ", ".join(event_ids)
 
 
 def record_full_text(event: JsonObject, original: str) -> str:
@@ -164,8 +176,12 @@ def build_context(
     if lens_name != "chronological":
         candidates.sort(key=lambda idx: (record_priority(observed_pairs[idx][0], lens_name), idx))
 
-    delivered_sections: list[str] = []
-    current_bytes = 0
+    # Invariant: no budget drops a refusal. Every decline, objection and withdrawal in the
+    # observation is named by event id in a marker line delivered before any other record.
+    refusal_ids = [str(event.get("id")) for event, _ in observed_pairs if event.get("kind") in REFUSAL_KINDS]
+    marker = refusal_marker(refusal_ids)
+    delivered_sections: list[str] = [marker] if marker else []
+    current_bytes = len(marker.encode("utf-8")) if marker else 0
     accounting_records: dict[int, JsonObject] = {}
 
     for idx in candidates:
@@ -207,6 +223,7 @@ def build_context(
     # Order accounting records in observation order
     ordered_accounting = [accounting_records[i] for i in range(len(observed_pairs))]
 
+    markers_exceed_budget = bool(marker) and max_bytes is not None and len(marker.encode("utf-8")) > max_bytes
     has_omissions = any(row["status"] in ("omitted_by_budget", "omitted_by_lens", "linked_only") for row in ordered_accounting)
     coverage = "selection" if has_omissions else "complete"
 
@@ -233,6 +250,13 @@ def build_context(
             "objection_present_in_observation": objection_in_obs,
             "objection_delivered_in_context": objection_in_del,
             "omission_reason": "budget_constraint" if has_omissions else "none",
+            "refusal_markers": {
+                "count": len(refusal_ids),
+                "event_ids": refusal_ids,
+                "delivered_in_context": True,
+                "exceeds_byte_budget": markers_exceed_budget,
+                "scored": False,
+            },
         },
         "group_state": "not_inferred",
         "consensus": "not_evaluated",

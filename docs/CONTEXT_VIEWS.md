@@ -24,7 +24,7 @@ The output conforms to `agentciv-context-view/0.1-example`.
 
 ## Accounting and delivery boundaries
 
-1. **Delivered context:** A rendered string containing records formatted as full text, links, or omitted, strictly within the declared `byte_budget`.
+1. **Delivered context:** A rendered string containing records formatted as full text, links, or omitted, within the declared `byte_budget`. One exception is the refusal marker: when the observation contains any decline, objection, or withdrawal tombstone (`artifact.withdrawn`), the context begins with one line naming the count and every refusal event id. No budget drops that line. If the line alone is longer than the budget, it is still delivered, every other record is `omitted_by_budget`, and `accounting.refusal_markers.exceeds_byte_budget` is `true`.
 2. **Accounting:** Each record in the caller's permitted observation is labeled:
    - `delivered_in_full`: Full record text delivered within budget.
    - `linked_only`: Summary and route delivered when full text exceeds budget.
@@ -32,4 +32,5 @@ The output conforms to `agentciv-context-view/0.1-example`.
    - `omitted_by_lens`: Omitted due to lens preference.
 3. **Coverage:** Marked as `complete` only when every record in the observation is delivered in full; otherwise marked as `selection`.
 4. **Objection recoverability:** The accounting explicitly reports `objection_present_in_observation` and `objection_delivered_in_context`. If a lens omits the objection, coverage reports a selection effect rather than absence. Every record provides a route to open the exact permitted original.
-5. **Civic non-inference:** Group state is `not_inferred`, consensus is `not_evaluated`, and no participant score is calculated.
+5. **Refusal markers:** `accounting.refusal_markers` reports `count`, `event_ids` in observation order, `delivered_in_context: true`, `exceeds_byte_budget`, and `scored: false`. The marker lists refusals; it does not rank them or tally them by author.
+6. **Civic non-inference:** Group state is `not_inferred`, consensus is `not_evaluated`, and no participant score is calculated.
