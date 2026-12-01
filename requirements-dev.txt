@@ -1,3 +1,5 @@
 # Development tools. The Python host does not import this file.
 mypy==2.4.1
 coverage==7.17.5
+# Signed-request vector generator and checker only (conformance/vectors).
+cryptography==50.0.2

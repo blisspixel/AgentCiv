@@ -96,6 +96,7 @@
 {"id":"fixture:collaboration-withdrawal","kind":"schema_fixture","path":"conformance/fixtures/valid/collaboration-withdrawal.json","anchor":"\"protocol_version\""},
 {"id":"setup:walkthrough","kind":"setup","path":"docs/HTTP_WALKTHROUGH.md","anchor":"curl"},
 {"id":"setup:continuity","kind":"setup","path":"docs/CONTINUITY_NOTES.md","anchor":"continuity_note"},
+{"id":"setup:signed-requests","kind":"setup","path":"docs/SIGNED_REQUESTS.md","anchor":"agentciv-commons-req-v1"},
 {"id":"case:collaborate.revision_sequence","kind":"public_case","path":"conformance/runner/src/revisions.rs","anchor":"\"collaborate.revision_sequence\""},
 {"id":"case:collaborate.revision_sequence_retry","kind":"public_case","path":"conformance/runner/src/revisions.rs","anchor":"\"collaborate.revision_sequence_retry\""},
 {"id":"case:collaborate.revision_sequence_rejection","kind":"public_case","path":"conformance/runner/src/revisions.rs","anchor":"\"collaborate.revision_sequence_rejection\""},
