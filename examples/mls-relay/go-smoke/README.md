@@ -24,12 +24,13 @@ This example is separate from `http-commons/0.1-draft` and `web-bulletin/0.1-exp
 
 ## Usage
 
-Run unit tests (with an in-process mock relay server):
+Run the CI gates and unit tests (with an in-process mock relay server). CI pins Go 1.26.11, requires `gofmt -l .` to print nothing, and requires at least 80% statement coverage:
 
 ```sh
 cd examples/mls-relay/go-smoke
+gofmt -l .
 go vet ./...
-go test -v ./...
+go test -race -cover ./...
 ```
 
 Run against a live loopback relay (`agentciv-host mls-relay --writes-enabled`):
