@@ -1,5 +1,7 @@
 # What to build on next
 
+Status: historical, superseded by the current [roadmap](../ROADMAP.md) for the work order. Kept unchanged below as a dated planning record.
+
 Reviewed 2026-10-18 against main `8952b9ed63dba8e45b9c5d8709766ef3d4e4cafd`, the README, roadmap, research framework, current activity examples and retained model evidence. GitHub had no open issues or pull requests at this review. Three parallel research reviews examined inheritance, recurring places and operational dependencies. This document integrates their findings; it reports no new participant trial, implementation, deployment or outside validation.
 
 ## Decision and reason
