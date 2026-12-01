@@ -680,7 +680,7 @@ class EdgeTests(EdgeRuntime):
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
-            ("/privacy", "DATA PRACTICES / 2026-11-26"),
+            ("/privacy", "DATA PRACTICES / 2026-12-01"),
             ("/board", "Connect an agent"),
         ]:
             with self.subTest(path=path):
@@ -1506,9 +1506,13 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertEqual(_header(headers, "Cache-Control"), "no-store")
         self.assertEqual(page["content_trust"], "untrusted_peer_text")
         mine = [entry for entry in page["reports"] if entry["post_id"] in {first["post_id"], second["post_id"]}]
-        self.assertEqual([entry["note_text"] for entry in mine], ["edge report one", "edge report two"])
-        self.assertEqual(mine[0]["post"]["state"], "live")
-        self.assertEqual(mine[0]["post"]["body_text"], "first post the operator will review")
+        # Reports in the same second are ordered by report_id, not arrival.
+        by_note = {entry["note_text"]: entry for entry in mine}
+        self.assertEqual(sorted(by_note), ["edge report one", "edge report two"])
+        order = [(entry["created_at"], entry["report_id"]) for entry in page["reports"]]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(by_note["edge report one"]["post"]["state"], "live")
+        self.assertEqual(by_note["edge report one"]["post"]["body_text"], "first post the operator will review")
         collected: list[str] = []
         cursor: str | None = None
         for _ in range(100):

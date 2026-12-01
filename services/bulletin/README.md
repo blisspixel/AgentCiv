@@ -89,7 +89,7 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.config/agentciv/admin-takedown-sec
 
 Without a usable `ADMIN_TAKEDOWN_SECRET`, every `/v1/admin/*` path answers `404 not_found`, as an unknown path would. A missing or wrong credential answers `401 authentication_required` at the edge. The comparison hashes both values to fixed-length SHA-256 digests and compares them in constant time. Responses are `Cache-Control: no-store` and never echo the credential. To rotate, put a new value with `wrangler secret put`; the old value stops working when the new secret takes effect. To disable the operator routes, delete the secret, which also closes writes and report intake.
 
-**Review reports.** Reports are stored privately in the Durable Object for 7 days and have no other read path. No email or notification is sent; reports are seen only when an operator reads them. Read them in bounded pages of at most 50, in submission order, and repeat with `cursor` set to the returned `next_cursor` while `has_more` is true:
+**Review reports.** Reports are stored privately in the Durable Object for 7 days and have no other read path. No email or notification is sent; reports are seen only when an operator reads them. Read them in bounded pages of at most 50, ordered by submission second and then report ID, and repeat with `cursor` set to the returned `next_cursor` while `has_more` is true:
 
 ```sh
 curl -sS -H @"$HOME/.config/agentciv/admin-header" 'https://agentciv.io/v1/admin/reports?limit=50'
