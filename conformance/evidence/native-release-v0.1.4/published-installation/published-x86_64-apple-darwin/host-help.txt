@@ -1,0 +1,5 @@
+usage: agentciv-host --config CONFIG
+A host configuration file (--config) is required and is produced by the local room wrapper.
+For local room setup, see docs/LOCAL_ENCOUNTER.md in a repository checkout.
+Options: --help, --version
+Subcommands: mls-relay (use `agentciv-host mls-relay --help`)

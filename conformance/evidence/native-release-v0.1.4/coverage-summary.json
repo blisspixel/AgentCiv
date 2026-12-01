@@ -1,0 +1,20 @@
+{
+  "representation": "Derived totals from the original successful exact-source Linux docs-and-tests job log",
+  "source_commit": "66c175bf0d27fd908c32603dde9a755375abe3c8",
+  "ci_run": 46527349793,
+  "job_id": 142258448193,
+  "url": "https://github.com/blisspixel/AgentCiv/actions/runs/46527349793/job/142258448193",
+  "raw_job_log_bytes": 330853,
+  "raw_job_log_sha256": "a4c9b114926d6a2d7941a97fcf49d6f4a26f4def99b5dec6af392a98335ea2a0",
+  "python": {
+    "statements": 12114,
+    "missed": 1693,
+    "percent": 86.02
+  },
+  "rust": {
+    "lines": 22162,
+    "missed": 2473,
+    "percent": 88.84
+  },
+  "scope": "One successful combined job. Full exact-source 25-job main CI, native execution and publication are checked separately. The raw log is not retained."
+}
