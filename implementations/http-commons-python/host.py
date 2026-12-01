@@ -1601,14 +1601,14 @@ class Handler(BaseHTTPRequestHandler):
         server = self._commons()
         credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
         if credential is None:
-            self._problem(401, "authentication_required", "Authentication required")
+            self._refuse_unread(server, 401, "authentication_required", "Authentication required")
             return
         if not credential.write:
-            self._problem(403, "forbidden", "Write access is required")
+            self._refuse_unread(server, 403, "forbidden", "Write access is required")
             return
         condition = self._parse_prefix_condition()
         if condition is not None and not credential.read:
-            self._problem(403, "forbidden", "Read access is required")
+            self._refuse_unread(server, 403, "forbidden", "Read access is required")
             return
         try:
             body, too_large = self._read_limited(server.config.max_payload_bytes)
@@ -1670,14 +1670,14 @@ class Handler(BaseHTTPRequestHandler):
         server = self._commons()
         credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
         if credential is None:
-            self._problem(401, "authentication_required", "Authentication required")
+            self._refuse_unread(server, 401, "authentication_required", "Authentication required")
             return
         if not credential.write:
-            self._problem(403, "forbidden", "Write access is required")
+            self._refuse_unread(server, 403, "forbidden", "Write access is required")
             return
         condition = self._parse_prefix_condition()
         if condition is not None and not credential.read:
-            self._problem(403, "forbidden", "Read access is required")
+            self._refuse_unread(server, 403, "forbidden", "Read access is required")
             return
         try:
             body, too_large = self._read_limited(server.config.max_payload_bytes)
@@ -1742,6 +1742,20 @@ class Handler(BaseHTTPRequestHandler):
             self._problem(500, "storage_failed", "The record was not recorded")
             return
         self._json(200, receipt)
+
+    def _refuse_unread(self, server: CommonsServer, status: int, code: str, title: str) -> None:
+        """Refuse before parsing, after consuming a body within the published limit.
+
+        The connection closes after every POST. Closing with request bytes still
+        unread lets the operating system reset the connection, which can discard
+        the refusal before the caller reads it (seen on Windows). A body over the
+        limit is not read; that caller can see a reset instead of the refusal.
+        """
+        try:
+            self._read_limited(server.config.max_payload_bytes)
+        except MalformedJson:
+            pass
+        self._problem(status, code, title)
 
     def _read_limited(self, limit: int) -> tuple[bytes | None, bool]:
         lengths = self.headers.get_all("Content-Length") or []

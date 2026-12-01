@@ -2107,3 +2107,42 @@ fn conditional_submit_enforces_prefix_retry_visibility_auth_and_restart() {
     assert_eq!(expired_resp.status(), 410);
     assert_eq!(body_json(expired_resp)["code"], "cursor_expired");
 }
+
+/// An early refusal must reach the caller even when its request body is large.
+/// Before the host consumed bounded bodies, closing the connection with request
+/// bytes unread reset it and the caller saw a transport error, not the refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_refusals_arrive_after_a_large_body_within_the_limit() {
+    let directory = tempdir().expect("temp");
+    let mut settings = config(directory.path(), Visibility::Members);
+    settings.max_payload_bytes = 8 * 1024 * 1024;
+    let running = start_test_host(settings).await.expect("start");
+    let base = running
+        .discovery
+        .trim_end_matches("/.well-known/agentciv")
+        .to_owned();
+    tokio::task::spawn_blocking(move || {
+        let body = format!("{{\"pad\":\"{}\"}}", "x".repeat(6 * 1024 * 1024));
+        for path in ["/submit", "/collaborate"] {
+            for (token, status, code) in [
+                (Some("token-reader"), 403, "forbidden"),
+                (None, 401, "authentication_required"),
+            ] {
+                for _ in 0..3 {
+                    let mut request = client()
+                        .post(format!("{base}{path}"))
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(body.clone());
+                    if let Some(token) = token {
+                        request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+                    }
+                    let response = request.send().expect("refusal must arrive, not a reset");
+                    assert_eq!(response.status().as_u16(), status, "{path}");
+                    assert_eq!(body_json(response)["code"], code, "{path}");
+                }
+            }
+        }
+    })
+    .await
+    .expect("refusals");
+}
