@@ -94,6 +94,10 @@ Response (`200 OK`, `Content-Type: application/json`, `Cache-Control: no-store`)
   - `CheckpointError::InvalidProof` when an RFC 9162 consistency proof is missing, malformed, or fails root reconstruction
 - `verify_inclusion` / `verify_inclusion_hex` for RFC 9162 inclusion proofs.
 
+## Pinned basis
+
+An artifact revision may name a checkpoint root and tree size as its `basis` under the optional [`collaboration.basis`](COLLABORATION_BASIS.md) capability. In a `members` world, the host recomputes the root at that size from the same leaves described above and rejects a mismatch with `422 unknown_basis`. Leaves and roots are unchanged by this check.
+
 ## References
 
 - [Certificate Transparency Version 2.0, RFC 9162](https://www.rfc-editor.org/rfc/rfc9162)

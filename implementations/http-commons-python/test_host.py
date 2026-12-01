@@ -1475,11 +1475,11 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(summary["skipped"], 9)
-        self.assertEqual(summary["passed"], 89)
+        self.assertEqual(summary["skipped"], 11)
+        self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 98)
+        self.assertEqual(len(ids), 103)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1489,6 +1489,9 @@ class PublicRunnerTest(unittest.TestCase):
             "conditional_submit.hidden",
             "references.hidden_target",
             "changes.hidden",
+            # This host publishes no checkpoints, so a basis is never compared.
+            "basis.mismatch",
+            "basis.future",
             "collaborate.hidden_visibility",
             "collaborate.hidden_derivation",
             "collaborate.hidden_objection",
@@ -2529,6 +2532,53 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual(rows, [("recorded", 1), ("recorded", 2), ("withdrawn", 1)])
             again = host.Store(config(directory))
             self.assertEqual(len(expect_list(again.read_changes("agent:abc123", None, True)["changes"])), 3)
+
+
+class BasisTests(unittest.TestCase):
+    """`collaboration.basis`: this host publishes no checkpoints, so a basis is a checked-shape claim."""
+
+    def test_basis_is_stored_as_a_claim_and_its_shape_is_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = host.start_server(config(Path(temporary), max_payload_bytes=8192))
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("collaboration.basis", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("checkpoints", descriptor)
+
+            def post(record: dict[str, object] | bytes) -> tuple[int, dict[str, object]]:
+                raw = record if isinstance(record, bytes) else json.dumps(record).encode()
+                status, _, payload = request("POST", f"{server.origin}/collaborate", "writer-token-value", raw)
+                return status, json_body(payload)
+
+            def history() -> list[dict[str, object]]:
+                return dicts(at(json_body(request("GET", f"{server.origin}/events", "writer-token-value")[2]), "events"))
+
+            claim = {"checkpoint_root_sha256": "0" * 64, "max_sequence": 9000}
+            record = artifact_revision("submission:digest", "agent:abc123", ["agent:reader"])
+            record["basis"] = claim
+            status, receipt = post(record)
+            self.assertEqual(status, 200)
+            self.assertEqual(at(history()[-1], "body", "artifact_revision", "basis"), claim)
+            before = history()
+            root = "a" * 64
+            for index, bad in enumerate([
+                {"checkpoint_root_sha256": root.upper(), "max_sequence": 1},
+                {"checkpoint_root_sha256": "abc", "max_sequence": 1},
+                {"checkpoint_root_sha256": root, "max_sequence": 0},
+                {"checkpoint_root_sha256": root, "max_sequence": True},
+                {"checkpoint_root_sha256": root, "max_sequence": 1, "extra": True},
+                {"checkpoint_root_sha256": root},
+                "basis",
+            ]):
+                candidate = artifact_revision(f"submission:bad-{index}", "agent:abc123", ["agent:reader"])
+                candidate["basis"] = bad
+                self.assertEqual((post(candidate)[0], post(candidate)[1].get("code")), (422, "invalid_record"), bad)
+            spelled = artifact_revision("submission:spelled", "agent:abc123", ["agent:reader"])
+            spelled["basis"] = {"checkpoint_root_sha256": root, "max_sequence": "ONE"}
+            status, body = post(json.dumps(spelled).replace('"ONE"', "1.0").encode())
+            self.assertEqual((status, body.get("code")), (422, "invalid_record"))
+            self.assertEqual(history(), before)
 
 
 if __name__ == "__main__":

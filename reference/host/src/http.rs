@@ -72,6 +72,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "messages.submit",
             "collaboration.submit",
             "collaboration.references",
+            "collaboration.basis",
             "events.prefix.validate",
             "submit.prefix.condition",
             "events.changes"
@@ -690,6 +691,11 @@ fn accept_collaboration(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_target",
             "Target revision is not available",
+        )),
+        Err(CollaborateError::UnknownBasis) => Err(reject(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_basis",
+            "Basis does not match the recorded log",
         )),
         Err(CollaborateError::Forbidden) => Err(reject(
             StatusCode::FORBIDDEN,

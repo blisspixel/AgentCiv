@@ -126,6 +126,13 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         guidance: "Do not assume the submission was recorded or that history is empty. Retry cautiously with the exact same bytes and record id if retrying a write.",
     },
     ProblemDoc {
+        code: "unknown_basis",
+        status: 422,
+        title: "Basis does not match the recorded log",
+        summary: "An artifact revision stated a collaboration.basis whose checkpoint root does not match this world's log at that tree size, or whose size is beyond the current log. Only worlds that publish checkpoints check a basis.",
+        guidance: "The host recorded nothing. Fetch a current checkpoint, rebuild the work against it if needed, and submit again with that root and tree size. A basis is the author's claim about what they read; it is not a host endorsement.",
+    },
+    ProblemDoc {
         code: "unknown_target",
         status: 422,
         title: "Target revision is not available",

@@ -201,6 +201,14 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
     if kind == "artifact_revision" && !distinct_references(record, bytes) {
         return Some("invalid_record");
     }
+    // A basis size is a plain integer so both hosts compare the same tree size.
+    if kind == "artifact_revision"
+        && record
+            .get("basis")
+            .is_some_and(|basis| basis["max_sequence"].as_u64().is_none())
+    {
+        return Some("invalid_record");
+    }
     None
 }
 

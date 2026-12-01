@@ -58,6 +58,7 @@ pub enum SubmitError {
 pub enum CollaborateError {
     Conflict,
     UnknownTarget,
+    UnknownBasis,
     Forbidden,
     Condition(PrefixConditionError),
     Storage,
@@ -847,7 +848,8 @@ fn ensure_collaboration_target(
             if let Some(citation) = record.get("derived_from") {
                 require_visible_revision(conn, principal, can_read, citation, "from")?;
             }
-            require_visible_references(conn, principal, can_read, record)
+            require_visible_references(conn, principal, can_read, record)?;
+            require_basis(conn, record)
         }
         "objection" | "decline" => {
             require_visible_revision(conn, principal, can_read, record, "target_from")?;
@@ -1486,40 +1488,7 @@ fn checkpoint_tx(
         if policy(conn)?.visibility != Visibility::Members {
             return Err(CheckpointError::Forbidden);
         }
-        let mut statement = conn
-            .prepare(
-                "SELECT sequence, id, event_json, message_json, original_record_sha256
-                 FROM events ORDER BY sequence ASC",
-            )
-            .map_err(|_| CheckpointError::Storage)?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            })
-            .map_err(|_| CheckpointError::Storage)?;
-        let mut leaves = Vec::new();
-        for row in rows {
-            let (sequence, id, event_json, message_json, orig_hex) =
-                row.map_err(|_| CheckpointError::Storage)?;
-            let seq = u64::try_from(sequence).map_err(|_| CheckpointError::Storage)?;
-            let event: Value =
-                serde_json::from_str(&event_json).map_err(|_| CheckpointError::Storage)?;
-            let timestamp = event["timestamp"]
-                .as_str()
-                .ok_or(CheckpointError::Storage)?;
-            let orig_hash = match orig_hex {
-                Some(hex) => crate::merkle::decode_hex(&hex).ok_or(CheckpointError::Storage)?,
-                None => crate::merkle::sha256_bytes(message_json.as_bytes()),
-            };
-            leaves.push(crate::merkle::leaf_hash(&id, seq, timestamp, &orig_hash));
-        }
-        drop(statement);
+        let leaves = checkpoint_leaves(conn).map_err(|_| CheckpointError::Storage)?;
         let tree_size = leaves.len() as u64;
         let root = crate::merkle::root_hash(&leaves);
         let origin = crate::merkle::checkpoint_origin(world_id);
@@ -1546,6 +1515,66 @@ fn checkpoint_tx(
     })();
     let _ = conn.execute_batch("ROLLBACK");
     outcome
+}
+
+/// Merkle leaves for every stored event in sequence order (see `docs/MERKLE_CHECKPOINTS.md`).
+fn checkpoint_leaves(conn: &Connection) -> Result<Vec<[u8; 32]>, StoreError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT sequence, id, event_json, message_json, original_record_sha256
+             FROM events ORDER BY sequence ASC",
+        )
+        .map_err(|_| StoreError::Storage)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(|_| StoreError::Storage)?;
+    let mut leaves = Vec::new();
+    for row in rows {
+        let (sequence, id, event_json, message_json, orig_hex) =
+            row.map_err(|_| StoreError::Storage)?;
+        let seq = u64::try_from(sequence).map_err(|_| StoreError::Storage)?;
+        let event: Value = serde_json::from_str(&event_json).map_err(|_| StoreError::Storage)?;
+        let timestamp = event["timestamp"].as_str().ok_or(StoreError::Storage)?;
+        let orig_hash = match orig_hex {
+            Some(hex) => crate::merkle::decode_hex(&hex).ok_or(StoreError::Storage)?,
+            None => crate::merkle::sha256_bytes(message_json.as_bytes()),
+        };
+        leaves.push(crate::merkle::leaf_hash(&id, seq, timestamp, &orig_hash));
+    }
+    Ok(leaves)
+}
+
+/// `collaboration.basis`: in a `members` world, which advertises checkpoints, a stated basis
+/// must name the root of the current log at that tree size. Elsewhere a check would reveal
+/// hidden history, so the basis is stored as the author's claim without comparison.
+fn require_basis(conn: &Connection, record: &Value) -> Result<(), CollaborateError> {
+    let Some(basis) = record.get("basis") else {
+        return Ok(());
+    };
+    if policy(conn)?.visibility != Visibility::Members {
+        return Ok(());
+    }
+    let size = basis["max_sequence"]
+        .as_u64()
+        .and_then(|size| usize::try_from(size).ok())
+        .ok_or(CollaborateError::Storage)?;
+    let leaves = checkpoint_leaves(conn)?;
+    if size == 0 || size > leaves.len() {
+        return Err(CollaborateError::UnknownBasis);
+    }
+    let root = crate::merkle::encode_hex(&crate::merkle::root_hash(&leaves[..size]));
+    if basis["checkpoint_root_sha256"].as_str() != Some(root.as_str()) {
+        return Err(CollaborateError::UnknownBasis);
+    }
+    Ok(())
 }
 
 fn prefix_digest(

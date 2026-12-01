@@ -551,6 +551,20 @@ mod tests {
     }
 
     #[test]
+    fn collaboration_basis_fixture_is_a_valid_artifact_revision() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("schemas/collaboration-artifact.schema.json");
+        let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+        let schema = read_json(&path).unwrap();
+        let mut record =
+            read_json(&root.join("conformance/fixtures/valid/collaboration-artifact-basis.json"))
+                .unwrap();
+        validate_with_registry(&schema, &record, &registry).unwrap();
+        record["basis"]["max_sequence"] = Value::from(9_007_199_254_740_992_u64);
+        assert!(validate_with_registry(&schema, &record, &registry).is_err());
+    }
+
+    #[test]
     fn collaboration_references_fixture_is_an_artifact_revision_with_bounded_lists() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/collaboration-artifact.schema.json");

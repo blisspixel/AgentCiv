@@ -33,6 +33,9 @@ HIDDEN_CASES = {
     "references.hidden_target",
     "changes.hidden",
 }
+# Verified only where a world publishes checkpoints (the Rust host's members world); elsewhere
+# the runner reports them optional and skipped, and anything else is a failure.
+CHECKPOINT_CASES = {"basis.mismatch", "basis.future"}
 LIFECYCLE_CASES = {
     "prepare": {"lifecycle.world", "lifecycle.collaboration", "lifecycle.fresh", "lifecycle.seed", "lifecycle.checkpoint"},
     "verify": {"lifecycle.world", "lifecycle.collaboration", "restart.history", "restart.cursor", "restart.retry", "restart.no_duplicate", "restart.revision_sequence", "restart.concurrent_revisions"},
@@ -82,6 +85,8 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         if not isinstance(status, str) or status not in counts:
             raise ValidationFailure("unknown case status")
         counts[status] += 1
+        if case_id in CHECKPOINT_CASES and (status, case.get("required")) in {("passed", True), ("skipped", False)}:
+            continue
         optional = policy == "members" and case_id in HIDDEN_CASES
         if case.get("required") is not (not optional):
             raise ValidationFailure(f"case used the wrong required flag: {case_id}")
@@ -105,7 +110,8 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "charter.descriptor", "charter.addressed", "charter.history",
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
-    }
+        "basis.recorded", "basis.second_digest", "basis.malformed",
+    } | CHECKPOINT_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:

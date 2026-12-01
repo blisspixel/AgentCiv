@@ -1345,6 +1345,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     references::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
     changes::run(input.world, input.discovery, &ctx, cases);
+    basis::run(input.world, input.discovery, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {
         Ok(recorded) => {
             cases.push(Case::passed("collaborate.revision"));
@@ -2324,6 +2325,7 @@ fn run_internal(discovery_url: &str, credential: Option<(&str, &str)>) -> Report
 mod tests;
 
 mod adversarial;
+mod basis;
 mod boundaries;
 mod changes;
 mod charter;

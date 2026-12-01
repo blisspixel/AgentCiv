@@ -344,6 +344,8 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
             record.get("addresses_objection")
         ):
             return "invalid_record"
+        if "basis" in record and not _basis_shape(record.get("basis")):
+            return "invalid_record"
         return None
     if kind in {"objection", "decline"}:
         if not _nonempty_string(record.get("artifact_id")) or not _nonempty_string(
@@ -485,6 +487,19 @@ def _objection_references_shape(value: object) -> bool:
             return False
         seen.add(event_id)
     return True
+
+
+def _basis_shape(value: object) -> bool:
+    """`collaboration.basis`: a lowercase checkpoint root and a plain positive integer size.
+
+    This host publishes no checkpoints, so the basis is stored as the author's claim.
+    """
+    if not isinstance(value, dict) or set(value) != {"checkpoint_root_sha256", "max_sequence"}:
+        return False
+    root = value.get("checkpoint_root_sha256")
+    size = value.get("max_sequence")
+    return (isinstance(root, str) and len(root) == 64 and all(ch in "0123456789abcdef" for ch in root)
+            and isinstance(size, int) and not isinstance(size, bool) and 1 <= size <= 9_007_199_254_740_991)
 
 
 def _note_shape(value: object) -> bool:
@@ -1723,6 +1738,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "messages.submit",
                 "collaboration.submit",
                 "collaboration.references",
+                "collaboration.basis",
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
