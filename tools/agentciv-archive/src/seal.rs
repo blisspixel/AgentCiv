@@ -3,7 +3,8 @@
 //!
 //! Structural inspection verifies schema, duplicate-key rejection, canonical RFC 4648 base64,
 //! algorithm key/signature byte lengths, `key_id` binding, and bundle/root digests.
-//! It never claims cryptographic signature verification unless a `SealVerifier` backend is supplied.
+//! It never claims cryptographic signature verification unless a `SealVerifier` backend is supplied
+//! (see `crate::seal_crypto::DefaultSealVerifier`).
 
 use crate::json;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,10 @@ pub const MAX_SIGNER_NOTE_BYTES: usize = 256;
 pub const MAX_TIME_ANCHOR_AUTHORITY_BYTES: usize = 256;
 pub const MAX_TIME_ANCHOR_PROOF_BYTES: usize = 16 * 1024;
 pub const TIME_ANCHOR_STRUCTURAL_SCOPE: &str = "structural_and_digest_binding_only";
+pub const CRYPTO_NOT_ATTEMPTED: &str = "not_attempted";
+pub const CRYPTO_VERIFIED: &str = "verified";
+pub const CRYPTO_FAILED: &str = "failed";
+pub const CRYPTO_UNSUPPORTED: &str = "unsupported_algorithm";
 
 const SEAL_SCHEMA: &str = include_str!("../../../schemas/archive-seal.schema.json");
 
@@ -115,6 +120,8 @@ pub enum SealError {
     TimeAnchorDigestMismatch,
     UnsupportedAlgorithm,
     CryptographicVerificationFailed,
+    MalformedPublicKey,
+    InvalidContextLength,
 }
 
 impl SealError {
@@ -136,6 +143,8 @@ impl SealError {
             Self::TimeAnchorDigestMismatch => "time_anchor_digest_mismatch",
             Self::UnsupportedAlgorithm => "unsupported_algorithm",
             Self::CryptographicVerificationFailed => "cryptographic_verification_failed",
+            Self::MalformedPublicKey => "malformed_public_key",
+            Self::InvalidContextLength => "invalid_context_length",
         }
     }
 }
@@ -222,7 +231,11 @@ pub struct SealInspectionReport {
     pub record_count: usize,
     pub root_digest_sha256: String,
     pub verification_scope: String,
+    pub structural_checks_passed: bool,
+    pub cryptographic_verification: String,
+    pub cryptographic_verification_error: Option<String>,
     pub cryptographic_signature_verified: bool,
+    pub pq_seal_feature_enabled: bool,
     pub time_anchor_present: bool,
     pub time_anchor_verification_scope: Option<String>,
     pub time_anchor_cryptographically_verified: bool,
@@ -345,8 +358,9 @@ pub fn decode_base64_canonical(input: &str) -> std::result::Result<Vec<u8>, Seal
 
 /// Compute `key_id = hex(SHA-256(alg || ":" || pubkey_bytes))`.
 ///
-/// For composite `ed25519+ml-dsa-65`, `pubkey_bytes` is the exact concatenation of
-/// the 32-byte Ed25519 public key followed by the 1952-byte ML-DSA-65 public key.
+/// For composite `ed25519+ml-dsa-65`, `pubkey_bytes` is the RFC 10073
+/// `id-MLDSA65-Ed25519-SHA512` serialization: the 1952-byte ML-DSA-65 public key followed by
+/// the 32-byte Ed25519 public key.
 pub fn compute_key_id(alg: SealAlgorithm, pubkey_bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(alg.as_str().as_bytes());
@@ -518,22 +532,24 @@ fn check_envelope(
     })
 }
 
-/// Perform structural, schema, digest, key-length, `key_id` binding, and optional time-anchor
-/// structural/digest-binding checks on a detached seal.
-///
-/// This function does NOT verify the cryptographic signature or cryptographic time-anchor proof
-/// and explicitly reports `verification_scope = "structural_and_digest_only"`,
-/// `cryptographic_signature_verified = false`, and
-/// `time_anchor_cryptographically_verified = false`.
-pub fn inspect_seal_envelope(
-    bundle_input: &str,
-    seal_input: &str,
-) -> std::result::Result<SealInspectionReport, SealError> {
-    let checked = check_envelope(bundle_input, seal_input)?;
+fn build_report(
+    checked: VerifiedEnvelope,
+    crypto: Option<std::result::Result<(), SealError>>,
+) -> SealInspectionReport {
     let time_anchor_present = checked.time_anchor.is_some();
     let time_anchor_verification_scope =
         time_anchor_present.then(|| TIME_ANCHOR_STRUCTURAL_SCOPE.to_owned());
-    Ok(SealInspectionReport {
+    let (status, error) = match crypto {
+        None => (CRYPTO_NOT_ATTEMPTED, None),
+        Some(Ok(())) => (CRYPTO_VERIFIED, None),
+        Some(Err(SealError::UnsupportedAlgorithm)) => (
+            CRYPTO_UNSUPPORTED,
+            Some(SealError::UnsupportedAlgorithm.code().to_owned()),
+        ),
+        Some(Err(other)) => (CRYPTO_FAILED, Some(other.code().to_owned())),
+    };
+    let verified = status == CRYPTO_VERIFIED;
+    SealInspectionReport {
         valid: true,
         seal_version: checked.seal.seal_version,
         preimage_version: checked.seal.preimage_version,
@@ -544,23 +560,76 @@ pub fn inspect_seal_envelope(
         canonical_records_sha256: checked.summary.canonical_records_sha256,
         record_count: checked.summary.record_count,
         root_digest_sha256: checked.summary.root_digest_sha256,
-        verification_scope: "structural_and_digest_only".to_owned(),
-        cryptographic_signature_verified: false,
+        verification_scope: if verified {
+            "structural_digest_and_signature"
+        } else {
+            "structural_and_digest_only"
+        }
+        .to_owned(),
+        structural_checks_passed: true,
+        cryptographic_verification: status.to_owned(),
+        cryptographic_verification_error: error,
+        cryptographic_signature_verified: verified,
+        pq_seal_feature_enabled: crate::seal_crypto::PQ_SEAL_ENABLED,
         time_anchor_present,
         time_anchor_verification_scope,
         time_anchor_cryptographically_verified: false,
         time_anchor: checked.time_anchor,
-        source_authenticity: "unverified".to_owned(),
+        source_authenticity: if verified {
+            "key_possession_verified_only"
+        } else {
+            "unverified"
+        }
+        .to_owned(),
         authority_transferred: false,
-    })
+    }
+}
+
+/// Perform structural, schema, digest, key-length, `key_id` binding, and optional time-anchor
+/// structural/digest-binding checks on a detached seal.
+///
+/// This function does NOT verify the cryptographic signature or cryptographic time-anchor proof
+/// and explicitly reports `verification_scope = "structural_and_digest_only"`,
+/// `cryptographic_verification = "not_attempted"`, `cryptographic_signature_verified = false`,
+/// and `time_anchor_cryptographically_verified = false`.
+pub fn inspect_seal_envelope(
+    bundle_input: &str,
+    seal_input: &str,
+) -> std::result::Result<SealInspectionReport, SealError> {
+    Ok(build_report(
+        check_envelope(bundle_input, seal_input)?,
+        None,
+    ))
+}
+
+/// Perform structural checks (which must pass) and then attempt cryptographic signature
+/// verification with `verifier`, reporting the cryptographic outcome separately.
+///
+/// Structural failures return `Err`. A cryptographic failure or unsupported algorithm returns
+/// `Ok` with `cryptographic_verification` set to `"failed"` or `"unsupported_algorithm"`,
+/// `cryptographic_signature_verified = false`, and the specific error code in
+/// `cryptographic_verification_error`.
+pub fn inspect_seal_with_verifier<V: SealVerifier + ?Sized>(
+    bundle_input: &str,
+    seal_input: &str,
+    verifier: &V,
+) -> std::result::Result<SealInspectionReport, SealError> {
+    let checked = check_envelope(bundle_input, seal_input)?;
+    let outcome = verifier.verify(
+        checked.seal.alg,
+        &checked.pubkey,
+        checked.preimage.as_bytes(),
+        &checked.signature,
+    );
+    Ok(build_report(checked, Some(outcome)))
 }
 
 /// Perform structural/digest checks AND cryptographic signature verification via `verifier`.
 ///
 /// A passing cryptographic check proves only that the signature matches the supplied public key
-/// over the canonical preimage; it does not establish real-world identity or transfer authority.
-/// If a `time_anchor` is present, its structure and digest binding are checked, while
-/// `time_anchor_cryptographically_verified` remains `false` until Stage D2 cryptographic receipt
+/// over the canonical preimage; it does not establish real-world identity, truth, time, or
+/// authority. If a `time_anchor` is present, its structure and digest binding are checked, while
+/// `time_anchor_cryptographically_verified` remains `false` until cryptographic receipt
 /// verification is supplied.
 pub fn verify_seal_envelope<V: SealVerifier + ?Sized>(
     bundle_input: &str,
@@ -574,27 +643,5 @@ pub fn verify_seal_envelope<V: SealVerifier + ?Sized>(
         checked.preimage.as_bytes(),
         &checked.signature,
     )?;
-    let time_anchor_present = checked.time_anchor.is_some();
-    let time_anchor_verification_scope =
-        time_anchor_present.then(|| TIME_ANCHOR_STRUCTURAL_SCOPE.to_owned());
-    Ok(SealInspectionReport {
-        valid: true,
-        seal_version: checked.seal.seal_version,
-        preimage_version: checked.seal.preimage_version,
-        alg: checked.seal.alg,
-        key_id: checked.seal.key_id,
-        sealed_at: checked.seal.sealed_at,
-        bundle_sha256: checked.summary.bundle_sha256,
-        canonical_records_sha256: checked.summary.canonical_records_sha256,
-        record_count: checked.summary.record_count,
-        root_digest_sha256: checked.summary.root_digest_sha256,
-        verification_scope: "structural_digest_and_signature".to_owned(),
-        cryptographic_signature_verified: true,
-        time_anchor_present,
-        time_anchor_verification_scope,
-        time_anchor_cryptographically_verified: false,
-        time_anchor: checked.time_anchor,
-        source_authenticity: "key_possession_verified_only".to_owned(),
-        authority_transferred: false,
-    })
+    Ok(build_report(checked, Some(Ok(()))))
 }

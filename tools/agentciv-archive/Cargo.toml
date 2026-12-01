@@ -7,8 +7,16 @@ license = "MIT"
 description = "Optional offline archive selection and inspection"
 publish = false
 
+[features]
+default = []
+# Opt-in post-quantum seal verification (ML-DSA-65 and RFC 10073 composite).
+# Release binaries do not enable this feature.
+pq-seal = ["dep:ml-dsa"]
+
 [dependencies]
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 jsonschema = { version = "=0.63.1", default-features = false }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"], optional = true }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["raw_value"] }
 sha2 = "=0.11.1"

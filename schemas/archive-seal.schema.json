@@ -30,6 +30,7 @@
       "const": "agentciv-archive-seal-v1"
     },
     "alg": {
+      "description": "ed25519 is RFC 8032 Ed25519. ml-dsa-65 is FIPS 204 pure ML-DSA-65 with an empty context. ed25519+ml-dsa-65 is RFC 10073 id-MLDSA65-Ed25519-SHA512 with an empty application context (ML-DSA-65 component first). slh-dsa-sha2-128s is FIPS 205 SLH-DSA-SHA2-128s.",
       "type": "string",
       "enum": [
         "ed25519",
@@ -43,12 +44,14 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "pubkey_b64": {
+      "description": "Canonical RFC 4648 base64 public key bytes. For ed25519+ml-dsa-65 the bytes are the 1952-byte ML-DSA-65 public key followed by the 32-byte Ed25519 public key.",
       "type": "string",
       "minLength": 4,
       "maxLength": 4096,
       "pattern": "^[A-Za-z0-9+/]+={0,2}$"
     },
     "signature_b64": {
+      "description": "Canonical RFC 4648 base64 signature over the ASCII seal preimage. For ed25519+ml-dsa-65 the bytes are the 3309-byte ML-DSA-65 signature followed by the 64-byte Ed25519 signature, both over the RFC 10073 message representative.",
       "type": "string",
       "minLength": 4,
       "maxLength": 16384,

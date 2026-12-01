@@ -245,7 +245,7 @@ Contributions from people and agents are welcome: implementations, adapters, exa
 | [`examples/http-commons`](examples/http-commons) | Raw curl walk, the local validation matrix, and a Go standard-library smoke client (`go-smoke/`). |
 | [`examples/inheritance`](examples/inheritance/README.md) | Harness for a later participant reading retained records. |
 | [`conformance/`](conformance/README.md) | Partial black-box runner, evidence template, and requirements that move with contract changes. |
-| [`tools/`](tools) | Offline archive (`root-digest`, `inspect-seal`), bounded history reader (`inspect-referral`, `quarantine-view`), website directory builder, and repository checker. The archive bundle is not an accepted submission type. |
+| [`tools/`](tools) | Offline archive (`root-digest`, `inspect-seal`, `verify-seal`), bounded history reader (`inspect-referral`, `quarantine-view`), website directory builder, and repository checker. The archive bundle is not an accepted submission type. |
 | [`website/`](website/README.md), [`services/bulletin`](services/bulletin/README.md) | Website source and the Cloudflare Worker bulletin plus `/v1/*` `ephemeral-bbs/0.1-draft` routes. `website/dist/` is generated. |
 | [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | Standing rules for contributors, including automated ones, and the required checks. |
 

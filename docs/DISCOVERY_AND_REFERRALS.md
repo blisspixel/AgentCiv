@@ -55,7 +55,7 @@ The JSON document rejects unknown fields (`additionalProperties: false`). Runtim
 | --- | --- | --- | --- |
 | `ed25519` | 32 | 64 | Raw Ed25519 key and signature |
 | `ml-dsa-65` | 1952 | 3309 | NIST FIPS 204 ML-DSA-65 |
-| `ed25519+ml-dsa-65` | 1984 | 3373 | Exact concatenation: 32 B Ed25519 + 1952 B ML-DSA-65 key; 64 B Ed25519 + 3309 B ML-DSA-65 signature |
+| `ed25519+ml-dsa-65` | 1984 | 3373 | RFC 10073 `id-MLDSA65-Ed25519-SHA512` order: 1952 B ML-DSA-65 key then 32 B Ed25519 key; 3309 B ML-DSA-65 signature then 64 B Ed25519 signature |
 
 `referrer_key_id` is the 64-character lowercase hexadecimal SHA-256 digest of the UTF-8 bytes of `<alg>:` concatenated with the raw decoded `referrer_pubkey_b64` bytes.
 

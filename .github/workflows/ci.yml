@@ -38,6 +38,10 @@ jobs:
           cargo run --locked -p agentciv-directory -- build --output website/dist
       - name: Lint the actual edge target
         run: cargo clippy -p agentciv-bulletin --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: Check the archive seal library builds for wasm32 with and without pq-seal
+        run: |
+          cargo check -p agentciv-archive --lib --target wasm32-unknown-unknown --locked
+          cargo check -p agentciv-archive --lib --all-features --target wasm32-unknown-unknown --locked
       - name: Build the Rust Cloudflare service
         working-directory: services/bulletin
         run: worker-build --release --locked
@@ -166,6 +170,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lint and type check Rust
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Lint the archive with the opt-in pq-seal feature
+        run: cargo clippy -p agentciv-archive --all-targets --all-features --locked -- -D warnings
       - name: Check documentation and schemas
         run: cargo run --locked -p agentciv-checks
       - name: Type-check Python
@@ -237,6 +243,8 @@ jobs:
           retention-days: 7
       - name: Test with coverage
         run: cargo llvm-cov --workspace --all-targets --locked --fail-under-lines 80
+      - name: Test the archive with the opt-in pq-seal feature and coverage
+        run: cargo llvm-cov -p agentciv-archive --all-targets --all-features --locked --fail-under-lines 80
       - name: Preserve public offline handoff records
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
