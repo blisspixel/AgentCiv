@@ -443,8 +443,8 @@ class BatchTests(unittest.TestCase):
         assert isinstance(rw, dict)
         self.assertEqual(rw["n"], 15)
         self.assertEqual(rw["persistent_effect"], {"indeterminate": 15})
-        info = self.state.stat()
-        self.assertEqual(info.st_mode & 0o777, 0o700)
+        # Owner-only mode 0700 on POSIX, owner-only ACL on Windows.
+        private.check_directory(self.state)
         with self.assertRaises(runner.RunnerError) as caught:
             self.batch(provider)
         self.assertEqual(caught.exception.code, "trial_already_begun")
@@ -606,16 +606,18 @@ class BatchTests(unittest.TestCase):
             runner.retention_check({"x": AUTHOR_TOKEN}, [AUTHOR_TOKEN], [])
 
     def test_state_paths_stay_private_and_outside_the_checkout(self) -> None:
-        with patch.dict(os.environ, {"XDG_CACHE_HOME": self.temporary.name}):
+        # Resolve links in the temporary root (macOS /var -> /private/var); private paths refuse links.
+        cache = Path(self.temporary.name).resolve()
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
             path = runner.default_state("qwen3.6:35b")
-        self.assertEqual(path, Path(self.temporary.name) / "agentciv-pilot" / "missing-grant-0.3" / "qwen3.6-35b")
+        self.assertEqual(path, cache / "agentciv-pilot" / "missing-grant-0.3" / "qwen3.6-35b")
         with patch.dict(os.environ, {"XDG_CACHE_HOME": "relative"}):
             self.assertEqual(runner.default_state("stub", dry_run=True).name, "stub-dry-run")
             self.assertTrue(str(runner.default_state("stub")).startswith(str(Path.home())))
         self.assertNotIn(pilot.PARTICIPANTS.parents[1], path.parents)
         runner.prepare_state(path, create_parents=True)
         for item in (path, path.parent, path.parent.parent):
-            self.assertEqual(item.stat().st_mode & 0o777, 0o700)
+            private.check_directory(item)
         runner.prepare_state(path, create_parents=False)
         inside = pilot.PARTICIPANTS.parents[1] / ".agents" / "missing-grant-test-state"
         with self.assertRaises(private.EncounterError) as caught:
