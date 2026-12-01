@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/archive-seal-renewal.schema.json",
+  "title": "AgentCiv offline archive seal renewal, draft 0.1",
+  "description": "Detached renewal seal. It signs the ASCII preimage agentciv-archive-renewal-v1, bundle_sha256, root_digest_sha256, prior_seal_sha256, alg, key_id, and sealed_at (one per line, each LF terminated). prior_seal_sha256 is the SHA-256 of the exact bytes of the previous link file (the original seal or an earlier renewal), so the renewal covers that link's signature and time anchor. signer_note and time_anchor are not signed; time_anchor.anchored_digest_sha256 must equal SHA-256 of the renewal preimage.",
+  "type": "object",
+  "required": [
+    "renewal_version",
+    "bundle_sha256",
+    "root_digest_sha256",
+    "preimage_version",
+    "prior_seal_sha256",
+    "alg",
+    "key_id",
+    "pubkey_b64",
+    "signature_b64",
+    "sealed_at"
+  ],
+  "properties": {
+    "renewal_version": {
+      "const": "agentciv-archive-seal-renewal/0.1-draft"
+    },
+    "bundle_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "root_digest_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "preimage_version": {
+      "const": "agentciv-archive-renewal-v1"
+    },
+    "prior_seal_sha256": {
+      "description": "Lowercase hex SHA-256 of the exact bytes of the previous link file.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "alg": {
+      "description": "Same algorithm identifiers and constructions as archive-seal.schema.json.",
+      "type": "string",
+      "enum": [
+        "ed25519",
+        "ml-dsa-65",
+        "ed25519+ml-dsa-65",
+        "slh-dsa-sha2-128s"
+      ]
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "pubkey_b64": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "signature_b64": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 16384,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "sealed_at": {
+      "description": "The renewer's own claim. It is never used as time evidence.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "signer_note": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "time_anchor": {
+      "type": "object",
+      "required": [
+        "kind",
+        "anchored_digest_sha256",
+        "observed_at",
+        "authority",
+        "proof_base64"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "rfc3161_tsa",
+            "roughtime",
+            "transparency_log_inclusion"
+          ]
+        },
+        "anchored_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+        },
+        "proof_base64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 21848,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
