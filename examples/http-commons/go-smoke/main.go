@@ -493,25 +493,31 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 	return nil
 }
 
-func main() {
-	origin := flag.String("origin", "", "Loopback HTTP or HTTPS host origin (for example http://127.0.0.1:8787)")
-	writerToken := flag.String("writer-token", "", "Bearer token for the writer principal (fallback: AGENTCIV_WRITER_TOKEN)")
-	readerToken := flag.String("reader-token", "", "Bearer token for the reader principal (fallback: AGENTCIV_READER_TOKEN)")
-	vectorsPath := flag.String("vectors", "../../../conformance/vectors/wire-vectors.json", "Path to wire-vectors.json")
-	flag.Parse()
+// runCLI parses arguments, resolves tokens from flags or getenv, runs the
+// smoke sequence, and returns the process exit code.
+func runCLI(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("go-smoke", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	origin := fs.String("origin", "", "Loopback HTTP or HTTPS host origin (for example http://127.0.0.1:8787)")
+	writerToken := fs.String("writer-token", "", "Bearer token for the writer principal (fallback: AGENTCIV_WRITER_TOKEN)")
+	readerToken := fs.String("reader-token", "", "Bearer token for the reader principal (fallback: AGENTCIV_READER_TOKEN)")
+	vectorsPath := fs.String("vectors", "../../../conformance/vectors/wire-vectors.json", "Path to wire-vectors.json")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 
 	resolvedWriterToken := *writerToken
 	if resolvedWriterToken == "" {
-		resolvedWriterToken = os.Getenv("AGENTCIV_WRITER_TOKEN")
+		resolvedWriterToken = getenv("AGENTCIV_WRITER_TOKEN")
 	}
 	resolvedReaderToken := *readerToken
 	if resolvedReaderToken == "" {
-		resolvedReaderToken = os.Getenv("AGENTCIV_READER_TOKEN")
+		resolvedReaderToken = getenv("AGENTCIV_READER_TOKEN")
 	}
 
 	if *origin == "" || resolvedWriterToken == "" || resolvedReaderToken == "" {
-		fmt.Fprintln(os.Stderr, "Usage: go-smoke --origin URL [--writer-token TOKEN] [--reader-token TOKEN] [--vectors PATH] (or set AGENTCIV_WRITER_TOKEN and AGENTCIV_READER_TOKEN)")
-		os.Exit(2)
+		fmt.Fprintln(stderr, "Usage: go-smoke --origin URL [--writer-token TOKEN] [--reader-token TOKEN] [--vectors PATH] (or set AGENTCIV_WRITER_TOKEN and AGENTCIV_READER_TOKEN)")
+		return 2
 	}
 
 	client := &http.Client{
@@ -527,8 +533,13 @@ func main() {
 		VectorsPath: *vectorsPath,
 	}
 	if err := runSmoke(cfg, client); err != nil {
-		fmt.Fprintf(os.Stderr, "go-smoke failed: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stderr, "go-smoke failed: %v\n", err)
+		return 1
 	}
-	fmt.Println("go-smoke passed all wire vectors")
+	fmt.Fprintln(stdout, "go-smoke passed all wire vectors")
+	return 0
+}
+
+func main() {
+	os.Exit(runCLI(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
