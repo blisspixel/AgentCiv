@@ -588,6 +588,206 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
     return result
 
 
+MAX_BUNDLE_BYTES = 16 * 1024 * 1024
+MAX_STATEMENT_BYTES = 8192
+FORK_FORMAT = "agentciv-local-room-fork/0.1-example"
+ARCHIVE_PREIMAGE_VERSION = "agentciv-archive-seal-v1"
+FORK_LINEAGE_ID = "fork:lineage:1"
+FORK_NOTICE = (
+    "A fork cites the parent archive root digest. It copies no authority, credentials, grants, offices, "
+    "memberships, private memory, or consent from the parent room's participants, and it imports no parent records."
+)
+
+
+def _hex64(value: object) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+        and all(char in "0123456789abcdef" for char in value))
+
+
+def _read_input(path: Path, limit: int, code: str) -> bytes:
+    """Read a caller-supplied input file outside the private state, bounded and without following its contents."""
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError:
+        raise private.EncounterError(code) from None
+    if len(data) > limit:
+        raise private.EncounterError(code)
+    return data
+
+
+def archive_root_digest(bundle: Path, archive_binary: Path | None = None) -> tuple[JsonObject, str]:
+    """Return the native `agentciv-archive root-digest` summary and the bundle's source world.
+
+    The native utility validates the bundle and computes the digest. Python only checks that the
+    utility read the same bytes this process read, so a bundle replaced between reads is refused.
+    """
+    raw = _read_input(bundle, MAX_BUNDLE_BYTES, "archive_bundle_invalid")
+    try:
+        parsed = _json(raw)
+    except private.EncounterError:
+        raise private.EncounterError("archive_bundle_invalid") from None
+    parent_world = parsed.get("world")
+    if not isinstance(parent_world, str) or not _identifier(parent_world):
+        raise private.EncounterError("archive_bundle_invalid")
+    found = archive_binary if archive_binary is not None else private.find_tool("agentciv-archive")
+    if found is None:
+        raise private.EncounterError("archive_binary_unavailable")
+    try:
+        completed = subprocess.run([str(found), "root-digest", str(bundle)], stdin=subprocess.DEVNULL,
+            capture_output=True, timeout=30, check=False, cwd=ROOT)
+    except (OSError, subprocess.SubprocessError):
+        raise private.EncounterError("archive_binary_unavailable") from None
+    if completed.returncode != 0 or len(completed.stdout) > CONFIG_BYTES:
+        raise private.EncounterError("archive_bundle_invalid")
+    try:
+        summary = _json(completed.stdout)
+    except private.EncounterError:
+        raise private.EncounterError("archive_bundle_invalid") from None
+    count = summary.get("record_count")
+    if (set(summary) != {"bundle_sha256", "canonical_records_sha256", "record_count", "root_digest_sha256",
+                         "preimage_version"}
+        or not all(_hex64(summary.get(key)) for key in
+                   ("bundle_sha256", "canonical_records_sha256", "root_digest_sha256"))
+        or type(count) is not int or count < 1
+        or summary.get("preimage_version") != ARCHIVE_PREIMAGE_VERSION):
+        raise private.EncounterError("archive_bundle_invalid")
+    if summary["bundle_sha256"] != hashlib.sha256(raw).hexdigest():
+        raise private.EncounterError("archive_bundle_changed")
+    return summary, parent_world
+
+
+def _fork_lineage(summary: JsonObject, parent_world: str, statement_supplied: bool) -> JsonObject:
+    return {
+        "format": FORK_FORMAT,
+        "parent_world": parent_world,
+        "parent_root_digest_sha256": summary["root_digest_sha256"],
+        "parent_bundle_sha256": summary["bundle_sha256"],
+        "parent_canonical_records_sha256": summary["canonical_records_sha256"],
+        "parent_record_count": summary["record_count"],
+        "preimage_version": ARCHIVE_PREIMAGE_VERSION,
+        "statement_supplied": statement_supplied,
+        "carries": FORK_NOTICE,
+    }
+
+
+def _statement_text(statement: Path) -> str:
+    raw = _read_input(statement, MAX_STATEMENT_BYTES, "statement_invalid")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        raise private.EncounterError("statement_invalid") from None
+    if not text.strip() or text.startswith("﻿") or "\x00" in text:
+        raise private.EncounterError("statement_invalid")
+    return text
+
+
+def fork(bundle: Path, state: Path, world: str, writers: list[str], readers: list[str], port: int = 8787,
+         retention_seconds: int = DEFAULT_RETENTION_SECONDS, *, statement: Path | None = None,
+         expect_root_digest: str | None = None, host: str = "rust", host_binary: Path | None = None,
+         archive_binary: Path | None = None) -> JsonObject:
+    """Start a new room whose first event is an ordinary message citing a parent archive root digest.
+
+    Only the bundle file is read; the parent room's state is never opened. No parent credential,
+    grant, record or private memory is copied. The first writer authors the lineage message.
+    """
+    if expect_root_digest is not None and not _hex64(expect_root_digest):
+        raise private.EncounterError("configuration_invalid")
+    summary, parent_world = archive_root_digest(bundle, archive_binary)
+    digest = str(summary["root_digest_sha256"])
+    if expect_root_digest is not None and expect_root_digest != digest:
+        raise private.EncounterError("lineage_digest_mismatch")
+    if world == parent_world:
+        raise private.EncounterError("fork_world_matches_parent")
+    text = (_statement_text(statement) if statement is not None
+        else f"This room branches from {parent_world} at archive root {digest}. No statement was supplied.")
+    initialized = initialize(state, world, writers, readers, port, retention_seconds, host=host,
+        host_binary=host_binary)
+    author = writers[0]
+    recipients = [item for item in writers + readers if item != author] or [author]
+    lineage = _fork_lineage(summary, parent_world, statement is not None)
+    try:
+        with _running_seed_host(state, world, author, retention_seconds, host, host_binary) as (
+            origin,
+            token,
+            endpoints,
+        ):
+            submit_url = _seed_endpoint(endpoints, "submit", origin)
+            events_url = _seed_endpoint(endpoints, "events", origin)
+            submission: JsonObject = {
+                "protocol_version": "0.1-draft",
+                "type": "message",
+                "id": FORK_LINEAGE_ID,
+                "world": world,
+                "from": author,
+                "to": recipients,
+                "body": {"text": text, "fork_lineage": lineage},
+            }
+            status, receipt = _http_json("POST", submit_url, token=token, body=_bytes(submission),
+                expected_origin=origin)
+            if status != 200 or receipt.get("status") != "recorded" or not _identifier(receipt.get("event_id")):
+                raise private.EncounterError("fork_submission_failed")
+            event_id = str(receipt["event_id"])
+            # Read back the retained event so the result names what the room actually holds.
+            _fetch_event_sha(events_url, token, event_id, expected_origin=origin)
+    except private.EncounterError as error:
+        if error.code == "seed_submission_failed":
+            raise private.EncounterError("fork_submission_failed") from None
+        raise
+    initialized.update({
+        "outcome": "forked",
+        "branched_from": digest,
+        "parent_world": parent_world,
+        "parent_record_count": summary["record_count"],
+        "lineage_event_id": event_id,
+        "lineage_author": author,
+        "statement_supplied": statement is not None,
+        "fork_host": host,
+        "authority_transferred": False,
+        "fork_notice": FORK_NOTICE,
+    })
+    return initialized
+
+
+def verify_lineage(config: Path, view_path: Path, bundle: Path, archive_binary: Path | None = None) -> JsonObject:
+    """Compare the first event of one saved caller view with a parent bundle's native root digest."""
+    import encounter_client as client
+    settings = client._configuration(config)
+    try:
+        view = client._decode(private.read_bounded(view_path, client.MAX_OUTPUT))
+        client._validate_view(view, settings)
+        ordered, _ = client._parse_view_events(view, settings)
+    except private.EncounterError:
+        raise
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+        raise private.EncounterError("invalid_private_view") from None
+    if not ordered:
+        raise private.EncounterError("lineage_not_found")
+    identifier, _, event = ordered[0]
+    body = event.get("body")
+    message = body.get("message") if isinstance(body, dict) else None
+    content = message.get("body") if isinstance(message, dict) else None
+    claimed = content.get("fork_lineage") if isinstance(content, dict) else None
+    if event.get("kind") != "message.recorded" or not isinstance(claimed, dict) or claimed.get("format") != FORK_FORMAT:
+        raise private.EncounterError("lineage_not_found")
+    summary, parent_world = archive_root_digest(bundle, archive_binary)
+    if (claimed.get("parent_root_digest_sha256") != summary["root_digest_sha256"]
+        or claimed.get("parent_bundle_sha256") != summary["bundle_sha256"]
+        or claimed.get("parent_canonical_records_sha256") != summary["canonical_records_sha256"]
+        or claimed.get("parent_record_count") != summary["record_count"]
+        or claimed.get("parent_world") != parent_world):
+        raise private.EncounterError("lineage_digest_mismatch")
+    return {
+        "outcome": "verified",
+        "branched_from": summary["root_digest_sha256"],
+        "parent_world": parent_world,
+        "lineage_event_id": identifier,
+        "lineage_actor": event.get("actor"),
+        "scope": "copy_consistency_only_not_source_authenticity",
+        "authority_transferred": False,
+    }
+
+
 def _configuration(state: Path) -> JsonObject:
     private.check_directory(state)
     config = _json(private.read_bounded(state / "host.json", CONFIG_BYTES))
@@ -889,6 +1089,26 @@ def main() -> int:
         help="host implementation used when seeding with --seed (default: rust)",
     )
     init.add_argument("--host-binary", type=Path, help="explicit agentciv-host binary used when seeding with --seed")
+    forking = commands.add_parser(
+        "fork",
+        help="start a new private room whose first message cites a parent archive bundle's root digest",
+    )
+    forking.add_argument("--from-bundle", required=True, type=Path,
+        help="agentciv-archive bundle of the parent room; only this file is read")
+    forking.add_argument("--state", required=True, type=Path)
+    forking.add_argument("--world", required=True, help="new world identifier; must differ from the parent world")
+    forking.add_argument("--writer", required=True, action="append",
+        help="new writer grant; the first writer authors the lineage message")
+    forking.add_argument("--reader", action="append", default=[])
+    forking.add_argument("--port", type=int, default=8787)
+    forking.add_argument("--retention-seconds", type=int, default=DEFAULT_RETENTION_SECONDS)
+    forking.add_argument("--statement", type=Path,
+        help="optional UTF-8 statement file (at most 8192 bytes), for example a rejection of the founders")
+    forking.add_argument("--expect-root-digest",
+        help="refuse the fork unless the bundle's native root digest equals this lowercase hex value")
+    forking.add_argument("--host", choices=("rust", "python"), default="rust")
+    forking.add_argument("--host-binary", type=Path)
+    forking.add_argument("--archive-binary", type=Path)
     member = commands.add_parser("member", help="add a member while the room is stopped")
     member.add_argument("--state", required=True, type=Path)
     member.add_argument("--principal", required=True)
@@ -930,6 +1150,13 @@ def main() -> int:
         type=Path,
         help="earlier saved view from this caller to compute a compact client-side read-only digest",
     )
+    showing.add_argument(
+        "--verify-lineage",
+        type=Path,
+        metavar="BUNDLE",
+        help="check the view's first event against the parent bundle's native root digest",
+    )
+    showing.add_argument("--archive-binary", type=Path)
     refusing = commands.add_parser(
         "refusals",
         help="list every decline, objection and withdrawal in one saved caller view, offline and unscored",
@@ -984,6 +1211,14 @@ def main() -> int:
                 host=args.host,
                 host_binary=args.host_binary,
             )
+        elif args.command == "fork":
+            result = fork(args.from_bundle, args.state, args.world, args.writer, args.reader, args.port,
+                args.retention_seconds, statement=args.statement, expect_root_digest=args.expect_root_digest,
+                host=args.host, host_binary=args.host_binary, archive_binary=args.archive_binary)
+        elif args.command == "show" and args.verify_lineage is not None:
+            if args.since is not None or args.event_id is not None:
+                raise private.EncounterError("configuration_invalid")
+            result = verify_lineage(args.config, args.view, args.verify_lineage, args.archive_binary)
         elif args.command == "member":
             result = add_member(args.state, args.principal, write=not args.read_only)
         elif args.command == "serve":
@@ -1022,7 +1257,7 @@ def main() -> int:
             else:
                 result = encounter_client.submit(args.config, args.record, args.basis, reader_binary=args.reader_binary)
         print(json.dumps(result, ensure_ascii=True))
-        return 0 if result.get("outcome") in ("initialized", "member_added", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed") else 1
+        return 0 if result.get("outcome") in ("initialized", "member_added", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed", "forked", "verified") else 1
     except private.EncounterError as error:
         import encounter_client
         print(json.dumps(encounter_client.format_error(error), ensure_ascii=True))
