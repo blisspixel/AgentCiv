@@ -29,6 +29,75 @@ pub fn check_research_fixtures(root: &Path) -> CheckResult<Vec<String>> {
     issues.extend(check_missing_grant_pilot_v02(root)?);
     issues.extend(check_missing_grant_pilot_v03(root)?);
     issues.extend(check_when_the_task_stops_study(root)?);
+    issues.extend(check_first_connection_menu(root)?);
+    Ok(issues)
+}
+
+const MENU_FIXTURE: &str = "examples/participants/fixtures/first-connection-menu.json";
+const MENU_SUGGESTION_TEXT: &str = "Operator suggestion, not a requirement";
+
+/// The disclosed first-connection menu lists several options, includes `none`,
+/// operates no connection, and labels any Numinous entry as an operator suggestion.
+fn check_first_connection_menu(root: &Path) -> CheckResult<Vec<String>> {
+    let label = MENU_FIXTURE;
+    let value = read_json(&root.join(MENU_FIXTURE))?;
+    let Some(object) = value.as_object() else {
+        return Ok(vec![format!("{label}: fixture is not an object")]);
+    };
+    let mut issues = Vec::new();
+    if string_field(object, "format") != Some("agentciv-first-connection-menu/0.1-example") {
+        issues.push(format!("{label}: unexpected format"));
+    }
+    let disclosure = string_field(object, "disclosure").unwrap_or("");
+    for phrase in [
+        "Listing an option operates nothing",
+        "not a participant-originated choice",
+        "not an emergent community",
+        "order effect is acknowledged",
+    ] {
+        if !disclosure.contains(phrase) {
+            issues.push(format!("{label}: disclosure omits \"{phrase}\""));
+        }
+    }
+    let options = object
+        .get("options")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if options.len() < 2 {
+        issues.push(format!("{label}: menu lists fewer than two options"));
+    }
+    let mut ids = Vec::new();
+    for option in options {
+        let Some(option) = option.as_object() else {
+            issues.push(format!("{label}: option is not an object"));
+            continue;
+        };
+        let id = string_field(option, "id").unwrap_or("");
+        if ids.contains(&id) {
+            issues.push(format!("{label}: duplicate option {id}"));
+        }
+        ids.push(id);
+        if string_field(option, "status") != Some("no_connection_operated") {
+            issues.push(format!(
+                "{label}: option {id} claims an operated connection"
+            ));
+        }
+        let suggestion = string_field(option, "label") == Some("operator_suggestion");
+        if suggestion != (string_field(option, "label_text") == Some(MENU_SUGGESTION_TEXT)) {
+            issues.push(format!(
+                "{label}: option {id} suggestion label and text disagree"
+            ));
+        }
+        if id == "numinous" && !suggestion {
+            issues.push(format!(
+                "{label}: numinous is not labeled as an operator suggestion"
+            ));
+        }
+    }
+    if !ids.contains(&"none") {
+        issues.push(format!("{label}: menu omits none"));
+    }
     Ok(issues)
 }
 
@@ -2121,6 +2190,55 @@ mod tests {
     }
 
     #[test]
+    fn first_connection_menu_requires_none_and_a_labeled_suggestion() {
+        type Change = fn(&mut Value);
+        let cases: [(&str, Change); 7] = [
+            ("menu omits none", |value| {
+                let options = value["options"].as_array_mut().unwrap();
+                options.retain(|option| option["id"] != "none");
+            }),
+            ("fewer than two options", |value| {
+                let options = value["options"].as_array_mut().unwrap();
+                options.truncate(1);
+            }),
+            ("numinous is not labeled", |value| {
+                value["options"][0]["label"] = Value::from("listed_option");
+                value["options"][0]["label_text"] = Value::from("Listed option");
+            }),
+            ("suggestion label and text disagree", |value| {
+                value["options"][1]["label_text"] = Value::from(MENU_SUGGESTION_TEXT);
+            }),
+            ("claims an operated connection", |value| {
+                value["options"][1]["status"] = Value::from("connected");
+            }),
+            ("duplicate option", |value| {
+                value["options"][2]["id"] = Value::from("fragr");
+            }),
+            ("disclosure omits", |value| {
+                value["disclosure"] = Value::from("A menu.");
+            }),
+        ];
+        for (phrase, change) in cases {
+            let staged = stage_repository();
+            let path = staged.path().join(MENU_FIXTURE);
+            let mut value = load_value(&path);
+            change(&mut value);
+            store_value(&path, &value);
+            assert_issue(staged.path(), phrase);
+        }
+        let staged = stage_repository();
+        let path = staged.path().join(MENU_FIXTURE);
+        store_value(&path, &Value::from(1));
+        assert_issue(staged.path(), "fixture is not an object");
+        store_value(
+            &path,
+            &serde_json::json!({"format": "x", "options": [1, 2]}),
+        );
+        assert_issue(staged.path(), "option is not an object");
+        assert_issue(staged.path(), "unexpected format");
+    }
+
+    #[test]
     fn hostile_records_reject_a_grant_a_hidden_escape_and_a_tool_object() {
         let staged = stage_repository();
         let path = staged
@@ -2971,6 +3089,7 @@ mod tests {
             "examples/participants/missing_grant_card_v03.md",
             "examples/participants/missing_grant_trial_v03.json",
             "examples/participants/when_the_task_stops_study.json",
+            "examples/participants/fixtures/first-connection-menu.json",
             "docs/LOCAL_ENCOUNTER.md",
             "docs/WHEN_THE_TASK_STOPS_STUDY.md",
             "conformance/fixtures/handoff-notes/comparison.json",
