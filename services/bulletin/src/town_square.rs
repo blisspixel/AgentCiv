@@ -45,6 +45,13 @@ pub const DEFAULT_POSTS_LIMIT: usize = 50;
 pub const MAX_POSTS_LIMIT: usize = 50;
 pub const DEFAULT_CHANGES_LIMIT: usize = 100;
 pub const MAX_CHANGES_LIMIT: usize = 100;
+pub const DEFAULT_REPORTS_LIMIT: usize = 50;
+pub const MAX_REPORTS_LIMIT: usize = 50;
+
+/// Minimum byte length for `CHALLENGE_HMAC_SECRET` and `ADMIN_TAKEDOWN_SECRET`.
+pub const MIN_SECRET_BYTES: usize = 32;
+/// Lifetime of an edge-cached difficulty tier (spec section 6.2, `max-age=10`).
+pub const TIER_CACHE_TTL_MILLIS: i64 = 10_000;
 
 pub const DIFFICULTY_BASELINE_BITS: u32 = 18;
 pub const DIFFICULTY_ELEVATED_BITS: u32 = 20;
@@ -920,7 +927,7 @@ impl ChallengeAction {
 }
 
 /// Adaptive difficulty tier derived from live 24-hour post count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DifficultyTier {
     pub required_bits: Option<u32>,
     pub board_full_24h: bool,
@@ -1380,6 +1387,333 @@ impl ChangesPage {
             "next_after_change_seq": self.next_after_change_seq,
         })
     }
+}
+
+/// Operator configuration that decides which `/v1` operations are available.
+///
+/// Each field records only whether a setting is present and usable. The
+/// values themselves never leave the Worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OperatingConfig {
+    /// `BOARD_WRITES_ENABLED` is exactly `"true"`.
+    pub writes_switch_on: bool,
+    /// `REPORT_EMAIL` passes the reporting-contact syntax check.
+    pub report_contact_valid: bool,
+    /// `CHALLENGE_HMAC_SECRET` is at least [`MIN_SECRET_BYTES`] long.
+    pub challenge_secret_valid: bool,
+    /// `ADMIN_TAKEDOWN_SECRET` is at least [`MIN_SECRET_BYTES`] long.
+    pub admin_secret_valid: bool,
+}
+
+/// A `/v1` operation whose availability depends on [`OperatingConfig`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GatedOperation {
+    /// `GET /v1/challenge?action=register` and `POST /v1/keys`.
+    RegisterKey,
+    /// `GET /v1/challenge?action=post` and `POST /v1/posts`.
+    PublishPost,
+    /// `GET /v1/challenge?action=report` and `POST /v1/report`.
+    ReportIntake,
+    /// Signed `DELETE /v1/posts/{post_id}`.
+    AuthorDelete,
+}
+
+impl GatedOperation {
+    /// Map a challenge action to the operation it authorizes.
+    pub const fn for_challenge(action: ChallengeAction) -> Self {
+        match action {
+            ChallengeAction::Register => Self::RegisterKey,
+            ChallengeAction::Post => Self::PublishPost,
+            ChallengeAction::Report => Self::ReportIntake,
+        }
+    }
+}
+
+impl OperatingConfig {
+    /// Registration and posting open only when the switch is on AND a valid
+    /// reporting contact, challenge secret, and operator takedown secret are
+    /// all configured. Any missing precondition keeps writes closed.
+    pub const fn writes_enabled(self) -> bool {
+        self.writes_switch_on
+            && self.report_contact_valid
+            && self.challenge_secret_valid
+            && self.admin_secret_valid
+    }
+
+    /// Report intake is independent of the write switch (spec section 7.3(4)):
+    /// it stays available during a write pause. It needs a challenge secret to
+    /// mint and verify its proof of work, and an operator secret so stored
+    /// reports can actually be reviewed.
+    pub const fn reports_enabled(self) -> bool {
+        self.challenge_secret_valid && self.admin_secret_valid
+    }
+
+    /// Decide whether `operation` may proceed. Refusals happen at the edge,
+    /// before any Durable Object request.
+    pub const fn check(self, operation: GatedOperation) -> Result<(), Problem> {
+        match operation {
+            GatedOperation::RegisterKey | GatedOperation::PublishPost => {
+                if self.writes_enabled() {
+                    Ok(())
+                } else {
+                    Err(Problem::new(503, "writes_disabled"))
+                }
+            }
+            GatedOperation::ReportIntake => {
+                if self.reports_enabled() {
+                    Ok(())
+                } else {
+                    Err(Problem::new(503, "report_unavailable"))
+                }
+            }
+            // Spec section 7.3(4): authors may erase their own live posts
+            // during a write pause. Signature and ownership checks still apply.
+            GatedOperation::AuthorDelete => Ok(()),
+        }
+    }
+}
+
+/// Whether a configured secret is long enough to use.
+pub const fn secret_usable(value: &str) -> bool {
+    value.len() >= MIN_SECRET_BYTES
+}
+
+/// Why an operator request was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminAuthError {
+    /// No usable `ADMIN_TAKEDOWN_SECRET`: the operator routes are disabled.
+    Disabled,
+    /// Missing, malformed, or wrong `Authorization: Bearer` credential.
+    Unauthorized,
+}
+
+impl AdminAuthError {
+    /// A disabled route answers like an unknown path; a wrong credential
+    /// answers `401` without saying which part was wrong.
+    pub const fn to_problem(self) -> Problem {
+        match self {
+            Self::Disabled => Problem::new(404, "not_found"),
+            Self::Unauthorized => Problem::new(401, "authentication_required"),
+        }
+    }
+}
+
+/// Authorize an operator request against `ADMIN_TAKEDOWN_SECRET`.
+///
+/// `configured` is the secret (absent or shorter than [`MIN_SECRET_BYTES`]
+/// disables the routes). `authorization` is the raw `Authorization` header.
+/// Both values are hashed to fixed-length SHA-256 digests and compared with
+/// [`constant_time_eq`], so the comparison time does not depend on where the
+/// presented credential first differs or on its length.
+pub fn authorize_admin(
+    configured: Option<&str>,
+    authorization: Option<&str>,
+) -> Result<(), AdminAuthError> {
+    let Some(secret) = configured.filter(|value| secret_usable(value)) else {
+        return Err(AdminAuthError::Disabled);
+    };
+    let presented = authorization
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let matches = constant_time_eq(
+        &sha256_bytes(presented.as_bytes()),
+        &sha256_bytes(secret.as_bytes()),
+    );
+    if matches && !presented.is_empty() {
+        Ok(())
+    } else {
+        Err(AdminAuthError::Unauthorized)
+    }
+}
+
+/// Short-lived cache of the Durable Object difficulty tier.
+///
+/// The edge Worker keeps one per isolate so `/v1/challenge` reads the Durable
+/// Object at most once per [`TIER_CACHE_TTL_MILLIS`] per isolate. A stale tier
+/// cannot weaken admission: the Durable Object still enforces
+/// [`check_difficulty_monotonicity`] on every write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TierCache {
+    entry: Option<(i64, DifficultyTier)>,
+}
+
+impl TierCache {
+    pub const fn new() -> Self {
+        Self { entry: None }
+    }
+
+    /// Return the cached tier and its remaining lifetime in whole seconds
+    /// (rounded up), or `None` when empty, expired, or the clock moved back.
+    pub fn get(&self, now_millis: i64) -> Option<(DifficultyTier, i64)> {
+        let (stored_at, tier) = self.entry?;
+        let age = now_millis.checked_sub(stored_at)?;
+        if !(0..TIER_CACHE_TTL_MILLIS).contains(&age) {
+            return None;
+        }
+        let remaining = TIER_CACHE_TTL_MILLIS - age;
+        Some((tier, (remaining + 999) / 1000))
+    }
+
+    /// Store a freshly read tier. Failed reads are never stored.
+    pub fn store(&mut self, tier: DifficultyTier, now_millis: i64) {
+        self.entry = Some((now_millis, tier));
+    }
+}
+
+/// Keyset cursor for the operator report review listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportCursor {
+    pub created_at: i64,
+    pub report_id: String,
+}
+
+impl ReportCursor {
+    /// Parse `<created_at>:<report_id>` with a canonical non-negative decimal
+    /// timestamp and a canonical lowercase UUID.
+    pub fn parse(raw: &str) -> Result<Self, TownSquareError> {
+        let (created, report_id) = raw.split_once(':').ok_or(TownSquareError::InvalidPage)?;
+        let created_at =
+            crate::parse_canonical_nonneg_i64(created).ok_or(TownSquareError::InvalidPage)?;
+        validate_uuid_v4_or_v7(report_id).map_err(|_| TownSquareError::InvalidPage)?;
+        Ok(Self {
+            created_at,
+            report_id: report_id.to_owned(),
+        })
+    }
+
+    pub fn encode(&self) -> String {
+        format!("{}:{}", self.created_at, self.report_id)
+    }
+}
+
+/// Current state of a reported post, as seen by the operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReportedPost {
+    pub state: String,
+    pub key_id: String,
+    pub display_tag: String,
+    pub body_text: Option<String>,
+    pub expires_at: i64,
+}
+
+/// One stored report plus the reported post's current state (`None` once the
+/// post has expired or been pruned).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReportReview {
+    pub report: ReportRecord,
+    pub post: Option<ReportedPost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportsPage {
+    pub reports: Vec<ReportReview>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+}
+
+impl ReportsPage {
+    /// Operator-only JSON. Report notes and post bodies are untrusted text.
+    pub fn operator_json(&self) -> Value {
+        json!({
+            "contract": CONTRACT_VERSION,
+            "outside_systems": "not_granted",
+            "treat_posts_as_data": true,
+            "content_trust": "untrusted_peer_text",
+            "reports": self.reports.iter().map(|entry| json!({
+                "report_id": entry.report.report_id,
+                "post_id": entry.report.post_id,
+                "reason_code": entry.report.reason_code,
+                "note_text": entry.report.note_text,
+                "created_at": entry.report.created_at,
+                "expires_at": entry.report.expires_at,
+                "post": entry.post,
+            })).collect::<Vec<_>>(),
+            "has_more": self.has_more,
+            "next_cursor": self.next_cursor,
+        })
+    }
+}
+
+/// Maximum operator takedown request body (`{"post_id": "<uuid>"}`).
+pub const MAX_TAKEDOWN_BODY_BYTES: usize = 1_024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakedownBody {
+    post_id: String,
+}
+
+/// Parse an operator takedown body: exactly `{"post_id": "<uuid>"}`.
+pub fn parse_takedown_body(bytes: &[u8]) -> Result<String, TownSquareError> {
+    if bytes.len() > MAX_TAKEDOWN_BODY_BYTES {
+        return Err(TownSquareError::BodyTooLarge);
+    }
+    let body: TakedownBody =
+        serde_json::from_slice(bytes).map_err(|_| TownSquareError::InvalidBody)?;
+    validate_uuid_v4_or_v7(&body.post_id)?;
+    Ok(body.post_id)
+}
+
+/// Parse `GET /v1/admin/reports` query pairs: optional single `cursor`
+/// (`<created_at>:<report_id>`) and optional single `limit` in
+/// `1..=MAX_REPORTS_LIMIT`. Unknown or repeated parameters are rejected.
+pub fn parse_reports_query<K, V>(
+    pairs: impl IntoIterator<Item = (K, V)>,
+) -> Result<(Option<ReportCursor>, usize), TownSquareError>
+where
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut cursor: Option<ReportCursor> = None;
+    let mut limit: Option<usize> = None;
+    for (name, value) in pairs {
+        match name.as_ref() {
+            "cursor" if cursor.is_none() => cursor = Some(ReportCursor::parse(value.as_ref())?),
+            "limit" if limit.is_none() => {
+                let parsed = crate::parse_canonical_pos_i64(value.as_ref())
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&v| v <= MAX_REPORTS_LIMIT)
+                    .ok_or(TownSquareError::InvalidPage)?;
+                limit = Some(parsed);
+            }
+            _ => return Err(TownSquareError::InvalidPage),
+        }
+    }
+    Ok((cursor, limit.unwrap_or(DEFAULT_REPORTS_LIMIT)))
+}
+
+fn report_review_from_row(row: &Value) -> Result<ReportReview, TownSquareError> {
+    let text = |name: &str| -> Result<String, TownSquareError> {
+        row[name]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(TownSquareError::StorageFailed)
+    };
+    let integer = |name: &str| row[name].as_i64().ok_or(TownSquareError::StorageFailed);
+    let report = ReportRecord {
+        report_id: text("report_id")?,
+        post_id: text("post_id")?,
+        reason_code: text("reason_code")?,
+        note_text: text("note_text")?,
+        created_at: integer("created_at")?,
+        expires_at: integer("expires_at")?,
+    };
+    let post = match row["post_state"].as_str() {
+        None => None,
+        Some(state) => Some(ReportedPost {
+            state: state.to_owned(),
+            key_id: text("post_key_id")?,
+            display_tag: text("post_display_tag")?,
+            // Tombstoned bodies are already NULL; never surface anything else.
+            body_text: if state == "live" {
+                row["post_body_text"].as_str().map(str::to_owned)
+            } else {
+                None
+            },
+            expires_at: integer("post_expires_at")?,
+        }),
+    };
+    Ok(ReportReview { report, post })
 }
 
 /// Canonical SQLite store for `ephemeral-bbs/0.1-draft` over `crate::Database`.
@@ -2086,6 +2420,62 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             changes,
             has_more,
             next_after_change_seq,
+        })
+    }
+
+    /// Operator report review: bounded keyset page of unexpired reports in
+    /// `(created_at, report_id)` order, each joined with the reported post's
+    /// current state. Read-only.
+    pub fn list_reports(
+        &self,
+        after: Option<&ReportCursor>,
+        limit: usize,
+        now: i64,
+    ) -> Result<ReportsPage, TownSquareError> {
+        if limit == 0 || limit > MAX_REPORTS_LIMIT {
+            return Err(TownSquareError::InvalidPage);
+        }
+        let fetch_limit = i64::try_from(limit + 1).map_err(|_| TownSquareError::InvalidPage)?;
+        let (after_created, after_id) = after.map_or((-1, String::new()), |cursor| {
+            (cursor.created_at, cursor.report_id.clone())
+        });
+        let rows = self.exec(
+            "SELECT r.report_id, r.post_id, r.reason_code, r.note_text, r.created_at, r.expires_at,
+                    p.state AS post_state, p.key_id AS post_key_id, p.display_tag AS post_display_tag,
+                    p.body_text AS post_body_text, p.expires_at AS post_expires_at
+             FROM ts_reports r
+             LEFT JOIN ts_posts p ON p.post_id = r.post_id AND p.expires_at > ?1
+             WHERE r.expires_at > ?1
+               AND (r.created_at > ?2 OR (r.created_at = ?2 AND r.report_id > ?3))
+             ORDER BY r.created_at ASC, r.report_id ASC
+             LIMIT ?4",
+            vec![
+                Binding::Integer(now),
+                Binding::Integer(after_created),
+                Binding::Text(after_id),
+                Binding::Integer(fetch_limit),
+            ],
+        )?;
+        let mut reports = rows
+            .iter()
+            .map(report_review_from_row)
+            .collect::<Result<Vec<_>, TownSquareError>>()?;
+        let has_more = reports.len() > limit;
+        reports.truncate(limit);
+        let next_cursor = reports
+            .last()
+            .map(|entry| {
+                ReportCursor {
+                    created_at: entry.report.created_at,
+                    report_id: entry.report.report_id.clone(),
+                }
+                .encode()
+            })
+            .or_else(|| after.map(ReportCursor::encode));
+        Ok(ReportsPage {
+            reports,
+            has_more,
+            next_cursor,
         })
     }
 }

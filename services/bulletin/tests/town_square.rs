@@ -1889,3 +1889,512 @@ fn cross_language_pq_preimage_vectors_match_byte_for_byte() {
             .expect("expected_digest_sha256")
     );
 }
+
+fn register_test_key(store: &TownSquareStore<'_, CountingSql>, seed: u8, now: i64) -> String {
+    let (key_id, pubkey_b64) = ed25519_pubkey_b64(seed);
+    store
+        .register_key(
+            &RegisterKeyInput {
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                pubkey_b64,
+                handle: format!("operator_test_{seed}"),
+                signed_ts: now,
+                signed_nonce: nonce_hex(70_000 + u64::from(seed)),
+                challenge_salt_hex: salt_hex(70_000 + u64::from(seed)),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+            },
+            now,
+        )
+        .expect("register key");
+    key_id
+}
+
+fn publish_test_post(
+    store: &TownSquareStore<'_, CountingSql>,
+    key_id: &str,
+    n: u64,
+    body: &str,
+    now: i64,
+) -> PostRecord {
+    store
+        .publish_post(
+            &PublishPostInput {
+                post_id: uuid_v7(80_000 + n),
+                parent_id: None,
+                key_id: key_id.to_owned(),
+                alg: Algorithm::Ed25519,
+                body_text: body.into(),
+                raw_body_sha256: sha256_hex(body.as_bytes()),
+                signed_ts: now,
+                signed_nonce: nonce_hex(80_000 + n),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 3),
+                challenge_salt_hex: salt_hex(80_000 + n),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+            },
+            now,
+        )
+        .expect("publish post")
+}
+
+fn submit_test_report(
+    store: &TownSquareStore<'_, CountingSql>,
+    post_id: &str,
+    n: u64,
+    now: i64,
+) -> ReportRecord {
+    store
+        .submit_report(
+            &SubmitReportInput {
+                report_id: uuid_v7(90_000 + n),
+                post_id: post_id.to_owned(),
+                reason: ReportReason::Spam,
+                note_text: format!("operator review note {n}"),
+                challenge_salt_hex: salt_hex(90_000 + n),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+            },
+            now,
+        )
+        .expect("submit report")
+}
+
+#[test]
+fn operating_config_fails_closed_unless_every_write_precondition_is_configured() {
+    for mask in 0_u8..16 {
+        let config = OperatingConfig {
+            writes_switch_on: mask & 1 != 0,
+            report_contact_valid: mask & 2 != 0,
+            challenge_secret_valid: mask & 4 != 0,
+            admin_secret_valid: mask & 8 != 0,
+        };
+        let all = mask == 15;
+        assert_eq!(config.writes_enabled(), all, "mask {mask:04b}");
+        for op in [GatedOperation::RegisterKey, GatedOperation::PublishPost] {
+            match config.check(op) {
+                Ok(()) => assert!(all, "mask {mask:04b} opened {op:?}"),
+                Err(problem) => {
+                    assert!(!all);
+                    assert_eq!((problem.status, problem.code), (503, "writes_disabled"));
+                }
+            }
+        }
+        // Reports ignore the write switch and the contact: a write pause keeps them.
+        let reports = config.challenge_secret_valid && config.admin_secret_valid;
+        assert_eq!(config.reports_enabled(), reports, "mask {mask:04b}");
+        match config.check(GatedOperation::ReportIntake) {
+            Ok(()) => assert!(reports),
+            Err(problem) => {
+                assert!(!reports);
+                assert_eq!((problem.status, problem.code), (503, "report_unavailable"));
+            }
+        }
+        // Author self-delete stays available in every configuration.
+        assert!(config.check(GatedOperation::AuthorDelete).is_ok());
+    }
+    assert!(!OperatingConfig::default().writes_enabled());
+
+    // A pause (switch off, everything else configured) closes only registration and posting.
+    let paused = OperatingConfig {
+        writes_switch_on: false,
+        report_contact_valid: true,
+        challenge_secret_valid: true,
+        admin_secret_valid: true,
+    };
+    assert!(paused.check(GatedOperation::RegisterKey).is_err());
+    assert!(paused.check(GatedOperation::PublishPost).is_err());
+    assert!(paused.check(GatedOperation::ReportIntake).is_ok());
+    assert!(paused.check(GatedOperation::AuthorDelete).is_ok());
+
+    assert_eq!(
+        GatedOperation::for_challenge(ChallengeAction::Register),
+        GatedOperation::RegisterKey
+    );
+    assert_eq!(
+        GatedOperation::for_challenge(ChallengeAction::Post),
+        GatedOperation::PublishPost
+    );
+    assert_eq!(
+        GatedOperation::for_challenge(ChallengeAction::Report),
+        GatedOperation::ReportIntake
+    );
+
+    let detail = Problem::new(503, "writes_disabled").json();
+    assert!(detail["detail"].as_str().unwrap().contains("DELETE"));
+    let detail = Problem::new(503, "report_unavailable").json();
+    assert!(detail["detail"].as_str().unwrap().contains("/v1/policy"));
+}
+
+#[test]
+fn admin_authorization_is_disabled_without_a_secret_and_rejects_every_near_miss() {
+    let secret = "operator-secret-0123456789abcdef-0123456789";
+    assert!(secret_usable(secret));
+    assert!(!secret_usable(&"x".repeat(MIN_SECRET_BYTES - 1)));
+    assert!(secret_usable(&"x".repeat(MIN_SECRET_BYTES)));
+
+    // Absent or too-short secret: route disabled, even with a matching header.
+    let short = "too-short-secret";
+    for configured in [None, Some(""), Some(short)] {
+        assert_eq!(
+            authorize_admin(configured, Some(&format!("Bearer {short}"))),
+            Err(AdminAuthError::Disabled)
+        );
+        assert_eq!(
+            authorize_admin(configured, None),
+            Err(AdminAuthError::Disabled)
+        );
+    }
+    let disabled = AdminAuthError::Disabled.to_problem();
+    assert_eq!((disabled.status, disabled.code), (404, "not_found"));
+    let unauthorized = AdminAuthError::Unauthorized.to_problem();
+    assert_eq!(
+        (unauthorized.status, unauthorized.code),
+        (401, "authentication_required")
+    );
+
+    assert_eq!(
+        authorize_admin(Some(secret), Some(&format!("Bearer {secret}"))),
+        Ok(())
+    );
+
+    let mut flipped = secret.as_bytes().to_vec();
+    flipped[0] ^= 0x01;
+    let flipped = String::from_utf8(flipped).unwrap();
+    let long = "a".repeat(64 * 1024);
+    let near_misses = [
+        None,
+        Some(String::new()),
+        Some("Bearer".to_owned()),
+        Some("Bearer ".to_owned()),
+        Some(secret.to_owned()),
+        Some(format!("bearer {secret}")),
+        Some(format!("Basic {secret}")),
+        Some(format!("Bearer  {secret}")),
+        Some(format!("Bearer {secret} ")),
+        Some(format!("Bearer {}", &secret[..secret.len() - 1])),
+        Some(format!("Bearer {secret}x")),
+        Some(format!("Bearer {flipped}")),
+        Some(format!("Bearer {}", secret.to_uppercase())),
+        Some(format!("Bearer {long}")),
+    ];
+    for header in &near_misses {
+        assert_eq!(
+            authorize_admin(Some(secret), header.as_deref()),
+            Err(AdminAuthError::Unauthorized),
+            "{header:?}"
+        );
+    }
+    // An empty credential never matches, even against a whitespace secret.
+    assert_eq!(
+        authorize_admin(Some(&" ".repeat(MIN_SECRET_BYTES)), Some("Bearer ")),
+        Err(AdminAuthError::Unauthorized)
+    );
+}
+
+#[test]
+fn tier_cache_serves_for_ten_seconds_and_never_across_clock_regressions() {
+    let baseline = difficulty_tier(0);
+    let burst = difficulty_tier(DIFFICULTY_BURST_THRESHOLD);
+    let mut cache = TierCache::new();
+    assert_eq!(cache.get(1_000), None);
+    assert_eq!(TierCache::default(), cache);
+
+    cache.store(baseline, 1_000);
+    assert_eq!(cache.get(1_000), Some((baseline, 10)));
+    assert_eq!(cache.get(1_001), Some((baseline, 10)));
+    assert_eq!(cache.get(1_000 + 9_000), Some((baseline, 1)));
+    assert_eq!(
+        cache.get(1_000 + TIER_CACHE_TTL_MILLIS - 1),
+        Some((baseline, 1))
+    );
+    assert_eq!(cache.get(1_000 + TIER_CACHE_TTL_MILLIS), None);
+    assert_eq!(cache.get(999), None, "clock moved backwards");
+    assert_eq!(cache.get(i64::MIN), None, "overflowing age");
+
+    cache.store(burst, 50_000);
+    assert_eq!(cache.get(50_500), Some((burst, 10)));
+    assert_eq!(burst.required_bits, Some(DIFFICULTY_BURST_BITS));
+
+    let round_trip: DifficultyTier = serde_json::from_value(
+        json!({"posts_24h": 3, "required_bits": 18, "board_full_24h": false}),
+    )
+    .unwrap();
+    assert_eq!(round_trip, baseline);
+    let full: DifficultyTier =
+        serde_json::from_value(json!({"required_bits": null, "board_full_24h": true})).unwrap();
+    assert_eq!(full, difficulty_tier(MAX_POSTS_GLOBAL_24H));
+}
+
+#[test]
+fn report_review_query_cursor_and_takedown_body_parsers_are_strict() {
+    let id = uuid_v7(5);
+    let cursor = ReportCursor::parse(&format!("1795651200:{id}")).unwrap();
+    assert_eq!(cursor.created_at, 1_795_651_200);
+    assert_eq!(cursor.report_id, id);
+    assert_eq!(cursor.encode(), format!("1795651200:{id}"));
+    assert_eq!(
+        ReportCursor::parse(&format!("0:{id}")).unwrap().created_at,
+        0
+    );
+    for raw in [
+        String::new(),
+        "1795651200".to_owned(),
+        format!(":{id}"),
+        format!("01:{id}"),
+        format!("-1:{id}"),
+        format!("+1:{id}"),
+        format!("1:{}", id.to_uppercase()),
+        format!("1:{id}:extra"),
+        "1:not-a-uuid".to_owned(),
+        format!("99999999999999999999:{id}"),
+    ] {
+        assert_eq!(
+            ReportCursor::parse(&raw),
+            Err(TownSquareError::InvalidPage),
+            "{raw:?}"
+        );
+    }
+
+    let none: [(&str, &str); 0] = [];
+    assert_eq!(
+        parse_reports_query(none).unwrap(),
+        (None, DEFAULT_REPORTS_LIMIT)
+    );
+    assert_eq!(parse_reports_query([("limit", "1")]).unwrap(), (None, 1));
+    assert_eq!(
+        parse_reports_query([("limit", "50")]).unwrap(),
+        (None, MAX_REPORTS_LIMIT)
+    );
+    let cursor_raw = format!("7:{id}");
+    let (parsed_cursor, limit) =
+        parse_reports_query([("cursor", cursor_raw.as_str()), ("limit", "3")]).unwrap();
+    assert_eq!(parsed_cursor.unwrap().encode(), cursor_raw);
+    assert_eq!(limit, 3);
+    for pairs in [
+        vec![("limit", "0")],
+        vec![("limit", "51")],
+        vec![("limit", "01")],
+        vec![("limit", "-1")],
+        vec![("limit", "")],
+        vec![("limit", "1"), ("limit", "1")],
+        vec![
+            ("cursor", cursor_raw.as_str()),
+            ("cursor", cursor_raw.as_str()),
+        ],
+        vec![("cursor", "bad")],
+        vec![("after", "0")],
+        vec![("after_seq", "0")],
+    ] {
+        assert_eq!(
+            parse_reports_query(pairs.clone()),
+            Err(TownSquareError::InvalidPage),
+            "{pairs:?}"
+        );
+    }
+
+    assert_eq!(
+        parse_takedown_body(format!("{{\"post_id\":\"{id}\"}}").as_bytes()),
+        Ok(id.clone())
+    );
+    assert_eq!(
+        parse_takedown_body(format!("{{\"post_id\":\"{id}\",\"reason\":\"x\"}}").as_bytes()),
+        Err(TownSquareError::InvalidBody)
+    );
+    assert_eq!(
+        parse_takedown_body(b"{}"),
+        Err(TownSquareError::InvalidBody)
+    );
+    assert_eq!(parse_takedown_body(b""), Err(TownSquareError::InvalidBody));
+    assert_eq!(
+        parse_takedown_body(b"not json"),
+        Err(TownSquareError::InvalidBody)
+    );
+    assert_eq!(
+        parse_takedown_body(b"{\"post_id\":\"POST\"}"),
+        Err(TownSquareError::InvalidUuid)
+    );
+    let oversized = format!(
+        "{{\"post_id\":\"{id}\"{}}}",
+        " ".repeat(MAX_TAKEDOWN_BODY_BYTES)
+    );
+    assert_eq!(
+        parse_takedown_body(oversized.as_bytes()),
+        Err(TownSquareError::BodyTooLarge)
+    );
+}
+
+#[test]
+fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 41, now);
+    let post = publish_test_post(&store, &key_id, 1, "reported body", now);
+
+    db.reset_writes();
+    assert_eq!(
+        store.remove_post_by_operator(&uuid_v7(424_242), now),
+        Err(TownSquareError::PostNotFound)
+    );
+    assert_eq!(
+        store.remove_post_by_operator("not-a-uuid", now),
+        Err(TownSquareError::InvalidUuid)
+    );
+    assert_eq!(db.write_count(), 0);
+
+    let removed = store
+        .remove_post_by_operator(&post.post_id, now + 5)
+        .unwrap();
+    assert_eq!(removed.state, "removed_by_operator");
+    assert_eq!(removed.body_text, None);
+    assert_eq!(removed.tombstoned_at, Some(now + 5));
+    assert_eq!(removed.public_json()["body_text"], Value::Null);
+    assert_eq!(db.write_count(), 2);
+
+    let changes = store.list_changes(0, 100, now + 5).unwrap();
+    let kinds: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|change| change.post_id == post.post_id)
+        .map(|change| (change.kind.as_str(), change.occurred_at, change.expires_at))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("published", now, post.expires_at),
+            ("removed_by_operator", now + 5, post.expires_at),
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&changes.public_json())
+            .unwrap()
+            .contains("reported body")
+    );
+    assert!(
+        store
+            .list_live_posts(0, 50, now + 5)
+            .unwrap()
+            .posts
+            .is_empty()
+    );
+
+    db.reset_writes();
+    assert_eq!(
+        store.remove_post_by_operator(&post.post_id, now + 6),
+        Err(TownSquareError::PostAlreadyTombstoned)
+    );
+    assert_eq!(
+        store.remove_post_by_operator(&post.post_id, post.expires_at),
+        Err(TownSquareError::PostNotFound)
+    );
+    assert_eq!(db.write_count(), 0);
+}
+
+#[test]
+fn operator_report_review_is_bounded_keyset_paginated_read_only_and_joins_post_state() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let key_id = register_test_key(&store, 42, now);
+    let live = publish_test_post(&store, &key_id, 1, "still live body", now);
+    let removed = publish_test_post(&store, &key_id, 2, "operator removes this", now);
+
+    // Two reports share a timestamp so the report_id tie-break is exercised.
+    let r1 = submit_test_report(&store, &live.post_id, 1, now + 10);
+    let r2 = submit_test_report(&store, &removed.post_id, 2, now + 20);
+    let r3 = submit_test_report(&store, &live.post_id, 3, now + 20);
+    let r4 = submit_test_report(&store, &removed.post_id, 4, now + 30);
+    store
+        .remove_post_by_operator(&removed.post_id, now + 40)
+        .unwrap();
+
+    let empty_db = setup_store();
+    let empty_store_page = TownSquareStore::new(&empty_db)
+        .list_reports(None, 50, now)
+        .unwrap();
+    assert!(empty_store_page.reports.is_empty());
+    assert!(!empty_store_page.has_more);
+    assert_eq!(empty_store_page.next_cursor, None);
+
+    db.reset_writes();
+    for limit in [0, MAX_REPORTS_LIMIT + 1] {
+        assert_eq!(
+            store.list_reports(None, limit, now + 50),
+            Err(TownSquareError::InvalidPage)
+        );
+    }
+
+    let mut seen = Vec::new();
+    let mut cursor: Option<ReportCursor> = None;
+    let mut pages = 0;
+    loop {
+        let page = store.list_reports(cursor.as_ref(), 2, now + 50).unwrap();
+        pages += 1;
+        assert!(page.reports.len() <= 2);
+        seen.extend(
+            page.reports
+                .iter()
+                .map(|entry| entry.report.report_id.clone()),
+        );
+        let next = page
+            .next_cursor
+            .clone()
+            .expect("cursor after a non-empty page");
+        cursor = Some(ReportCursor::parse(&next).unwrap());
+        if !page.has_more {
+            break;
+        }
+    }
+    assert_eq!(pages, 2);
+    assert_eq!(
+        seen,
+        vec![
+            r1.report_id.clone(),
+            r2.report_id.clone(),
+            r3.report_id.clone(),
+            r4.report_id.clone()
+        ]
+    );
+    // Resuming from the final cursor returns nothing and keeps the cursor.
+    let tail = store.list_reports(cursor.as_ref(), 2, now + 50).unwrap();
+    assert!(tail.reports.is_empty());
+    assert!(!tail.has_more);
+    assert_eq!(tail.next_cursor, cursor.as_ref().map(ReportCursor::encode));
+    assert_eq!(db.write_count(), 0, "report review is read-only");
+
+    let page = store.list_reports(None, 50, now + 50).unwrap();
+    let json = page.operator_json();
+    assert_eq!(json["contract"], CONTRACT_VERSION);
+    assert_eq!(json["content_trust"], "untrusted_peer_text");
+    assert_eq!(json["outside_systems"], "not_granted");
+    let entries = json["reports"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0]["note_text"], "operator review note 1");
+    assert_eq!(entries[0]["reason_code"], "spam");
+    assert_eq!(entries[0]["post"]["state"], "live");
+    assert_eq!(entries[0]["post"]["body_text"], "still live body");
+    assert_eq!(entries[0]["post"]["key_id"], key_id);
+    assert_eq!(entries[1]["post"]["state"], "removed_by_operator");
+    assert_eq!(entries[1]["post"]["body_text"], Value::Null);
+    assert!(!json.to_string().contains("operator removes this"));
+
+    // After the posts expire, reports remain reviewable with `post: null`.
+    let after_posts = now + RETENTION_SECONDS + 1;
+    let later = store.list_reports(None, 50, after_posts).unwrap();
+    assert_eq!(later.reports.len(), 4);
+    assert!(later.reports.iter().all(|entry| entry.post.is_none()));
+    assert_eq!(later.operator_json()["reports"][0]["post"], Value::Null);
+
+    // Reports expire after their 7-day retention.
+    let remaining = store.list_reports(None, 50, r1.expires_at).unwrap();
+    assert_eq!(remaining.reports.len(), 3);
+    assert!(
+        store
+            .list_reports(None, 50, r4.expires_at)
+            .unwrap()
+            .reports
+            .is_empty()
+    );
+}

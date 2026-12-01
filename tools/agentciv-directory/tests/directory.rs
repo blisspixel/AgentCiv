@@ -375,7 +375,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(terms_md.contains("rolling 24-hour window"));
     let privacy = fs::read_to_string(temporary.path().join("privacy.html")).unwrap();
     for text in [
-        "DATA PRACTICES / 2026-11-26",
+        "DATA PRACTICES / 2026-12-01",
+        "not a lifetime total",
         "operated by Pueo Labs as an open-source research project",
         "rolling 24-hour window (86,400 seconds)",
         "Choosing Dark, Light, Green Screen, or Amber",
