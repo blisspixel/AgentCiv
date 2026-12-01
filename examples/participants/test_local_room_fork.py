@@ -280,7 +280,7 @@ class DualHostForkTests(unittest.TestCase):
                 parent_before = _tree_digest(parent_state)
                 native = _native_root_digest(self.archive, bundle)
                 statement = root / "exports" / "statement.txt"
-                statement.write_text(STATEMENT, encoding="utf-8")
+                statement.write_bytes(STATEMENT.encode("utf-8"))
                 child_state = root / "child"
                 forked = operator.fork(bundle, child_state, CHILD_WORLD, [DISSENTER], [NEWCOMER], _free_port(),
                     statement=statement, expect_root_digest=str(native["root_digest_sha256"]), host=host,
