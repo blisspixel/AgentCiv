@@ -626,6 +626,78 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
         raise private.EncounterError("invalid_private_view") from None
 
 
+REFUSAL_KINDS: dict[str, str] = {
+    "decline.recorded": "decline",
+    "objection.recorded": "objection",
+    "artifact.withdrawn": "withdrawal",
+}
+REFUSAL_NOTICE = (
+    "Listed in sequence order from this saved caller view. A refusal is a legitimate outcome, not negative "
+    "reputation: nothing here is scored, ranked, or tallied by author."
+)
+
+
+def refusal_entry(event: JsonObject) -> JsonObject | None:
+    """Describe one decline, objection or withdrawal tombstone, or None for any other event.
+
+    A withdrawal tombstone has an empty body, so only its sequence is reported. A refusal whose
+    body does not match its kind is still listed, as malformed, so it cannot silently disappear.
+    """
+    category = REFUSAL_KINDS.get(str(event.get("kind")))
+    if category is None:
+        return None
+    sequence = _integer(event.get("sequence"))
+    entry: JsonObject = {"event_id": event.get("id"), "sequence": sequence, "kind": category,
+        "actor": event.get("actor"), "timestamp": event.get("timestamp")}
+    body = event.get("body")
+    if category == "withdrawal":
+        if body != {}:
+            entry["status"] = "malformed"
+            return entry
+        entry["status"] = "withdrawn"
+        entry["note"] = f"withdrawn at sequence {sequence}; content not shown"
+        return entry
+    record = body.get(category) if isinstance(body, dict) else None
+    if (not isinstance(body, dict) or set(body) != {category} or not isinstance(record, dict)
+        or not _text(record.get("target_from")) or not _text(record.get("artifact_id"))
+        or _integer(record.get("revision"), 1) is None or record.get("from") != event.get("actor")):
+        entry["status"] = "malformed"
+        return entry
+    entry["status"] = "recorded"
+    entry["target"] = {"from": record["target_from"], "artifact_id": record["artifact_id"],
+        "revision": record["revision"]}
+    content = record.get("body")
+    if isinstance(content, dict) and isinstance(content.get("text"), str):
+        entry["text"] = content["text"]
+    return entry
+
+
+def refusals(config: Path, path: Path) -> JsonObject:
+    """List every decline, objection and withdrawal in one saved permitted view, offline."""
+    try:
+        settings = _configuration(config)
+        view = _decode(private.read_bounded(path, MAX_OUTPUT))
+        _validate_view(view, settings)
+        ordered, _ = _parse_view_events(view, settings)
+        entries: list[JsonObject] = []
+        for _, _, event in ordered:
+            entry = refusal_entry(event)
+            if entry is None:
+                continue
+            if entry["sequence"] is None:
+                raise private.EncounterError("invalid_private_view")
+            entries.append(entry)
+        entries.sort(key=lambda item: (int(str(item["sequence"])), str(item["event_id"])))
+        return {"outcome": "listed", "world": settings["world"], "principal": settings["principal"],
+            "scope": "saved_caller_view_not_live_history", "count": len(entries),
+            "event_ids": [item["event_id"] for item in entries], "refusals": entries,
+            "notice": REFUSAL_NOTICE}
+    except private.EncounterError:
+        raise
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError):
+        raise private.EncounterError("invalid_private_view") from None
+
+
 def _authored(raw: bytes, settings: JsonObject) -> JsonObject:
     try:
         value = _decode(raw)
