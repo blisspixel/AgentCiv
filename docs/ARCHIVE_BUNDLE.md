@@ -60,6 +60,8 @@ cargo run --locked -p agentciv-archive -- validate conformance/fixtures/valid/ar
 cargo run --locked -p agentciv-archive -- inspect conformance/fixtures/valid/archive-bundle.json
 cargo run --locked -p agentciv-archive -- root-digest conformance/fixtures/valid/archive-bundle.json
 cargo run --locked -p agentciv-archive -- inspect-seal conformance/fixtures/valid/archive-bundle.json conformance/fixtures/valid/archive-seal.json
+cargo run --locked -p agentciv-archive -- verify-seal conformance/fixtures/valid/archive-bundle.json conformance/fixtures/valid/archive-seal.json
+cargo run --locked -p agentciv-archive --features pq-seal -- inspect-seal BUNDLE SEAL
 ```
 
 With reviewed local inputs, `agentciv-archive export SNAPSHOT PERMIT` emits the selected bundle to standard output. Keep scratch files outside the repository, for example on `D:`. Supply output handling through the calling program; the utility does not overwrite a named destination. Archive inspection is not permission to execute an artifact. A verifiable newcomer exercise must check source resolution and its bounded task result separately from JSON acceptance or a claim of understanding.
@@ -134,7 +136,7 @@ A signature alone shows which key signed a seal, not when it was signed: a signe
 
 `time_anchor` rejects unknown fields (`additionalProperties: false`). Binding `anchored_digest_sha256` to `SHA-256(seal_preimage)` ties the external timestamp to both the archive bundle bytes and root digest (`bundle_sha256`, `root_digest_sha256`) and the seal's algorithm, key identity, and claimed `sealed_at` value without modifying the signed preimage.
 
-Stage D1.5 validates `time_anchor` schema shape, authority bounds, canonical base64 proof bounds, and exact `anchored_digest_sha256` binding only. It does NOT verify the cryptographic TSA signature, Roughtime delegation chain, or transparency log inclusion proof. Cryptographic time-anchor verification lands in Stage D2 alongside `ed25519-dalek` and `pq-seal`.
+Stage D1.5 validates `time_anchor` schema shape, authority bounds, canonical base64 proof bounds, and exact `anchored_digest_sha256` binding only. It does NOT verify the cryptographic TSA signature, Roughtime delegation chain, or transparency log inclusion proof. Cryptographic time-anchor verification is planned for a later Stage D2 slice; signature verification (below) does not change this.
 
 Exact decoded key and signature byte lengths per algorithm:
 
@@ -142,21 +144,63 @@ Exact decoded key and signature byte lengths per algorithm:
 | --- | --- | --- | --- |
 | `ed25519` | 32 | 64 | Raw Ed25519 key and signature |
 | `ml-dsa-65` | 1952 | 3309 | NIST FIPS 204 ML-DSA-65 |
-| `ed25519+ml-dsa-65` | 1984 | 3373 | Exact concatenation: 32 B Ed25519 + 1952 B ML-DSA-65 key; 64 B Ed25519 + 3309 B ML-DSA-65 signature |
+| `ed25519+ml-dsa-65` | 1984 | 3373 | RFC 10073 `id-MLDSA65-Ed25519-SHA512`: 1952 B ML-DSA-65 key then 32 B Ed25519 key; 3309 B ML-DSA-65 signature then 64 B Ed25519 signature |
 | `slh-dsa-sha2-128s` | 32 | 7856 | NIST FIPS 205 SLH-DSA-SHA2-128s |
 
 Base64 fields must use canonical RFC 4648 standard encoding (`+`, `/`, mandatory `=` padding, zero non-canonical trailing bits, no whitespace).
 
+### Signature constructions
+
+The message `M` for every algorithm is the exact ASCII seal preimage bytes above. `key_id` is always computed over the public key bytes exactly as they appear in `pubkey_b64`.
+
+| `alg` | Signature over the preimage | Status in `agentciv-archive` |
+| --- | --- | --- |
+| `ed25519` | RFC 8032 pure Ed25519 over `M` | Implemented and tested in default builds (`ed25519-dalek` 3.0.0) |
+| `ml-dsa-65` | FIPS 204 pure ML-DSA-65 `Sign(sk, M, ctx)` with an empty `ctx` | Implemented and tested behind the opt-in `pq-seal` cargo feature (`ml-dsa` 0.1.2) |
+| `ed25519+ml-dsa-65` | RFC 10073 `id-MLDSA65-Ed25519-SHA512` `Composite-ML-DSA.Sign(sk, M, ctx)` with an empty application `ctx` | Implemented and tested behind `pq-seal` |
+| `slh-dsa-sha2-128s` | FIPS 205 SLH-DSA-SHA2-128s | Planned; always reported as `unsupported_algorithm` |
+
+For `ed25519+ml-dsa-65`, following RFC 10073 Sections 2.2, 3.2, 3.3, and 4:
+
+1. `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)`, where `Prefix` is ASCII `CompositeAlgorithmSignatures2025`, `Label` is ASCII `COMPSIG-MLDSA65-Ed25519-SHA512`, and `len(ctx)` is one byte. Seals use an empty `ctx`, so `len(ctx)` is `0x00`.
+2. The ML-DSA-65 component signs `M'` with ML-DSA context `ctx = Label`. The Ed25519 component signs `M'`.
+3. The public key is `ml_dsa_65_pk || ed25519_pk` and the signature is `ml_dsa_65_sig || ed25519_sig`. The composite private key is the 32-byte ML-DSA seed followed by the 32-byte Ed25519 secret key.
+4. Verification succeeds only if both components verify. Any failure is reported with the single code `cryptographic_verification_failed`, without naming the failing component.
+
+Earlier drafts of this document described an Ed25519-first concatenation signed over the raw preimage. No real hybrid seal used that layout (earlier vectors were synthetic placeholder bytes), and it is not accepted.
+
+Ed25519 verification uses `ed25519-dalek` `verify_strict`: it is cofactorless, rejects small-order public keys and `R` values, and rejects non-canonical `S`. Other Ed25519 verifiers (for example WebCrypto or a Python client) can accept a slightly different set of edge-case signatures; the negative vectors below pin the set this tool rejects. ML-DSA signatures may be produced with either the hedged or deterministic FIPS 204 signing variant; verification is the same.
+
+The `pq-seal` feature is off by default and is not enabled in the native release binaries. A default build reports `ml-dsa-65` and `ed25519+ml-dsa-65` seals as `unsupported_algorithm` rather than failed or verified.
+
+### Cryptographic test vectors
+
+[conformance/vectors/archive-seal-crypto-vectors.json](../conformance/vectors/archive-seal-crypto-vectors.json) records real seals over the positive bundle fixture for all three implemented algorithms. Each key is a public test key derived as `SHA-256` of a fixed ASCII label, and the file records the label, the seed bytes, the preimage, and (for the composite) the `M'` bytes, so any implementation can regenerate the deterministic signatures. Negative vectors cover a flipped signature bit in each component, a wrong key, a changed `sealed_at`, a non-canonical Ed25519 `S`, a small-order Ed25519 key, an undecodable Ed25519 key, a wrong ML-DSA context, swapped composite component order, components that sign the raw preimage instead of `M'`, an ML-DSA component stripped from a composite and presented as `ml-dsa-65`, and truncated signatures. The same file carries RFC 8032 Section 7.1 tests 1 to 3 and the RFC 10073 Appendix E `id-MLDSA65-Ed25519-SHA512` and `id-ML-DSA-65` known-answer tests with the IETF Trust notice; `agentciv-archive` verifies both RFC 10073 cases with and without the Appendix E context string. The positive seal fixture [conformance/fixtures/valid/archive-seal.json](../conformance/fixtures/valid/archive-seal.json) is the Ed25519 vector, signed by a public test key.
+
 ### Structural inspection vs. cryptographic verification
 
-`agentciv-archive inspect-seal BUNDLE SEAL` (and `inspect_seal_envelope` in the Rust library) checks bundle validity, schema shape, duplicate JSON keys, seal file size, canonical base64, exact algorithm key and signature byte lengths, `key_id` derivation, `bundle_sha256`, `root_digest_sha256`, and (when `time_anchor` is present) time-anchor schema shape, authority/proof bounds, and `anchored_digest_sha256` binding to `SHA-256(seal_preimage)`. It does NOT execute cryptographic signature verification or cryptographic time-anchor verification and explicitly reports:
+The library and CLI keep structural checks and cryptographic verification separate.
 
-- `"verification_scope": "structural_and_digest_only"`
-- `"cryptographic_signature_verified": false`
-- `"time_anchor_present": false` (or `true` when present)
-- `"time_anchor_verification_scope": null` (or `"structural_and_digest_binding_only"` when present)
-- `"time_anchor_cryptographically_verified": false`
-- `"source_authenticity": "unverified"`
+Structural checks cover bundle validity, schema shape, duplicate JSON keys, seal file size, canonical base64, exact algorithm key and signature byte lengths, `key_id` derivation, `bundle_sha256`, `root_digest_sha256`, and (when `time_anchor` is present) time-anchor schema shape, authority/proof bounds, and `anchored_digest_sha256` binding to `SHA-256(seal_preimage)`. A structural failure is an error with its specific code (for example `invalid_signature_length` or `bundle_digest_mismatch`) and no cryptography is attempted.
+
+| Entry point | Structural failure | Signature does not verify | Signature verifies |
+| --- | --- | --- | --- |
+| `inspect_seal_envelope` (library) | error | not attempted: `"cryptographic_verification": "not_attempted"` | not attempted |
+| `inspect_seal_with_verifier` (library) and `agentciv-archive inspect-seal BUNDLE SEAL` | error, nonzero exit | report with `"cryptographic_verification": "failed"` or `"unsupported_algorithm"` and the code in `cryptographic_verification_error`, exit 0 | report with `"cryptographic_verification": "verified"` |
+| `verify_seal_envelope` (library) and `agentciv-archive verify-seal BUNDLE SEAL` | error, nonzero exit | error with the code (`cryptographic_verification_failed`, `malformed_public_key`, or `unsupported_algorithm`), nonzero exit | report, exit 0 |
+
+The CLI uses `DefaultSealVerifier`. Reports always include:
+
+- `"structural_checks_passed": true` (a report is produced only after structural checks pass)
+- `"cryptographic_verification"`: `not_attempted`, `verified`, `failed`, or `unsupported_algorithm`
+- `"cryptographic_verification_error"`: `null` or the specific error code
+- `"cryptographic_signature_verified"`: `true` only when `cryptographic_verification` is `verified`
+- `"verification_scope"`: `"structural_digest_and_signature"` when verified, otherwise `"structural_and_digest_only"`
+- `"pq_seal_feature_enabled"`: whether this build includes the `pq-seal` verifiers
+- `"time_anchor_present"`, `"time_anchor_verification_scope"` (`null` or `"structural_and_digest_binding_only"`), and `"time_anchor_cryptographically_verified": false`
+- `"source_authenticity"`: `"key_possession_verified_only"` when verified, otherwise `"unverified"`
 - `"authority_transferred": false`
 
-Cryptographic signature verification requires supplying a `SealVerifier` backend (via `verify_seal_envelope`). Even when a cryptographic backend verifies a signature over the preimage, that proves only possession of the key matching `key_id` for those bytes; it does not establish real-world identity, truth, copying permission, or authority. Similarly, `time_anchor_cryptographically_verified` stays `false` until a Stage D2 cryptographic time-anchor verifier checks the receipt or inclusion proof against a caller-supplied trust root.
+`valid: true` in a report means the seal passed structural checks; read `cryptographic_verification` for the signature result.
+
+A verified signature proves only that the holder of the private key matching `key_id` signed those exact preimage bytes. It does not establish who that holder is in the world, that the archived records are true, when the seal was made (`sealed_at` is the signer's claim and can be backdated), copying permission, or authority. `time_anchor_cryptographically_verified` stays `false` until a cryptographic time-anchor verifier checks the receipt or inclusion proof against a caller-supplied trust root. Other `SealVerifier` implementations can be supplied through the library.

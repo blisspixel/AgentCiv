@@ -3,6 +3,7 @@
 
 mod json;
 pub mod seal;
+pub mod seal_crypto;
 
 pub use seal::{
     ArchiveSeal, MAX_SEAL_BYTES, MAX_SIGNER_NOTE_BYTES, MAX_TIME_ANCHOR_AUTHORITY_BYTES,
@@ -10,8 +11,10 @@ pub use seal::{
     SEAL_VERSION, SealAlgorithm, SealError, SealInspectionReport, SealVerifier,
     TIME_ANCHOR_STRUCTURAL_SCOPE, TimeAnchor, TimeAnchorKind, TimeAnchorSummary,
     build_seal_preimage, compute_key_id, compute_root_digest, compute_seal_preimage_sha256,
-    decode_base64_canonical, encode_base64, inspect_seal_envelope, verify_seal_envelope,
+    decode_base64_canonical, encode_base64, inspect_seal_envelope, inspect_seal_with_verifier,
+    verify_seal_envelope,
 };
+pub use seal_crypto::{DefaultSealVerifier, PQ_SEAL_ENABLED};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
