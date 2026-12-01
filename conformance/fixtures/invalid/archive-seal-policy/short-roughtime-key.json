@@ -1,0 +1,25 @@
+{
+  "evaluation_time": "2031-01-01T00:00:00Z",
+  "policy_version": "agentciv-archive-seal-policy/0.1-draft",
+  "time_anchor_trust": {
+    "checkpoint_vkeys": [
+      "log.example/agentciv-archive-test+329dbb30+AYdb5ONN3TYtCyrFNQ7PwlxZviIGozQpIEPCIwPWdPc/",
+      "log.example/second+217d1cb9+ASH04lAQlJXVZobmo7bak1L6kM91eLbBgSiVuRUYSVO6",
+      "witness-ed25519.example+781b0953+BNBlMZKxjaS5UhGiZUo2wgfOER8uWMgEO1tUVkrj+BM5",
+      "witness-ml-dsa-44.example+5bca9146+BmnS3CMKzouaHSljJ8NlWZQJSbnbt+Zc8DRP3TS6NClg/k9V2mg0Cvm3ifh2Cll4LFxKq2MlDbahw9wf4XFqiA88NutxzoboaoAgQXu7T/FO7iHh9CT7dI/7iXJNXQFBKoAP/VsSGd1/1tWdMfrsZoBD5BI1pztwZgt7BOeGlNcDPNZOCukvZa+9oQKx40qybPvSjnn9FkRBleYSP6xCpeIUYTrImYwxUlITZD2iue/hxtXVGZ0XUaKUCWPEjlL3n6qRtBQLFzg507NW1RjLnwiNxfRz/SYzGoowZifQgpgJ8r1NsGMZiNi8LvfebQx3Rv+X0MNw0pdNe/NnOkX9MaJI9zNf0zsTgNpXBnxNq7aFUp1f3N5+CIwgYMKjtQAQcQlWNIiYKq2OeafCWpL/ohMUeboDTSvSz3Q7NN8+Q9jz0nEYRiH2NGhaoc1SP5LaCu+n5738bP84h/hF6Q6zcvm8ppUyZNifeFHTn7BTPu8T7KkVyJtN5AQMLNyUzZmov2dPtr2rp6PJIOozef59fTuSkdFbyJH5OUvuiBEG20S/tjt3Hq0QW+NGFxDDNHUhdao39BNxnKLjd2YWe1+myNS2kwMEBDm6aaEiZHVCQNIQjzQPUaMaBnIMCrGTZ36Xd7cgIKj0BS8uW15fmQARqcV9gsK8BfYdwjD8QOQlj73xIg3bLKfBLDBkYvr1M9c+fAOukBJ4duLO7STqqOqsIr9SEIiDEGGAcRhDPp1plgUfqeCg2qNatGEnyOOQRyqOvjBF5n7n6m6gOx71tK4q4GijwAtu/diAJH2knDfp4slxmpBhP7ShcBg/xWXI7RpZsb3DlMsLnJ3SdAiaK1SZKcJuiMsaB5pDSss89wRy0QBeI3ue/cKmy+FXvdIYGmg0sPr2uRuWmmaCLYTBpLlF8p+e8d/hCu/UJC+AE7qNLD09U5jIKUl/ERFGeNQ1aA7EVv3umgwSOUEcQj/TjBgMup1KewD85aIQelGJivqsrS2diwGWP/kqcJ3WhDHYJbdRJaN6BBWpS1mJKefcQLBAplC5qb+lviKmaqTbwnOkpDPq9IkmlENXlOGAjlfSJAVIF97NqO2KfBPRx5eZIM/N2b+7xAqow8ynwVJuLZMMGJB/CMJtkzwzkVGjH+UtbhskwMavkhxDudxXoHCLnH+dIuKYAsvZcyc83NMifnU3A8b3tJQX/mlG7iKkz21Ou7vvTJxlaLGGGUfBrCvd+KS6oKJKzESoJ8R7iGf+zUTb/vrK9BkCCSQaKyzed8Cp46PJR8shAHUxH9WagPSlxo/eFXVqljjRb4nERnq0tLLpW7i1gs6ZQfnMU7Yw/3WU6ygSkCdpYVtVIyPa71LAnEc43mkhGungztYl9TDjbbJWt5CbYnwi6AwOuOJL3/floeXSpl4r6oEQeFJmc/ku3x7f5zWfPaaTqfZt1IsvNJPeU/k5VaWq/cBVEjl31D/R+AncNyTgBx9kOGUoX2JeZpiJgc+vbeiTfo2xEmNORj6frVFpPbdlT51Ny9M4QBivEehKwiaEIaa1CX1zQQayCe1b8oBQr/Py50k2wz7GWld5U0OhMz+o3FG6K3rZCSMpkjZ8esnZVtY++90R/2cNHKMJykPmPa0PCkyplvbVyMSGRmL+W5oTx0h0nFTVyBnrmIm172KmwBinMHUd4PxNIZQal13ssPU9kBtsLBhi/8Lqwpoo49E33OajuZWtrNMLSxKhiuw/92SnlLHy6LnLMuCbtUY="
+    ],
+    "roughtime_servers": [
+      {
+        "name": "roughtime.example",
+        "public_key_b64": "AAAA"
+      }
+    ]
+  },
+  "weak_algorithms": [
+    {
+      "alg": "ed25519",
+      "weak_after": "2030-01-01T00:00:00Z",
+      "note": "Example only: this date is illustrative, not a forecast."
+    }
+  ]
+}

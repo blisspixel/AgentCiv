@@ -106,6 +106,7 @@
           "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
         },
         "proof_base64": {
+          "description": "Canonical base64 proof bytes. transparency_log_inclusion: a c2sp.org/tlog-proof@v1 text proof whose logged entry is the 32 raw bytes of SHA-256(preimage). roughtime: an RFC 10049 request packet (NONC = the 32 raw bytes of SHA-256(preimage)) followed by the response packet. rfc3161_tsa: an RFC 3161 timestamp token, checked structurally only. See docs/ARCHIVE_BUNDLE.md.",
           "type": "string",
           "minLength": 4,
           "maxLength": 21848,

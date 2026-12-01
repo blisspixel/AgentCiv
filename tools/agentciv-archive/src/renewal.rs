@@ -132,8 +132,8 @@ pub fn seal_file_sha256(file_bytes: &str) -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PolicyDocument {
-    #[allow(dead_code)]
-    policy_version: String,
+    #[serde(rename = "policy_version")]
+    _policy_version: String,
     evaluation_time: Option<String>,
     #[serde(default)]
     weak_algorithms: Vec<WeakAlgorithmDocument>,
@@ -146,8 +146,8 @@ struct PolicyDocument {
 struct WeakAlgorithmDocument {
     alg: String,
     weak_after: String,
-    #[allow(dead_code)]
-    note: Option<String>,
+    #[serde(rename = "note")]
+    _note: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
