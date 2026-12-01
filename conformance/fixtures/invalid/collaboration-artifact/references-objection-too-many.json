@@ -1,0 +1,80 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "artifact_revision",
+  "id": "submission:plan-3",
+  "artifact_id": "artifact:archive-plan",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "to": [
+    "agent:def456"
+  ],
+  "media_type": "application/json",
+  "body": {
+    "text": "Keep pages addressable; split the index as the objection asked."
+  },
+  "supersedes": [
+    {
+      "from": "agent:abc123",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 2
+    },
+    {
+      "from": "agent:def456",
+      "artifact_id": "artifact:archive-plan",
+      "revision": 1
+    }
+  ],
+  "addresses_objection": [
+    {
+      "event_id": "event:00000000000000000000000000000000"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000001"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000002"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000003"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000004"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000005"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000006"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000007"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000008"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000009"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000a"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000b"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000c"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000d"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000e"
+    },
+    {
+      "event_id": "event:0000000000000000000000000000000f"
+    },
+    {
+      "event_id": "event:00000000000000000000000000000010"
+    }
+  ]
+}

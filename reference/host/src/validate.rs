@@ -198,7 +198,56 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
     if cited.is_some() && exact_citation_revision(record, bytes).is_none() {
         return Some("invalid_record");
     }
+    if kind == "artifact_revision" && !distinct_references(record, bytes) {
+        return Some("invalid_record");
+    }
     None
+}
+
+/// Exact revision keys for each `supersedes` item, in submitted order. `None` when the field
+/// is absent, malformed, or any revision lexeme is not an exact in-range integer.
+pub fn exact_supersedes_revisions(bytes: &[u8]) -> Option<Vec<i64>> {
+    let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(bytes).ok()?;
+    let items: Vec<BTreeMap<String, Box<RawValue>>> =
+        serde_json::from_str(fields.remove("supersedes")?.get()).ok()?;
+    items
+        .into_iter()
+        .map(|mut item| exact_revision(item.remove("revision")?.get()))
+        .collect()
+}
+
+/// `collaboration.references` targets must be distinct after exact integer comparison, so
+/// `1` and `1.0` cannot name one revision twice. Schema `uniqueItems` covers the rest.
+fn distinct_references(record: &Value, bytes: &[u8]) -> bool {
+    if let Some(items) = record.get("supersedes").and_then(Value::as_array) {
+        let Some(revisions) = exact_supersedes_revisions(bytes) else {
+            return false;
+        };
+        if revisions.len() != items.len() {
+            return false;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (item, revision) in items.iter().zip(revisions) {
+            let key = (
+                item["from"].as_str().unwrap_or_default(),
+                item["artifact_id"].as_str().unwrap_or_default(),
+                revision,
+            );
+            if !seen.insert(key) {
+                return false;
+            }
+        }
+    }
+    if let Some(items) = record.get("addresses_objection").and_then(Value::as_array) {
+        let mut seen = std::collections::BTreeSet::new();
+        if !items
+            .iter()
+            .all(|item| seen.insert(item["event_id"].as_str().unwrap_or_default()))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// An exact in-range citation comparison key, without changing the submitted record.

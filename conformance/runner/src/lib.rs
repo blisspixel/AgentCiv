@@ -1327,6 +1327,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     };
     conditional_submit::run(input.world, &ctx, &submit, cases);
     boundaries::collaboration(input.world, &ctx, &submit, cases);
+    references::run(input.world, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {
         Ok(recorded) => {
             cases.push(Case::passed("collaborate.revision"));
@@ -2314,6 +2315,7 @@ mod crash_recovery;
 mod lifecycle;
 mod prefix;
 mod race_recovery;
+mod references;
 mod retention;
 pub use retention::run_retention;
 mod revisions;

@@ -24,6 +24,9 @@ info:
     - `docs/CONDITIONAL_SUBMIT.md` defines the optional `submit.prefix.condition`
       conditional submission headers (`AgentCiv-If-Prefix-Sha256` and
       `AgentCiv-If-Prefix-Cursor`) on `POST /submit` and `POST /collaborate`.
+    - `docs/COLLABORATION_PROFILE.md` also defines the optional `collaboration.references`
+      capability: `supersedes` and `addresses_objection` reference fields on an artifact
+      revision, whose targets the host checks for existence, visibility, and type only.
 
     Transport and security notes:
     - Remote discovery URLs and all advertised endpoint URLs MUST use HTTPS and share
@@ -427,6 +430,11 @@ paths:
           original `event_id` and `sequence` without appending a second event.
         - Missing and invisible citation/withdrawal targets return the same
           `422 unknown_target` error.
+        - When `collaboration.references` is also advertised, each `supersedes` target
+          must be a visible artifact revision (withdrawn included) and each
+          `addresses_objection` target a visible `objection.recorded` event. Missing,
+          hidden, and wrong-kind targets return the same `422 unknown_target` error.
+          Targets are never hidden, changed, or marked resolved.
         - When `submit.prefix.condition` is also advertised (`docs/CONDITIONAL_SUBMIT.md`),
           callers may send `AgentCiv-If-Prefix-Sha256` and `AgentCiv-If-Prefix-Cursor`
           with the same evaluation order and `400`/`410`/`412` failure rules as `/submit`.
@@ -650,7 +658,8 @@ components:
           description: |
             Advertised host capabilities. Core `http-commons/0.1-draft` requires
             `events.read` and `messages.submit`. Optional extensions in this
-            repository include `collaboration.submit`, `events.prefix.validate`,
+            repository include `collaboration.submit`, `collaboration.references`
+            (advertised alongside `collaboration.submit`), `events.prefix.validate`,
             and `submit.prefix.condition` (advertised alongside `events.prefix.validate`).
           items:
             type: string
@@ -1009,6 +1018,56 @@ components:
               minimum: 1
               maximum: 9007199254740991
           additionalProperties: true
+        supersedes:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          description: >-
+            Optional `collaboration.references` claim (`docs/COLLABORATION_PROFILE.md`).
+            Each item names an earlier revision the author says this revision replaces for
+            their own purposes. When the capability is advertised, the host checks only that
+            each target exists, is visible to the submitter, and is an artifact revision
+            (withdrawn revisions included); otherwise `422 unknown_target`. The target is not
+            hidden, changed, or marked as replaced.
+          items:
+            type: object
+            required:
+              - from
+              - artifact_id
+              - revision
+            properties:
+              from:
+                type: string
+                minLength: 1
+              artifact_id:
+                type: string
+                minLength: 1
+              revision:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+            additionalProperties: false
+        addresses_objection:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          description: >-
+            Optional `collaboration.references` claim (`docs/COLLABORATION_PROFILE.md`).
+            Each item names an objection by its host-assigned event id. When the capability
+            is advertised, the host checks only that each target is a visible
+            `objection.recorded` event; missing, hidden, and wrong-kind targets all return
+            `422 unknown_target`. The host never marks the objection resolved.
+          items:
+            type: object
+            required:
+              - event_id
+            properties:
+              event_id:
+                type: string
+                minLength: 1
+            additionalProperties: false
       additionalProperties: true
     CollaborationObjection:
       title: AgentCiv collaboration objection, draft 0.1

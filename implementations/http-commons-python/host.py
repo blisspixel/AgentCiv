@@ -324,6 +324,12 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
             return "invalid_record"
         if "derived_from" in record and not _citation_shape(record.get("derived_from")):
             return "invalid_record"
+        if "supersedes" in record and not _supersedes_shape(record.get("supersedes"), raw):
+            return "invalid_record"
+        if "addresses_objection" in record and not _objection_references_shape(
+            record.get("addresses_objection")
+        ):
+            return "invalid_record"
         return None
     if kind in {"objection", "decline"}:
         if not _nonempty_string(record.get("artifact_id")) or not _nonempty_string(
@@ -402,6 +408,69 @@ def exact_citation_revision(raw: bytes) -> bool:
                 and revision == revision.to_integral_value())
     except (ValueError, InvalidOperation, OverflowError, RecursionError):
         return False
+
+
+def exact_supersedes_revisions(raw: bytes) -> list[int] | None:
+    """Exact integer keys for each `supersedes` revision, or None when any lexeme is inexact."""
+    try:
+        record: object = json.loads(raw, parse_float=Decimal, parse_int=Decimal,
+                                   parse_constant=_reject_constant)
+        if not isinstance(record, dict):
+            return None
+        items = record.get("supersedes")
+        if not isinstance(items, list):
+            return None
+        revisions: list[int] = []
+        for item in items:
+            if not isinstance(item, dict):
+                return None
+            revision = item.get("revision")
+            if not (isinstance(revision, Decimal) and revision.is_finite()
+                    and 1 <= revision <= 9_007_199_254_740_991
+                    and revision == revision.to_integral_value()):
+                return None
+            revisions.append(int(revision))
+        return revisions
+    except (ValueError, InvalidOperation, OverflowError, RecursionError):
+        return None
+
+
+REFERENCE_LIMIT = 16
+
+
+def _supersedes_shape(value: object, raw: bytes | None) -> bool:
+    """`collaboration.references` superseded revisions: 1 to 16 closed, distinct tuples."""
+    if not isinstance(value, list) or not 1 <= len(value) <= REFERENCE_LIMIT:
+        return False
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"from", "artifact_id", "revision"}:
+            return False
+        if not _citation_shape(item):
+            return False
+    if raw is None:
+        revisions = [int(item["revision"]) for item in value]
+    else:
+        exact = exact_supersedes_revisions(raw)
+        if exact is None or len(exact) != len(value):
+            return False
+        revisions = exact
+    keys = {(item["from"], item["artifact_id"], revision) for item, revision in zip(value, revisions)}
+    return len(keys) == len(value)
+
+
+def _objection_references_shape(value: object) -> bool:
+    """`collaboration.references` addressed objections: 1 to 16 distinct event ids."""
+    if not isinstance(value, list) or not 1 <= len(value) <= REFERENCE_LIMIT:
+        return False
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"event_id"}:
+            return False
+        event_id = item.get("event_id")
+        if not _nonempty_string(event_id) or event_id in seen:
+            return False
+        seen.add(event_id)
+    return True
 
 
 def _note_shape(value: object) -> bool:
@@ -862,6 +931,8 @@ class Store:
         record = parse_object(body)
         if not exact_citation_revision(body):
             raise StorageFailure
+        if "supersedes" in record and exact_supersedes_revisions(body) is None:
+            raise StorageFailure
         record_id = record.get("id")
         if not _nonempty_string(record_id):
             raise StorageFailure
@@ -960,6 +1031,7 @@ class Store:
             citation = as_object(record.get("derived_from"))
             if citation is not None:
                 self._require_visible_revision(connection, principal, can_read, citation, cited_by="from")
+            self._require_visible_references(connection, principal, can_read, record)
             return
         if kind in {"objection", "decline"}:
             self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from")
@@ -971,6 +1043,46 @@ class Store:
                 raise NotAuthor
             return
         raise StorageFailure
+
+    def _require_visible_references(
+        self, connection: sqlite3.Connection, principal: str, can_read: bool, record: JsonObject
+    ) -> None:
+        """Check `collaboration.references` targets without changing them.
+
+        Missing, hidden, and wrong-kind targets all raise the same UnknownTarget.
+        """
+        superseded = record.get("supersedes")
+        if isinstance(superseded, list):
+            for item in superseded:
+                citation = as_object(item)
+                if citation is None:
+                    raise StorageFailure
+                self._require_visible_revision(connection, principal, can_read, citation, cited_by="from")
+        addressed = record.get("addresses_objection")
+        if isinstance(addressed, list):
+            for item in addressed:
+                reference = as_object(item)
+                if reference is None or not _nonempty_string(reference.get("event_id")):
+                    raise StorageFailure
+                self._require_visible_objection(connection, principal, can_read, str(reference["event_id"]))
+
+    def _require_visible_objection(
+        self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: str
+    ) -> None:
+        row = connection.execute(
+            "SELECT actor, event_json, message_json FROM events WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            raise UnknownTarget
+        if parse_object(str(row["event_json"])).get("kind") != "objection.recorded":
+            raise UnknownTarget
+        actor = row["actor"]
+        if not isinstance(actor, str):
+            raise UnknownTarget
+        visibility = self._required_meta(connection, "visibility")
+        record = parse_object(str(row["message_json"]))
+        if not (visible_to(visibility, principal, actor, record) if can_read else actor == principal):
+            raise UnknownTarget
 
     def _artifact_rows(self, connection: sqlite3.Connection, author: object, artifact_id: object,
                        revision: object) -> list[sqlite3.Row]:
@@ -1363,6 +1475,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "events.read",
                 "messages.submit",
                 "collaboration.submit",
+                "collaboration.references",
                 "events.prefix.validate",
                 "submit.prefix.condition",
             ],

@@ -1,0 +1,91 @@
+{
+  "description": "An author addresses a visible objection by its event id. The objection stays readable and nothing marks it resolved.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:peer",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "objection",
+        "id": "submission:objection-1",
+        "world": "civ:references",
+        "from": "agent:peer",
+        "to": [
+          "agent:author"
+        ],
+        "artifact_id": "artifact:plan",
+        "target_from": "agent:author",
+        "revision": 1,
+        "body": {
+          "text": "Split the index."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-2",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "Split index."
+        },
+        "supersedes": [
+          {
+            "from": "agent:author",
+            "artifact_id": "artifact:plan",
+            "revision": 1
+          }
+        ],
+        "addresses_objection": [
+          {
+            "event_id": "$1.event_id"
+          }
+        ]
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

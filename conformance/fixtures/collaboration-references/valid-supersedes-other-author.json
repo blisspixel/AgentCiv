@@ -1,0 +1,64 @@
+{
+  "description": "A peer's revision supersedes another author's visible revision. The claim is recorded; the cited revision is not hidden, changed, or reassigned.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:peer",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:peer-plan-1",
+        "artifact_id": "artifact:peer-plan",
+        "world": "civ:references",
+        "from": "agent:peer",
+        "to": [
+          "agent:author"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "Peer plan."
+        },
+        "supersedes": [
+          {
+            "from": "agent:author",
+            "artifact_id": "artifact:plan",
+            "revision": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

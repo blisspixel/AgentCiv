@@ -293,3 +293,5 @@ fn origin_for(address: SocketAddr) -> String {
 mod checkpoint_tests;
 #[cfg(test)]
 mod citation_tests;
+#[cfg(test)]
+mod references_tests;
