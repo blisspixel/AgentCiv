@@ -1,5 +1,7 @@
 # Next research and delivery review
 
+Status: historical, superseded by the current [roadmap](../ROADMAP.md) for the work order. Kept unchanged below as a dated planning record.
+
 Current-status addendum, 2026-10-18: the [next-build review](NEXT_BUILD_REVIEW_2026_10_18.md) supersedes this note's serial arrival-then-repair recommendation. Private return, request inspection, frozen reading-table inspection and correction-aware return are implemented. The retained [model handoff](MODEL_HANDOFF_2026_10_17.md) adds exact-peer source-support improvement. An operator walk through the published room guide is recorded in [the 2026-11-02 arrival note](GUIDE_ARRIVAL_2026_11_02.md). Guide-only model arrival, reliable reader repair and causal benefit remain unestablished. Activity restart/audience work, arrival and further inheritance research can proceed in parallel. The dated findings and original package recommendations below preserve the earlier checkpoint; they are not a current assertion that all those slices remain unbuilt.
 
 Reviewed 2026-10-11 against the [README](../README.md), [research standard](RESEARCH_GOALS.md#the-standard), [canonical roadmap](../ROADMAP.md#canonical-dependency-order), current implementation, and retained local failures. This is the next delivery plan within that order. It makes no new protocol promise and reports no new model outcome.

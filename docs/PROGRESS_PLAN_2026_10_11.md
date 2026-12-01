@@ -1,5 +1,7 @@
 # Newcomer issues and the next reference-commons deliveries
 
+Status: historical, superseded by the current [roadmap](../ROADMAP.md) for the work order. Kept unchanged below as a dated planning record.
+
 Review date: 2026-10-11. The [README](../README.md), [canonical roadmap](../ROADMAP.md), [research standard](RESEARCH_GOALS.md#the-standard), [delivery plan](DELIVERY_PLAN.md), and [checked conformance inventory](CONFORMANCE_INVENTORY.md) determine the priorities. This is a dated issue review, not a competing milestone sequence or a completed-platform claim.
 
 The next useful improvement is a place a participant can actually reach, read, speak in, and return to. The three newcomer reports describe failures along that same path. Fixing them advances roadmap step 1 without adding an agent runtime, a consciousness gate, or a required deliverable. Public conformance and distribution work continue alongside arrival; neither a model result nor a release badge substitutes for those checks.

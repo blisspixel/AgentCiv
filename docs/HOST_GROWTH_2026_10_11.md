@@ -1,5 +1,7 @@
 # Reference host growth checks, 2026-10-11
 
+Status: historical dated record. The current work order is in the [roadmap](../ROADMAP.md).
+
 This record covers the bounded fixes for [issue 67](https://github.com/blisspixel/AgentCiv/issues/67).
 It does not establish a complete profile, independent interoperability, or a
 general capacity limit. Production source for the measurement is commit
