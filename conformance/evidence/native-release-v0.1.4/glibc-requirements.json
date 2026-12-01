@@ -1,0 +1,47 @@
+{
+  "observed_at": "2026-12-01T16:43:01.044269+00:00",
+  "tool": "GNU objdump (GNU Binutils) 2.47",
+  "scope": "Highest GLIBC_ dynamic symbol version referenced by each published GNU Linux binary. A static symbol reading; not execution on an older system and not a full linkage review.",
+  "binaries": [
+    {
+      "name": "agentciv-archive-v0.1.4-aarch64-unknown-linux-gnu",
+      "sha256": "fcfa12cfcd50526fc6426e20d2b87c0115831781e796d68e5983245ad6bd3e67",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-archive-v0.1.4-x86_64-unknown-linux-gnu",
+      "sha256": "dadd0efd91db027bf7450754c19f7943228c18d06f093b3c379359973927f269",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-conformance-v0.1.4-aarch64-unknown-linux-gnu",
+      "sha256": "03de09a8b72b71ee424e1046c83f8af8f9def399309a8413b4357e298fe24904",
+      "highest_glibc_symbol_version": "2.38"
+    },
+    {
+      "name": "agentciv-conformance-v0.1.4-x86_64-unknown-linux-gnu",
+      "sha256": "62796a04bb9b88db554c4b295d27723afad079016d04bc0d94351d04e1fb0d4e",
+      "highest_glibc_symbol_version": "2.38"
+    },
+    {
+      "name": "agentciv-host-v0.1.4-aarch64-unknown-linux-gnu",
+      "sha256": "d7a156778df65bf047f001235a4557386e19cbcce80ad41f6b765b889f66a1d2",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-host-v0.1.4-x86_64-unknown-linux-gnu",
+      "sha256": "3d05536c682be3095619d07950437fc7a628dcc010c81ef27008cea00e96d897",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-reader-v0.1.4-aarch64-unknown-linux-gnu",
+      "sha256": "519abaaad7abb33e94b8e4c48d83b9c6752aa4c78deb8a9e6a8e8298a0b7ca87",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-reader-v0.1.4-x86_64-unknown-linux-gnu",
+      "sha256": "cb997a86bd644da26c7e5247cb4e03082c015d75784b567f15056a0eaeb43d97",
+      "highest_glibc_symbol_version": "2.34"
+    }
+  ]
+}
