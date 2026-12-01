@@ -13,6 +13,7 @@ import hmac
 import ipaddress
 import json
 import math
+import re
 import secrets
 import socket
 import socketserver
@@ -35,6 +36,8 @@ MAX_CURSOR_OWNERS = 128
 MAX_CURSORS_PER_OWNER = 4096
 MAX_CURSOR_OWNER_BYTES = 1024
 MAX_PAYLOAD_CAP = 8 * 1024 * 1024
+MAX_CHARTER_BYTES = 65536
+MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
 # Container nesting the Rust host's serde_json parser accepts; deeper bodies are malformed.
@@ -137,6 +140,9 @@ class HostConfig:
     retention_seconds: int
     max_payload_bytes: int
     credentials: tuple[Credential, ...]
+    # Optional `world.charter` file, read at startup; a changed digest appends `charter.changed`.
+    charter_path: Path | None = None
+    charter_media_type: str = "text/markdown"
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -179,6 +185,10 @@ def checked_config(config: HostConfig) -> HostConfig:
         raise ConfigError("at least one credential is required")
     if not config.database_path.parent.exists():
         raise ConfigError("database directory does not exist")
+    if config.charter_path is not None and (
+        len(config.charter_media_type) > 127 or not MEDIA_TOKEN.match(config.charter_media_type)
+    ):
+        raise ConfigError("charter media type must be a type/subtype token")
     principals: list[str] = []
     tokens: list[str] = []
     for credential in config.credentials:
@@ -231,6 +241,8 @@ def load_config(path: Path) -> HostConfig:
             retention_seconds=file["retention_seconds"],
             max_payload_bytes=file["max_payload_bytes"],
             credentials=tuple(credentials),
+            charter_path=None if file.get("charter_path") is None else Path(file["charter_path"]),
+            charter_media_type=file.get("charter_media_type", "text/markdown"),
         )
     except ConfigError:
         raise
@@ -243,6 +255,8 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file["retention_seconds"], int) or isinstance(file["retention_seconds"], bool):
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file["max_payload_bytes"], int) or isinstance(file["max_payload_bytes"], bool):
+        raise ConfigError("configuration file is not valid JSON")
+    if not isinstance(file.get("charter_path", ""), str) or not isinstance(file.get("charter_media_type", ""), str):
         raise ConfigError("configuration file is not valid JSON")
     return checked_config(config)
 
@@ -640,6 +654,9 @@ def _wall_time() -> int:
 
 
 def visible_to(visibility: str, principal: str, actor: str, message: JsonObject) -> bool:
+    # An empty actor marks an operator event such as `charter.changed`; every reader sees it.
+    if not actor:
+        return True
     if visibility == "members":
         return True
     if visibility == "sender_only":
@@ -658,6 +675,109 @@ class Store:
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
         self._sync_policy()
+        self._sync_charter()
+
+    def _read_charter(self) -> bytes | None:
+        path = self.config.charter_path
+        if path is None:
+            return None
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(MAX_CHARTER_BYTES + 1)
+        except OSError as error:
+            raise ConfigError("charter file could not be read") from error
+        if not data or len(data) > MAX_CHARTER_BYTES:
+            raise ConfigError("charter file must hold 1 to 65536 bytes")
+        return data
+
+    def _sync_charter(self) -> bool:
+        """Record the operator's current charter; append `charter.changed` only on a change."""
+        data = self._read_charter()
+        media = self.config.charter_media_type if data is not None else ""
+        digest = hashlib.sha256(data).hexdigest() if data is not None else ""
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                stored = self._meta(connection, "charter_sha256")
+                stored_media = self._meta(connection, "charter_media_type") or ""
+                if (stored is None and data is None) or (stored == digest and stored_media == media):
+                    connection.execute("COMMIT")
+                    return False
+                version = int(self._meta(connection, "charter_version") or "0") + 1
+                previous = stored or None
+                if data is not None:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO charters (sha256, media_type, bytes) VALUES (?, ?, ?)",
+                        (digest, media, data),
+                    )
+                now = self.clock()
+                timestamp = unix_to_rfc3339(now)
+                sequence = int(connection.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events").fetchone()[0])
+                event_id = "event:" + secrets.token_hex(16)
+                body: JsonObject = {"charter": {
+                    "sha256": digest or None,
+                    "previous_sha256": previous,
+                    "version": version,
+                    "media_type": media or None,
+                    "byte_length": len(data) if data is not None else None,
+                }}
+                event: JsonObject = {
+                    "protocol_version": PROTOCOL_VERSION, "type": "event", "id": event_id,
+                    "world": self.config.world_id, "sequence": sequence, "timestamp": timestamp,
+                    "kind": "charter.changed", "actor": None, "body": body,
+                }
+                connection.execute(
+                    """
+                    INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
+                    VALUES (?, ?, '', ?, '{}', ?)
+                    """,
+                    (sequence, event_id, json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False), now),
+                )
+                for key, value in (("charter_sha256", digest), ("charter_media_type", media),
+                                   ("charter_version", str(version)), ("charter_previous_sha256", previous or ""),
+                                   ("charter_changed_at", timestamp)):
+                    self._put_meta(connection, key, value)
+                connection.execute("COMMIT")
+                return True
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def charter_descriptor(self) -> JsonObject | None:
+        """The descriptor's `charter` object, or None when no charter was ever configured."""
+        with self._lock:
+            connection = self._connect()
+            try:
+                version = self._meta(connection, "charter_version")
+                if version is None:
+                    return None
+                def text(key: str) -> str | None:
+                    return self._meta(connection, key) or None
+                return {"sha256": text("charter_sha256"), "media_type": text("charter_media_type"),
+                        "version": int(version), "previous_sha256": text("charter_previous_sha256"),
+                        "changed_at": text("charter_changed_at")}
+            finally:
+                connection.close()
+
+    def charter_bytes(self, digest: str | None) -> tuple[str, str, bytes] | None:
+        """(sha256, media type, bytes) for one digest, or for the current charter."""
+        with self._lock:
+            connection = self._connect()
+            try:
+                wanted = digest if digest is not None else self._meta(connection, "charter_sha256")
+                if not wanted:
+                    return None
+                row = connection.execute(
+                    "SELECT sha256, media_type, bytes FROM charters WHERE sha256 = ?", (wanted,)
+                ).fetchone()
+                if row is None:
+                    return None
+                return str(row["sha256"]), str(row["media_type"]), bytes(row["bytes"])
+            finally:
+                connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.config.database_path, timeout=5, isolation_level=None)
@@ -753,6 +873,11 @@ class Store:
             CREATE INDEX IF NOT EXISTS cursor_boundaries
                 ON cursors(principal, revision, last_sequence);
             CREATE TABLE IF NOT EXISTS cursor_owners (principal TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS charters (
+                sha256 TEXT PRIMARY KEY,
+                media_type TEXT NOT NULL,
+                bytes BLOB NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS artifact_chains
                 ON events(actor, json_extract(message_json, '$.artifact_id'), json_extract(message_json, '$.revision'))
                 WHERE json_extract(message_json, '$.type') = 'artifact_revision';
@@ -1498,6 +1623,17 @@ class CommonsServer(ThreadingHTTPServer):
                        "max_cursor_principals": MAX_CURSOR_OWNERS,
                        "max_cursors_per_principal": MAX_CURSORS_PER_OWNER},
         }
+        # `world.charter` appears once a charter was configured and stays after removal.
+        charter = self.store.charter_descriptor()
+        if charter is not None:
+            described["charter"] = charter
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("world.charter")
+                endpoints["charter"] = f"{self.origin}/charter"
+                authentication["charter"] = "none"
         return described
 
 
@@ -1530,6 +1666,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/events":
             self._events(path.query)
+            return
+        if path.path == "/charter" or path.path.startswith("/charter/sha256/"):
+            self._charter(path.path)
             return
         self._problem(404, "not_found", "Not found")
 
@@ -1581,6 +1720,30 @@ class Handler(BaseHTTPRequestHandler):
             self._problem(500, "storage_failed", "Events could not be read")
             return
         self._json(200, page)
+
+    def _charter(self, path: str) -> None:
+        """Unauthenticated charter bytes: current at `/charter`, any version by digest."""
+        digest = None if path == "/charter" else path[len("/charter/sha256/"):]
+        if digest is not None and (len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
+            self._problem(404, "not_found", "Not found")
+            return
+        try:
+            found = self._commons().store.charter_bytes(digest)
+        except (StorageFailure, sqlite3.Error):
+            self._problem(500, "storage_failed", "Charter could not be read")
+            return
+        if found is None:
+            self._problem(404, "not_found", "Not found")
+            return
+        sha, media, data = found
+        self.send_response(200, "OK")
+        self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", f'"{sha}"')
+        self.send_header("Cache-Control", "no-cache" if digest is None else "public, max-age=31536000, immutable")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _parse_prefix_condition(self) -> PrefixCondition | None:
         sha_values = self.headers.get_all("AgentCiv-If-Prefix-Sha256") or []

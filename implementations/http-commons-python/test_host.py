@@ -7,6 +7,7 @@ conformance command as a black box.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -40,6 +41,8 @@ def config(
     retention_seconds: int = 60,
     max_payload_bytes: int = 4096,
     credentials: tuple[host.Credential, ...] | None = None,
+    charter_path: Path | None = None,
+    charter_media_type: str = "text/markdown",
 ) -> host.HostConfig:
     if credentials is None:
         credentials = (
@@ -57,6 +60,8 @@ def config(
         retention_seconds=retention_seconds,
         max_payload_bytes=max_payload_bytes,
         credentials=credentials,
+        charter_path=charter_path,
+        charter_media_type=charter_media_type,
     )
 
 
@@ -1412,6 +1417,7 @@ class PublicRunnerTest(unittest.TestCase):
             self.skipTest("public runner skipped")
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
+            (directory / "charter.md").write_text("# Charter\n", encoding="utf-8")
             server = host.start_server(
                 config(
                     directory,
@@ -1419,6 +1425,7 @@ class PublicRunnerTest(unittest.TestCase):
                     visibility="members",
                     retention_seconds=86400,
                     max_payload_bytes=4096,
+                    charter_path=directory / "charter.md",
                 )
             )
             try:
@@ -1451,10 +1458,10 @@ class PublicRunnerTest(unittest.TestCase):
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
         self.assertEqual(summary["skipped"], 8)
-        self.assertEqual(summary["passed"], 81)
+        self.assertEqual(summary["passed"], 84)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 89)
+        self.assertEqual(len(ids), 92)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -2233,6 +2240,135 @@ class CollaborationReferenceTests(unittest.TestCase):
                 record = json.dumps(dict(base, **malformed)).encode()
                 with self.assertRaises(host.StorageFailure):
                     store.collaborate("agent:abc123", record)
+
+
+class CharterTests(unittest.TestCase):
+    """`world.charter`: content-addressed bytes and a `charter.changed` event every reader sees."""
+
+    @staticmethod
+    def settings(directory: Path, data: bytes | None, media_type: str = "text/markdown") -> host.HostConfig:
+        path = None
+        if data is not None:
+            path = directory / "charter.md"
+            path.write_bytes(data)
+        return config(directory, visibility="sender_only", charter_path=path, charter_media_type=media_type)
+
+    def serve(self, settings: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(settings)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    @staticmethod
+    def stop(server: host.CommonsServer) -> None:
+        server.shutdown()
+        server.server_close()
+
+    def charter_events(self, server: host.CommonsServer, token: str) -> list[dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return [event for event in dicts(at(json_body(payload), "events")) if event["kind"] == "charter.changed"]
+
+    def test_charter_is_content_addressed_and_its_change_is_visible_to_every_reader(self) -> None:
+        first = b"# Room charter\n\nSpeak for yourself.\n"
+        second = b"# Room charter\n\nSpeak for yourself. Leave when you choose.\n"
+        first_sha = hashlib.sha256(first).hexdigest()
+        second_sha = hashlib.sha256(second).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            server = self.serve(self.settings(directory, first))
+            status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+            descriptor = json_body(payload)
+            self.assertIn("world.charter", expect_list(descriptor["capabilities"]))
+            self.assertEqual(at(descriptor, "endpoints", "charter"), f"{server.origin}/charter")
+            self.assertEqual(at(descriptor, "authentication", "charter"), "none")
+            charter = expect_dict(descriptor["charter"])
+            self.assertEqual((charter["sha256"], charter["version"], charter["previous_sha256"], charter["media_type"]),
+                             (first_sha, 1, None, "text/markdown"))
+            for path in ("/charter", f"/charter/sha256/{first_sha}"):
+                status, headers, body = request("GET", f"{server.origin}{path}")
+                self.assertEqual((status, body, headers["etag"], headers["content-type"]),
+                                 (200, first, f'"{first_sha}"', "text/markdown"))
+            for path in (f"/charter/sha256/{'0' * 64}", "/charter/sha256/ABC", f"/charter/sha256/{'A' * 64}"):
+                self.assertEqual(request("GET", f"{server.origin}{path}")[0], 404, path)
+            for token in ("writer-token-value", "reader-token-value", "second-writer-token"):
+                events = self.charter_events(server, token)
+                self.assertEqual(len(events), 1, token)
+                self.assertIsNone(events[0]["actor"])
+                self.assertEqual(events[0]["body"], {"charter": {
+                    "sha256": first_sha, "previous_sha256": None, "version": 1,
+                    "media_type": "text/markdown", "byte_length": len(first)}})
+                self.assertEqual(events[0]["timestamp"], charter["changed_at"])
+            self.stop(server)
+
+            server = self.serve(self.settings(directory, first))
+            self.assertEqual(len(self.charter_events(server, "reader-token-value")), 1)
+            self.stop(server)
+
+            server = self.serve(self.settings(directory, second))
+            events = self.charter_events(server, "reader-token-value")
+            self.assertEqual(len(events), 2)
+            self.assertEqual(at(events[1], "body", "charter"), {
+                "sha256": second_sha, "previous_sha256": first_sha, "version": 2,
+                "media_type": "text/markdown", "byte_length": len(second)})
+            self.assertEqual(request("GET", f"{server.origin}/charter")[2], second)
+            self.assertEqual(request("GET", f"{server.origin}/charter/sha256/{first_sha}")[2], first)
+            self.stop(server)
+
+            server = self.serve(self.settings(directory, second, "text/plain"))
+            events = self.charter_events(server, "writer-token-value")
+            self.assertEqual(at(events[2], "body", "charter", "media_type"), "text/plain")
+            self.stop(server)
+
+            server = self.serve(self.settings(directory, None))
+            events = self.charter_events(server, "reader-token-value")
+            self.assertEqual(len(events), 4)
+            self.assertEqual(at(events[3], "body", "charter"), {
+                "sha256": None, "previous_sha256": second_sha, "version": 4, "media_type": None, "byte_length": None})
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertEqual((at(descriptor, "charter", "sha256"), at(descriptor, "charter", "version")), (None, 4))
+            self.assertEqual(request("GET", f"{server.origin}/charter")[0], 404)
+            self.assertEqual(request("GET", f"{server.origin}/charter/sha256/{first_sha}")[0], 200)
+            self.stop(server)
+
+            server = self.serve(self.settings(directory, None))
+            self.assertEqual(len(self.charter_events(server, "reader-token-value")), 4)
+
+    def test_a_world_without_a_charter_does_not_advertise_one(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.serve(self.settings(Path(temporary), None))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertNotIn("world.charter", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("charter", expect_dict(descriptor["endpoints"]))
+            self.assertNotIn("charter", descriptor)
+            self.assertEqual(request("GET", f"{server.origin}/charter")[0], 404)
+            self.assertEqual(self.charter_events(server, "reader-token-value"), [])
+
+    def test_charter_configuration_is_checked_before_serving(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for media_type in ("", "markdown", "text/", "text/mark down", "text/markdown; charset=utf-8"):
+                with self.assertRaises(host.ConfigError, msg=media_type):
+                    host.checked_config(self.settings(directory, b"x", media_type))
+            for data in (b"", b"x" * 65537):
+                with self.assertRaises(host.ConfigError):
+                    host.Store(self.settings(directory, data, "text/plain"))
+            with self.assertRaises(host.ConfigError):
+                host.Store(config(directory, charter_path=directory / "absent.md"))
+            path = directory / "host.json"
+            charter = directory / "charter.md"
+            charter.write_text("# Charter\n", encoding="utf-8")
+            file: dict[str, object] = {
+                "world_id": "civ:local", "title": "Local", "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0", "visibility": "members", "retention_seconds": 60, "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:a", "token": "t", "read": True, "write": True}],
+                "charter_path": str(charter)}
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertEqual(host.load_config(path).charter_media_type, "text/markdown")
+            for bad in ({"charter_media_type": "plain"}, {"charter_media_type": 7}, {"charter_path": 7}):
+                path.write_text(json.dumps({**file, **bad}), encoding="utf-8")
+                with self.assertRaises(host.ConfigError):
+                    host.load_config(path)
 
 
 if __name__ == "__main__":

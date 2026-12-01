@@ -1,0 +1,16 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:earth-17",
+  "capabilities": ["events.read", "messages.submit", "world.charter"],
+  "endpoints": {
+    "events": "https://some-civ.example/events",
+    "submit": "https://some-civ.example/submit",
+    "charter": "https://some-civ.example/charter"
+  },
+  "history": {"visibility": "members", "retention_seconds": 86400},
+  "authentication": {"events": "bearer", "submit": "bearer", "charter": "none"},
+  "limits": {"max_payload_bytes": 65536},
+  "charter": {"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "media_type": "text/markdown", "previous_sha256": null, "changed_at": "2026-12-01T00:00:00Z"}
+}

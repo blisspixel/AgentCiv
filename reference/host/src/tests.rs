@@ -34,6 +34,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
                 write: false,
             },
         ],
+        charter: None,
     }
 }
 
@@ -553,6 +554,12 @@ async fn public_http_covers_recording_refusal_and_restart() {
         read: true,
         write: true,
     });
+    let charter_path = dir.path().join("charter.md");
+    std::fs::write(&charter_path, "# Charter\n").expect("charter");
+    host_config.charter = Some(crate::CharterConfig {
+        path: charter_path,
+        media_type: "text/markdown".to_owned(),
+    });
     let running = start_test_host(host_config.clone()).await.expect("start");
     let discovery = running.discovery.clone();
     let base = discovery
@@ -583,7 +590,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
     })
     .await
     .expect("runner");
-    assert_eq!(report.cases.len(), 89, "{report:?}");
+    assert_eq!(report.cases.len(), 92, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",

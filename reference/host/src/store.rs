@@ -17,6 +17,9 @@ const MAX_CURSOR_OWNER_BYTES: usize = 1024;
 const MAX_PREFIX_EVENTS: usize = 4096;
 const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
+mod charter;
+pub use charter::MAX_CHARTER_BYTES;
+
 #[cfg(test)]
 mod cursor_capacity_tests;
 #[cfg(test)]
@@ -143,6 +146,8 @@ impl Store {
                WHERE json_extract(message_json, '$.type') = 'artifact_revision';",
         )
         .map_err(|_| StoreError::Storage)?;
+        conn.execute_batch(charter::SCHEMA)
+            .map_err(|_| StoreError::Storage)?;
         // Additive migration preserves legacy opaque cursors, their quota, and legacy events.
         for (table, column, kind) in [
             ("cursors", "prefix_sha256", "TEXT"),
@@ -1530,7 +1535,11 @@ fn cursor_at_prefix(
     Ok(token)
 }
 
+/// An empty actor marks an operator event such as `charter.changed`; every reader sees it.
 fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json: &str) -> bool {
+    if actor.is_empty() {
+        return true;
+    }
     match visibility {
         Visibility::Members => true,
         Visibility::SenderOnly => actor == principal,

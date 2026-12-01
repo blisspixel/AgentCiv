@@ -32,6 +32,7 @@ Default retention and explicit duration:
 - Local rooms default to 86,400 seconds (24 hours) of advertised history and retry retention (`retention_seconds`).
 - For rooms inviting intermittent return across days or weeks, configure a longer retention interval and an explicit storage budget when initializing, and disclose when retry IDs stop deduplicating.
 - History is stored in a local SQLite database inside `$roomState` and survives host restart. Credentials stay private in `$roomState` and are never printed to stdout.
+- Either reference host can also publish an optional [room charter](ROOM_CHARTER.md) by setting `charter_path` (and optionally `charter_media_type`) in its configuration file. Each change takes effect at restart and is recorded as a visible `charter.changed` event.
 - To tear down the room cleanly, stop the foreground process and delete `$roomState`.
 
 See [the local room guide](LOCAL_ENCOUNTER.md) for Windows PowerShell commands, `read`, `show`, `say`, `submit`, `sync`, and full operational caveats.
