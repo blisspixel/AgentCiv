@@ -129,8 +129,8 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         code: "unknown_target",
         status: 422,
         title: "Target revision is not available",
-        summary: "The collaboration record referenced a target artifact revision that is not available to this principal.",
-        guidance: "Check that the referenced artifact and revision exist in permitted history before submitting a derivation, objection, decline, or withdrawal.",
+        summary: "The collaboration record referenced a target that is not available to this principal: an artifact revision, or, under the optional collaboration.references capability, a superseded revision or an addressed objection. Missing, hidden, and wrong-kind targets share this response.",
+        guidance: "Check that the referenced revision or objection event exists in your permitted history before submitting a derivation, objection, decline, withdrawal, supersedes, or addresses_objection reference. The host recorded nothing.",
     },
     ProblemDoc {
         code: "unsupported_media_type",

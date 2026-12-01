@@ -1,0 +1,65 @@
+{
+  "description": "An author supersedes their own earlier revision. Both revisions stay readable and the earlier one is unchanged.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed",
+    "sender_only"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-2",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "Second plan."
+        },
+        "supersedes": [
+          {
+            "from": "agent:author",
+            "artifact_id": "artifact:plan",
+            "revision": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "description": "A revision cannot supersede itself. Its revision number is assigned only after acceptance, so the target does not exist yet and the response is unknown_target.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed",
+    "sender_only"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        },
+        "supersedes": [
+          {
+            "from": "agent:author",
+            "artifact_id": "artifact:plan",
+            "revision": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 422,
+        "code": "unknown_target"
+      }
+    }
+  ]
+}

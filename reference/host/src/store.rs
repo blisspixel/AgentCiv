@@ -661,6 +661,16 @@ fn collaborate_tx(
             };
             target["revision"] = json!(revision);
         }
+        if let Some(items) = lookup.get_mut("supersedes").and_then(Value::as_array_mut) {
+            let revisions = crate::validate::exact_supersedes_revisions(bytes)
+                .ok_or(CollaborateError::Storage)?;
+            if revisions.len() != items.len() {
+                return Err(CollaborateError::Storage);
+            }
+            for (item, revision) in items.iter_mut().zip(revisions) {
+                item["revision"] = json!(revision);
+            }
+        }
         let record_id = record["id"]
             .as_str()
             .ok_or(CollaborateError::Storage)?
@@ -793,7 +803,7 @@ fn ensure_collaboration_target(
             if let Some(citation) = record.get("derived_from") {
                 require_visible_revision(conn, principal, can_read, citation, "from")?;
             }
-            Ok(())
+            require_visible_references(conn, principal, can_read, record)
         }
         "objection" | "decline" => {
             require_visible_revision(conn, principal, can_read, record, "target_from")?;
@@ -922,6 +932,66 @@ fn require_visible_revision(
         }
     }
     Err(CollaborateError::UnknownTarget)
+}
+
+/// `collaboration.references`: each `supersedes` target is a visible artifact revision, live
+/// or withdrawn; each `addresses_objection` target is a visible `objection.recorded` event.
+/// Missing, hidden, and wrong-kind targets share one error. Targets are only read.
+fn require_visible_references(
+    conn: &Connection,
+    principal: &str,
+    can_read: bool,
+    record: &Value,
+) -> Result<(), CollaborateError> {
+    for item in record
+        .get("supersedes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+    {
+        require_visible_revision(conn, principal, can_read, item, "from")?;
+    }
+    for item in record
+        .get("addresses_objection")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+    {
+        let event_id = item["event_id"].as_str().ok_or(CollaborateError::Storage)?;
+        require_visible_objection(conn, principal, can_read, event_id)?;
+    }
+    Ok(())
+}
+
+fn require_visible_objection(
+    conn: &Connection,
+    principal: &str,
+    can_read: bool,
+    event_id: &str,
+) -> Result<(), CollaborateError> {
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT actor, event_json, message_json FROM events WHERE id = ?1",
+            params![event_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|_| CollaborateError::Storage)?;
+    let Some((actor, event_json, message_json)) = row else {
+        return Err(CollaborateError::UnknownTarget);
+    };
+    let event: Value = serde_json::from_str(&event_json).map_err(|_| CollaborateError::Storage)?;
+    if event["kind"] != "objection.recorded" {
+        return Err(CollaborateError::UnknownTarget);
+    }
+    let visible = if can_read {
+        visible_to(policy(conn)?.visibility, principal, &actor, &message_json)
+    } else {
+        actor == principal
+    };
+    if visible {
+        Ok(())
+    } else {
+        Err(CollaborateError::UnknownTarget)
+    }
 }
 
 fn insert_collaboration(

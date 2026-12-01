@@ -66,6 +66,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "events.read",
             "messages.submit",
             "collaboration.submit",
+            "collaboration.references",
             "events.prefix.validate",
             "submit.prefix.condition"
         ],

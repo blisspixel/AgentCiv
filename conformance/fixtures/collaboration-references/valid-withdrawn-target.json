@@ -1,0 +1,81 @@
+{
+  "description": "A withdrawn revision can still be superseded, as it can still be cited. The tombstone keeps its id, sequence, timestamp, and empty body.",
+  "capability": "collaboration.references",
+  "world": "civ:references",
+  "principals": [
+    "agent:author",
+    "agent:peer"
+  ],
+  "visibility": [
+    "members",
+    "addressed",
+    "sender_only"
+  ],
+  "steps": [
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-1",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "First plan."
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "withdrawal",
+        "id": "submission:withdraw-1",
+        "world": "civ:references",
+        "from": "agent:author",
+        "artifact_id": "artifact:plan",
+        "target_from": "agent:author",
+        "revision": 1
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "as": "agent:author",
+      "record": {
+        "protocol_version": "0.1-draft",
+        "type": "artifact_revision",
+        "id": "submission:plan-2",
+        "artifact_id": "artifact:plan",
+        "world": "civ:references",
+        "from": "agent:author",
+        "to": [
+          "agent:peer"
+        ],
+        "media_type": "application/json",
+        "body": {
+          "text": "Replacement plan."
+        },
+        "supersedes": [
+          {
+            "from": "agent:author",
+            "artifact_id": "artifact:plan",
+            "revision": 1
+          }
+        ]
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}
