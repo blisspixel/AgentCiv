@@ -875,11 +875,6 @@ fn key_file_reads_are_bounded_and_strict() {
 #[test]
 fn hedged_signing_is_the_default_and_differs_per_signature_while_verifying() {
     assert_eq!(MlDsaRandomness::default(), MlDsaRandomness::Hedged);
-    assert_eq!(
-        *MlDsaRandomness::ZeroForTestVectors.rnd().unwrap(),
-        [0u8; 32]
-    );
-    assert_ne!(*MlDsaRandomness::Hedged.rnd().unwrap(), [0u8; 32]);
     let bundle = bundle();
     for name in ["ed25519_a", "ml_dsa_65_a", "composite_a"] {
         let (alg, _) = crypto_key(name);

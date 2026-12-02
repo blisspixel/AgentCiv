@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "24c3e188834126d8dbe6d0f5cb984f772d31554f3dfc6b80af4e6992d45b0dc9",
+  "source_lock_sha256": "0c75be4b60abce82e9396d4dc932c1a94e0b2fc95a480dd3d94e64f94be03bad",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
   "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources. Project MIT does not relicense third-party components.",
@@ -17168,16 +17168,16 @@
   },
   "dependency_review_2026_12_02_archive_seal_issuing": {
     "reviewed": "2026-12-02",
-    "reason": "tools/agentciv-archive now issues seals and renewals (issue #194, wave Q2, docs/ARCHIVE_BUNDLE.md). It depends directly on the already locked getrandom 0.3.4 (key generation from the operating system CSPRNG, native targets only) and zeroize 1.9.0, and enables the zeroize feature of the already locked ml-dsa 0.1.2, which adds zeroize to the dependency lists of block-buffer, digest, hybrid-array, module-lattice, and sponge-cursor. Only dependency lists in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "reason": "tools/agentciv-archive now issues seals and renewals (issue #194, wave Q2, docs/ARCHIVE_BUNDLE.md). It depends directly on the already locked getrandom 0.4.3 with its sys_rng feature (key generation and the random number generator for hedged ML-DSA signing, from the operating system CSPRNG, native targets only) and zeroize 1.9.0. It enables the zeroize and rand_core features of the already locked ml-dsa 0.1.2, so that hedged signing goes through the crate's supported sign_randomized rather than a locally built FIPS 204 message construction. The zeroize feature adds zeroize to the dependency lists of block-buffer, digest, hybrid-array, module-lattice, and sponge-cursor; the rand_core feature adds the already locked rand_core 0.10.1 to the dependency lists of crypto-common and signature; getrandom 0.4.3 adds rand_core 0.10.1 through sys_rng. Only dependency lists in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
     "previous_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
-    "current_lock_sha256": "24c3e188834126d8dbe6d0f5cb984f772d31554f3dfc6b80af4e6992d45b0dc9",
+    "current_lock_sha256": "0c75be4b60abce82e9396d4dc932c1a94e0b2fc95a480dd3d94e64f94be03bad",
     "previous_notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
     "previous_notices_bytes": 19981548,
     "current_notices_bytes": 19981548,
     "new_or_updated_packages": [],
     "removed_or_superseded_packages": [],
     "packages_without_selected_notice_files": [],
-    "rustsec_review": "No new registry packages. getrandom 0.3.4 and zeroize 1.9.0 were already locked and inventoried; ml-dsa 0.1.2 was reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2025-0144).",
-    "release_scope": "agentciv-archive is a native release tool. getrandom 0.3.4 and zeroize 1.9.0 were already built into native release binaries through other dependencies. The release build does not enable pq-seal, so this change does not build ml-dsa into the release archive binary. Native audit, candidate build products and publication remain separate gates."
+    "rustsec_review": "No new registry packages. getrandom 0.4.3, rand_core 0.10.1, and zeroize 1.9.0 were already locked and inventoried; ml-dsa 0.1.2 was reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2025-0144).",
+    "release_scope": "agentciv-archive is a native release tool. getrandom 0.4.3 and rand_core 0.10.1 were already locked and inventoried through other workspace dependencies, and zeroize 1.9.0 was already built into native release binaries; the archive binary now builds getrandom 0.4.3 with sys_rng and rand_core 0.10.1 directly. The release build does not enable pq-seal, so this change does not build ml-dsa into the release archive binary. Native audit, candidate build products and publication remain separate gates."
   }
 }

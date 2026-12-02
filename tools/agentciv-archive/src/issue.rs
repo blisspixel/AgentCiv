@@ -12,12 +12,12 @@
 //! cannot be recalled by deleting the key or the local file.
 //!
 //! ML-DSA-65 signatures use the hedged (randomized) FIPS 204 `ML-DSA.Sign`, the standard's
-//! recommended default: 32 fresh bytes `rnd` come from the operating system random number
-//! generator for each signature. Issued ML-DSA-65 and hybrid signatures are therefore not
-//! byte-reproducible; verification is unaffected. Ed25519 is deterministic by definition.
-//! [`MlDsaRandomness::ZeroForTestVectors`] selects the deterministic variant (`rnd` = 32 zero
-//! bytes) and exists only so the recorded test vectors can be regenerated; the command line
-//! never uses it.
+//! recommended default, through the `ml-dsa` crate's own `sign_randomized` with the operating
+//! system random number generator (`getrandom::SysRng`). Issued ML-DSA-65 and hybrid signatures
+//! are therefore not byte-reproducible; verification is unaffected. Ed25519 is deterministic by
+//! definition. [`MlDsaRandomness::ZeroForTestVectors`] selects the crate's deterministic
+//! `sign_deterministic` and exists only so the recorded test vectors can be regenerated; the
+//! command line never uses it.
 
 use crate::json;
 use crate::renewal::{
@@ -151,8 +151,8 @@ fn ed25519_signing_key(secret: &[u8]) -> Result<ed25519_dalek::SigningKey, Issue
 
 #[cfg(feature = "pq-seal")]
 mod mldsa {
-    use super::IssueError;
-    use ml_dsa::{MlDsa65, Seed, SigningKey};
+    use super::{IssueError, MlDsaRandomness};
+    use ml_dsa::{ExpandedSigningKey, MlDsa65, Seed, Signature, SigningKey};
     use zeroize::Zeroizing;
 
     pub fn signing_key(seed: &[u8]) -> Result<SigningKey<MlDsa65>, IssueError> {
@@ -165,22 +165,44 @@ mod mldsa {
         key.expanded_key().verifying_key().encode().to_vec()
     }
 
-    /// FIPS 204 Algorithm 2 `ML-DSA.Sign`: `M' = 0x00 || len(ctx) || ctx || M`, then
-    /// `ML-DSA.Sign_internal(sk, M', rnd)`. With `rnd` all zero this is the deterministic
-    /// variant.
+    /// FIPS 204 Algorithm 2 `ML-DSA.Sign` with application context `ctx`, through the crate's
+    /// supported entry points: `sign_randomized` with the operating system random number
+    /// generator for hedged signing, `sign_deterministic` only for test vectors.
     pub fn sign(
         key: &SigningKey<MlDsa65>,
         message: &[u8],
         ctx: &[u8],
-        rnd: &[u8; 32],
+        randomness: MlDsaRandomness,
     ) -> Result<Vec<u8>, IssueError> {
-        let ctx_len = u8::try_from(ctx.len()).map_err(|_| IssueError::SelfVerificationFailed)?;
-        let rnd = Zeroizing::new(Seed::from(*rnd));
-        Ok(key
-            .expanded_key()
-            .sign_internal(&[&[0u8], &[ctx_len], ctx, message], &rnd)
-            .encode()
-            .to_vec())
+        let expanded = key.expanded_key();
+        let signature = match randomness {
+            MlDsaRandomness::Hedged => sign_hedged(expanded, message, ctx)?,
+            MlDsaRandomness::ZeroForTestVectors => expanded
+                .sign_deterministic(message, ctx)
+                .map_err(|_| IssueError::SelfVerificationFailed)?,
+        };
+        Ok(signature.encode().to_vec())
+    }
+
+    /// The crate's opaque error covers a random number generator failure (and a context over
+    /// 255 bytes, which the fixed contexts here never reach).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sign_hedged(
+        key: &ExpandedSigningKey<MlDsa65>,
+        message: &[u8],
+        ctx: &[u8],
+    ) -> Result<Signature<MlDsa65>, IssueError> {
+        key.sign_randomized(message, ctx, &mut getrandom::SysRng)
+            .map_err(|_| IssueError::RandomnessUnavailable)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sign_hedged(
+        _key: &ExpandedSigningKey<MlDsa65>,
+        _message: &[u8],
+        _ctx: &[u8],
+    ) -> Result<Signature<MlDsa65>, IssueError> {
+        Err(IssueError::RandomnessUnavailable)
     }
 }
 
@@ -375,7 +397,7 @@ impl SealKey {
     /// application context, as `DefaultSealVerifier` verifies.
     pub fn sign(&self, message: &[u8], randomness: MlDsaRandomness) -> Result<Vec<u8>, IssueError> {
         use ed25519_dalek::Signer as _;
-        // Only ML-DSA-65 consumes `rnd`; builds without `pq-seal` sign Ed25519 alone.
+        // Only ML-DSA-65 uses `randomness`; builds without `pq-seal` sign Ed25519 alone.
         #[cfg(not(feature = "pq-seal"))]
         let _ = randomness;
         match self.alg {
@@ -384,10 +406,12 @@ impl SealKey {
                 .to_bytes()
                 .to_vec()),
             #[cfg(feature = "pq-seal")]
-            SealAlgorithm::MlDsa65 => {
-                let rnd = randomness.rnd()?;
-                mldsa::sign(&mldsa::signing_key(&self.private)?, message, b"", &rnd)
-            }
+            SealAlgorithm::MlDsa65 => mldsa::sign(
+                &mldsa::signing_key(&self.private)?,
+                message,
+                b"",
+                randomness,
+            ),
             #[cfg(feature = "pq-seal")]
             SealAlgorithm::Ed25519MlDsa65 => {
                 use crate::seal_crypto::{
@@ -396,12 +420,11 @@ impl SealKey {
                 let representative = composite_message_representative(message, b"")
                     .map_err(|_| IssueError::SelfVerificationFailed)?;
                 let (ml_seed, ed_secret) = self.private.split_at(32);
-                let rnd = randomness.rnd()?;
                 let mut signature = mldsa::sign(
                     &mldsa::signing_key(ml_seed)?,
                     &representative,
                     COMPOSITE_LABEL_MLDSA65_ED25519_SHA512,
-                    &rnd,
+                    randomness,
                 )?;
                 signature.extend_from_slice(
                     &ed25519_signing_key(ed_secret)?
@@ -415,37 +438,21 @@ impl SealKey {
     }
 }
 
-/// Where ML-DSA-65 signing takes its 32-byte `rnd` (FIPS 204 Algorithm 2).
+/// Which FIPS 204 Algorithm 2 variant ML-DSA-65 signing uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MlDsaRandomness {
-    /// Hedged signing with fresh operating system randomness (the default and the only mode
-    /// the command line uses).
+    /// Hedged signing (`ml-dsa` `sign_randomized`) with fresh operating system randomness: the
+    /// default and the only mode the command line uses.
     #[default]
     Hedged,
-    /// Deterministic signing (`rnd` = 32 zero bytes). Only for regenerating recorded test
-    /// vectors byte for byte; do not use it to issue real seals.
+    /// Deterministic signing (`ml-dsa` `sign_deterministic`, `rnd` = 32 zero bytes). Only for
+    /// regenerating recorded test vectors byte for byte; do not use it to issue real seals.
     ZeroForTestVectors,
-}
-
-impl MlDsaRandomness {
-    /// The `rnd` bytes for one signature, zeroized on drop.
-    pub fn rnd(self) -> Result<Zeroizing<[u8; 32]>, IssueError> {
-        let mut rnd = Zeroizing::new([0u8; 32]);
-        if self == Self::Hedged {
-            fill_random(rnd.as_mut())?;
-        }
-        Ok(rnd)
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fill_random(buffer: &mut [u8]) -> Result<(), IssueError> {
     getrandom::fill(buffer).map_err(|_| IssueError::RandomnessUnavailable)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn fill_random(_buffer: &mut [u8]) -> Result<(), IssueError> {
-    Err(IssueError::RandomnessUnavailable)
 }
 
 /// Optional inputs shared by `issue_seal` and `issue_renewal`.
