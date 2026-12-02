@@ -2509,15 +2509,49 @@ class WebCryptoVectorTests(unittest.TestCase):
                 continue
             headers = dict(case["request"]["headers"])
             key = keys[signer["key"]]
-            if headers.get("X-AgentCiv-Alg") != key["alg"]:
+            # The Worker verifies pure Ed25519 and ML-DSA-65 only; composite
+            # request vectors are checked from components below.
+            if headers.get("X-AgentCiv-Alg") != key["alg"] or key["alg"] not in WEBCRYPTO_ALGS:
                 continue
             checks.append({"kind": "verify", "alg": WEBCRYPTO_ALGS[key["alg"]], "pk": key["public_key_b64"],
                            "sig": headers["X-AgentCiv-Sig"], "msg": _b64(case["host_preimage_utf8"].encode("utf-8"))})
             expected.append(bool(case["expected"]["valid"]))
         self.assertIn(True, expected)
         self.assertIn(False, expected)
-        self.assertIn("ML-DSA-65", {check["alg"] for check in checks})
+        self.assertEqual({"Ed25519", "ML-DSA-65"}, {check["alg"] for check in checks})
         self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
+
+    def test_composite_signed_request_vectors_verify_from_webcrypto_components(self) -> None:
+        # The Worker has no composite code. This shows only that local workerd
+        # WebCrypto components agree with the loopback hosts on every composite
+        # request vector the hosts accept or reject as signature_invalid.
+        vectors = json.loads((ROOT / "conformance/vectors/signed-request-vectors.json").read_text(encoding="utf-8"))
+        keys = {key["name"]: key for key in vectors["keys"]}
+        checks: list[dict[str, str]] = []
+        expected: list[bool] = []
+        for case in vectors["cases"]:
+            signer = case.get("signer")
+            if signer is None or not (case["expected"]["valid"] or case["expected"].get("reason") == "signature_invalid"):
+                continue
+            headers = dict(case["request"]["headers"])
+            key = keys[signer["key"]]
+            if key["alg"] != "ed25519+ml-dsa-65" or headers.get("X-AgentCiv-Alg") != key["alg"]:
+                continue
+            pk = base64.b64decode(key["public_key_b64"])
+            signature = base64.b64decode(headers["X-AgentCiv-Sig"])
+            self.assertEqual((len(pk), len(signature)), (1984, 3373))
+            representative = _rfc10073_representative(case["host_preimage_utf8"].encode("utf-8"), b"")
+            checks.append({"kind": "verify_context", "pk": _b64(pk[:1952]), "sig": _b64(signature[:3309]),
+                           "msg": _b64(representative), "ctx": _b64(RFC10073_LABEL)})
+            checks.append({"kind": "verify", "alg": "Ed25519", "pk": _b64(pk[1952:]), "sig": _b64(signature[3309:]),
+                           "msg": _b64(representative)})
+            expected.append(bool(case["expected"]["valid"]))
+        self.assertIn(True, expected)
+        self.assertIn(False, expected)
+        results = [result.get("result") for result in self.run_checks(checks)]
+        self.assertNotIn(None, results)
+        both = [results[index] is True and results[index + 1] is True for index in range(0, len(results), 2)]
+        self.assertEqual(both, expected)
 
     def test_archive_seal_and_rfc10073_vectors_verify_through_the_deployed_verifier(self) -> None:
         vectors = json.loads((ROOT / "conformance/vectors/archive-seal-crypto-vectors.json").read_text(encoding="utf-8"))
