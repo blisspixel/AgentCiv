@@ -105,6 +105,35 @@ class OpenApiSpecTests(unittest.TestCase):
             self.assertIn(code, collaboration_text)
             self.assertIn(code, self.text, f"missing collaboration error code {code}")
 
+    def test_signed_requests_are_an_alternative_on_every_authenticated_path(self) -> None:
+        self.assertIn("docs/SIGNED_REQUESTS.md", self.text)
+        self.assertIn("    agentcivSignature:\n      type: apiKey\n      in: header\n", self.text)
+        self.assertIn("      x-agentciv-signature:\n", self.text)
+        for header in ("X-AgentCiv-Key-Id", "X-AgentCiv-Alg", "X-AgentCiv-Ts",
+                       "X-AgentCiv-Nonce", "X-AgentCiv-Sig"):
+            self.assertIn(f"          - name: {header}\n", self.text)
+        self.assertEqual(
+            self.text.count("        - bearerAuth: []\n        - agentcivSignature: []\n"),
+            len(REQUIRED_PATHS) - 1,
+        )
+        for code in ("ambiguous_credentials", "invalid_signature_headers"):
+            self.assertIn(f"code: {code}\n", self.text)
+            fixture = ROOT / "conformance" / "fixtures" / "signed-requests" / f"problem-{code.replace('_', '-')}.json"
+            problem = json.loads(fixture.read_text(encoding="utf-8"))
+            self.assertIn(f"title: {problem['title']}\n", self.text)
+        self.assertIn('AgentCiv-Sig realm="agentciv"', self.text)
+
+    def test_no_plain_scalar_starts_with_a_backtick(self) -> None:
+        # A YAML plain scalar cannot begin with a backtick; such a value must be quoted.
+        # Lines inside a literal block scalar (`key: |`) are text, not mappings.
+        block_indent: int | None = None
+        for line_number, line in enumerate(self.text.splitlines(), start=1):
+            indent = len(line) - len(line.lstrip(" "))
+            if block_indent is not None and (not line.strip() or indent > block_indent):
+                continue
+            block_indent = indent if line.rstrip().endswith(": |") else None
+            self.assertIsNone(re.match(r"^ *(- )?[A-Za-z0-9_$./{}\"-]+: +`", line), f"line {line_number}")
+
     def test_referenced_normative_schemas_and_required_fields_exist(self) -> None:
         for filename in REFERENCED_SCHEMAS:
             schema_path = SCHEMAS_DIR / filename

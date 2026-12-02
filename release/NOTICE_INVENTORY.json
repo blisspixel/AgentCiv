@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "bb164350495b2f3363a7c8fd509ee51e8e3ae64623a4ebd945b200e00bcb70ee",
+  "source_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
   "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources. Project MIT does not relicense third-party components.",
@@ -17151,5 +17151,19 @@
     "packages_without_selected_notice_files": [],
     "rustsec_review": "No new registry packages. ed25519-dalek 3.0.0 and ml-dsa 0.1.2 were reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2022-0093 and RUSTSEC-2025-0144).",
     "release_scope": "agentciv-host is a native release tool, so ed25519-dalek and ml-dsa (both already inventoried with their notices) are now built into the release host binary. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_conformance_signatures": {
+    "reviewed": "2026-12-02",
+    "reason": "conformance/runner (agentciv-conformance) now depends on the already locked ed25519-dalek 3.0.0 and ml-dsa 0.1.2 to sign requests for the optional signed-request runner cases (issue #189 slice 189-4, docs/SIGNED_REQUESTS.md). Only the agentciv-conformance dependency list in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "bb164350495b2f3363a7c8fd509ee51e8e3ae64623a4ebd945b200e00bcb70ee",
+    "current_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
+    "previous_notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
+    "previous_notices_bytes": 19981548,
+    "current_notices_bytes": 19981548,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. ed25519-dalek 3.0.0 and ml-dsa 0.1.2 were reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2022-0093 and RUSTSEC-2025-0144).",
+    "release_scope": "agentciv-conformance is a native release tool, so ed25519-dalek and ml-dsa (both already inventoried with their notices and already built into the release host binary) are now also built into the release conformance binary. Native audit, candidate build products and publication remain separate gates."
   }
 }

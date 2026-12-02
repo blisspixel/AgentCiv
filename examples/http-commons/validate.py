@@ -36,6 +36,16 @@ HIDDEN_CASES = {
 # Verified only where a world publishes checkpoints (the Rust host's members world); elsewhere
 # the runner reports them optional and skipped, and anything else is a failure.
 CHECKPOINT_CASES = {"basis.mismatch", "basis.future"}
+# Signed-request cases (docs/SIGNED_REQUESTS.md). Each world registers keys generated fresh
+# for that run, never the published vector keys, so both hosts must pass them. The Python
+# host verifies only with the optional `cryptography` package installed.
+SIGNATURE_CASES = {
+    "signature.discovery", "signature.submit_valid", "signature.read_valid",
+    "signature.retry_same_receipt", "signature.replay", "signature.binding",
+    "signature.clock_skew", "signature.unknown_key", "signature.uniform_401",
+    "signature.ambiguous", "signature.malformed", "signature.oversize",
+    "signature.refusal_spends_nonce",
+}
 LIFECYCLE_CASES = {
     "prepare": {"lifecycle.world", "lifecycle.collaboration", "lifecycle.fresh", "lifecycle.seed", "lifecycle.checkpoint"},
     "verify": {"lifecycle.world", "lifecycle.collaboration", "restart.history", "restart.cursor", "restart.retry", "restart.no_duplicate", "restart.revision_sequence", "restart.concurrent_revisions"},
@@ -111,7 +121,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
-    } | CHECKPOINT_CASES
+    } | CHECKPOINT_CASES | SIGNATURE_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -177,7 +187,28 @@ def checked_bounded(text: str, returncode: int, scope: str, expected: set[str]) 
     return report
 
 
-def configure(directory: Path, policy: str, charter: bool = False) -> tuple[Path, dict[str, str]]:
+def signing_keys(runner: Path, environment: dict[str, str]) -> list[object]:
+    """Generate fresh writer seeds and return their public keys in the host credential form."""
+    environment["AGENTCIV_CONFORMANCE_ED25519_SEED"] = secrets.token_hex(32)
+    environment["AGENTCIV_CONFORMANCE_ML_DSA_SEED"] = secrets.token_hex(32)
+    result = subprocess.run(
+        [str(runner), "--signing-public-keys"],
+        cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60, check=False,
+    )
+    if result.returncode != 0:
+        raise ValidationFailure("the runner could not derive signing public keys")
+    try:
+        keys: object = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ValidationFailure("signing public keys were not JSON") from error
+    if not isinstance(keys, list) or len(keys) != 2:
+        raise ValidationFailure("expected one Ed25519 and one ML-DSA-65 public key")
+    return keys
+
+
+def configure(
+    directory: Path, policy: str, charter: bool = False, runner: Path | None = None,
+) -> tuple[Path, dict[str, str]]:
     if policy not in POLICIES:
         raise ValidationFailure("unknown visibility policy")
     parties = (
@@ -191,6 +222,9 @@ def configure(directory: Path, policy: str, charter: bool = False) -> tuple[Path
         token = secrets.token_urlsafe(32)
         environment[variable] = token
         credentials.append({"principal": principal, "token": token, "read": True, "write": write})
+    if runner is not None:
+        # Only the writer holds signing keys; they are generated per run, never reused.
+        credentials[0]["public_keys"] = signing_keys(runner, environment)
     config = {
         "world_id": "civ:validation",
         "title": "Disposable validation world",
@@ -215,7 +249,7 @@ def run_one(
     label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str,
 ) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="agentciv-validation-") as temporary:
-        config, environment = configure(Path(temporary), policy, charter=True)
+        config, environment = configure(Path(temporary), policy, charter=True, runner=runner)
         host = walk.start_host(argv_for(config))
         try:
             discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"

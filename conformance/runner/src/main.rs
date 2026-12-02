@@ -1,14 +1,46 @@
 use std::env;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]";
+const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance --signing-public-keys";
+const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. --signing-public-keys prints their public keys in the host credential form.";
+
+/// Read the optional signing seeds. `Ok(None)` when no Ed25519 seed is set.
+fn signing_seeds() -> Result<Option<agentciv_conformance::SigningSeeds>, String> {
+    let ml_dsa = env::var("AGENTCIV_CONFORMANCE_ML_DSA_SEED").ok();
+    match env::var("AGENTCIV_CONFORMANCE_ED25519_SEED") {
+        Ok(ed25519) => {
+            agentciv_conformance::SigningSeeds::from_hex(&ed25519, ml_dsa.as_deref()).map(Some)
+        }
+        Err(_) if ml_dsa.is_some() => Err(
+            "AGENTCIV_CONFORMANCE_ML_DSA_SEED requires AGENTCIV_CONFORMANCE_ED25519_SEED"
+                .to_owned(),
+        ),
+        Err(_) => Ok(None),
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("{USAGE}\nOptions: --help, --version");
+            println!("{USAGE}\nOptions: --help, --version\n{SIGNING_HELP}");
             return ExitCode::SUCCESS;
+        }
+        [flag] if flag == "--signing-public-keys" => {
+            return match signing_seeds() {
+                Ok(Some(seeds)) => {
+                    println!("{}", seeds.public_keys());
+                    ExitCode::SUCCESS
+                }
+                Ok(None) => {
+                    eprintln!("set AGENTCIV_CONFORMANCE_ED25519_SEED");
+                    ExitCode::FAILURE
+                }
+                Err(detail) => {
+                    eprintln!("{detail}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         [flag] if flag == "--version" || flag == "-V" => {
             println!("agentciv-conformance {}", env!("CARGO_PKG_VERSION"));
@@ -144,30 +176,34 @@ fn main() -> ExitCode {
                     (principal, &token),
                     (reader, &reader_token),
                 )
-            } else if let Some(peer) = peer {
-                let Ok(peer_token) = env::var("AGENTCIV_CONFORMANCE_PEER_TOKEN") else {
-                    eprintln!("set AGENTCIV_CONFORMANCE_PEER_TOKEN for the second writer");
-                    return ExitCode::FAILURE;
-                };
-                if peer.is_empty() || peer_token.is_empty() {
-                    eprintln!("tokens and principals must be nonempty");
-                    return ExitCode::FAILURE;
-                }
-                agentciv_conformance::run_extended_with_peer(
-                    discovery.expect("discovery"),
-                    principal,
-                    &token,
-                    reader,
-                    &reader_token,
-                    Some((peer, &peer_token)),
-                )
             } else {
-                agentciv_conformance::run_extended(
+                let peer_token = match peer {
+                    Some(peer) => {
+                        let Ok(peer_token) = env::var("AGENTCIV_CONFORMANCE_PEER_TOKEN") else {
+                            eprintln!("set AGENTCIV_CONFORMANCE_PEER_TOKEN for the second writer");
+                            return ExitCode::FAILURE;
+                        };
+                        if peer.is_empty() || peer_token.is_empty() {
+                            eprintln!("tokens and principals must be nonempty");
+                            return ExitCode::FAILURE;
+                        }
+                        Some(peer_token)
+                    }
+                    None => None,
+                };
+                let seeds = match signing_seeds() {
+                    Ok(seeds) => seeds,
+                    Err(detail) => {
+                        eprintln!("{detail}");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                agentciv_conformance::run_extended_signed(
                     discovery.expect("discovery"),
-                    principal,
-                    &token,
-                    reader,
-                    &reader_token,
+                    (principal, &token),
+                    (reader, &reader_token),
+                    peer.zip(peer_token.as_deref()),
+                    seeds.as_ref(),
                 )
             }
         }

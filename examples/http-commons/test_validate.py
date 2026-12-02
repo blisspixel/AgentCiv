@@ -34,7 +34,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
-    })
+    } | validate.SIGNATURE_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
          "required": not (policy == "members" and case_id in validate.HIDDEN_CASES)}
@@ -141,6 +141,51 @@ class ReportTests(unittest.TestCase):
                                       for status in ("passed", "failed", "skipped")}
                 with self.subTest(case=case_id, change=change), self.assertRaises(validate.ValidationFailure):
                     validate.checked_report(json.dumps(payload), 0, "addressed")
+
+    def test_signature_cases_must_all_pass_on_every_host(self) -> None:
+        for case_id in sorted(validate.SIGNATURE_CASES):
+            for change in ("missing", "not_tested", "failed"):
+                payload = report("members")
+                cases = payload["cases"]
+                assert isinstance(cases, list)
+                index = next(i for i, case in enumerate(cases) if case["id"] == case_id)
+                if change == "missing":
+                    del cases[index]
+                elif change == "not_tested":
+                    cases[index].update(status="skipped", required=False)
+                else:
+                    cases[index]["status"] = "failed"
+                payload["summary"] = {status: sum(case["status"] == status for case in cases)
+                                      for status in ("passed", "failed", "skipped")}
+                with self.subTest(case=case_id, change=change), self.assertRaises(validate.ValidationFailure):
+                    validate.checked_report(json.dumps(payload), 0, "members")
+
+    def test_signing_keys_are_fresh_and_registered_only_to_the_writer(self) -> None:
+        keys = [{"alg": "ed25519", "public_key_b64": "a"}, {"alg": "ml-dsa-65", "public_key_b64": "b"}]
+        outputs = [json.dumps(keys), json.dumps(keys)]
+        seeds: list[str] = []
+
+        def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            environment = kwargs["env"]
+            assert isinstance(environment, dict)
+            seeds.append(environment["AGENTCIV_CONFORMANCE_ED25519_SEED"])
+            self.assertEqual(argv[1:], ["--signing-public-keys"])
+            return subprocess.CompletedProcess(argv, 0, outputs.pop(0), "")
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run", fake):
+            for _ in range(2):
+                path, environment = validate.configure(Path(temporary), "addressed", runner=Path("runner"))
+                credentials = json.loads(path.read_text(encoding="utf-8"))["credentials"]
+                self.assertEqual(credentials[0]["public_keys"], keys)
+                self.assertTrue(all("public_keys" not in item for item in credentials[1:]))
+                self.assertEqual(len(environment["AGENTCIV_CONFORMANCE_ML_DSA_SEED"]), 64)
+        self.assertEqual(len(set(seeds)), 2)
+        for stdout, code in (("[]", 0), ("invalid", 0), (json.dumps(keys), 1)):
+            completed = subprocess.CompletedProcess(["runner"], code, stdout, "")
+            with tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(subprocess, "run", return_value=completed), \
+                    self.assertRaises(validate.ValidationFailure):
+                validate.configure(Path(temporary), "addressed", runner=Path("runner"))
 
     def test_build_failure_is_reported(self) -> None:
         with patch("validate.subprocess.run") as command:

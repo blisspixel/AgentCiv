@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
+use agentciv_conformance::{CaseStatus, SIGNATURE_CASES, SigningSeeds, run_extended_signed};
+
 use crate::signature::{RegisteredKey, SignatureAlg, b64_encode, key_id, preimage};
 use crate::store::Store;
 use crate::tests::{body_json, client, config};
@@ -554,4 +556,71 @@ fn world_schema_accepts_loopback_origins_the_host_can_advertise() {
     assert!(validator.is_valid(&descriptor("http://[::1]:8787")));
     assert!(!validator.is_valid(&descriptor("http://[::1]:8787/")));
     assert!(!validator.is_valid(&descriptor("HTTP://Example.org")));
+}
+
+fn seed_hex(key: &TestKey) -> String {
+    key.seed.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Run the public extended report with both keys registered to the writer,
+/// signing with the given seeds, and return the signature cases.
+fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, CaseStatus, bool)> {
+    let dir = tempdir().expect("temp");
+    let mut host = config(dir.path(), Visibility::Members);
+    host.signing_keys = vec![ED.registered("agent:abc123"), ML.registered("agent:abc123")];
+    host.credentials.push(crate::Credential {
+        principal: "agent:peer".to_owned(),
+        token: "token-peer".to_owned(),
+        read: true,
+        write: true,
+    });
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let running = runtime.block_on(start_test_host(host)).expect("start");
+    let seeds = SigningSeeds::from_hex(&seed_hex(signing.0), signing.1.map(seed_hex).as_deref())
+        .expect("seeds");
+    let report = run_extended_signed(
+        &running.discovery,
+        ("agent:abc123", "token-writer"),
+        ("agent:reader", "token-reader"),
+        Some(("agent:peer", "token-peer")),
+        Some(&seeds),
+    );
+    let text = report.to_json().to_string();
+    for secret in [seed_hex(signing.0), seed_hex(&ML)] {
+        assert!(!text.contains(&secret), "a seed reached the report");
+    }
+    drop(running);
+    report
+        .cases
+        .iter()
+        .filter(|case| case.id.starts_with("signature."))
+        .map(|case| (case.id, case.status, case.required))
+        .collect()
+}
+
+#[test]
+fn public_runner_signature_cases_pass_with_registered_keys() {
+    let cases = signed_report((&ED, Some(&ML)));
+    assert_eq!(cases.len(), SIGNATURE_CASES.len());
+    for (id, status, required) in cases {
+        assert_eq!((status, required), (CaseStatus::Passed, true), "{id}");
+    }
+}
+
+#[test]
+fn public_runner_signature_cases_fail_with_an_unregistered_key() {
+    let cases = signed_report((&STRANGER, None));
+    let status = |id: &str| {
+        cases
+            .iter()
+            .find(|case| case.0 == id)
+            .map(|case| case.1)
+            .expect("case")
+    };
+    assert_eq!(status("signature.discovery"), CaseStatus::Passed);
+    assert_eq!(status("signature.submit_valid"), CaseStatus::Failed);
+    assert_eq!(status("signature.read_valid"), CaseStatus::Failed);
+    assert_eq!(status("signature.replay"), CaseStatus::Skipped);
+    assert_eq!(status("signature.unknown_key"), CaseStatus::Passed);
+    assert_eq!(status("signature.refusal_spends_nonce"), CaseStatus::Failed);
 }

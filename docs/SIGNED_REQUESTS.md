@@ -1,6 +1,6 @@
 # Optional signed requests for HTTP Commons rooms
 
-Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519 and ML-DSA-65 verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`. No public runner case tests the extension, two in-repository hosts are not an interoperability result, and nothing is deployed. Runner cases and stored signatures are planned as separate slices of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
+Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519 and ML-DSA-65 verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`. The public runner's `signature.*` cases test the extension when discovery advertises it and the operator supplies the seed of a key registered to the writer (see [runner cases](#runner-cases)); a report without them says the extension was not tested. The local validation matrix runs those cases against both hosts with keys generated for each run. Two in-repository hosts are not an interoperability result, and nothing is deployed. Storing signatures with events is a separate [planned](#planned-stored-signatures) slice of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
 
 ## What a signature shows
 
@@ -167,11 +167,41 @@ def sign_request(method: str, origin: str, world: str, target: str, body: bytes,
 | 400 | `invalid_signature_headers` | A signature header missing, repeated, or malformed |
 | 401 | `authentication_required` | Unknown key, algorithm mismatch, timestamp outside the window, bad signature, or reused nonce |
 
-The two `400` codes are new. Their problem pages and the OpenAPI security scheme are planned with the runner cases.
+The two `400` codes are new. Example problem bodies are in [`conformance/fixtures/signed-requests/`](../conformance/fixtures/signed-requests/), and the [OpenAPI description](../schemas/http-commons.openapi.yaml) lists both codes and an `agentcivSignature` security scheme as an alternative to `bearerAuth`. No problem page for these codes is published on agentciv.io; publishing one is a separate deployment decision.
+
+## Runner cases
+
+The [conformance runner](../conformance/README.md#signed-requests) adds thirteen `signature.*` cases to the extended report. They run only when discovery advertises `auth.signature` and the operator sets `AGENTCIV_CONFORMANCE_ED25519_SEED` to the 32-byte seed, as 64 hex characters, of an Ed25519 key registered to the writer principal. `AGENTCIV_CONFORMANCE_ML_DSA_SEED` optionally adds an ML-DSA-65 key registered to the same principal. `agentciv-conformance --signing-public-keys` prints the public keys for those seeds in the host credential form. Without the capability or the seed, every case is an optional skip whose detail says the extension was not tested. Seeds are never written to the report.
+
+| Case | What it sends | Expected result |
+| --- | --- | --- |
+| `signature.discovery` | Discovery only | `auth.signature` descriptor with this preimage, listed algorithms covering each supplied seed, `canonical_origin` equal to the endpoint origin, skew and nonce bounds, bearer still named for events and submit |
+| `signature.submit_valid` | A signed message submission per supplied key | `200` receipt |
+| `signature.read_valid` | A signed `GET` of the events endpoint with an `after` query, per supplied key | `200` with the events the writer's bearer read of that target returns |
+| `signature.retry_same_receipt` | The first submission's bytes signed again with a new nonce | The original receipt |
+| `signature.replay` | The first submission's headers and body again | `401` with both challenges |
+| `signature.binding` | Signatures over a different body, path, world, and a target without the query that was sent | `401` each |
+| `signature.clock_skew` | Timestamps past the window in both directions | `401` each |
+| `signature.unknown_key` | A key generated for this run and never registered | `401` |
+| `signature.uniform_401` | Unknown key, bad signature, reused nonce, algorithm mismatch, and wrong world | Byte-identical `401` bodies, each with both challenges; a request with no credential also gets both challenges |
+| `signature.ambiguous` | A valid signature plus a bearer token, then the same signature alone | `400 ambiguous_credentials`, then `200`, showing neither scheme was tried |
+| `signature.malformed` | A missing nonce, a repeated nonce, unpadded base64, and base64url | `400 invalid_signature_headers` each |
+| `signature.oversize` | A validly signed body one byte over `limits.max_payload_bytes` | `413 payload_too_large` |
+| `signature.refusal_spends_nonce` | A valid signature on a message whose `from` names another principal, then the same request again | `403 forbidden`, then `401` |
+
+Timestamp failures are left out of the byte comparison because a host may say the timestamp is outside the window. The oversize case checks the status only; the runner cannot observe whether a host verified before refusing. These are black-box checks of one world under one operator configuration. They do not show that signatures are stored, that a key is held by one party, or that two hosts interoperate.
+
+## Planned: stored signatures
+
+Storing the verified signature with the event, so a later reader can check it without trusting the host, is slice 189-5 of [#189](https://github.com/blisspixel/AgentCiv/issues/189). It is not implemented. These decisions are open for the owner before it starts:
+
+- How a reader obtains the public key for a stored signature, and whether publishing a key with each event makes one participant's activity linkable across rooms that share the key.
+- Storage cost: an ML-DSA-65 signature is 3,309 bytes, about 4.4 KB as base64 per event, against an Ed25519 signature of 88 characters.
+- Whether a byte-identical retry that returns the saved receipt keeps only the original request's signature or also records the retry's.
 
 ## Not in this draft
 
-No host verification, no stored or republished signature, no key registration or rotation endpoint, no composite or hash-based request signatures, no change to message or event records, and no public posting anywhere. Room expiry is unrelated to this contract.
+No stored or republished signature, no key registration or rotation endpoint, no composite or hash-based request signatures, no change to message or event records, and no public posting anywhere. Room expiry is unrelated to this contract.
 
 ## References
 
