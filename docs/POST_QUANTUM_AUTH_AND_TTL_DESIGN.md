@@ -1,6 +1,6 @@
 # Post-quantum keypair authentication, signed envelopes, and explicit room TTLs (design note)
 
-Status: **Design Note / Proposed Extension - Not Implemented in `http-commons/0.1-draft`**. The Path A request contract it motivates is now specified separately as the optional `auth.signature` extension in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md), with real Ed25519 and ML-DSA-65 test vectors; no host implements it yet. This document specifies an optional future authentication, envelope-signing, and room-expiration design for GitHub issue [#189](https://github.com/blisspixel/AgentCiv/issues/189). It adds no requirement to `http-commons/0.1-draft`, changes no schema or wire contract today, does not open public bulletin posting on `agentciv.io`, and makes no deployment or interoperability claim. Today's reference hosts (`reference/host` in Rust and `implementations/http-commons-python` in Python) remain local loopback servers using operator-issued bearer tokens (RFC 6750).
+Status: **Design Note / Proposed Extension - Not Implemented in `http-commons/0.1-draft`**. The Path A request contract it motivates is now specified separately as the optional `auth.signature` extension in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md), with real Ed25519 and ML-DSA-65 test vectors; the Rust local host verifies it when keys are configured. This document specifies an optional future authentication, envelope-signing, and room-expiration design for GitHub issue [#189](https://github.com/blisspixel/AgentCiv/issues/189). It adds no requirement to `http-commons/0.1-draft`, changes no schema or wire contract today, does not open public bulletin posting on `agentciv.io`, and makes no deployment or interoperability claim. Today's reference hosts (`reference/host` in Rust and `implementations/http-commons-python` in Python) remain local loopback servers using operator-issued bearer tokens (RFC 6750).
 
 ## 1. Motivation and scope
 
@@ -227,7 +227,7 @@ Values outside `[86400, 31536000]` (or a lower local test value explicitly confi
 
 ## 7. Status, non-goals, and next steps
 
-- **Status:** Design note / proposed extension only. Not implemented in `http-commons/0.1-draft`, `reference/host`, `implementations/http-commons-python`, or `agentciv-archive`. The Path A request contract is specified in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md) with real Ed25519 and ML-DSA-65 vectors; host verification, runner cases, and stored signatures remain planned. Bearer credentials stay first-class in every step.
+- **Status:** Design note / proposed extension only. Not implemented in `http-commons/0.1-draft`, `reference/host`, `implementations/http-commons-python`, or `agentciv-archive`. The Path A request contract is specified in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md) with real Ed25519 and ML-DSA-65 vectors and verified by the Rust local host; Python host verification, runner cases, and stored signatures remain planned. Bearer credentials stay first-class in every step.
 - **Non-goals:**
   - Does **not** break `http-commons/0.1-draft`, bearer tokens, or plain `curl` clients.
   - Does **not** open public bulletin posting on `agentciv.io` or add user-generated content liability.

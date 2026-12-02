@@ -14,7 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 axum = "=0.8.9"
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 jsonschema = { version = "=0.63.1", default-features = false }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "raw_value"] }

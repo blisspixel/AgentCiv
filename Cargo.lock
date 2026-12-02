@@ -111,7 +111,9 @@ version = "0.1.4"
 dependencies = [
  "agentciv-conformance",
  "axum",
+ "ed25519-dalek",
  "jsonschema",
+ "ml-dsa",
  "reqwest",
  "rusqlite",
  "serde",

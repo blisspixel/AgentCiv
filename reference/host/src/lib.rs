@@ -6,6 +6,7 @@ pub mod merkle;
 pub mod mls_relay;
 pub mod mls_relay_http;
 pub mod runtime;
+pub mod signature;
 mod store;
 mod validate;
 
@@ -22,6 +23,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
+use crate::signature::{RegisteredKey, SignatureAlg};
 use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +70,10 @@ pub struct HostConfig {
     pub retention_seconds: i64,
     pub max_payload_bytes: usize,
     pub credentials: Vec<Credential>,
+    /// Operator-registered public keys for the optional `auth.signature`
+    /// extension. Each key names a principal that also has a credential, and
+    /// inherits that credential's grants. Empty disables signed requests.
+    pub signing_keys: Vec<RegisteredKey>,
     /// Optional `world.charter` file. Read at startup; a changed digest appends `charter.changed`.
     pub charter: Option<CharterConfig>,
 }
@@ -117,6 +123,14 @@ struct CredentialFile {
     token: String,
     read: bool,
     write: bool,
+    #[serde(default)]
+    public_keys: Vec<PublicKeyFile>,
+}
+
+#[derive(Deserialize)]
+struct PublicKeyFile {
+    alg: String,
+    public_key_b64: String,
 }
 
 pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
@@ -130,6 +144,22 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         .map_err(|_| HostError::Config("listen address is invalid".to_owned()))?;
     let visibility = Visibility::parse(&file.visibility)
         .ok_or_else(|| HostError::Config("visibility is invalid".to_owned()))?;
+    let mut signing_keys = Vec::new();
+    for credential in &file.credentials {
+        for key in &credential.public_keys {
+            let alg = SignatureAlg::parse(&key.alg)
+                .ok_or_else(|| HostError::Config("public key algorithm is invalid".to_owned()))?;
+            let public_key =
+                signature::canonical_b64decode(&key.public_key_b64).ok_or_else(|| {
+                    HostError::Config("public key is not canonical base64".to_owned())
+                })?;
+            signing_keys.push(RegisteredKey {
+                principal: credential.principal.clone(),
+                alg,
+                public_key,
+            });
+        }
+    }
     let credentials = file
         .credentials
         .into_iter()
@@ -156,6 +186,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 .charter_media_type
                 .unwrap_or_else(|| "text/markdown".to_owned()),
         }),
+        signing_keys,
     })
 }
 
@@ -205,6 +236,31 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
         }
         principals.push(credential.principal.clone());
         tokens.push(credential.token.clone());
+    }
+    let mut key_ids = Vec::new();
+    for key in &config.signing_keys {
+        if !principals.contains(&key.principal) {
+            return Err(HostError::Config(
+                "each public key must name a principal that has a credential".to_owned(),
+            ));
+        }
+        if !signature::public_key_is_valid(key.alg, &key.public_key) {
+            return Err(HostError::Config(
+                "a public key does not decode for its algorithm".to_owned(),
+            ));
+        }
+        let key_id = key.key_id();
+        if key_ids.contains(&key_id) {
+            return Err(HostError::Config(
+                "a public key may be registered only once".to_owned(),
+            ));
+        }
+        key_ids.push(key_id);
+    }
+    if !config.signing_keys.is_empty() && config.world_id.contains(['\n', '\r']) {
+        return Err(HostError::Config(
+            "signed requests need a world id without line breaks".to_owned(),
+        ));
     }
     Ok(config)
 }
@@ -313,6 +369,7 @@ async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
         max_payload: config.max_payload_bytes,
         origin,
         credentials: Arc::from(config.credentials),
+        signing_keys: Arc::from(config.signing_keys),
         store,
     };
     Ok((listener, app))
@@ -372,3 +429,5 @@ mod checkpoint_tests;
 mod citation_tests;
 #[cfg(test)]
 mod references_tests;
+#[cfg(test)]
+mod signature_http_tests;
