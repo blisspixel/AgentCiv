@@ -3,11 +3,16 @@
 This process implements the draft profile in PROTOCOL.md for one world.
 It does not complete that profile claim, and a passing public report from
 this process does not show interoperability.
+
+It imports only the standard library, except that the optional `cryptography`
+package, when installed, lets it verify signed requests (docs/SIGNED_REQUESTS.md).
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import hmac
 import ipaddress
@@ -22,7 +27,7 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -130,6 +135,241 @@ class Credential:
     write: bool
 
 
+# Optional signed requests (`auth.signature`, docs/SIGNED_REQUESTS.md).
+SIGNATURE_DOMAIN = "agentciv-commons-req-v1"
+SIGNATURE_CLOCK_SKEW_SECONDS = 300
+SIGNATURE_NONCE_TTL_SECONDS = 600
+SIGNATURE_HEADERS = (
+    "X-AgentCiv-Key-Id",
+    "X-AgentCiv-Alg",
+    "X-AgentCiv-Ts",
+    "X-AgentCiv-Nonce",
+    "X-AgentCiv-Sig",
+)
+# Registered algorithm tag: (raw public key bytes, raw signature bytes).
+SIGNATURE_SIZES = {"ed25519": (32, 64), "ml-dsa-65": (1952, 3309)}
+LOWER_HEX = frozenset("0123456789abcdef")
+ASCII_DIGITS = frozenset("0123456789")
+BOTH_CHALLENGES = 'Bearer realm="agentciv", AgentCiv-Sig realm="agentciv"'
+
+SignatureCheck = Callable[[bytes, bytes, bytes], bool]
+
+
+def load_verifiers() -> dict[str, SignatureCheck]:
+    """Verifiers for the tags this Python can check, from the optional `cryptography` package.
+
+    Without the package the host still runs, serves bearer credentials only, and
+    does not advertise `auth.signature`. Each check takes (public key, signature,
+    message) and returns whether the signature verifies.
+    """
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+    except ImportError:
+        return {}
+    failures = (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError)
+
+    def check_ed25519(public_key: bytes, signature: bytes, message: bytes) -> bool:
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
+        except failures:
+            return False
+        return True
+
+    verifiers: dict[str, SignatureCheck] = {"ed25519": check_ed25519}
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+    except ImportError:
+        return verifiers
+
+    def check_ml_dsa_65(public_key: bytes, signature: bytes, message: bytes) -> bool:
+        # Pure ML-DSA-65 (FIPS 204) with an empty context string.
+        try:
+            mldsa.MLDSA65PublicKey.from_public_bytes(public_key).verify(signature, message)
+        except failures:
+            return False
+        return True
+
+    verifiers["ml-dsa-65"] = check_ml_dsa_65
+    return verifiers
+
+
+VERIFIERS: dict[str, SignatureCheck] = load_verifiers()
+
+_ED25519_P = 2**255 - 19
+_ED25519_D = (-121665 * pow(121666, _ED25519_P - 2, _ED25519_P)) % _ED25519_P
+_ED25519_SQRT_M1 = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
+
+
+def _edwards_add(left: tuple[int, int], right: tuple[int, int]) -> tuple[int, int]:
+    p = _ED25519_P
+    x1, y1 = left
+    x2, y2 = right
+    t = _ED25519_D * x1 * x2 * y1 * y2 % p
+    return (
+        (x1 * y2 + x2 * y1) * pow(1 + t, p - 2, p) % p,
+        (y1 * y2 + x1 * x2) * pow(1 - t, p - 2, p) % p,
+    )
+
+
+def ed25519_public_key_is_strong(raw: bytes) -> bool:
+    """A canonical RFC 8032 encoding of a curve point whose order does not divide 8.
+
+    `cryptography` loads any 32 bytes as a key, so a small-order key, which
+    would verify one signature for many messages, is refused at configuration.
+    """
+    p = _ED25519_P
+    if len(raw) != 32:
+        return False
+    y = int.from_bytes(raw, "little") & ((1 << 255) - 1)
+    sign = raw[31] >> 7
+    if y >= p:
+        return False
+    xx = (y * y - 1) * pow(_ED25519_D * y * y + 1, p - 2, p) % p
+    x = pow(xx, (p + 3) // 8, p)
+    if (x * x - xx) % p:
+        x = x * _ED25519_SQRT_M1 % p
+    if (x * x - xx) % p or (x == 0 and sign):
+        return False
+    if x & 1 != sign:
+        x = p - x
+    point = (x, y)
+    for _ in range(3):
+        point = _edwards_add(point, point)
+    return point != (0, 1)
+
+
+def signature_key_id(alg: str, public_key: bytes) -> str:
+    """The shipped key id: lowercase hex SHA-256(alg ":" raw public key)."""
+    return hashlib.sha256(alg.encode("ascii") + b":" + public_key).hexdigest()
+
+
+def canonical_b64decode(text: str) -> bytes | None:
+    """Decode standard padded base64 only when re-encoding gives the same text."""
+    if not text or len(text) % 4:
+        return None
+    try:
+        raw = base64.b64decode(text.encode("ascii"), validate=True)
+    except (UnicodeEncodeError, binascii.Error):
+        return None
+    return raw if base64.b64encode(raw).decode("ascii") == text else None
+
+
+def signature_preimage(
+    method: str,
+    origin: str,
+    world: str,
+    target: str,
+    key_id: str,
+    alg: str,
+    ts: str,
+    nonce: str,
+    body_sha256: str,
+) -> bytes:
+    """The ten preimage lines joined by LF, with no trailing newline."""
+    lines = (SIGNATURE_DOMAIN, method, origin, world, target, key_id, alg, ts, nonce, body_sha256)
+    return "\n".join(lines).encode("utf-8")
+
+
+@dataclass(frozen=True)
+class SigningKey:
+    """A public key the operator registered for one principal: a pseudonym, not an identity proof."""
+
+    principal: str
+    alg: str
+    public_key: bytes
+
+    @property
+    def key_id(self) -> str:
+        return signature_key_id(self.alg, self.public_key)
+
+
+@dataclass(frozen=True)
+class SignedHeaders:
+    key_id: str
+    alg: str
+    ts: str
+    ts_unix: int
+    nonce: str
+    signature: bytes
+
+
+def _lower_hex(text: str, length: int) -> bool:
+    return len(text) == length and all(character in LOWER_HEX for character in text)
+
+
+def classify_signature(
+    values: Mapping[str, Sequence[str]], has_authorization: bool
+) -> SignedHeaders | str | None:
+    """Classify a request's credentials before its body is read.
+
+    `values` maps each name in SIGNATURE_HEADERS to every value received for it.
+    Returns None for an unsigned request (bearer applies), a problem code for
+    `400 ambiguous_credentials` or `400 invalid_signature_headers`, or the
+    parsed headers.
+    """
+    found = [list(values.get(name, ())) for name in SIGNATURE_HEADERS]
+    if not any(found):
+        return None
+    if has_authorization:
+        return "ambiguous_credentials"
+    if any(len(items) != 1 for items in found):
+        return "invalid_signature_headers"
+    key_id, alg, ts, nonce, sig = (items[0].strip(" \t") for items in found)
+    sizes = SIGNATURE_SIZES.get(alg)
+    ts_ok = (
+        0 < len(ts) <= 12
+        and all(character in ASCII_DIGITS for character in ts)
+        and (ts == "0" or not ts.startswith("0"))
+    )
+    if sizes is None or not ts_ok or not _lower_hex(key_id, 64) or not _lower_hex(nonce, 32):
+        return "invalid_signature_headers"
+    signature = canonical_b64decode(sig)
+    if signature is None or len(signature) != sizes[1]:
+        return "invalid_signature_headers"
+    return SignedHeaders(key_id, alg, ts, int(ts), nonce, signature)
+
+
+def verify_signed_request(
+    signed: SignedHeaders,
+    keys: Sequence[SigningKey],
+    *,
+    origin: str,
+    world: str,
+    method: str,
+    target: str,
+    body: bytes,
+    now: int,
+) -> SigningKey | str:
+    """Return the registered key, or why verification failed.
+
+    Every failure maps to the same `401 authentication_required`; the reason is
+    for tests only. The nonce is not checked here.
+    """
+    key = next((item for item in keys if item.key_id == signed.key_id), None)
+    if key is None:
+        return "unknown_key"
+    if key.alg != signed.alg:
+        return "alg_mismatch"
+    if abs(now - signed.ts_unix) > SIGNATURE_CLOCK_SKEW_SECONDS:
+        return "timestamp_skew"
+    message = signature_preimage(
+        method,
+        origin,
+        world,
+        target,
+        signed.key_id,
+        signed.alg,
+        signed.ts,
+        signed.nonce,
+        hashlib.sha256(body).hexdigest(),
+    )
+    check = VERIFIERS.get(key.alg)
+    if check is None or not check(key.public_key, signed.signature, message):
+        return "signature_invalid"
+    return key
+
+
 @dataclass(frozen=True)
 class HostConfig:
     world_id: str
@@ -143,6 +383,8 @@ class HostConfig:
     # Optional `world.charter` file, read at startup; a changed digest appends `charter.changed`.
     charter_path: Path | None = None
     charter_media_type: str = "text/markdown"
+    # Public keys for optional signed requests; each acts as its principal's credential.
+    signing_keys: tuple[SigningKey, ...] = ()
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -204,6 +446,20 @@ def checked_config(config: HostConfig) -> HostConfig:
             raise ConfigError("credentials must use distinct principals and tokens")
         principals.append(credential.principal)
         tokens.append(credential.token)
+    if config.signing_keys and ("\n" in config.world_id or "\r" in config.world_id):
+        raise ConfigError("a world id with a line break cannot accept signed requests")
+    key_ids: list[str] = []
+    for key in config.signing_keys:
+        if key.principal not in principals:
+            raise ConfigError("each signing key needs a credential for its principal")
+        sizes = SIGNATURE_SIZES.get(key.alg)
+        if sizes is None or len(key.public_key) != sizes[0]:
+            raise ConfigError("each signing key needs a registered algorithm and a raw key of its length")
+        if key.alg == "ed25519" and not ed25519_public_key_is_strong(key.public_key):
+            raise ConfigError("an ed25519 signing key is not a canonical point of large order")
+        if key.key_id in key_ids:
+            raise ConfigError("a signing key may be registered only once")
+        key_ids.append(key.key_id)
     return config
 
 
@@ -217,6 +473,7 @@ def load_config(path: Path) -> HostConfig:
     try:
         listen = parse_listen(file["listen"])
         credentials = []
+        signing_keys: list[SigningKey] = []
         for item in file["credentials"]:
             if not isinstance(item, dict):
                 raise ConfigError("configuration file is not valid JSON")
@@ -232,6 +489,20 @@ def load_config(path: Path) -> HostConfig:
                     write=item["write"],
                 )
             )
+            public_keys = item.get("public_keys", [])
+            if not isinstance(public_keys, list):
+                raise ConfigError("configuration file is not valid JSON")
+            for entry in public_keys:
+                if (
+                    not isinstance(entry, dict)
+                    or not isinstance(entry.get("alg"), str)
+                    or not isinstance(entry.get("public_key_b64"), str)
+                ):
+                    raise ConfigError("configuration file is not valid JSON")
+                raw = canonical_b64decode(entry["public_key_b64"])
+                if raw is None:
+                    raise ConfigError("a signing key is not canonical padded base64")
+                signing_keys.append(SigningKey(item["principal"], entry["alg"], raw))
         config = HostConfig(
             world_id=file["world_id"],
             title=file["title"],
@@ -243,6 +514,7 @@ def load_config(path: Path) -> HostConfig:
             credentials=tuple(credentials),
             charter_path=None if file.get("charter_path") is None else Path(file["charter_path"]),
             charter_media_type=file.get("charter_media_type", "text/markdown"),
+            signing_keys=tuple(signing_keys),
         )
     except ConfigError:
         raise
@@ -889,6 +1161,12 @@ class Store:
             CREATE INDEX IF NOT EXISTS cursor_boundaries
                 ON cursors(principal, revision, last_sequence);
             CREATE TABLE IF NOT EXISTS cursor_owners (principal TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS signature_nonces (
+                key_id TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                expires_unix INTEGER NOT NULL,
+                PRIMARY KEY (key_id, nonce)
+            );
             CREATE TABLE IF NOT EXISTS charters (
                 sha256 TEXT PRIMARY KEY,
                 media_type TEXT NOT NULL,
@@ -1630,6 +1908,30 @@ class Store:
         )
         return token
 
+    def consume_signature_nonce(self, key_id: str, nonce: str, expires_unix: int, now_unix: int) -> bool:
+        """Record a verified request's nonce; False when this key already used it.
+
+        The nonce commits in its own transaction before the request acts, so a
+        crash afterwards leaves it spent and nothing recorded. Rows past their
+        expiry are removed in the same transaction.
+        """
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("DELETE FROM signature_nonces WHERE expires_unix < ?", (now_unix,))
+                inserted = connection.execute(
+                    "INSERT OR IGNORE INTO signature_nonces(key_id, nonce, expires_unix) VALUES (?, ?, ?)",
+                    (key_id, nonce, expires_unix),
+                ).rowcount
+                connection.execute("COMMIT")
+                return inserted == 1
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
     def event_count(self) -> int:
         with self._lock:
             connection = self._connect()
@@ -1701,6 +2003,21 @@ def problem(status: int, code: str, title: str) -> JsonObject:
     return detail
 
 
+def usable_signing_keys(config: HostConfig) -> tuple[SigningKey, ...]:
+    """Configured keys whose algorithm this Python can verify."""
+    return tuple(key for key in config.signing_keys if key.alg in VERIFIERS)
+
+
+def unavailable_key_notice(config: HostConfig) -> str | None:
+    skipped = len(config.signing_keys) - len(usable_signing_keys(config))
+    if not skipped:
+        return None
+    return (
+        f"signed requests are off for {skipped} configured key(s): this Python cannot verify "
+        "their algorithm; install the cryptography package from requirements-dev.txt to enable them"
+    )
+
+
 class CommonsServer(ThreadingHTTPServer):
     # Closing the host must drain handlers before callers remove or reopen its database.
     daemon_threads = False
@@ -1709,6 +2026,8 @@ class CommonsServer(ThreadingHTTPServer):
     store: Store
     origin: str
     serve_thread: threading.Thread
+    # Configured keys whose algorithm this Python can verify; empty disables signed requests.
+    signing_keys: tuple[SigningKey, ...]
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind reverse-resolves the listen address before listen().
@@ -1725,6 +2044,7 @@ class CommonsServer(ThreadingHTTPServer):
         self.config = config
         self.store = store
         self.origin = http_origin(self.server_address)
+        self.signing_keys = usable_signing_keys(config)
 
     def descriptor(self) -> JsonObject:
         described: JsonObject = {
@@ -1775,6 +2095,18 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("world.charter")
                 endpoints["charter"] = f"{self.origin}/charter"
                 authentication["charter"] = "none"
+        if self.signing_keys:
+            capabilities = described["capabilities"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(authentication, dict):
+                capabilities.append("auth.signature")
+                authentication["signature"] = {
+                    "preimage": SIGNATURE_DOMAIN,
+                    "algorithms": sorted({key.alg for key in self.signing_keys}),
+                    "canonical_origin": self.origin,
+                    "clock_skew_seconds": SIGNATURE_CLOCK_SKEW_SECONDS,
+                    "nonce_ttl_seconds": SIGNATURE_NONCE_TTL_SECONDS,
+                }
         return described
 
 
@@ -1782,6 +2114,8 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "agentciv-http-commons-python"
     sys_version = ""
+    # A signed request's body, read to hash it before the endpoint runs.
+    _preread: bytes | None = None
 
     def version_string(self) -> str:
         return self.server_version
@@ -1829,9 +2163,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _events(self, query: str) -> None:
         server = self._commons()
-        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        credential = self._identify(server)
         if credential is None:
-            self._problem(401, "authentication_required", "Authentication required")
             return
         params = urllib.parse.parse_qs(query, keep_blank_values=True)
         values = params.get("after")
@@ -1890,9 +2223,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     def _changes(self, query: str) -> None:
         server = self._commons()
-        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        credential = self._identify(server)
         if credential is None:
-            self._problem(401, "authentication_required", "Authentication required")
             return
         values = urllib.parse.parse_qs(query, keep_blank_values=True).get("after")
         after = None if values is None else values[0] if len(values) == 1 else ""
@@ -1932,9 +2264,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _submit(self) -> None:
         server = self._commons()
-        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        credential = self._identify(server)
         if credential is None:
-            self._refuse_unread(server, 401, "authentication_required", "Authentication required")
             return
         if not credential.write:
             self._refuse_unread(server, 403, "forbidden", "Write access is required")
@@ -2001,9 +2332,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _collaborate(self) -> None:
         server = self._commons()
-        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        credential = self._identify(server)
         if credential is None:
-            self._refuse_unread(server, 401, "authentication_required", "Authentication required")
             return
         if not credential.write:
             self._refuse_unread(server, 403, "forbidden", "Write access is required")
@@ -2076,6 +2406,65 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, receipt)
 
+    def _identify(self, server: CommonsServer) -> Credential | None:
+        """Resolve the caller before any body interpretation, or send the refusal.
+
+        A bearer request keeps its body unread. A signed request's body is read
+        within the published limit and hashed, and its nonce is spent only after
+        the signature verifies, even if a later step refuses the request.
+        """
+        values = {name: [str(value) for value in self.headers.get_all(name) or []] for name in SIGNATURE_HEADERS}
+        signed = classify_signature(values, self.headers.get("Authorization") is not None)
+        if signed is None:
+            credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+            if credential is None:
+                self._refuse_unread(server, 401, "authentication_required", "Authentication required")
+            return credential
+        if signed == "ambiguous_credentials":
+            self._refuse_unread(server, 400, signed, "Send either a bearer token or a request signature, not both")
+            return None
+        if isinstance(signed, str):
+            self._refuse_unread(server, 400, signed, "Request signature headers are missing, repeated, or malformed")
+            return None
+        if not server.signing_keys:
+            self._refuse_unread(server, 401, "authentication_required", "Authentication required")
+            return None
+        try:
+            body, too_large = self._read_limited(server.config.max_payload_bytes)
+        except MalformedJson:
+            self._problem(400, "malformed_json", "JSON could not be parsed")
+            return None
+        if too_large or body is None:
+            self._problem(413, "payload_too_large", "Body exceeds the published limit")
+            return None
+        now = server.store.clock()
+        key = verify_signed_request(
+            signed,
+            server.signing_keys,
+            origin=server.origin,
+            world=server.config.world_id,
+            method=self.command,
+            target=self.path,
+            body=body,
+            now=now,
+        )
+        if isinstance(key, str):
+            self._problem(401, "authentication_required", "Authentication required")
+            return None
+        try:
+            fresh = server.store.consume_signature_nonce(
+                signed.key_id, signed.nonce, signed.ts_unix + SIGNATURE_NONCE_TTL_SECONDS, now
+            )
+        except StorageFailure:
+            self._problem(500, "storage_failed", "The request could not be authenticated")
+            return None
+        credential = next((item for item in server.config.credentials if item.principal == key.principal), None)
+        if not fresh or credential is None:
+            self._problem(401, "authentication_required", "Authentication required")
+            return None
+        self._preread = body
+        return credential
+
     def _refuse_unread(self, server: CommonsServer, status: int, code: str, title: str) -> None:
         """Refuse before parsing, after consuming a body within the published limit.
 
@@ -2091,6 +2480,8 @@ class Handler(BaseHTTPRequestHandler):
         self._problem(status, code, title)
 
     def _read_limited(self, limit: int) -> tuple[bytes | None, bool]:
+        if self._preread is not None:
+            return self._preread, False
         lengths = self.headers.get_all("Content-Length") or []
         transfer = self.headers.get("Transfer-Encoding")
         if transfer is not None:
@@ -2141,7 +2532,8 @@ class Handler(BaseHTTPRequestHandler):
     def _problem(self, status: int, code: str, title: str) -> None:
         extra = None
         if status == 401:
-            extra = [("WWW-Authenticate", 'Bearer realm="agentciv"')]
+            challenge = BOTH_CHALLENGES if self._commons().signing_keys else 'Bearer realm="agentciv"'
+            extra = [("WWW-Authenticate", challenge)]
         self._bytes(
             status,
             json.dumps(problem(status, code, title), allow_nan=False).encode("utf-8"),
@@ -2193,6 +2585,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
+        notice = unavailable_key_notice(config)
+        if notice is not None:
+            print(notice, file=sys.stderr)
         server = start_server(config)
     except ConfigError as error:
         print(str(error), file=sys.stderr)
