@@ -208,10 +208,67 @@ pub fn check_signed_request_vectors(root: &Path) -> CheckResult<Vec<String>> {
         issues.push(format!("descriptor_example: {error}"));
     }
     issues.extend(check_document(&document));
-    Ok(issues
+    let mut issues: Vec<String> = issues
         .into_iter()
         .map(|issue| format!("{VECTORS}: {issue}"))
-        .collect())
+        .collect();
+    issues.extend(check_problem_fixtures(root)?);
+    Ok(issues)
+}
+
+const PROBLEM_FIXTURES: &str = "conformance/fixtures/signed-requests";
+/// The two `400` codes the extension adds, each with one example problem body.
+const PROBLEM_CODES: [&str; 2] = ["ambiguous_credentials", "invalid_signature_headers"];
+
+/// Validate the example problem bodies against the problem schema. Each new code
+/// needs exactly one fixture, named after it, with status 400 and a matching type.
+fn check_problem_fixtures(root: &Path) -> CheckResult<Vec<String>> {
+    let schema_path = root.join("schemas/problem.schema.json");
+    let schema = read_json(&schema_path)?;
+    let registry = schema_registry(&[schema_path])?;
+    let mut issues = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut entries = std::fs::read_dir(root.join(PROBLEM_FIXTURES))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort();
+    for path in entries {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let at = format!("{PROBLEM_FIXTURES}/{name}");
+        let Some(code) = name
+            .strip_prefix("problem-")
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .map(|stem| stem.replace('-', "_"))
+            .filter(|code| PROBLEM_CODES.contains(&code.as_str()))
+        else {
+            issues.push(format!(
+                "{at}: not a problem fixture for a signed-request code"
+            ));
+            continue;
+        };
+        let problem = read_json(&path)?;
+        if let Err(error) = validate_with_registry(&schema, &problem, &registry) {
+            issues.push(format!("{at}: {error}"));
+        }
+        if problem["code"] != code.as_str()
+            || problem["status"] != 400
+            || problem["type"] != format!("https://agentciv.io/problems/{code}").as_str()
+        {
+            issues.push(format!("{at}: code, status, or type does not match {code}"));
+        }
+        seen.insert(code);
+    }
+    for code in PROBLEM_CODES {
+        if !seen.contains(code) {
+            issues.push(format!(
+                "{PROBLEM_FIXTURES}: missing problem fixture for {code}"
+            ));
+        }
+    }
+    Ok(issues)
 }
 
 fn check_document(document: &Value) -> Vec<String> {
@@ -864,18 +921,63 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_descriptor_is_reported_against_the_world_schema() {
+    /// A temporary repository root with the schemas, vectors, and problem fixtures.
+    fn copied_root() -> tempfile::TempDir {
         let temporary = tempfile::tempdir().unwrap();
-        let schemas = temporary.path().join("schemas");
-        let vectors = temporary.path().join("conformance/vectors");
-        std::fs::create_dir_all(&schemas).unwrap();
-        std::fs::create_dir_all(&vectors).unwrap();
-        std::fs::copy(
-            root().join("schemas/world.schema.json"),
-            schemas.join("world.schema.json"),
+        for relative in [
+            "schemas/world.schema.json",
+            "schemas/problem.schema.json",
+            VECTORS,
+            "conformance/fixtures/signed-requests/problem-ambiguous-credentials.json",
+            "conformance/fixtures/signed-requests/problem-invalid-signature-headers.json",
+        ] {
+            let target = temporary.path().join(relative);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::copy(root().join(relative), target).unwrap();
+        }
+        temporary
+    }
+
+    #[test]
+    fn problem_fixtures_are_validated_and_required() {
+        let temporary = copied_root();
+        assert!(
+            check_signed_request_vectors(temporary.path())
+                .unwrap()
+                .is_empty()
+        );
+        let fixtures = temporary.path().join(PROBLEM_FIXTURES);
+        let ambiguous = fixtures.join("problem-ambiguous-credentials.json");
+        std::fs::write(
+            &ambiguous,
+            br#"{"type":"https://agentciv.io/problems/forbidden","title":"","status":403,"code":"forbidden"}"#,
         )
         .unwrap();
+        std::fs::write(fixtures.join("notes.json"), b"{}").unwrap();
+        std::fs::remove_file(fixtures.join("problem-invalid-signature-headers.json")).unwrap();
+        let issues = check_signed_request_vectors(temporary.path()).unwrap();
+        for expected in [
+            "notes.json: not a problem fixture",
+            "problem-ambiguous-credentials.json: code, status, or type",
+            "missing problem fixture for invalid_signature_headers",
+        ] {
+            assert!(
+                issues.iter().any(|issue| issue.contains(expected)),
+                "{expected}: {issues:#?}"
+            );
+        }
+        assert!(issues.iter().any(
+            |issue| issue.contains("problem-ambiguous-credentials.json: ")
+                && !issue.contains("code, status")
+        ));
+        std::fs::write(&ambiguous, b"not json").unwrap();
+        assert!(check_signed_request_vectors(temporary.path()).is_err());
+    }
+
+    #[test]
+    fn invalid_descriptor_is_reported_against_the_world_schema() {
+        let temporary = copied_root();
+        let vectors = temporary.path().join("conformance/vectors");
         let mut document = committed();
         document["descriptor_example"]["authentication"]["signature"]["algorithms"] =
             serde_json::json!(["rsa"]);

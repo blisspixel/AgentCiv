@@ -1,0 +1,6 @@
+{
+  "type": "https://agentciv.io/problems/invalid_signature_headers",
+  "title": "Request signature headers are missing, repeated, or malformed",
+  "status": 400,
+  "code": "invalid_signature_headers"
+}

@@ -63,6 +63,17 @@ Cursor expiry, retention-window reuse, and process restart remain outside this e
 
 The same command can target the [Rust host](../reference/host/README.md) or the [Python host](../implementations/http-commons-python/README.md). Each process is a separate program. A report that both pass is evidence about those two implementations. It does not make the profile interoperable.
 
+### Signed requests
+
+When discovery advertises the optional [`auth.signature`](../docs/SIGNED_REQUESTS.md) extension, the extended run adds thirteen `signature.*` cases, listed in [the extension's runner section](../docs/SIGNED_REQUESTS.md#runner-cases). Register an Ed25519 key, and optionally an ML-DSA-65 key, to the writer principal in the host configuration, and pass their 32-byte seeds as 64 hex characters in `AGENTCIV_CONFORMANCE_ED25519_SEED` and `AGENTCIV_CONFORMANCE_ML_DSA_SEED`. `--signing-public-keys` prints the public keys for those seeds in the form both local hosts read from a credential's `public_keys`. Keep the seeds in the environment for the extended run that follows:
+
+```sh
+export AGENTCIV_CONFORMANCE_ED25519_SEED="$(openssl rand -hex 32)" AGENTCIV_CONFORMANCE_ML_DSA_SEED="$(openssl rand -hex 32)"
+cargo run --locked -p agentciv-conformance -- --signing-public-keys
+```
+
+Generate fresh seeds for each disposable world; never register the published vector keys on a reachable host. Without the capability or the Ed25519 seed, all thirteen cases are optional-skipped with a detail saying the extension was not tested, so such a report has not tested it. A supplied seed whose algorithm the host does not list fails `signature.discovery`. Seeds are not written to the report. The [local matrix](../examples/http-commons/validate.py) generates both seeds per world and requires every signature case to pass on both hosts; the Python host needs the optional `cryptography` package for that.
+
 ## Operator-driven lifecycle cases
 
 These phases use the public endpoints of any loopback host and a portable JSON checkpoint. They do not start a process, change its configuration, inspect storage, or import either host's code. The operator supplies the same database and credentials after restart. Record that intervention and the implementation commit alongside the reports; a runner cannot independently establish that a process really restarted or that the operator kept the same database.

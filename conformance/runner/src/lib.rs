@@ -591,7 +591,8 @@ pub fn run_extended(
 }
 
 /// Run [`run_extended`] and, when discovery advertises `collaboration.submit`,
-/// the collaboration cases.
+/// the collaboration cases. Signed-request cases are skipped as not tested;
+/// [`run_extended_signed`] runs them.
 ///
 /// `peer`, when supplied, must be a third principal with its own token. Those
 /// cases that need a second writer fail when the capability is advertised and
@@ -604,6 +605,26 @@ pub fn run_extended_with_peer(
     reader: &str,
     reader_token: &str,
     peer: Option<(&str, &str)>,
+) -> Report {
+    run_extended_signed(
+        discovery_url,
+        (writer, writer_token),
+        (reader, reader_token),
+        peer,
+        None,
+    )
+}
+
+/// Run [`run_extended_with_peer`] and, when discovery advertises `auth.signature`
+/// and `signing` holds the seed of a key registered to `writer`, the signed-request
+/// cases. Without both, those cases are reported as optional skips that say the
+/// extension was not tested. Seeds are never included in the report.
+pub fn run_extended_signed(
+    discovery_url: &str,
+    (writer, writer_token): (&str, &str),
+    (reader, reader_token): (&str, &str),
+    peer: Option<(&str, &str)>,
+    signing: Option<&SigningSeeds>,
 ) -> Report {
     if writer.is_empty()
         || writer_token.is_empty()
@@ -636,7 +657,9 @@ pub fn run_extended_with_peer(
             scope: "credentialed-extended",
         };
     }
-    let secrets = secret_tokens(writer_token, reader_token, peer);
+    let seed_secrets = signing.map(SigningSeeds::secrets).unwrap_or_default();
+    let mut secrets = secret_tokens(writer_token, reader_token, peer);
+    secrets.extend(seed_secrets.iter().map(String::as_str));
     let smoke = run_authenticated(discovery_url, writer, writer_token);
     if !smoke.passed() {
         let mut cases = smoke.cases;
@@ -658,6 +681,7 @@ pub fn run_extended_with_peer(
                 submit: &submit,
                 discovery: &discovery,
                 peer: peer.map(|(principal, token)| Party { principal, token }),
+                signing,
             },
             Party {
                 principal: writer,
@@ -751,6 +775,7 @@ struct Endpoints<'a> {
     submit: &'a Url,
     discovery: &'a Url,
     peer: Option<Party<'a>>,
+    signing: Option<&'a SigningSeeds>,
 }
 
 fn run_extended_cases(
@@ -1020,6 +1045,24 @@ fn run_extended_cases(
                 token: reader_token,
             },
             peer: endpoints.peer,
+        },
+        cases,
+    );
+    signature::run(
+        &signature::SignatureInput {
+            client,
+            world,
+            events,
+            submit,
+            writer: Party {
+                principal: writer,
+                token: writer_token,
+            },
+            reader: Party {
+                principal: reader,
+                token: reader_token,
+            },
+            seeds: endpoints.signing,
         },
         cases,
     );
@@ -2338,6 +2381,8 @@ mod prefix;
 mod race_recovery;
 mod references;
 mod retention;
+mod signature;
 pub use retention::run_retention;
+pub use signature::{SIGNATURE_CASES, SigningSeeds};
 mod revisions;
 pub use lifecycle::run_lifecycle;

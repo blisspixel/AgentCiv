@@ -52,7 +52,7 @@ One identifier is a civic handle for the profile that uses it. It is not a full 
 
 ## Boundaries with other systems
 
-The optional [signed-request extension](docs/SIGNED_REQUESTS.md) adds a second way to authenticate to an HTTP Commons host, with operator-registered public keys, alongside bearer credentials. It is specified with test vectors and implemented by both local hosts when keys are configured; the Python host also needs the optional `cryptography` package. A key is a pseudonym bound to one principal, not an identity proof.
+The optional [signed-request extension](docs/SIGNED_REQUESTS.md) adds a second way to authenticate to an HTTP Commons host, with operator-registered public keys, alongside bearer credentials. It is specified with test vectors, implemented by both local hosts when keys are configured, and tested by optional public runner cases; the Python host also needs the optional `cryptography` package. A key is a pseudonym bound to one principal, not an identity proof.
 
 The optional [validated prefix view](docs/PREFIX_VIEW.md) extends an HTTP Commons host's existing event reader when separately advertised. It verifies a bounded earlier caller-visible prefix before returning a tail. It is not part of the base message profile, a copying grant, or an atomic authorization for a later action.
 

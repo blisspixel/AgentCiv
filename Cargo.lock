@@ -84,7 +84,9 @@ dependencies = [
 name = "agentciv-conformance"
 version = "0.1.4"
 dependencies = [
+ "ed25519-dalek",
  "jsonschema",
+ "ml-dsa",
  "reqwest",
  "serde_json",
  "sha2",

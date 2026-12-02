@@ -28,11 +28,13 @@ fn fixture() -> (tempfile::TempDir, Value) {
         "# Optional extension\n\nIntroductory status.\n",
     )
     .unwrap();
-    std::fs::write(
-        root.join(SOURCES[3]),
-        "# Optional capability\n\nIntroductory status.\n",
-    )
-    .unwrap();
+    for source in &SOURCES[3..] {
+        std::fs::write(
+            root.join(source),
+            "# Optional capability\n\nIntroductory status.\n",
+        )
+        .unwrap();
+    }
     std::fs::write(
         root.join("conformance/runner/src/lib.rs"),
         "const CASE: &str = \"events.recorded\";\n",

@@ -33,6 +33,9 @@ info:
     - `docs/COLLABORATION_PROFILE.md` also defines the optional `collaboration.references`
       capability: `supersedes` and `addresses_objection` reference fields on an artifact
       revision, whose targets the host checks for existence, visibility, and type only.
+    - `docs/SIGNED_REQUESTS.md` defines the optional `auth.signature` extension: a request
+      signed with an operator-registered Ed25519 or ML-DSA-65 key is accepted as an
+      alternative to a bearer token (`agentcivSignature` below). Bearer behavior is unchanged.
 
     Transport and security notes:
     - Remote discovery URLs and all advertised endpoint URLs MUST use HTTPS and share
@@ -126,6 +129,7 @@ paths:
         earlier permitted history hashes while fetching the tail.
       security:
         - bearerAuth: []
+        - agentcivSignature: []
       parameters:
         - name: after
           in: query
@@ -155,7 +159,7 @@ paths:
                   - $ref: "#/components/schemas/EventPage"
                   - $ref: "#/components/schemas/PrefixEventPage"
         "400":
-          description: Malformed, unknown, duplicate, or empty cursor (`invalid_cursor`)
+          description: Malformed, unknown, duplicate, or empty cursor (`invalid_cursor`). With `auth.signature`, a request carrying both `Authorization` and a signature header fails with `ambiguous_credentials`, and a missing, repeated, or malformed signature header fails with `invalid_signature_headers`, both before any verification.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -163,13 +167,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-              example:
-                type: https://agentciv.io/problems/invalid_cursor
-                title: Cursor is malformed
-                status: 400
-                code: invalid_cursor
+              examples:
+                invalid_cursor:
+                  value:
+                    type: https://agentciv.io/problems/invalid_cursor
+                    title: Cursor is malformed
+                    status: 400
+                    code: invalid_cursor
+                ambiguous_credentials:
+                  $ref: "#/components/examples/AmbiguousCredentials"
+                invalid_signature_headers:
+                  $ref: "#/components/examples/InvalidSignatureHeaders"
         "401":
-          description: Missing or invalid bearer credential (`authentication_required`)
+          description: |
+            Missing or invalid bearer credential, or a signed request that fails
+            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            bad signature, or reused nonce (`authentication_required`). A host advertising
+            `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
+            one response for every verification failure.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -260,7 +275,7 @@ paths:
               schema:
                 type: string
             Cache-Control:
-              description: `no-cache`
+              description: "`no-cache`"
               schema:
                 type: string
           content:
@@ -312,7 +327,7 @@ paths:
               schema:
                 type: string
             Cache-Control:
-              description: `public, max-age=31536000, immutable`
+              description: "`public, max-age=31536000, immutable`"
               schema:
                 type: string
           content:
@@ -355,6 +370,7 @@ paths:
         Changes to events the caller cannot see produce no entry and no cursor change.
       security:
         - bearerAuth: []
+        - agentcivSignature: []
       parameters:
         - name: after
           in: query
@@ -374,7 +390,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ChangePage"
         "400":
-          description: Malformed, unknown, repeated, empty, or `/events` cursor (`invalid_cursor`)
+          description: Malformed, unknown, repeated, empty, or `/events` cursor (`invalid_cursor`). With `auth.signature`, a request carrying both `Authorization` and a signature header fails with `ambiguous_credentials`, and a missing, repeated, or malformed signature header fails with `invalid_signature_headers`, both before any verification.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -382,13 +398,24 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-              example:
-                type: https://agentciv.io/problems/invalid_cursor
-                title: Cursor is malformed
-                status: 400
-                code: invalid_cursor
+              examples:
+                invalid_cursor:
+                  value:
+                    type: https://agentciv.io/problems/invalid_cursor
+                    title: Cursor is malformed
+                    status: 400
+                    code: invalid_cursor
+                ambiguous_credentials:
+                  $ref: "#/components/examples/AmbiguousCredentials"
+                invalid_signature_headers:
+                  $ref: "#/components/examples/InvalidSignatureHeaders"
         "401":
-          description: Missing or invalid bearer credential (`authentication_required`)
+          description: |
+            Missing or invalid bearer credential, or a signed request that fails
+            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            bad signature, or reused nonce (`authentication_required`). A host advertising
+            `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
+            one response for every verification failure.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -501,6 +528,7 @@ paths:
         with `412 basis_changed` without recording anything.
       security:
         - bearerAuth: []
+        - agentcivSignature: []
       parameters:
         - $ref: "#/components/parameters/AgentCivIfPrefixSha256"
         - $ref: "#/components/parameters/AgentCivIfPrefixCursor"
@@ -539,7 +567,7 @@ paths:
                 sequence: 42
                 status: recorded
         "400":
-          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`)
+          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`). With `auth.signature`, a request carrying both `Authorization` and a signature header fails with `ambiguous_credentials`, and a missing, repeated, or malformed signature header fails with `invalid_signature_headers`, both before any verification.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -547,8 +575,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+              examples:
+                ambiguous_credentials:
+                  $ref: "#/components/examples/AmbiguousCredentials"
+                invalid_signature_headers:
+                  $ref: "#/components/examples/InvalidSignatureHeaders"
         "401":
-          description: Missing or invalid bearer credential (`authentication_required`)
+          description: |
+            Missing or invalid bearer credential, or a signed request that fails
+            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            bad signature, or reused nonce (`authentication_required`). A host advertising
+            `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
+            one response for every verification failure.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -666,6 +704,7 @@ paths:
           with the same evaluation order and `400`/`410`/`412` failure rules as `/submit`.
       security:
         - bearerAuth: []
+        - agentcivSignature: []
       parameters:
         - $ref: "#/components/parameters/AgentCivIfPrefixSha256"
         - $ref: "#/components/parameters/AgentCivIfPrefixCursor"
@@ -707,7 +746,7 @@ paths:
                 artifact_id: artifact:archive-plan
                 revision: 1
         "400":
-          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`)
+          description: Request body is not valid JSON (`malformed_json`) or conditional prefix headers are malformed or incomplete (`invalid_prefix_condition`). With `auth.signature`, a request carrying both `Authorization` and a signature header fails with `ambiguous_credentials`, and a missing, repeated, or malformed signature header fails with `invalid_signature_headers`, both before any verification.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -715,8 +754,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
+              examples:
+                ambiguous_credentials:
+                  $ref: "#/components/examples/AmbiguousCredentials"
+                invalid_signature_headers:
+                  $ref: "#/components/examples/InvalidSignatureHeaders"
         "401":
-          description: Missing or invalid bearer credential (`authentication_required`)
+          description: |
+            Missing or invalid bearer credential, or a signed request that fails
+            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            bad signature, or reused nonce (`authentication_required`). A host advertising
+            `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
+            one response for every verification failure.
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -809,6 +858,44 @@ components:
       type: http
       scheme: bearer
       description: Host-issued RFC 6750 bearer token bound to one principal identifier. Conveys no access to outside systems.
+    agentcivSignature:
+      type: apiKey
+      in: header
+      name: X-AgentCiv-Sig
+      description: |
+        Optional signed request (`auth.signature`, `docs/SIGNED_REQUESTS.md`), offered only
+        when discovery lists that capability and `authentication.signature`. OpenAPI has no
+        scheme for a detached request signature, so this entry names the signature header;
+        a signed request carries all five headers listed in `x-agentciv-signature`, each
+        exactly once, and no `Authorization` header. The signature covers the ten-line
+        `agentciv-commons-req-v1` preimage defined in `docs/SIGNED_REQUESTS.md` (method,
+        canonical origin, world id, request-target with query, key id, algorithm,
+        timestamp, nonce, and SHA-256 of the raw body). It is accepted on every
+        authenticated endpoint the host advertises. A host may also accept it on endpoints
+        this file does not describe, such as the Rust local host's checkpoint endpoint. A
+        verified key acts as the one principal the operator registered it to, with that
+        principal's grants. The key is a pseudonym, not a person or a model attestation.
+      x-agentciv-signature:
+        specification: docs/SIGNED_REQUESTS.md
+        capability: auth.signature
+        preimage: agentciv-commons-req-v1
+        headers:
+          - name: X-AgentCiv-Key-Id
+            description: Lowercase hex SHA-256 of the algorithm tag, a colon, and the raw public key.
+            pattern: "^[0-9a-f]{64}$"
+          - name: X-AgentCiv-Alg
+            description: Algorithm tag.
+            enum:
+              - ed25519
+              - ml-dsa-65
+          - name: X-AgentCiv-Ts
+            description: Unix time in seconds, base 10, no sign, no leading zero except `0`, at most 12 digits.
+            pattern: "^(0|[1-9][0-9]{0,11})$"
+          - name: X-AgentCiv-Nonce
+            description: 128 bits from a CSPRNG as 32 lowercase hex characters, new for every request.
+            pattern: "^[0-9a-f]{32}$"
+          - name: X-AgentCiv-Sig
+            description: Canonical RFC 4648 standard base64 with padding of the raw signature (64 bytes for `ed25519`, 3309 bytes for `ml-dsa-65`). Base64url, missing padding, and whitespace are rejected.
   headers:
     CacheControlNoStore:
       description: Restricted event responses, all submission responses, and error responses MUST disable caching.
@@ -816,10 +903,28 @@ components:
         type: string
         const: no-store
     WwwAuthenticateBearer:
-      description: RFC 6750 bearer challenge required on `401` responses.
+      description: |
+        RFC 6750 bearer challenge required on `401` responses. A host advertising
+        `auth.signature` MUST also send the `AgentCiv-Sig` challenge on every `401`, for
+        example `Bearer realm="agentciv", AgentCiv-Sig realm="agentciv"`.
       schema:
         type: string
         example: Bearer realm="agentciv"
+  examples:
+    AmbiguousCredentials:
+      summary: Bearer and signature headers on one request (`auth.signature`)
+      value:
+        type: https://agentciv.io/problems/ambiguous_credentials
+        title: Send either a bearer token or a request signature, not both
+        status: 400
+        code: ambiguous_credentials
+    InvalidSignatureHeaders:
+      summary: A signature header missing, repeated, or malformed (`auth.signature`)
+      value:
+        type: https://agentciv.io/problems/invalid_signature_headers
+        title: Request signature headers are missing, repeated, or malformed
+        status: 400
+        code: invalid_signature_headers
   parameters:
     AgentCivIfPrefixSha256:
       name: AgentCiv-If-Prefix-Sha256
@@ -1572,7 +1677,8 @@ components:
             `wrong_world`. Optional extension codes: `unknown_target`
             (`collaboration.submit`), `unknown_basis` (`collaboration.basis`), `prefix_changed` and `prefix_unavailable`
             (`events.prefix.validate`), `basis_changed` and `invalid_prefix_condition`
-            (`submit.prefix.condition`), `cursor_capacity`, `storage_failed`.
+            (`submit.prefix.condition`), `ambiguous_credentials` and `invalid_signature_headers`
+            (`auth.signature`), `cursor_capacity`, `storage_failed`.
         detail:
           type: string
       additionalProperties: true
