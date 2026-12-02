@@ -32,6 +32,32 @@
     {
       "if": {"properties": {"kind": {"const": "event.redacted"}}, "required": ["kind"]},
       "then": {"properties": {"body": {"maxProperties": 0}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "charter.changed"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"const": null},
+          "body": {
+            "required": ["charter"],
+            "properties": {
+              "charter": {
+                "type": "object",
+                "required": ["sha256", "previous_sha256", "version", "media_type", "byte_length"],
+                "properties": {
+                  "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+                  "previous_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+                  "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                  "media_type": {"type": ["string", "null"], "minLength": 1},
+                  "byte_length": {"type": ["integer", "null"], "minimum": 1, "maximum": 65536}
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "additionalProperties": true

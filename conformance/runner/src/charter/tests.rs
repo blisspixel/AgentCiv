@@ -1,0 +1,264 @@
+use std::net::TcpListener;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+
+use super::*;
+
+const WORLD: &str = "civ:charter";
+const BYTES: &[u8] = b"# Room charter\n\nSpeak for yourself.\n";
+const OLD: &[u8] = b"# Room charter\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Defect {
+    None,
+    WrongBytes,
+    WrongEtag,
+    WrongMedia,
+    LosesOldVersion,
+    AcceptsUnknownDigest,
+    HidesFromReader,
+    StaleEvent,
+    WithActor,
+}
+
+fn event(
+    sequence: u64,
+    sha: Option<&str>,
+    previous: Option<&str>,
+    version: u64,
+    actor: Option<&str>,
+) -> Value {
+    json!({"protocol_version":"0.1-draft","type":"event","id":format!("event:{sequence}"),"world":WORLD,
+        "sequence":sequence,"timestamp":"2026-12-01T00:00:00Z","kind":"charter.changed","actor":actor,
+        "body":{"charter":{"sha256":sha,"previous_sha256":previous,"version":version,
+            "media_type":sha.map(|_| "text/markdown"),"byte_length":sha.map(|_| BYTES.len())}}})
+}
+
+fn exercise(defect: Defect, removed: bool) -> Vec<Case> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (old, new) = (hex(OLD), hex(BYTES));
+    let current = (!removed).then(|| new.clone());
+    let previous = Some(if removed { new.clone() } else { old.clone() });
+    let pointer = json!({"sha256":current,"media_type":current.as_ref().map(|_| "text/markdown"),
+        "version":2,"previous_sha256":previous,"changed_at":"2026-12-01T00:00:00Z"});
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let (served_old, served_new) = (old.clone(), new.clone());
+    let worker_current = current.clone();
+    let worker = thread::spawn(move || {
+        while !worker_stop.load(Ordering::SeqCst) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => panic!("{error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            let (headers, _) = crate::tests::read_raw(&mut stream);
+            let target = headers.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let respond_bytes = |stream: &mut std::net::TcpStream, sha: &str, bytes: &[u8]| {
+                let etag = if defect == Defect::WrongEtag {
+                    "\"other\"".to_owned()
+                } else {
+                    format!("\"{sha}\"")
+                };
+                let media = if defect == Defect::WrongMedia {
+                    "text/plain"
+                } else {
+                    "text/markdown"
+                };
+                let bytes: &[u8] = if defect == Defect::WrongBytes {
+                    b"changed"
+                } else {
+                    bytes
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                std::io::Write::write_all(stream, head.as_bytes()).unwrap();
+                std::io::Write::write_all(stream, bytes).unwrap();
+            };
+            let not_found = json!({"type":"https://agentciv.io/problems/not_found","title":"Not found","status":404,"code":"not_found"});
+            if target == "/charter" {
+                match &worker_current {
+                    Some(sha) => respond_bytes(&mut stream, sha, BYTES),
+                    None => crate::tests::write_response(
+                        &mut stream,
+                        "404 Not Found",
+                        "application/problem+json",
+                        "Cache-Control: no-store\r\n",
+                        &not_found,
+                    ),
+                }
+            } else if let Some(digest) = target.strip_prefix("/charter/sha256/") {
+                if digest == served_new {
+                    respond_bytes(&mut stream, digest, BYTES);
+                } else if digest == served_old && defect != Defect::LosesOldVersion {
+                    respond_bytes(&mut stream, digest, OLD);
+                } else if defect == Defect::AcceptsUnknownDigest {
+                    respond_bytes(&mut stream, digest, b"unknown");
+                } else {
+                    crate::tests::write_response(
+                        &mut stream,
+                        "404 Not Found",
+                        "application/problem+json",
+                        "Cache-Control: no-store\r\n",
+                        &not_found,
+                    );
+                }
+            } else {
+                let reader = headers.contains("Bearer reader-secret");
+                let mut events = Vec::new();
+                if !(reader && defect == Defect::HidesFromReader) {
+                    events.push(event(1, Some(&served_old), None, 1, None));
+                    if defect != Defect::StaleEvent {
+                        let actor = (defect == Defect::WithActor).then_some("agent:writer");
+                        let (sha, previous) = if removed {
+                            (None, Some(served_new.as_str()))
+                        } else {
+                            (Some(served_new.as_str()), Some(served_old.as_str()))
+                        };
+                        events.push(event(2, sha, previous, 2, actor));
+                    }
+                }
+                crate::tests::write_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/json",
+                    "Cache-Control: no-store\r\n",
+                    &json!({"protocol_version":"0.1-draft","type":"event_page","world":WORLD,"events":events,"next_cursor":"c","has_more":false}),
+                );
+            }
+        }
+    });
+    let client = Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let events = Url::parse(&format!("http://{address}/events")).unwrap();
+    let discovery = Url::parse(&format!("http://{address}/.well-known/agentciv")).unwrap();
+    let ctx = CollaborationRun {
+        client: &client,
+        world_id: WORLD,
+        visibility: "sender_only",
+        events: &events,
+        collaborate: Url::parse(&format!("http://{address}/collaborate")).unwrap(),
+        writer: Party {
+            principal: "agent:writer",
+            token: "writer-secret",
+        },
+        reader: Party {
+            principal: "agent:reader",
+            token: "reader-secret",
+        },
+        peer: None,
+        audience: vec!["agent:reader".to_owned()],
+    };
+    let world = json!({"capabilities":["events.read","messages.submit",CAPABILITY],
+        "endpoints":{"charter":format!("http://{address}/charter")},
+        "authentication":{"charter":"none"},"charter":pointer});
+    let mut cases = Vec::new();
+    run(&world, &discovery, &ctx, &mut cases);
+    stop.store(true, Ordering::SeqCst);
+    worker.join().unwrap();
+    cases
+}
+
+fn status(cases: &[Case], id: &str) -> CaseStatus {
+    cases.iter().find(|case| case.id == id).unwrap().status
+}
+
+#[test]
+fn faithful_charter_passes_while_present_and_after_removal() {
+    for removed in [false, true] {
+        let cases = exercise(Defect::None, removed);
+        assert_eq!(cases.len(), IDS.len());
+        assert!(
+            cases.iter().all(|case| case.status == CaseStatus::Passed),
+            "{cases:?}"
+        );
+    }
+}
+
+#[test]
+fn each_defect_fails_its_case() {
+    for (defect, failed) in [
+        (Defect::WrongBytes, IDS[0]),
+        (Defect::WrongEtag, IDS[0]),
+        (Defect::WrongMedia, IDS[0]),
+        (Defect::LosesOldVersion, IDS[1]),
+        (Defect::AcceptsUnknownDigest, IDS[1]),
+        (Defect::HidesFromReader, IDS[2]),
+        (Defect::StaleEvent, IDS[2]),
+        (Defect::WithActor, IDS[2]),
+    ] {
+        let cases = exercise(defect, false);
+        assert_eq!(
+            status(&cases, failed),
+            CaseStatus::Failed,
+            "{defect:?}: {cases:?}"
+        );
+    }
+}
+
+#[test]
+fn absent_capability_and_bad_declarations_are_reported() {
+    let client = Client::new();
+    let events = Url::parse("http://127.0.0.1:1/events").unwrap();
+    let discovery = Url::parse("http://127.0.0.1:1/.well-known/agentciv").unwrap();
+    let ctx = CollaborationRun {
+        client: &client,
+        world_id: WORLD,
+        visibility: "members",
+        events: &events,
+        collaborate: Url::parse("http://127.0.0.1:1/collaborate").unwrap(),
+        writer: Party {
+            principal: "agent:writer",
+            token: "writer-secret",
+        },
+        reader: Party {
+            principal: "agent:reader",
+            token: "reader-secret",
+        },
+        peer: None,
+        audience: vec!["agent:reader".to_owned()],
+    };
+    let mut cases = Vec::new();
+    run(
+        &json!({"capabilities":["events.read"]}),
+        &discovery,
+        &ctx,
+        &mut cases,
+    );
+    assert!(
+        cases
+            .iter()
+            .all(|case| case.status == CaseStatus::Skipped && !case.required)
+    );
+    let mut cases = Vec::new();
+    run(
+        &json!({"capabilities":[CAPABILITY],"endpoints":{}}),
+        &discovery,
+        &ctx,
+        &mut cases,
+    );
+    assert_eq!(cases[0].status, CaseStatus::Failed);
+    assert!(
+        cases[1..]
+            .iter()
+            .all(|case| case.status == CaseStatus::Skipped)
+    );
+    let mut cases = Vec::new();
+    let world = json!({"capabilities":[CAPABILITY],"endpoints":{"charter":"http://127.0.0.1:1/charter"},
+        "authentication":{"charter":"bearer"},"charter":{"version":1}});
+    run(&world, &discovery, &ctx, &mut cases);
+    assert_eq!(cases[0].status, CaseStatus::Failed);
+}

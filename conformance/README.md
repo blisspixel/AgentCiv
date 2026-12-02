@@ -24,7 +24,7 @@ The command prints one JSON report to standard output and exits unsuccessfully i
 
 ## Credentialed smoke test
 
-Use a fresh, disposable local world with an empty event view for the test principal. Set `AGENTCIV_CONFORMANCE_TOKEN` from the operator's local credential source, then run:
+Use a fresh, disposable local world with an empty event view for the test principal. A world advertising `world.charter` may already hold its operator `charter.changed` events, which have no actor; the runner accepts those and no other records. Set `AGENTCIV_CONFORMANCE_TOKEN` from the operator's local credential source, then run:
 
 ```sh
 cargo run --locked -p agentciv-conformance -- --discovery http://127.0.0.1:8787/.well-known/agentciv --principal agent:abc123

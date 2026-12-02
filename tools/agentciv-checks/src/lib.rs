@@ -510,6 +510,47 @@ mod tests {
     }
 
     #[test]
+    fn charter_descriptor_and_operator_event_fixtures_are_valid_and_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = ["world", "event", "message"];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let world = read_json(&paths[0]).unwrap();
+        let event = read_json(&paths[1]).unwrap();
+        let descriptor =
+            read_json(&root.join("conformance/fixtures/valid/world-charter.json")).unwrap();
+        validate_with_registry(&world, &descriptor, &registry).unwrap();
+        let mut removed = descriptor.clone();
+        removed["charter"]["sha256"] = Value::Null;
+        removed["charter"]["media_type"] = Value::Null;
+        validate_with_registry(&world, &removed, &registry).unwrap();
+        let change =
+            read_json(&root.join("conformance/fixtures/valid/event-charter-changed.json")).unwrap();
+        validate_with_registry(&event, &change, &registry).unwrap();
+        let mut first = change.clone();
+        first["body"]["charter"]["previous_sha256"] = Value::Null;
+        validate_with_registry(&event, &first, &registry).unwrap();
+        for (field, value) in [
+            ("version", Value::from(0)),
+            ("byte_length", Value::from(65_537)),
+            ("media_type", Value::from("")),
+        ] {
+            let mut bad = change.clone();
+            bad["body"]["charter"][field] = value;
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        let mut missing = change;
+        missing.as_object_mut().unwrap().remove("actor");
+        assert!(validate_with_registry(&event, &missing, &registry).is_err());
+    }
+
+    #[test]
     fn collaboration_references_fixture_is_an_artifact_revision_with_bounded_lists() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/collaboration-artifact.schema.json");

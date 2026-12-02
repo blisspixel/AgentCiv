@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -40,6 +40,8 @@ pub fn router(app: App) -> Router {
         .route("/submit", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
+        .route("/charter", get(current_charter))
+        .route("/charter/sha256/{digest}", get(charter_version))
         .route("/checkpoint", get(checkpoint))
         .with_state(Arc::new(app))
 }
@@ -82,6 +84,21 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "max_cursors_per_principal": crate::store::MAX_CURSORS_PER_OWNER
         }
     });
+    // `world.charter` appears once an operator has configured a charter, and stays after
+    // removal so readers can follow the recorded `charter.changed` history.
+    let charter_store = app.store.clone();
+    if let Ok(Ok(Some(charter))) =
+        tokio::task::spawn_blocking(move || charter_store.charter_descriptor()).await
+    {
+        endpoints["charter"] = json!(format!("{}/charter", app.origin));
+        authentication["charter"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        descriptor["charter"] = charter;
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("world.charter"));
+        }
+    }
     if app.visibility == Visibility::Members {
         endpoints["checkpoint"] = json!(format!("{}/checkpoint", app.origin));
         authentication["checkpoint"] = json!("bearer");
@@ -93,6 +110,48 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         });
     }
     Json(descriptor).into_response()
+}
+
+/// `GET /charter`: the current charter bytes, unauthenticated, with a digest `ETag`.
+async fn current_charter(State(app): State<Arc<App>>) -> Response {
+    charter_response(&app, None, "no-cache").await
+}
+
+/// `GET /charter/sha256/{digest}`: any recorded charter version, by its digest.
+async fn charter_version(State(app): State<Arc<App>>, Path(digest): Path<String>) -> Response {
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    }
+    charter_response(&app, Some(digest), "public, max-age=31536000, immutable").await
+}
+
+async fn charter_response(app: &App, digest: Option<String>, cache: &'static str) -> Response {
+    let store = app.store.clone();
+    let found = tokio::task::spawn_blocking(move || store.charter_bytes(digest.as_deref())).await;
+    match found {
+        Ok(Ok(Some(charter))) => {
+            let mut response = (StatusCode::OK, charter.bytes).into_response();
+            let headers = response.headers_mut();
+            if let Ok(value) = HeaderValue::from_str(&charter.media_type) {
+                headers.insert(header::CONTENT_TYPE, value);
+            }
+            if let Ok(value) = HeaderValue::from_str(&format!("\"{}\"", charter.sha256)) {
+                headers.insert(header::ETAG, value);
+            }
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            response
+        }
+        Ok(Ok(None)) => problem(StatusCode::NOT_FOUND, "not_found", "Not found"),
+        Ok(Err(_)) | Err(_) => problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "storage_failed",
+            "Charter could not be read",
+        ),
+    }
 }
 
 async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {

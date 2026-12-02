@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
-use crate::store::{Store, StoreError};
+use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Visibility {
@@ -68,6 +68,14 @@ pub struct HostConfig {
     pub retention_seconds: i64,
     pub max_payload_bytes: usize,
     pub credentials: Vec<Credential>,
+    /// Optional `world.charter` file. Read at startup; a changed digest appends `charter.changed`.
+    pub charter: Option<CharterConfig>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CharterConfig {
+    pub path: PathBuf,
+    pub media_type: String,
 }
 
 #[derive(Debug)]
@@ -97,6 +105,10 @@ struct ConfigFile {
     retention_seconds: i64,
     max_payload_bytes: u64,
     credentials: Vec<CredentialFile>,
+    #[serde(default)]
+    charter_path: Option<PathBuf>,
+    #[serde(default)]
+    charter_media_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +150,12 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         max_payload_bytes: usize::try_from(file.max_payload_bytes)
             .map_err(|_| HostError::Config("payload limit is too large".to_owned()))?,
         credentials,
+        charter: file.charter_path.map(|path| CharterConfig {
+            path,
+            media_type: file
+                .charter_media_type
+                .unwrap_or_else(|| "text/markdown".to_owned()),
+        }),
     })
 }
 
@@ -160,6 +178,13 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
     if config.credentials.is_empty() {
         return Err(HostError::Config(
             "at least one credential is required".to_owned(),
+        ));
+    }
+    if let Some(charter) = &config.charter
+        && !valid_media_type(&charter.media_type)
+    {
+        return Err(HostError::Config(
+            "charter media type must be a type/subtype token".to_owned(),
         ));
     }
     let mut principals = Vec::new();
@@ -253,6 +278,21 @@ async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
         ),
         StoreError::Storage => HostError::Storage,
     })?;
+    let charter = match &config.charter {
+        Some(charter) => Some(read_charter(&charter.path)?),
+        None => None,
+    };
+    store
+        .sync_charter(
+            &config.world_id,
+            charter.as_deref().zip(
+                config
+                    .charter
+                    .as_ref()
+                    .map(|charter| charter.media_type.as_str()),
+            ),
+        )
+        .map_err(|_| HostError::Storage)?;
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(|error| HostError::Bind(error.to_string()))?;
@@ -278,6 +318,37 @@ async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
     Ok((listener, app))
 }
 
+/// A bounded read: a charter larger than `MAX_CHARTER_BYTES` is a configuration error.
+fn read_charter(path: &Path) -> Result<Vec<u8>, HostError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(u64::try_from(MAX_CHARTER_BYTES).unwrap_or(u64::MAX) + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| HostError::Config("charter file could not be read".to_owned()))?;
+    if bytes.is_empty() || bytes.len() > MAX_CHARTER_BYTES {
+        return Err(HostError::Config(
+            "charter file must hold 1 to 65536 bytes".to_owned(),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn valid_media_type(value: &str) -> bool {
+    let token = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&byte))
+    };
+    value.len() <= 127
+        && value
+            .split_once('/')
+            .is_some_and(|(kind, subtype)| token(kind) && token(subtype))
+}
+
 fn is_loopback(ip: IpAddr) -> bool {
     ip.is_loopback()
 }
@@ -289,6 +360,8 @@ fn origin_for(address: SocketAddr) -> String {
     }
 }
 
+#[cfg(test)]
+mod charter_tests;
 #[cfg(test)]
 mod checkpoint_tests;
 #[cfg(test)]
