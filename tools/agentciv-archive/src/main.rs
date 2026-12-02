@@ -2,8 +2,8 @@ use agentciv_archive::issue::files::{
     OWNER_ONLY_ENFORCED, ensure_absent, read_key_file, write_new,
 };
 use agentciv_archive::issue::{
-    IssueError, IssueOptions, MAX_TIME_ANCHOR_FILE_BYTES, RECOMMENDED_ALGORITHM, SealKey,
-    parse_algorithm,
+    IssueError, IssueOptions, MAX_TIME_ANCHOR_FILE_BYTES, MlDsaRandomness, RECOMMENDED_ALGORITHM,
+    SealKey, parse_algorithm,
 };
 use agentciv_archive::renewal::MAX_POLICY_BYTES;
 use agentciv_archive::timestamp::format_utc_seconds;
@@ -155,6 +155,7 @@ fn issue(args: &[String], renewal: bool) -> Result<Outcome> {
         sealed_at: &sealed_at,
         signer_note: parsed.signer_note.as_deref(),
         time_anchor_json: anchor.as_deref(),
+        ml_dsa_randomness: MlDsaRandomness::Hedged,
     };
     let issued = match prior {
         Some(prior) => issue_renewal(&bundle, &prior, &key, &options),

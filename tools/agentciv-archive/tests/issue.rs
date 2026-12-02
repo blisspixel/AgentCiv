@@ -8,8 +8,8 @@
 use agentciv_archive::issue::files::{read_key_file, write_new};
 use agentciv_archive::issue::{
     IssueError, IssueOptions, KEY_FILE_VERSION, MAX_KEY_FILE_BYTES, MAX_TIME_ANCHOR_FILE_BYTES,
-    RECOMMENDED_ALGORITHM, SealKey, canonical_utc, issuing_supported, parse_algorithm,
-    private_key_len,
+    MlDsaRandomness, RECOMMENDED_ALGORITHM, SealKey, canonical_utc, issuing_supported,
+    parse_algorithm, private_key_len,
 };
 use agentciv_archive::{
     DefaultSealVerifier, PQ_SEAL_ENABLED, SealAlgorithm, SealError, SealPolicy, encode_base64,
@@ -66,6 +66,7 @@ fn options(sealed_at: &str) -> IssueOptions<'_> {
         sealed_at,
         signer_note: Some(TEST_KEY_NOTE),
         time_anchor_json: None,
+        ml_dsa_randomness: MlDsaRandomness::ZeroForTestVectors,
     }
 }
 
@@ -498,6 +499,7 @@ fn issued_seals_equal_the_recorded_crypto_vector_seals() {
                 sealed_at: seal["sealed_at"].as_str().unwrap(),
                 signer_note: seal["signer_note"].as_str(),
                 time_anchor_json: None,
+                ml_dsa_randomness: MlDsaRandomness::ZeroForTestVectors,
             },
         )
         .unwrap();
@@ -572,6 +574,7 @@ fn issued_links_reproduce_every_valid_renewal_vector_file_byte_for_byte() {
                 sealed_at: value["sealed_at"].as_str().unwrap(),
                 signer_note: value["signer_note"].as_str(),
                 time_anchor_json: anchor.as_deref(),
+                ml_dsa_randomness: MlDsaRandomness::ZeroForTestVectors,
             };
             let issued = if index == 0 {
                 issue_seal(&bundle, key, &options)
@@ -724,6 +727,7 @@ fn issuing_options_are_checked_before_signing() {
             sealed_at: SEALED_AT,
             signer_note: Some(&note),
             time_anchor_json: None,
+            ..IssueOptions::default()
         })
         .code(),
         "signer_note_too_large"
@@ -733,6 +737,7 @@ fn issuing_options_are_checked_before_signing() {
             sealed_at: SEALED_AT,
             signer_note: None,
             time_anchor_json: Some(text),
+            ..IssueOptions::default()
         })
     };
     assert_eq!(anchor("not json"), IssueError::InvalidTimeAnchor);
@@ -865,4 +870,39 @@ fn key_file_reads_are_bounded_and_strict() {
     let binary = dir.path().join("binary.json");
     write_new(&binary, &[0xff, 0xfe], true).unwrap();
     assert_eq!(read_key_file(&binary), Err("invalid_key_file"));
+}
+
+#[test]
+fn hedged_signing_is_the_default_and_differs_per_signature_while_verifying() {
+    assert_eq!(MlDsaRandomness::default(), MlDsaRandomness::Hedged);
+    assert_eq!(
+        *MlDsaRandomness::ZeroForTestVectors.rnd().unwrap(),
+        [0u8; 32]
+    );
+    assert_ne!(*MlDsaRandomness::Hedged.rnd().unwrap(), [0u8; 32]);
+    let bundle = bundle();
+    for name in ["ed25519_a", "ml_dsa_65_a", "composite_a"] {
+        let (alg, _) = crypto_key(name);
+        if !issuing_supported(alg) {
+            continue;
+        }
+        let key = key_from(name);
+        let hedged = IssueOptions {
+            sealed_at: SEALED_AT,
+            ..IssueOptions::default()
+        };
+        let first = issue_seal(&bundle, &key, &hedged).unwrap();
+        let second = issue_seal(&bundle, &key, &hedged).unwrap();
+        // The preimage, and so any time anchor bound to it, is the same either way.
+        assert_eq!(first.report.preimage_sha256, second.report.preimage_sha256);
+        for issued in [&first, &second] {
+            verify_seal_envelope(&bundle, &issued.file, &DefaultSealVerifier).unwrap();
+        }
+        // Ed25519 is deterministic; ML-DSA-65 and the hybrid are hedged.
+        assert_eq!(
+            first.file == second.file,
+            alg == SealAlgorithm::Ed25519,
+            "{name}"
+        );
+    }
 }

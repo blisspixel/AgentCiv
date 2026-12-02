@@ -11,10 +11,13 @@
 //! permission, or time: `sealed_at` is the signer's claim. A seal that was handed to someone
 //! cannot be recalled by deleting the key or the local file.
 //!
-//! ML-DSA-65 signatures use the FIPS 204 deterministic variant, so the same key, bundle, and
-//! `sealed_at` always give the same bytes. Hedged signing would need a second randomness path
-//! and gives extra protection only against fault and side-channel attacks on the signing
-//! device; this offline tool does not offer it.
+//! ML-DSA-65 signatures use the hedged (randomized) FIPS 204 `ML-DSA.Sign`, the standard's
+//! recommended default: 32 fresh bytes `rnd` come from the operating system random number
+//! generator for each signature. Issued ML-DSA-65 and hybrid signatures are therefore not
+//! byte-reproducible; verification is unaffected. Ed25519 is deterministic by definition.
+//! [`MlDsaRandomness::ZeroForTestVectors`] selects the deterministic variant (`rnd` = 32 zero
+//! bytes) and exists only so the recorded test vectors can be regenerated; the command line
+//! never uses it.
 
 use crate::json;
 use crate::renewal::{
@@ -162,15 +165,22 @@ mod mldsa {
         key.expanded_key().verifying_key().encode().to_vec()
     }
 
+    /// FIPS 204 Algorithm 2 `ML-DSA.Sign`: `M' = 0x00 || len(ctx) || ctx || M`, then
+    /// `ML-DSA.Sign_internal(sk, M', rnd)`. With `rnd` all zero this is the deterministic
+    /// variant.
     pub fn sign(
         key: &SigningKey<MlDsa65>,
         message: &[u8],
         ctx: &[u8],
+        rnd: &[u8; 32],
     ) -> Result<Vec<u8>, IssueError> {
-        key.expanded_key()
-            .sign_deterministic(message, ctx)
-            .map(|signature| signature.encode().to_vec())
-            .map_err(|_| IssueError::SelfVerificationFailed)
+        let ctx_len = u8::try_from(ctx.len()).map_err(|_| IssueError::SelfVerificationFailed)?;
+        let rnd = Zeroizing::new(Seed::from(*rnd));
+        Ok(key
+            .expanded_key()
+            .sign_internal(&[&[0u8], &[ctx_len], ctx, message], &rnd)
+            .encode()
+            .to_vec())
     }
 }
 
@@ -264,9 +274,7 @@ impl SealKey {
     /// Generate a new key from the operating system CSPRNG.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn generate(alg: SealAlgorithm, created_at: &str) -> Result<Self, IssueError> {
-        Self::generate_with(alg, created_at, |buffer| {
-            getrandom::fill(buffer).map_err(|_| IssueError::RandomnessUnavailable)
-        })
+        Self::generate_with(alg, created_at, fill_random)
     }
 
     /// Generate a key with a caller-supplied randomness source (used by tests to exercise
@@ -365,8 +373,11 @@ impl SealKey {
 
     /// Sign `message` (an exact preimage) under this key's algorithm with an empty
     /// application context, as `DefaultSealVerifier` verifies.
-    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, IssueError> {
+    pub fn sign(&self, message: &[u8], randomness: MlDsaRandomness) -> Result<Vec<u8>, IssueError> {
         use ed25519_dalek::Signer as _;
+        // Only ML-DSA-65 consumes `rnd`; builds without `pq-seal` sign Ed25519 alone.
+        #[cfg(not(feature = "pq-seal"))]
+        let _ = randomness;
         match self.alg {
             SealAlgorithm::Ed25519 => Ok(ed25519_signing_key(&self.private)?
                 .sign(message)
@@ -374,7 +385,8 @@ impl SealKey {
                 .to_vec()),
             #[cfg(feature = "pq-seal")]
             SealAlgorithm::MlDsa65 => {
-                mldsa::sign(&mldsa::signing_key(&self.private)?, message, b"")
+                let rnd = randomness.rnd()?;
+                mldsa::sign(&mldsa::signing_key(&self.private)?, message, b"", &rnd)
             }
             #[cfg(feature = "pq-seal")]
             SealAlgorithm::Ed25519MlDsa65 => {
@@ -384,10 +396,12 @@ impl SealKey {
                 let representative = composite_message_representative(message, b"")
                     .map_err(|_| IssueError::SelfVerificationFailed)?;
                 let (ml_seed, ed_secret) = self.private.split_at(32);
+                let rnd = randomness.rnd()?;
                 let mut signature = mldsa::sign(
                     &mldsa::signing_key(ml_seed)?,
                     &representative,
                     COMPOSITE_LABEL_MLDSA65_ED25519_SHA512,
+                    &rnd,
                 )?;
                 signature.extend_from_slice(
                     &ed25519_signing_key(ed_secret)?
@@ -401,6 +415,39 @@ impl SealKey {
     }
 }
 
+/// Where ML-DSA-65 signing takes its 32-byte `rnd` (FIPS 204 Algorithm 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MlDsaRandomness {
+    /// Hedged signing with fresh operating system randomness (the default and the only mode
+    /// the command line uses).
+    #[default]
+    Hedged,
+    /// Deterministic signing (`rnd` = 32 zero bytes). Only for regenerating recorded test
+    /// vectors byte for byte; do not use it to issue real seals.
+    ZeroForTestVectors,
+}
+
+impl MlDsaRandomness {
+    /// The `rnd` bytes for one signature, zeroized on drop.
+    pub fn rnd(self) -> Result<Zeroizing<[u8; 32]>, IssueError> {
+        let mut rnd = Zeroizing::new([0u8; 32]);
+        if self == Self::Hedged {
+            fill_random(rnd.as_mut())?;
+        }
+        Ok(rnd)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fill_random(buffer: &mut [u8]) -> Result<(), IssueError> {
+    getrandom::fill(buffer).map_err(|_| IssueError::RandomnessUnavailable)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn fill_random(_buffer: &mut [u8]) -> Result<(), IssueError> {
+    Err(IssueError::RandomnessUnavailable)
+}
+
 /// Optional inputs shared by `issue_seal` and `issue_renewal`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IssueOptions<'a> {
@@ -411,6 +458,8 @@ pub struct IssueOptions<'a> {
     /// A time anchor object (JSON) the caller already holds. Its `anchored_digest_sha256`
     /// must equal the SHA-256 of this exact preimage. Nothing is fetched.
     pub time_anchor_json: Option<&'a str>,
+    /// ML-DSA-65 `rnd` source. Leave as the default (`Hedged`) for real seals.
+    pub ml_dsa_randomness: MlDsaRandomness,
 }
 
 /// What was issued. `file` holds the exact bytes to write.
@@ -540,7 +589,7 @@ pub fn issue_seal(
     );
     let preimage_sha256 = compute_seal_preimage_sha256(&preimage);
     let time_anchor = bind_time_anchor(options, &preimage_sha256)?;
-    let signature = key.sign(preimage.as_bytes())?;
+    let signature = key.sign(preimage.as_bytes(), options.ml_dsa_randomness)?;
     let seal = ArchiveSeal {
         seal_version: SEAL_VERSION.to_owned(),
         bundle_sha256: summary.bundle_sha256.clone(),
@@ -611,7 +660,7 @@ pub fn issue_renewal(
     );
     let preimage_sha256 = compute_seal_preimage_sha256(&preimage);
     let time_anchor = bind_time_anchor(options, &preimage_sha256)?;
-    let signature = key.sign(preimage.as_bytes())?;
+    let signature = key.sign(preimage.as_bytes(), options.ml_dsa_randomness)?;
     let renewal = ArchiveSealRenewal {
         renewal_version: RENEWAL_VERSION.to_owned(),
         bundle_sha256: summary.bundle_sha256.clone(),
