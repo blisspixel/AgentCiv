@@ -361,6 +361,8 @@ fn origin_for(address: SocketAddr) -> String {
 }
 
 #[cfg(test)]
+mod changes_tests;
+#[cfg(test)]
 mod charter_tests;
 #[cfg(test)]
 mod checkpoint_tests;

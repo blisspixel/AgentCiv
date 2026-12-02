@@ -141,6 +141,13 @@ impl Store {
              CREATE INDEX IF NOT EXISTS cursor_boundaries
                ON cursors(principal, revision, last_sequence);
              CREATE TABLE IF NOT EXISTS cursor_owners (principal TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS changes (
+               change_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+               event_sequence INTEGER NOT NULL,
+               change TEXT NOT NULL,
+               changed_unix INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS change_events ON changes(event_sequence, change);
              CREATE INDEX IF NOT EXISTS artifact_chains
                ON events(actor, json_extract(message_json, '$.artifact_id'), json_extract(message_json, '$.revision'))
                WHERE json_extract(message_json, '$.type') = 'artifact_revision';",
@@ -154,6 +161,7 @@ impl Store {
             ("cursor_owners", "view_revision", "INTEGER"),
             ("cursor_owners", "view_fingerprint", "TEXT"),
             ("events", "original_record_sha256", "TEXT"),
+            ("cursors", "feed", "TEXT"),
         ] {
             let mut statement = conn
                 .prepare(&format!("PRAGMA table_info({table})"))
@@ -168,6 +176,7 @@ impl Store {
                     .map_err(|_| StoreError::Storage)?;
             }
         }
+        backfill_changes(&conn)?;
         let mode: String = conn
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .map_err(|_| StoreError::Storage)?;
@@ -312,6 +321,30 @@ impl Store {
             })
     }
 
+    #[cfg(test)]
+    pub fn clear_changes_for_test(&self) -> Result<(), StoreError> {
+        self.with_write(|conn| {
+            conn.execute("DELETE FROM changes", [])
+                .map(|_| ())
+                .map_err(|_| StoreError::Storage)
+        })
+    }
+
+    /// Read the ordered change stream (`events.changes`). Same grant, cursor, and visibility
+    /// rules as `read_page`; each entry carries the event's current representation.
+    pub fn read_changes(
+        &self,
+        principal: &str,
+        world_id: &str,
+        after: Option<&str>,
+        can_read: bool,
+    ) -> Result<Value, ReadError> {
+        if !can_read {
+            return Err(ReadError::Forbidden);
+        }
+        self.with_write(|conn| read_changes_tx(conn, principal, world_id, after))
+    }
+
     pub fn read_prefix_page(
         &self,
         principal: &str,
@@ -369,6 +402,10 @@ impl Store {
                     params![event.to_string(), routing.to_string(), sequence],
                 )
                 .map_err(|_| StoreError::Storage)?;
+                let now: i64 = conn
+                    .query_row("SELECT unixepoch('now')", [], |row| row.get(0))
+                    .map_err(|_| StoreError::Storage)?;
+                record_change(conn, sequence, "redacted", now)?;
                 Ok(true)
             })();
             match outcome {
@@ -623,6 +660,7 @@ fn insert_event(
         ],
     )
     .map_err(|_| StoreError::Storage)?;
+    record_change(conn, sequence, "recorded", now)?;
     let receipt = json!({
         "protocol_version": "0.1-draft",
         "type": "receipt",
@@ -768,6 +806,7 @@ fn collaborate_tx(
                     params![tombstone.to_string(), row.sequence],
                 )
                 .map_err(|_| CollaborateError::Storage)?;
+                record_change(conn, row.sequence, "withdrawn", now)?;
                 let receipt = json!({
                     "protocol_version": "0.1-draft",
                     "type": "receipt",
@@ -1053,6 +1092,7 @@ fn insert_collaboration(
         ],
     )
     .map_err(|_| CollaborateError::Storage)?;
+    record_change(conn, sequence, "recorded", now)?;
     Ok(json!({
         "protocol_version": "0.1-draft",
         "type": "receipt",
@@ -1147,7 +1187,7 @@ fn read_page_tx(
             Some(token) => {
                 let row = conn
                     .query_row(
-                        "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1",
+                        "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1 AND feed IS NULL",
                         params![token],
                         |row| {
                             Ok((
@@ -1264,6 +1304,163 @@ fn read_page_tx(
             page["prefix_sha256"] = json!(next);
         }
         Ok(page)
+    })();
+    match outcome {
+        Ok(page) => {
+            conn.execute_batch("COMMIT")
+                .map_err(|_| ReadError::Storage)?;
+            Ok(page)
+        }
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+/// Append one change-stream row in the caller's write transaction.
+fn record_change(
+    conn: &Connection,
+    sequence: i64,
+    change: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO changes (event_sequence, change, changed_unix) VALUES (?1, ?2, ?3)",
+        params![sequence, change, now],
+    )
+    .map_err(|_| StoreError::Storage)?;
+    Ok(())
+}
+
+/// Give a history written before the change stream existed its rows: one `recorded` row per
+/// event in sequence order, stamped with the event timestamp, then one row for each current
+/// tombstone, stamped at migration time because the original removal time was not kept.
+/// Rows already present are left alone, so the step is idempotent.
+fn backfill_changes(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch(
+        "BEGIN IMMEDIATE;
+         INSERT INTO changes (event_sequence, change, changed_unix)
+           SELECT sequence, 'recorded', COALESCE(unixepoch(json_extract(event_json, '$.timestamp')), unixepoch('now'))
+           FROM events WHERE NOT EXISTS (
+             SELECT 1 FROM changes WHERE event_sequence = events.sequence AND change = 'recorded')
+           ORDER BY sequence;
+         INSERT INTO changes (event_sequence, change, changed_unix)
+           SELECT sequence, CASE json_extract(event_json, '$.kind') WHEN 'artifact.withdrawn' THEN 'withdrawn' ELSE 'redacted' END, unixepoch('now')
+           FROM events WHERE json_extract(event_json, '$.kind') IN ('artifact.withdrawn', 'event.redacted')
+             AND NOT EXISTS (SELECT 1 FROM changes WHERE event_sequence = events.sequence AND change <> 'recorded')
+           ORDER BY sequence;
+         COMMIT;",
+    )
+    .map_err(|_| {
+        let _ = conn.execute_batch("ROLLBACK");
+        StoreError::Storage
+    })
+}
+
+fn read_changes_tx(
+    conn: &mut Connection,
+    principal: &str,
+    world_id: &str,
+    after: Option<&str>,
+) -> Result<Value, ReadError> {
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|_| ReadError::Storage)?;
+    let outcome = (|| {
+        let mut current = policy(conn)?;
+        current.revision = conn
+            .query_row(
+                "SELECT view_revision FROM cursor_owners WHERE principal = ?1",
+                params![principal],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map_err(|_| ReadError::Storage)?
+            .flatten()
+            .unwrap_or(current.revision);
+        let start = match after {
+            None => 0,
+            Some(token) => {
+                let row = conn
+                    .query_row(
+                        "SELECT principal, last_sequence, revision FROM cursors WHERE token = ?1 AND feed = 'changes'",
+                        params![token],
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
+                    )
+                    .optional()
+                    .map_err(|_| ReadError::Storage)?;
+                let Some((owner, last, revision)) = row else {
+                    return Err(ReadError::InvalidCursor);
+                };
+                if owner != principal {
+                    return Err(ReadError::ForeignCursor);
+                }
+                if revision != current.revision {
+                    return Err(ReadError::Expired);
+                }
+                last
+            }
+        };
+        let limit = usize::try_from(PAGE_LIMIT).unwrap_or(100);
+        let mut statement = conn
+            .prepare(
+                "SELECT changes.change_seq, changes.change, changes.changed_unix,
+                        events.actor, events.event_json, events.message_json
+                 FROM changes JOIN events ON events.sequence = changes.event_sequence
+                 WHERE changes.change_seq > ?1 ORDER BY changes.change_seq ASC",
+            )
+            .map_err(|_| ReadError::Storage)?;
+        let scanned = statement
+            .query_map(params![start], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })
+            .map_err(|_| ReadError::Storage)?;
+        let mut visible = Vec::new();
+        let mut has_more = false;
+        let mut last = start;
+        for row in scanned {
+            let (change_seq, change, changed_unix, actor, event_json, message_json) =
+                row.map_err(|_| ReadError::Storage)?;
+            // The event's current audience decides; a hidden change leaves no trace.
+            if !visible_to(current.visibility, principal, &actor, &message_json) {
+                continue;
+            }
+            if visible.len() == limit {
+                has_more = true;
+                break;
+            }
+            let event: Value = serde_json::from_str(&event_json).map_err(|_| ReadError::Storage)?;
+            visible.push(json!({
+                "change": change,
+                "changed_at": unix_to_rfc3339(changed_unix).ok_or(ReadError::Storage)?,
+                "event": event
+            }));
+            last = change_seq;
+        }
+        drop(statement);
+        let token = cursor_at_feed(
+            conn,
+            principal,
+            current.revision,
+            last,
+            None,
+            Some("changes"),
+        )?;
+        Ok(json!({
+            "protocol_version": "0.1-draft",
+            "type": "change_page",
+            "world": world_id,
+            "changes": visible,
+            "next_cursor": token,
+            "has_more": has_more
+        }))
     })();
     match outcome {
         Ok(page) => {
@@ -1417,7 +1614,7 @@ fn check_prefix_condition(
         .unwrap_or(current.revision);
     let row = conn
         .query_row(
-            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1",
+            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1 AND feed IS NULL",
             params![cursor],
             |row| {
                 Ok((
@@ -1508,9 +1705,22 @@ fn cursor_at_prefix(
     last_sequence: i64,
     prefix: Option<&str>,
 ) -> Result<String, ReadError> {
+    cursor_at_feed(conn, principal, revision, last_sequence, prefix, None)
+}
+
+/// `feed` is `None` for event cursors and `Some("changes")` for change-stream cursors, so a
+/// token from one feed never resumes the other. Both share the principal's cursor quota.
+fn cursor_at_feed(
+    conn: &Connection,
+    principal: &str,
+    revision: i64,
+    last_sequence: i64,
+    prefix: Option<&str>,
+    feed: Option<&str>,
+) -> Result<String, ReadError> {
     let saved: Option<String> = conn.query_row(
-            "SELECT token FROM cursors WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3 AND prefix_sha256 IS ?4 LIMIT 1",
-            params![principal, revision, last_sequence, prefix], |row| row.get(0),
+            "SELECT token FROM cursors WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3 AND prefix_sha256 IS ?4 AND feed IS ?5 LIMIT 1",
+            params![principal, revision, last_sequence, prefix, feed], |row| row.get(0),
         ).optional().map_err(|_| ReadError::Storage)?;
     if let Some(saved) = saved {
         return Ok(saved);
@@ -1528,8 +1738,8 @@ fn cursor_at_prefix(
     }
     let token = new_token(conn)?;
     conn.execute(
-        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![token, principal, last_sequence, revision, prefix],
+        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![token, principal, last_sequence, revision, prefix, feed],
     )
     .map_err(|_| ReadError::Storage)?;
     Ok(token)

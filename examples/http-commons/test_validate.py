@@ -31,6 +31,8 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "references.withdrawn_target", "references.unknown_target", "references.wrong_type",
         "references.invalid",
         "charter.descriptor", "charter.addressed", "charter.history",
+        "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
+        "changes.pagination", "changes.cursor_errors",
     })
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",

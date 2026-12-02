@@ -1344,6 +1344,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     boundaries::collaboration(input.world, &ctx, &submit, cases);
     references::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
+    changes::run(input.world, input.discovery, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {
         Ok(recorded) => {
             cases.push(Case::passed("collaborate.revision"));
@@ -2324,6 +2325,7 @@ mod tests;
 
 mod adversarial;
 mod boundaries;
+mod changes;
 mod charter;
 mod collaboration_retries;
 mod concurrent_revisions;

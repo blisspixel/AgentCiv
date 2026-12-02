@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1474,11 +1475,11 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        self.assertEqual(summary["skipped"], 8)
-        self.assertEqual(summary["passed"], 84)
+        self.assertEqual(summary["skipped"], 9)
+        self.assertEqual(summary["passed"], 89)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 92)
+        self.assertEqual(len(ids), 98)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1487,6 +1488,7 @@ class PublicRunnerTest(unittest.TestCase):
             "prefix.hidden",
             "conditional_submit.hidden",
             "references.hidden_target",
+            "changes.hidden",
             "collaborate.hidden_visibility",
             "collaborate.hidden_derivation",
             "collaborate.hidden_objection",
@@ -2328,6 +2330,11 @@ class CharterTests(unittest.TestCase):
             self.assertEqual(at(events[1], "body", "charter"), {
                 "sha256": second_sha, "previous_sha256": first_sha, "version": 2,
                 "media_type": "text/markdown", "byte_length": len(second)})
+            status, _, payload = request("GET", f"{server.origin}/changes", "reader-token-value")
+            self.assertEqual(status, 200)
+            self.assertEqual([(entry["change"], at(entry, "event", "sequence"))
+                              for entry in dicts(at(json_body(payload), "changes"))],
+                             [("recorded", events[0]["sequence"]), ("recorded", events[1]["sequence"])])
             self.assertEqual(request("GET", f"{server.origin}/charter")[2], second)
             self.assertEqual(request("GET", f"{server.origin}/charter/sha256/{first_sha}")[2], first)
             self.stop(server)
@@ -2386,6 +2393,142 @@ class CharterTests(unittest.TestCase):
                 path.write_text(json.dumps({**file, **bad}), encoding="utf-8")
                 with self.assertRaises(host.ConfigError):
                     host.load_config(path)
+
+
+class ChangeStreamTests(unittest.TestCase):
+    """`events.changes`: an ordered change stream with its own principal-bound cursors."""
+
+    def start(self, directory: Path, visibility: str = "members") -> host.CommonsServer:
+        server = host.start_server(config(directory, visibility=visibility, max_payload_bytes=8192))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def page(self, server: host.CommonsServer, path: str, token: str) -> dict[str, object]:
+        status, headers, payload = request("GET", f"{server.origin}{path}", token)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(headers["cache-control"], "no-store")
+        return json_body(payload)
+
+    def problem(self, server: host.CommonsServer, path: str, token: str | None) -> tuple[int, object]:
+        status, _, payload = request("GET", f"{server.origin}{path}", token)
+        return status, json_body(payload).get("code")
+
+    @staticmethod
+    def post(server: host.CommonsServer, record: dict[str, object], token: str = "writer-token-value") -> dict[str, object]:
+        status, _, payload = request("POST", f"{server.origin}/collaborate", token, json.dumps(record).encode())
+        if status != 200:
+            raise AssertionError(payload)
+        return json_body(payload)
+
+    @staticmethod
+    def withdrawal(record_id: str) -> dict[str, object]:
+        return {"protocol_version": "0.1-draft", "type": "withdrawal", "id": record_id, "world": "civ:local",
+                "from": "agent:abc123", "artifact_id": "artifact:plan", "target_from": "agent:abc123", "revision": 1}
+
+    def test_withdrawal_after_a_cursor_is_seen_by_changes_and_not_by_events(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary), "addressed")
+            status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+            descriptor = json_body(payload)
+            self.assertIn("events.changes", expect_list(descriptor["capabilities"]))
+            self.assertEqual(at(descriptor, "endpoints", "changes"), f"{server.origin}/changes")
+            self.assertEqual(at(descriptor, "authentication", "changes"), "bearer")
+            receipt = self.post(server, artifact_revision("submission:one", "agent:abc123", ["agent:reader"]))
+            events = self.page(server, "/events", "reader-token-value")
+            changes = self.page(server, "/changes", "reader-token-value")
+            entries = dicts(changes["changes"])
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["change"], "recorded")
+            recorded = expect_dict(entries[0]["event"])
+            self.assertEqual(recorded["id"], receipt["event_id"])
+            self.assertEqual(entries[0]["changed_at"], recorded["timestamp"])
+            withdraw = self.withdrawal("submission:withdraw")
+            first = self.post(server, withdraw)
+            self.assertEqual(self.post(server, withdraw), first)
+            after_events = self.page(server, f"/events?after={expect_str(events['next_cursor'])}", "reader-token-value")
+            self.assertEqual(after_events["events"], [])
+            after = self.page(server, f"/changes?after={expect_str(changes['next_cursor'])}", "reader-token-value")
+            later = dicts(after["changes"])
+            self.assertEqual(len(later), 1)
+            self.assertEqual(later[0]["change"], "withdrawn")
+            tombstone = expect_dict(later[0]["event"])
+            for field in ("id", "sequence", "timestamp"):
+                self.assertEqual(tombstone[field], recorded[field])
+            self.assertEqual((tombstone["kind"], tombstone["body"]), ("artifact.withdrawn", {}))
+            full = dicts(self.page(server, "/changes", "reader-token-value")["changes"])
+            self.assertEqual([entry["change"] for entry in full], ["recorded", "withdrawn"])
+            self.assertEqual(at(full[0], "event", "body"), {})
+            again = self.page(server, f"/changes?after={expect_str(after['next_cursor'])}", "reader-token-value")
+            self.assertEqual(again["next_cursor"], after["next_cursor"])
+
+    def test_hidden_changes_leave_no_entry_and_no_token_change(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary), "addressed")
+            start = self.page(server, "/changes", "second-writer-token")
+            cursor = expect_str(start["next_cursor"])
+            self.post(server, artifact_revision("submission:private", "agent:abc123", ["agent:reader"]))
+            self.post(server, self.withdrawal("submission:private-withdraw"))
+            after = self.page(server, f"/changes?after={cursor}", "second-writer-token")
+            self.assertEqual((after["changes"], after["next_cursor"]), ([], cursor))
+            self.assertEqual(len(expect_list(self.page(server, "/changes", "reader-token-value")["changes"])), 2)
+
+    def test_change_cursors_fail_like_event_cursors_and_never_cross_feeds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary))
+            self.assertEqual(self.problem(server, "/changes", None), (401, "authentication_required"))
+            self.assertEqual(self.problem(server, "/changes", "writer-only-token"), (403, "forbidden"))
+            for query in ("?after=", "?after=unknown", "?after=a&after=b"):
+                self.assertEqual(self.problem(server, f"/changes{query}", "reader-token-value"), (400, "invalid_cursor"))
+            change_cursor = expect_str(self.page(server, "/changes", "reader-token-value")["next_cursor"])
+            event_cursor = expect_str(self.page(server, "/events", "reader-token-value")["next_cursor"])
+            self.assertEqual(self.problem(server, f"/events?after={change_cursor}", "reader-token-value"), (400, "invalid_cursor"))
+            self.assertEqual(self.problem(server, f"/changes?after={event_cursor}", "reader-token-value"), (400, "invalid_cursor"))
+            self.assertEqual(self.problem(server, f"/changes?after={change_cursor}", "writer-token-value"), (403, "forbidden"))
+            status, _, payload = request(
+                "POST", f"{server.origin}/submit", "writer-token-value",
+                message("message:cond", "agent:abc123", recipients=["agent:reader"]),
+                extra_headers=[("AgentCiv-If-Prefix-Sha256", "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101"),
+                               ("AgentCiv-If-Prefix-Cursor", change_cursor)])
+            self.assertEqual((status, json_body(payload)["code"]), (410, "cursor_expired"))
+
+    def test_pagination_is_bounded_and_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            server = self.start(Path(temporary))
+            for index in range(105):
+                status, _, _ = request("POST", f"{server.origin}/submit", "writer-token-value",
+                                       message(f"message:{index}", "agent:abc123", recipients=["agent:reader"]))
+                self.assertEqual(status, 200)
+            first = self.page(server, "/changes", "reader-token-value")
+            self.assertEqual((len(expect_list(first["changes"])), first["has_more"]), (100, True))
+            second = self.page(server, f"/changes?after={expect_str(first['next_cursor'])}", "reader-token-value")
+            self.assertEqual((len(expect_list(second["changes"])), second["has_more"]), (5, False))
+            sequences = [at(entry, "event", "sequence") for entry in dicts(first["changes"]) + dicts(second["changes"])]
+            self.assertEqual(sequences, list(range(1, 106)))
+
+    def test_policy_change_expires_and_legacy_history_is_backfilled(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            store = host.Store(config(directory))
+            store.collaborate("agent:abc123", json.dumps(artifact_revision("submission:one", "agent:abc123", ["agent:reader"])).encode())
+            store.submit("agent:abc123", message("message:two", "agent:abc123", recipients=["agent:reader"]))
+            cursor = expect_str(store.read_changes("agent:reader", None, True)["next_cursor"])
+            store.collaborate("agent:abc123", json.dumps(self.withdrawal("submission:withdraw")).encode())
+            with self.assertRaises(host.ReadForbidden):
+                store.read_changes("agent:reader", None, False)
+            narrowed = host.Store(config(directory, visibility="sender_only"))
+            with self.assertRaises(host.CursorExpired):
+                narrowed.read_changes("agent:reader", cursor, True)
+            connection = sqlite3.connect(directory / "world.sqlite")
+            connection.execute("DELETE FROM changes")
+            connection.commit()
+            connection.close()
+            reopened = host.Store(config(directory))
+            rows = [(entry["change"], at(entry, "event", "sequence"))
+                    for entry in dicts(reopened.read_changes("agent:abc123", None, True)["changes"])]
+            self.assertEqual(rows, [("recorded", 1), ("recorded", 2), ("withdrawn", 1)])
+            again = host.Store(config(directory))
+            self.assertEqual(len(expect_list(again.read_changes("agent:abc123", None, True)["changes"])), 3)
 
 
 if __name__ == "__main__":

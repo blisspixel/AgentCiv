@@ -23,6 +23,8 @@ info:
     - `docs/PREFIX_VIEW.md` defines the optional `events.prefix.validate` query mode.
     - `docs/ROOM_CHARTER.md` defines the optional `world.charter` content-addressed
       charter (`GET /charter`, `GET /charter/sha256/{digest}`, `charter.changed` events).
+    - `docs/CHANGE_STREAM.md` defines the optional `events.changes` ordered change
+      stream (`GET /changes`).
     - `docs/CONDITIONAL_SUBMIT.md` defines the optional `submit.prefix.condition`
       conditional submission headers (`AgentCiv-If-Prefix-Sha256` and
       `AgentCiv-If-Prefix-Cursor`) on `POST /submit` and `POST /collaborate`.
@@ -333,6 +335,128 @@ paths:
                 title: Not found
                 status: 404
                 code: not_found
+  /changes:
+    get:
+      tags:
+        - events
+      operationId: readChanges
+      summary: Read the ordered change stream
+      description: |
+        Optional `events.changes` capability (`docs/CHANGE_STREAM.md`), available only
+        when discovery advertises it with `endpoints.changes`. Returns up to 100 changes
+        to permitted history in the order the host made them: `recorded` for an appended
+        event, `withdrawn` for an author withdrawal, and `redacted` for an operator
+        redaction. Each entry carries the event's current representation, so withdrawn
+        content is never replayed. A reader polling `/events?after=` cannot see a later
+        withdrawal of an older event; this stream shows it. Cursors are opaque, bound to
+        the principal and view revision, and never interchangeable with `/events` cursors.
+        Changes to events the caller cannot see produce no entry and no cursor change.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Opaque exclusive cursor returned as `next_cursor` by a prior change page. Empty, unknown, repeated, and `/events` cursors are rejected with `400 invalid_cursor`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Ordered page of visible changes
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangePage"
+        "400":
+          description: Malformed, unknown, repeated, empty, or `/events` cursor (`invalid_cursor`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/invalid_cursor
+                title: Cursor is malformed
+                status: 400
+                code: invalid_cursor
+        "401":
+          description: Missing or invalid bearer credential (`authentication_required`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            WWW-Authenticate:
+              $ref: "#/components/headers/WwwAuthenticateBearer"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/authentication_required
+                title: Authentication required
+                status: 401
+                code: authentication_required
+        "403":
+          description: Principal lacks read access or cursor belongs to another principal (`forbidden`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/forbidden
+                title: Read access is required
+                status: 403
+                code: forbidden
+        "410":
+          description: Cursor expired after a visibility, retention, or read-grant change (`cursor_expired`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/cursor_expired
+                title: Cursor can no longer resume
+                status: 410
+                code: cursor_expired
+        "429":
+          description: Caller cursor capacity exhausted (`cursor_capacity`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/cursor_capacity
+                title: Caller cursor capacity is exhausted
+                status: 429
+                code: cursor_capacity
+        "500":
+          description: Host storage failure (`storage_failed`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/storage_failed
+                title: Changes could not be read
+                status: 500
+                code: storage_failed
   /submit:
     post:
       tags:
@@ -761,7 +885,8 @@ components:
             repository include `collaboration.submit`, `collaboration.references`
             (advertised alongside `collaboration.submit`), `events.prefix.validate`,
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
-            and `world.charter` (with `endpoints.charter` and a `charter` object).
+            `world.charter` (with `endpoints.charter` and a `charter` object),
+            and `events.changes` (with `endpoints.changes`).
           items:
             type: string
             minLength: 1
@@ -1049,6 +1174,52 @@ components:
           maxItems: 100
           items:
             $ref: "#/components/schemas/Event"
+        next_cursor:
+          type: string
+          minLength: 1
+        has_more:
+          type: boolean
+      additionalProperties: true
+    ChangePage:
+      title: AgentCiv HTTP Commons ordered change page, draft 0.1
+      description: Normative JSON Schema is `schemas/change-page.schema.json`. Returned by the optional `events.changes` endpoint.
+      type: object
+      required:
+        - protocol_version
+        - type
+        - world
+        - changes
+        - next_cursor
+        - has_more
+      properties:
+        protocol_version:
+          const: 0.1-draft
+        type:
+          const: change_page
+        world:
+          type: string
+          minLength: 1
+        changes:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required:
+              - change
+              - changed_at
+              - event
+            properties:
+              change:
+                enum:
+                  - recorded
+                  - withdrawn
+                  - redacted
+              changed_at:
+                type: string
+                format: date-time
+              event:
+                $ref: "#/components/schemas/Event"
+            additionalProperties: true
         next_cursor:
           type: string
           minLength: 1

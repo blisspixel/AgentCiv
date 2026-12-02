@@ -31,6 +31,7 @@ HIDDEN_CASES = {
     "collaborate.hidden_decline",
     "collaborate.hidden_withdrawal",
     "references.hidden_target",
+    "changes.hidden",
 }
 LIFECYCLE_CASES = {
     "prepare": {"lifecycle.world", "lifecycle.collaboration", "lifecycle.fresh", "lifecycle.seed", "lifecycle.checkpoint"},
@@ -102,6 +103,8 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "references.withdrawn_target", "references.unknown_target", "references.wrong_type",
         "references.invalid",
         "charter.descriptor", "charter.addressed", "charter.history",
+        "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
+        "changes.pagination", "changes.cursor_errors",
     }
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
