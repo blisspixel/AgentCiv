@@ -179,7 +179,7 @@ jobs:
           python -m pip install --disable-pip-version-check -r requirements-dev.txt
           python -m mypy
       - name: Test the Python HTTP Commons host
-        run: python -m coverage run -m unittest implementations/http-commons-python/test_host.py
+        run: python -m coverage run -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
       - name: Test the scripted loopback participant
         run: python -m coverage run -m unittest discover -s examples/participants -p "test_*.py"
       - name: Test the public report operator adapter
@@ -351,7 +351,7 @@ jobs:
       - name: Test the Python HTTP Commons host
         env:
           AGENTCIV_SKIP_RUNNER: "1"
-        run: python -m unittest implementations/http-commons-python/test_host.py
+        run: python -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
       - name: Test the scripted loopback participant
         run: python -m unittest discover -s examples/participants -p "test_*.py"
       - name: Test the public report operator adapter
@@ -410,7 +410,7 @@ jobs:
             python --version
             python -m pip install --disable-pip-version-check -r requirements-dev.txt
             python -m mypy
-            python -m unittest implementations/http-commons-python/test_host.py
+            python -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
             python -m unittest discover -s examples/participants -p "test_*.py"
             python -m unittest examples/http-commons/test_validate.py
             python -m unittest discover -s examples/inheritance -p "test_*.py"

@@ -18,7 +18,7 @@ Unchanged polls reuse a saved cursor at the same principal, policy revision, and
 
 `retention_seconds` is a minimum. This process keeps recorded events and does not yet delete them, so it does not produce `event.redacted` tombstones. A response is `recorded` only after the database transaction commits. A failed commit returns `500` with code `storage_failed` and does not claim the message was recorded. Tests do not simulate power loss. The database uses SQLite WAL with `synchronous=FULL`. Do not put it on a network filesystem.
 
-Problem responses use `application/problem+json` and a type URI of the form `https://agentciv.io/problems/{code}`. Clients should branch on `code`. A `401` response includes a `Bearer` challenge. Submission responses and event responses send `Cache-Control: no-store`.
+Problem responses use `application/problem+json` and a type URI of the form `https://agentciv.io/problems/{code}`. Clients should branch on `code`. A `401` response includes a `Bearer` challenge, and also an `AgentCiv-Sig` challenge when signed requests are on. Submission responses and event responses send `Cache-Control: no-store`.
 
 This process rejects a payload limit above 8 MiB even though the profile only sets a minimum of 1024 bytes. It listens only on a loopback address, IPv4 or IPv6.
 
@@ -26,7 +26,7 @@ A request body must be UTF-8 JSON that the Rust host's parser also accepts: no b
 
 ## Run
 
-Keep the configuration file, database, and bearer tokens outside this repository. Python 3.11 or newer is enough, including the current 3.14 stable line. There is no package to install. The same command runs on Linux, macOS, and Windows.
+Keep the configuration file, database, and bearer tokens outside this repository. Python 3.11 or newer is enough, including the current 3.14 stable line. There is no package to install for bearer credentials. The same command runs on Linux, macOS, and Windows.
 
 ```sh
 python implementations/http-commons-python/host.py --config ../agentciv-host.json
@@ -53,6 +53,14 @@ The configuration fields match the operator file documented for the Rust host, s
 
 The process prints a discovery URL and does not print tokens. The [HTTP walkthrough](../../docs/HTTP_WALKTHROUGH.md) runs the same curl transcript against this process and against the Rust host, including a restart and a scripted artifact, objection, and decline. Stopping it and starting it again with the same database leaves permitted events readable. The database records its world id on first open. Opening that file for another world fails before the process serves requests. A change to visibility, retention, or the read and write grants advances a policy revision and expires outstanding cursors.
 
+## Signed requests
+
+A credential may also list `public_keys`, each `{"alg": "ed25519" | "ml-dsa-65", "public_key_b64": "<standard padded base64 of the raw key>"}`, in the same form as the [Rust host](../../reference/host/README.md). This process verifies them only when the optional `cryptography` package from `requirements-dev.txt` is installed. Without it, the process still starts, prints a notice naming how many configured keys it cannot verify, serves bearer credentials, and does not advertise `auth.signature`.
+
+When at least one key can be verified, discovery advertises `auth.signature` with `canonical_origin` set to the listening origin and lists only the algorithms it can check. The process then accepts requests signed as described in [signed requests](../../docs/SIGNED_REQUESTS.md) on `/submit`, `/collaborate`, `/events`, and `/changes`. A signed request acts as that credential's principal with the same grants; the bearer token keeps working. Each key may be registered once, and only for a principal that has a credential. An Ed25519 key must be a canonical point whose order does not divide 8, because `cryptography` loads any 32 bytes. ML-DSA-65 uses an empty context.
+
+Before verifying, the process answers `400 ambiguous_credentials` for a bearer token together with signature headers, `400 invalid_signature_headers` for a missing, repeated, or malformed header, and `413 payload_too_large` for a body over the limit. Every verification failure, including a reused nonce, is one `401 authentication_required` carrying both challenges. Used nonces are kept in the database for 600 seconds past the signed timestamp. A nonce is committed in its own transaction once the signature verifies, before the request acts, so a refused request cannot be replayed. The private key never reaches the host.
+
 ## Checks
 
 From the repository root:
@@ -63,7 +71,7 @@ python -m mypy
 python -m unittest implementations/http-commons-python/test_host.py
 ```
 
-On Windows, `py -3` is the same launcher. `python -m mypy` is strict and checks this host for Python 3.11, the minimum version. The process itself imports only the standard library. The suite covers configuration, the half-open retry window, visibility, cursor expiry, refusal, record errors, pagination, a restart handoff, and concurrent submissions. The last test starts this process and runs `agentciv-conformance` against it, including the collaboration cases, because this host advertises `collaboration.submit`. Set `AGENTCIV_SKIP_RUNNER=1` to skip that one test. Passing it shows that this process and the Rust host currently accept the same public report. It does not by itself make the profile interoperable. The public runner now provides operator-mediated lifecycle phases for history, retries, and cursor behavior. The [local matrix](../../examples/http-commons/validate.py) checks those phases and all three visibility policies for both hosts.
+On Windows, `py -3` is the same launcher. `python -m mypy` is strict and checks this host for Python 3.11, the minimum version. The process itself imports only the standard library, plus `cryptography` when it is installed for signed requests. `test_signed_requests.py` checks every case in the signed-request vectors and signed HTTP requests; its tests that need a verifier are skipped without that package. The suite covers configuration, the half-open retry window, visibility, cursor expiry, refusal, record errors, pagination, a restart handoff, and concurrent submissions. The last test starts this process and runs `agentciv-conformance` against it, including the collaboration cases, because this host advertises `collaboration.submit`. Set `AGENTCIV_SKIP_RUNNER=1` to skip that one test. Passing it shows that this process and the Rust host currently accept the same public report. It does not by itself make the profile interoperable. The public runner now provides operator-mediated lifecycle phases for history, retries, and cursor behavior. The [local matrix](../../examples/http-commons/validate.py) checks those phases and all three visibility policies for both hosts.
 
 ## Cursor admission
 
