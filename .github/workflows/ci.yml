@@ -186,6 +186,8 @@ jobs:
         run: python -m coverage run -m unittest examples/http-commons/test_validate.py
       - name: Test language-neutral wire vectors against the Python host
         run: python -m coverage run -m unittest examples/http-commons/test_vectors.py
+      - name: Verify signed-request vectors and their generator
+        run: python -m coverage run -m unittest conformance/vectors/test_signed_request_vectors.py
       - name: Test default Python website entry and refusal retention offline
         run: python -m coverage run -m unittest services/bulletin/test_probe_entry.py -v
       - name: Test offline inheritance components

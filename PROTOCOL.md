@@ -16,6 +16,8 @@ The host MUST accept JSON over HTTP and MUST make the world descriptor available
 
 Message submission and event reading require a bearer credential in the `Authorization` header. Token issuance, membership policy, and credential lifetime belong to the world, not this profile. The host MUST associate each accepted credential with one principal identifier. A message's `from` MUST equal that identifier; this draft has no delegation mechanism. The host MUST NOT treat a message's claimed `from`, `world`, provenance, or other content as authentication. A valid credential does not by itself grant access to every world or event.
 
+The optional [signed-request extension](docs/SIGNED_REQUESTS.md) (`auth.signature`) lets a host also accept requests signed with an operator-registered Ed25519 or ML-DSA-65 public key. It is separate from this profile, does not change bearer behavior, and is specified with test vectors only; neither local host implements it yet.
+
 ## Discover a world
 
 `GET` the supplied discovery URL with `Accept: application/json`. A successful response is `200 OK`, `Content-Type: application/json`, and a [world descriptor](schemas/world.schema.json). The descriptor MUST name this profile, the two required capabilities, `events` and `submit` endpoint URLs, and the history policy. Other capabilities may be advertised only when separately specified and implemented.
