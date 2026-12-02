@@ -1,5 +1,6 @@
 //! Real cryptographic seal vectors: deterministic generation from fixed seeds, recorded
-//! conformance vectors, RFC 8032 and RFC 10073 known-answer tests, and negative cases.
+//! conformance vectors, RFC 8032 and RFC 10073 known-answer tests, and negative cases. The NIST
+//! ACVP SLH-DSA known-answer tests are in `slh_dsa_acvp.rs`.
 //!
 //! Regenerate `conformance/vectors/archive-seal-crypto-vectors.json` with
 //! `AGENTCIV_WRITE_SEAL_CRYPTO_VECTORS=1 cargo test -p agentciv-archive --features pq-seal
@@ -102,6 +103,50 @@ mod pq {
             .sign_deterministic(message, ctx)
             .expect("deterministic ML-DSA-65 signature")
             .encode()
+            .to_vec()
+    }
+}
+
+#[cfg(feature = "pq-seal")]
+mod slh {
+    //! Deterministic FIPS 205 SLH-DSA-SHA2-128s signing for the recorded vectors.
+
+    use fips205::slh_dsa_sha2_128s::{KG, N, PrivateKey};
+    use fips205::traits::{KeyGen, SerDes, Signer};
+    use fips205::{CryptoRng, RngCore, RngError};
+
+    /// Deterministic signing draws no randomness; any draw is a test failure.
+    struct NoRandomness;
+
+    impl RngCore for NoRandomness {
+        fn next_u32(&mut self) -> u32 {
+            unreachable!("deterministic SLH-DSA signing draws no randomness")
+        }
+        fn next_u64(&mut self) -> u64 {
+            unreachable!("deterministic SLH-DSA signing draws no randomness")
+        }
+        fn fill_bytes(&mut self, _dest: &mut [u8]) {
+            unreachable!("deterministic SLH-DSA signing draws no randomness")
+        }
+        fn try_fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), RngError> {
+            unreachable!("deterministic SLH-DSA signing draws no randomness")
+        }
+    }
+
+    impl CryptoRng for NoRandomness {}
+
+    /// FIPS 205 Algorithm 21 from the three seeds; returns `(PK, SK)` encodings.
+    pub fn keygen(seeds: [[u8; N]; 3]) -> (Vec<u8>, Vec<u8>) {
+        let (public, private) = KG::keygen_from_seed(&seeds[0], &seeds[1], &seeds[2]);
+        (public.into_bytes().to_vec(), private.into_bytes().to_vec())
+    }
+
+    /// FIPS 205 Algorithm 22 deterministic variant (`opt_rand = PK.seed`).
+    pub fn sign(private: &[u8], message: &[u8], ctx: &[u8]) -> Vec<u8> {
+        PrivateKey::try_from_bytes(private.try_into().unwrap())
+            .unwrap()
+            .try_sign_with_rng(&mut NoRandomness, message, ctx, false)
+            .unwrap()
             .to_vec()
     }
 }
@@ -540,6 +585,181 @@ fn generate_pq(
             TEST_KEY_NOTE,
         ),
     ));
+    generate_slh(bundle, keys, positive, negatives);
+}
+
+#[cfg(feature = "pq-seal")]
+fn generate_slh(
+    bundle: &str,
+    keys: &mut Map<String, Value>,
+    positive: &mut Vec<Value>,
+    negatives: &mut Vec<Value>,
+) {
+    use fips205::slh_dsa_sha2_128s::N;
+    // ---- FIPS 205 SLH-DSA-SHA2-128s (pure, empty context) ----
+    let derive = |name: &str| {
+        let labels = ["SK.seed", "SK.prf", "PK.seed"]
+            .map(|part| seed_label(&format!("slh-dsa-sha2-128s key {name} {part}")));
+        let seeds = labels.clone().map(|label| {
+            let mut part = [0u8; N];
+            part.copy_from_slice(&seed(&label)[..N]);
+            part
+        });
+        let (public, private) = slh::keygen(seeds);
+        (labels, public, private)
+    };
+    let (a_labels, a_pk, a_sk) = derive("A");
+    let (b_labels, b_pk, b_sk) = derive("B");
+    for (name, labels, public, private) in [
+        ("slh_dsa_sha2_128s_a", &a_labels, &a_pk, &a_sk),
+        ("slh_dsa_sha2_128s_b", &b_labels, &b_pk, &b_sk),
+    ] {
+        keys.insert(
+            name.into(),
+            json!({"alg":"slh-dsa-sha2-128s","requires_feature":PQ,
+                "derivation": format!(
+                    "SK.seed = SHA-256(ASCII {:?})[0..16]; SK.prf = SHA-256(ASCII {:?})[0..16]; PK.seed = SHA-256(ASCII {:?})[0..16]; FIPS 205 slh_keygen_internal(SK.seed, SK.prf, PK.seed)",
+                    labels[0], labels[1], labels[2]),
+                "fips205_private_key_hex": hex(private),
+                "private_key_layout": "SK.seed (16 B) || SK.prf (16 B) || PK.seed (16 B) || PK.root (16 B)",
+                "pubkey_layout": "PK.seed (16 B) || PK.root (16 B)",
+                "pubkey_b64": encode_base64(public)}),
+        );
+    }
+    let parts = SealParts {
+        alg: SealAlgorithm::SlhDsaSha2_128s,
+        pubkey: a_pk.clone(),
+        sealed_at: SEALED_AT,
+    };
+    let preimage = parts.preimage(bundle);
+    let signature = slh::sign(&a_sk, preimage.as_bytes(), b"");
+    positive.push(json!({
+        "id": "slh-dsa-sha2-128s-seal",
+        "alg": "slh-dsa-sha2-128s",
+        "requires_feature": PQ,
+        "key": "slh_dsa_sha2_128s_a",
+        "signing": "FIPS 205 SLH-DSA-SHA2-128s pure slh_sign (Algorithm 22), deterministic variant (opt_rand = PK.seed), empty ctx, so M' = 0x00 || 0x00 || M over the exact ASCII preimage bytes",
+        "preimage_utf8": preimage,
+        "preimage_sha256": compute_seal_preimage_sha256(&preimage),
+        "seal": seal_value(&parts.seal(bundle, &signature, TEST_KEY_NOTE)),
+    }));
+    // FIPS 205 Section 9.2 layout for n = 16, k = 14, a = 12, d = 7, h' = 9, len = 35:
+    // R (16 B) || SIG_FORS (k (1 + a) n = 2912 B) || SIG_HT (d layers of (len + h') n = 704 B).
+    const FORS_START: usize = 16;
+    const HT_START: usize = FORS_START + 2912;
+    const LAYER_BYTES: usize = 704;
+    let mut flips = vec![
+        ("randomizer", 0, "byte 0 (randomizer R)".to_owned()),
+        (
+            "fors",
+            FORS_START + 1456,
+            "byte 1472 (inside SIG_FORS)".to_owned(),
+        ),
+    ];
+    for layer in 0..7 {
+        let index = HT_START + layer * LAYER_BYTES + 352;
+        flips.push((
+            [
+                "ht-layer-0",
+                "ht-layer-1",
+                "ht-layer-2",
+                "ht-layer-3",
+                "ht-layer-4",
+                "ht-layer-5",
+                "ht-layer-6",
+            ][layer],
+            index,
+            format!("byte {index} (inside hypertree layer {layer} of 7)"),
+        ));
+    }
+    for (region, index, where_) in flips {
+        negatives.push(negative(
+            &format!("slh-dsa-sha2-128s-{region}-bit-flip"),
+            SealAlgorithm::SlhDsaSha2_128s,
+            Some(PQ),
+            &format!("positive slh-dsa-sha2-128s-seal with bit 0 of signature {where_} flipped"),
+            None,
+            Some(SealError::CryptographicVerificationFailed),
+            &parts.seal(bundle, &flip_bit(&signature, index), TEST_KEY_NOTE),
+        ));
+    }
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-wrong-context",
+        SealAlgorithm::SlhDsaSha2_128s,
+        Some(PQ),
+        "SLH-DSA-SHA2-128s signature over the preimage made with ctx = ASCII \"agentciv\" instead of the empty ctx",
+        None,
+        Some(SealError::CryptographicVerificationFailed),
+        &parts.seal(
+            bundle,
+            &slh::sign(&a_sk, preimage.as_bytes(), b"agentciv"),
+            TEST_KEY_NOTE,
+        ),
+    ));
+    let wrong_key = SealParts {
+        alg: SealAlgorithm::SlhDsaSha2_128s,
+        pubkey: b_pk.clone(),
+        sealed_at: SEALED_AT,
+    };
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-wrong-key",
+        SealAlgorithm::SlhDsaSha2_128s,
+        Some(PQ),
+        "signature by key A over the preimage naming key A, presented with key B and key B's key_id",
+        None,
+        Some(SealError::CryptographicVerificationFailed),
+        &wrong_key.seal(bundle, &signature, TEST_KEY_NOTE),
+    ));
+    let _ = b_sk;
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-truncated-signature",
+        SealAlgorithm::SlhDsaSha2_128s,
+        Some(PQ),
+        "positive slh-dsa-sha2-128s-seal signature truncated by one byte (7855 bytes)",
+        Some(SealError::InvalidSignatureLength),
+        None,
+        &parts.seal(bundle, &signature[..signature.len() - 1], TEST_KEY_NOTE),
+    ));
+    let mut extended = signature.clone();
+    extended.push(0);
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-extended-signature",
+        SealAlgorithm::SlhDsaSha2_128s,
+        Some(PQ),
+        "positive slh-dsa-sha2-128s-seal signature with one zero byte appended (7857 bytes)",
+        Some(SealError::InvalidSignatureLength),
+        None,
+        &parts.seal(bundle, &extended, TEST_KEY_NOTE),
+    ));
+    let ml_label = seed_label("ml-dsa-65 seed A");
+    let as_ml = SealParts {
+        alg: SealAlgorithm::MlDsa65,
+        pubkey: pq::public(&seed(&ml_label)),
+        sealed_at: SEALED_AT,
+    };
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-signature-presented-as-ml-dsa-65",
+        SealAlgorithm::MlDsa65,
+        Some(PQ),
+        "the 7856-byte SLH-DSA signature presented under alg ml-dsa-65 with the ml_dsa_65_a key; ML-DSA-65 signatures are 3309 bytes",
+        Some(SealError::InvalidSignatureLength),
+        None,
+        &as_ml.seal(bundle, &signature, TEST_KEY_NOTE),
+    ));
+    let as_composite = SealParts {
+        alg: SealAlgorithm::Ed25519MlDsa65,
+        pubkey: a_pk,
+        sealed_at: SEALED_AT,
+    };
+    negatives.push(negative(
+        "slh-dsa-sha2-128s-key-presented-as-ed25519+ml-dsa-65",
+        SealAlgorithm::Ed25519MlDsa65,
+        Some(PQ),
+        "the 32-byte SLH-DSA public key presented under alg ed25519+ml-dsa-65; composite public keys are 1984 bytes",
+        Some(SealError::InvalidPubkeyLength),
+        None,
+        &as_composite.seal(bundle, &signature, TEST_KEY_NOTE),
+    ));
 }
 
 fn recorded() -> Value {
@@ -591,8 +811,8 @@ fn recorded_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
         generated.negative
     );
     if PQ_SEAL_ENABLED {
-        assert_eq!(file["positive"].as_array().unwrap().len(), 3);
-        assert_eq!(file["negative"].as_array().unwrap().len(), 15);
+        assert_eq!(file["positive"].as_array().unwrap().len(), 4);
+        assert_eq!(file["negative"].as_array().unwrap().len(), 30);
     }
 }
 
@@ -793,19 +1013,13 @@ fn composite_message_representative_matches_rfc10073_construction() {
 }
 
 #[test]
-fn slh_dsa_is_always_unsupported_and_pq_algs_follow_the_feature() {
+fn pq_algs_follow_the_feature() {
     let verifier = DefaultSealVerifier;
-    let slh = SealAlgorithm::SlhDsaSha2_128s;
-    assert_eq!(
-        verifier.verify(
-            slh,
-            &vec![0u8; slh.pubkey_len()],
-            b"m",
-            &vec![0u8; slh.signature_len()]
-        ),
-        Err(SealError::UnsupportedAlgorithm)
-    );
-    for alg in [SealAlgorithm::MlDsa65, SealAlgorithm::Ed25519MlDsa65] {
+    for alg in [
+        SealAlgorithm::MlDsa65,
+        SealAlgorithm::Ed25519MlDsa65,
+        SealAlgorithm::SlhDsaSha2_128s,
+    ] {
         let result = verifier.verify(
             alg,
             &vec![0u8; alg.pubkey_len()],
@@ -1112,4 +1326,115 @@ fn cli_inspect_seal_and_verify_seal_report_cryptographic_status_distinctly() {
     }
     let result = cli(&["verify-seal", bundle_arg]);
     assert!(!result.status.success());
+}
+
+#[cfg(feature = "pq-seal")]
+mod slh_dsa {
+    use super::*;
+    use agentciv_archive::decode_base64_canonical;
+    use agentciv_archive::seal_crypto::verify_slh_dsa_sha2_128s;
+
+    fn positive() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let vectors = recorded();
+        let vector = vectors["positive"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["alg"] == "slh-dsa-sha2-128s")
+            .unwrap()
+            .clone();
+        let seal = &vector["seal"];
+        (
+            decode_base64_canonical(seal["pubkey_b64"].as_str().unwrap()).unwrap(),
+            vector["preimage_utf8"]
+                .as_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+            decode_base64_canonical(seal["signature_b64"].as_str().unwrap()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn slh_dsa_verifier_checks_lengths_context_and_message() {
+        let (public, message, signature) = positive();
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public, &message, b"", &signature),
+            Ok(())
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public[..31], &message, b"", &signature),
+            Err(SealError::InvalidPubkeyLength)
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public, &message, b"", &signature[..7855]),
+            Err(SealError::InvalidSignatureLength)
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public, &message, &[0u8; 256], &signature),
+            Err(SealError::InvalidContextLength)
+        );
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public, &message, b"agentciv", &signature),
+            Err(SealError::CryptographicVerificationFailed)
+        );
+        let mut altered = message.clone();
+        altered[0] ^= 1;
+        assert_eq!(
+            verify_slh_dsa_sha2_128s(&public, &altered, b"", &signature),
+            Err(SealError::CryptographicVerificationFailed)
+        );
+    }
+
+    /// Independent check with OpenSSL 3.5 or later, when it is installed: the SLH-DSA vector
+    /// verifies through `openssl pkeyutl -verify -rawin` with an RFC 9909 public key, and a
+    /// flipped bit does not. Skipped, with a message, when OpenSSL is absent or too old.
+    #[test]
+    fn slh_dsa_vector_verifies_with_openssl_when_available() {
+        let supported = Command::new("openssl")
+            .args(["list", "-signature-algorithms"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("SLH-DSA-SHA2-128s")
+            });
+        if !supported {
+            eprintln!("skipped: no OpenSSL with SLH-DSA-SHA2-128s (3.5 or later) on PATH");
+            return;
+        }
+        let (public, message, signature) = positive();
+        // RFC 9909 SubjectPublicKeyInfo: id-slh-dsa-sha2-128s (2.16.840.1.101.3.4.3.20), no
+        // parameters, and the 32-byte public key as a BIT STRING.
+        let mut spki = vec![
+            0x30, 0x30, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03,
+            0x14, 0x03, 0x21, 0x00,
+        ];
+        spki.extend_from_slice(&public);
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("pk.der");
+        let input = dir.path().join("message");
+        fs::write(&key, &spki).unwrap();
+        fs::write(&input, &message).unwrap();
+        let verify = |signature: &[u8]| {
+            let path = dir.path().join("signature");
+            fs::write(&path, signature).unwrap();
+            Command::new("openssl")
+                .args(["pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-rawin"])
+                .arg("-inkey")
+                .arg(&key)
+                .arg("-in")
+                .arg(&input)
+                .arg("-sigfile")
+                .arg(&path)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(verify(&signature), "OpenSSL rejected the recorded vector");
+        assert!(
+            !verify(&flip_bit(&signature, 100)),
+            "OpenSSL accepted a flipped bit"
+        );
+    }
 }

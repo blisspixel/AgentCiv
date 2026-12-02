@@ -9,12 +9,13 @@ publish = false
 
 [features]
 default = []
-# Opt-in post-quantum seal verification and issuing (ML-DSA-65 and RFC 10073 composite).
-# Release binaries do not enable this feature.
-pq-seal = ["dep:ml-dsa"]
+# Opt-in post-quantum seal verification and issuing (ML-DSA-65, the RFC 10073 composite,
+# and FIPS 205 SLH-DSA-SHA2-128s). Release binaries do not enable this feature.
+pq-seal = ["dep:ml-dsa", "dep:fips205"]
 
 [dependencies]
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
+fips205 = { version = "=0.5.0", default-features = false, features = ["slh-dsa-sha2-128s"], optional = true }
 jsonschema = { version = "=0.63.1", default-features = false }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true }
 serde = { version = "=1.0.229", features = ["derive"] }

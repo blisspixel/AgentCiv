@@ -1,0 +1,9 @@
+{
+  "policy_version": "agentciv-archive-seal-policy/0.1-draft",
+  "required_seal_keys": [
+    {
+      "alg": "ed25519",
+      "key_id": "0B0E1C230A848550BAE28FC5C4966CEB54EF0856BE0D685A5D601EB0BDCCB447"
+    }
+  ]
+}

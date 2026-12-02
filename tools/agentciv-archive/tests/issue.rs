@@ -76,6 +76,7 @@ fn crypto_key(name: &str) -> (SealAlgorithm, Vec<u8>) {
     let key = &keys["keys"][name];
     let alg = parse_algorithm(key["alg"].as_str().unwrap()).unwrap();
     let hex = [
+        "fips205_private_key_hex",
         "rfc10073_private_key_hex",
         "ml_dsa_65_seed_hex",
         "ed25519_secret_hex",
@@ -113,7 +114,13 @@ struct Generated {
     invalid_key_files: Vec<Value>,
 }
 
-const KEY_NAMES: [&str; 4] = ["ed25519_a", "ed25519_b", "ml_dsa_65_a", "composite_a"];
+const KEY_NAMES: [&str; 5] = [
+    "ed25519_a",
+    "ed25519_b",
+    "ml_dsa_65_a",
+    "composite_a",
+    "slh_dsa_sha2_128s_a",
+];
 
 fn mutated(base: &Value, edit: impl FnOnce(&mut Map<String, Value>)) -> String {
     let mut object = base.as_object().unwrap().clone();
@@ -128,13 +135,25 @@ fn invalid(id: &str, mutation: &str, error: IssueError, schema_valid: bool, text
         "expected_error": error.code(), "schema_valid": schema_valid, "key_file_utf8": text})
 }
 
+fn invalid_pq(
+    id: &str,
+    mutation: &str,
+    error: IssueError,
+    schema_valid: bool,
+    text: String,
+) -> Value {
+    let mut value = invalid(id, mutation, error, schema_valid, text);
+    value["requires_feature"] = json!(PQ);
+    value
+}
+
 fn invalid_key_files() -> Vec<Value> {
     let base = key_file_value(&key_from("ed25519_a"));
     let other = key_file_value(&key_from("ed25519_b"));
     let text = key_from("ed25519_a").to_key_file().to_string();
     let mut private = base["private_key_b64"].as_str().unwrap().to_owned();
     private.replace_range(42..43, "B");
-    vec![
+    let mut invalid = vec![
         invalid(
             "unknown-field",
             "adds a passphrase_hint member",
@@ -196,15 +215,6 @@ fn invalid_key_files() -> Vec<Value> {
             }),
         ),
         invalid(
-            "slh-dsa-key",
-            "alg slh-dsa-sha2-128s, which this tool never issues",
-            IssueError::UnsupportedAlgorithm,
-            false,
-            mutated(&base, |object| {
-                object.insert("alg".into(), json!("slh-dsa-sha2-128s"));
-            }),
-        ),
-        invalid(
             "non-canonical-private-key-base64",
             "last private_key_b64 character changed so the trailing bits are not zero",
             IssueError::InvalidBase64,
@@ -240,6 +250,39 @@ fn invalid_key_files() -> Vec<Value> {
             true,
             mutated(&base, |object| {
                 object.insert("key_id".into(), other["key_id"].clone());
+            }),
+        ),
+    ];
+    if PQ_SEAL_ENABLED {
+        invalid.extend(invalid_slh_key_files());
+    }
+    invalid
+}
+
+/// SLH-DSA key file failures. Building them needs the `pq-seal` key derivation.
+fn invalid_slh_key_files() -> Vec<Value> {
+    let base = key_file_value(&key_from("ed25519_a"));
+    let slh = key_file_value(&key_from("slh_dsa_sha2_128s_a"));
+    let (_, private) = crypto_key("slh_dsa_sha2_128s_a");
+    let mut corrupted = private.clone();
+    corrupted[63] ^= 0x01;
+    vec![
+        invalid_pq(
+            "slh-dsa-alg-with-ed25519-key-material",
+            "alg slh-dsa-sha2-128s with the 32-byte Ed25519 key material of ed25519_a",
+            IssueError::InvalidPrivateKeyLength,
+            false,
+            mutated(&base, |object| {
+                object.insert("alg".into(), json!("slh-dsa-sha2-128s"));
+            }),
+        ),
+        invalid_pq(
+            "slh-dsa-corrupted-pk-root",
+            "the last byte of the private key (inside PK.root) flipped; SK.seed, SK.prf, and PK.seed no longer derive it",
+            IssueError::KeyMaterialMismatch,
+            true,
+            mutated(&slh, |object| {
+                object.insert("private_key_b64".into(), json!(encode_base64(&corrupted)));
             }),
         ),
     ]
@@ -289,6 +332,7 @@ fn generate() -> Generated {
         ("ed25519-seal", "ed25519_a"),
         ("ml-dsa-65-seal", "ml_dsa_65_a"),
         ("ed25519+ml-dsa-65-seal", "composite_a"),
+        ("slh-dsa-sha2-128s-seal", "slh_dsa_sha2_128s_a"),
     ] {
         if !issuing_supported(crypto_key(name).0) {
             continue;
@@ -316,6 +360,12 @@ fn generate() -> Generated {
             "ed25519_b",
             "ed25519+ml-dsa-65-renews-ed25519-seal",
             RENEWED_AGAIN_AT,
+        ),
+        (
+            "slh-dsa-sha2-128s-renews-ed25519-seal",
+            "slh_dsa_sha2_128s_a",
+            "ed25519-seal",
+            RENEWED_AT,
         ),
     ] {
         let Some(prior_file) = seal_files.get(prior).and_then(Value::as_str) else {
@@ -379,9 +429,10 @@ fn recorded_issuing_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
         generated.invalid_key_files
     );
     if PQ_SEAL_ENABLED {
-        assert_eq!(file["key_files"].as_array().unwrap().len(), 4);
-        assert_eq!(file["seals"].as_array().unwrap().len(), 3);
-        assert_eq!(file["renewals"].as_array().unwrap().len(), 3);
+        assert_eq!(file["key_files"].as_array().unwrap().len(), 5);
+        assert_eq!(file["seals"].as_array().unwrap().len(), 4);
+        assert_eq!(file["renewals"].as_array().unwrap().len(), 4);
+        assert_eq!(file["invalid_key_files"].as_array().unwrap().len(), 12);
     }
 }
 
@@ -412,7 +463,7 @@ fn recorded_key_files_parse_match_the_schema_and_the_fixture() {
         KEY_FIXTURE.replace("\r\n", "\n"),
         file["key_files"][0]["key_file_utf8"].as_str().unwrap()
     );
-    for vector in file["invalid_key_files"].as_array().unwrap() {
+    for vector in filtered(&file["invalid_key_files"]) {
         let text = vector["key_file_utf8"].as_str().unwrap();
         assert_eq!(
             SealKey::parse_key_file(text).unwrap_err().code(),
@@ -512,7 +563,7 @@ fn issued_seals_equal_the_recorded_crypto_vector_seals() {
         assert_eq!(issued.report.preimage_sha256, vector["preimage_sha256"]);
         count += 1;
     }
-    assert_eq!(count, if PQ_SEAL_ENABLED { 3 } else { 1 });
+    assert_eq!(count, if PQ_SEAL_ENABLED { 4 } else { 1 });
 }
 
 /// Every signing key in `archive-seal-renewal-vectors.json`, rebuilt from its derivation labels.
@@ -660,9 +711,23 @@ fn key_construction_rejects_bad_inputs_and_failing_randomness() {
         SealKey::from_private_key(ed, &secret, "2026-12-01").unwrap_err(),
         IssueError::InvalidCreatedAt
     );
+    let slh = SealAlgorithm::SlhDsaSha2_128s;
     assert_eq!(
-        SealKey::from_private_key(SealAlgorithm::SlhDsaSha2_128s, &secret, CREATED_AT).unwrap_err(),
-        IssueError::UnsupportedAlgorithm
+        SealKey::from_private_key(slh, &secret, CREATED_AT).unwrap_err(),
+        if PQ_SEAL_ENABLED {
+            IssueError::InvalidPrivateKeyLength
+        } else {
+            IssueError::UnsupportedAlgorithm
+        }
+    );
+    // 64 bytes whose last 16 are not the PK.root the first 48 derive.
+    assert_eq!(
+        SealKey::from_private_key(slh, &[7; 64], CREATED_AT).unwrap_err(),
+        if PQ_SEAL_ENABLED {
+            IssueError::KeyMaterialMismatch
+        } else {
+            IssueError::UnsupportedAlgorithm
+        }
     );
     assert_eq!(
         SealKey::generate_with(ed, CREATED_AT, |_| Err(IssueError::RandomnessUnavailable))
@@ -670,16 +735,30 @@ fn key_construction_rejects_bad_inputs_and_failing_randomness() {
             .code(),
         "randomness_unavailable"
     );
-    assert_eq!(
-        SealKey::generate_with(SealAlgorithm::SlhDsaSha2_128s, CREATED_AT, |_| Ok(())).unwrap_err(),
-        IssueError::UnsupportedAlgorithm
-    );
+    // SLH-DSA key generation draws 48 bytes (SK.seed, SK.prf, PK.seed) and computes PK.root.
+    let drawn = std::cell::Cell::new(0);
+    let generated = SealKey::generate_with(slh, CREATED_AT, |buffer| {
+        drawn.set(buffer.len());
+        buffer.fill(9);
+        Ok(())
+    });
+    if PQ_SEAL_ENABLED {
+        let key = generated.unwrap();
+        assert_eq!(drawn.get(), 48);
+        assert_eq!(key.pubkey().len(), 32);
+        assert_eq!(&key.pubkey()[..16], &[9; 16]);
+        let reparsed = SealKey::parse_key_file(&key.to_key_file()).unwrap();
+        assert_eq!(reparsed.key_id(), key.key_id());
+    } else {
+        assert_eq!(generated.unwrap_err(), IssueError::UnsupportedAlgorithm);
+        assert_eq!(drawn.get(), 0);
+    }
     for alg in [SealAlgorithm::MlDsa65, SealAlgorithm::Ed25519MlDsa65] {
         let key =
             SealKey::from_private_key(alg, &vec![7; private_key_len(alg).unwrap()], CREATED_AT);
         assert_eq!(key.is_ok(), PQ_SEAL_ENABLED);
     }
-    assert_eq!(private_key_len(SealAlgorithm::SlhDsaSha2_128s), None);
+    assert_eq!(private_key_len(slh), Some(64));
     assert_eq!(
         parse_algorithm("rsa").unwrap_err().code(),
         "unknown_algorithm"
@@ -876,7 +955,12 @@ fn key_file_reads_are_bounded_and_strict() {
 fn hedged_signing_is_the_default_and_differs_per_signature_while_verifying() {
     assert_eq!(MlDsaRandomness::default(), MlDsaRandomness::Hedged);
     let bundle = bundle();
-    for name in ["ed25519_a", "ml_dsa_65_a", "composite_a"] {
+    for name in [
+        "ed25519_a",
+        "ml_dsa_65_a",
+        "composite_a",
+        "slh_dsa_sha2_128s_a",
+    ] {
         let (alg, _) = crypto_key(name);
         if !issuing_supported(alg) {
             continue;
@@ -893,7 +977,7 @@ fn hedged_signing_is_the_default_and_differs_per_signature_while_verifying() {
         for issued in [&first, &second] {
             verify_seal_envelope(&bundle, &issued.file, &DefaultSealVerifier).unwrap();
         }
-        // Ed25519 is deterministic; ML-DSA-65 and the hybrid are hedged.
+        // Ed25519 is deterministic; ML-DSA-65, the hybrid, and SLH-DSA are hedged.
         assert_eq!(
             first.file == second.file,
             alg == SealAlgorithm::Ed25519,

@@ -8,9 +8,10 @@ use agentciv_archive::issue::{
 use agentciv_archive::renewal::MAX_POLICY_BYTES;
 use agentciv_archive::timestamp::format_utc_seconds;
 use agentciv_archive::{
-    DefaultSealVerifier, MAX_INPUT_BYTES, MAX_RENEWALS, MAX_SEAL_BYTES, Result, SealError,
-    compute_root_digest, export, inspect, inspect_seal_with_trust, issue_renewal, issue_seal,
-    parse_seal_policy, validate, verify_seal_chain, verify_seal_envelope_with_trust,
+    DefaultSealVerifier, MAX_INPUT_BYTES, MAX_RENEWALS, MAX_SEAL_BYTES, MAX_SEAL_SET_MEMBERS,
+    Result, SealError, SealSetMember, compute_root_digest, export, inspect,
+    inspect_seal_with_trust, issue_renewal, issue_seal, parse_seal_policy, validate,
+    verify_seal_chain, verify_seal_envelope_with_trust, verify_seal_set,
 };
 use serde_json::{Value, json};
 use std::fs::File;
@@ -19,7 +20,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | keygen [--alg ALG] --out KEYFILE | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), ed25519\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]... | keygen [--alg ALG] --out KEYFILE | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), slh-dsa-sha2-128s (needs pq-seal), ed25519\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -187,6 +188,14 @@ fn seal_report(args: &[String], strict: bool) -> Result<Outcome> {
         [bundle, seal, policy] => (bundle, seal, Some(read_policy(policy)?)),
         _ => return Err(USAGE),
     };
+    // Accepting one seal under a policy that pins a seal set would strip the other members.
+    if strict
+        && policy
+            .as_ref()
+            .is_some_and(|policy| !policy.required_seal_keys.is_empty())
+    {
+        return Err(SealError::SealSetPolicyNeedsSetVerification.code());
+    }
     let trust = policy.as_ref().map(|policy| &policy.trust);
     let (bundle, seal) = (read(bundle)?, read_seal(seal)?);
     let report = if strict {
@@ -209,6 +218,9 @@ fn chain_report(args: &[String]) -> Result<Outcome> {
         return Err(SealError::RenewalChainTooLong.code());
     }
     let policy = read_policy(policy)?;
+    if !policy.required_seal_keys.is_empty() {
+        return Err(SealError::SealSetPolicyNeedsSetVerification.code());
+    }
     let evaluation_time = match policy.evaluation_time {
         Some(seconds) => seconds,
         None => now_seconds()?,
@@ -243,6 +255,69 @@ fn chain_report(args: &[String]) -> Result<Outcome> {
     }
 }
 
+/// `verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]...`
+fn set_report(args: &[String]) -> Result<Outcome> {
+    let [bundle, policy, rest @ ..] = args else {
+        return Err(USAGE);
+    };
+    let mut groups: Vec<Vec<&String>> = Vec::new();
+    for arg in rest {
+        if arg == "--member" {
+            groups.push(Vec::new());
+        } else if arg.starts_with("--") {
+            return Err(USAGE);
+        } else {
+            groups.last_mut().ok_or(USAGE)?.push(arg);
+        }
+    }
+    if groups.is_empty() || groups.iter().any(Vec::is_empty) {
+        return Err(USAGE);
+    }
+    if groups.len() > MAX_SEAL_SET_MEMBERS {
+        return Err(SealError::SealSetMemberCount.code());
+    }
+    if groups.iter().any(|group| group.len() > MAX_RENEWALS + 1) {
+        return Err(SealError::RenewalChainTooLong.code());
+    }
+    let policy = read_policy(policy)?;
+    if policy.required_seal_keys.is_empty() {
+        return Err(SealError::SealSetPolicyWithoutRequiredKeys.code());
+    }
+    let evaluation_time = match policy.evaluation_time {
+        Some(seconds) => seconds,
+        None => now_seconds()?,
+    };
+    let bundle = read(bundle)?;
+    let files = groups
+        .iter()
+        .map(|group| group.iter().map(|path| read_seal(path)).collect())
+        .collect::<Result<Vec<Vec<String>>>>()?;
+    let refs: Vec<Vec<&str>> = files
+        .iter()
+        .map(|group| group.iter().map(String::as_str).collect())
+        .collect();
+    let members: Vec<SealSetMember<'_>> = refs
+        .iter()
+        .map(|group| SealSetMember {
+            seal: group[0],
+            renewals: &group[1..],
+        })
+        .collect();
+    let report = verify_seal_set(
+        &bundle,
+        &members,
+        &policy,
+        evaluation_time,
+        &DefaultSealVerifier,
+    )
+    .map_err(SealError::code)?;
+    let satisfied = report.policy_satisfied;
+    Ok((
+        serde_json::to_value(report).map_err(|_| "serialization_failed")?,
+        satisfied,
+    ))
+}
+
 fn run(args: &[String]) -> Result<Outcome> {
     let ok = |value: Value| Ok((value, true));
     match args {
@@ -266,6 +341,7 @@ fn run(args: &[String]) -> Result<Outcome> {
         [command, rest @ ..] if command == "inspect-seal" => seal_report(rest, false),
         [command, rest @ ..] if command == "verify-seal" => seal_report(rest, true),
         [command, rest @ ..] if command == "verify-seal-chain" => chain_report(rest),
+        [command, rest @ ..] if command == "verify-seal-set" => set_report(rest),
         [command, rest @ ..] if command == "keygen" => keygen(rest),
         [command, rest @ ..] if command == "seal" => issue(rest, false),
         [command, rest @ ..] if command == "renew" => issue(rest, true),

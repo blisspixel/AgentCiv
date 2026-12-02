@@ -17,12 +17,13 @@
       "const": "agentciv-archive-seal-key/0.1-draft"
     },
     "alg": {
-      "description": "Seal algorithm this key signs with. ed25519+ml-dsa-65 (RFC 10073 id-MLDSA65-Ed25519-SHA512) is the recommended default where post-quantum issuing is available.",
+      "description": "Seal algorithm this key signs with. ed25519+ml-dsa-65 (RFC 10073 id-MLDSA65-Ed25519-SHA512) is the recommended default where post-quantum issuing is available. slh-dsa-sha2-128s (FIPS 205) is a hash-based key, intended for a separate member of a seal set.",
       "type": "string",
       "enum": [
         "ed25519",
         "ml-dsa-65",
-        "ed25519+ml-dsa-65"
+        "ed25519+ml-dsa-65",
+        "slh-dsa-sha2-128s"
       ]
     },
     "key_id": {
@@ -42,7 +43,7 @@
       "pattern": "^[A-Za-z0-9+/]+={0,2}$"
     },
     "private_key_b64": {
-      "description": "Canonical RFC 4648 base64 private key bytes. ed25519: the 32-byte RFC 8032 secret key. ml-dsa-65: the 32-byte FIPS 204 seed xi. ed25519+ml-dsa-65: the 64-byte RFC 10073 private key, the ML-DSA-65 seed followed by the Ed25519 secret key.",
+      "description": "Canonical RFC 4648 base64 private key bytes. ed25519: the 32-byte RFC 8032 secret key. ml-dsa-65: the 32-byte FIPS 204 seed xi. ed25519+ml-dsa-65: the 64-byte RFC 10073 private key, the ML-DSA-65 seed followed by the Ed25519 secret key. slh-dsa-sha2-128s: the 64-byte FIPS 205 private key SK.seed || SK.prf || PK.seed || PK.root; readers recompute PK.root from the first three and refuse a mismatch.",
       "type": "string",
       "pattern": "^[A-Za-z0-9+/]+={0,2}$"
     }
@@ -103,6 +104,27 @@
           "pubkey_b64": {
             "minLength": 2648,
             "maxLength": 2648
+          },
+          "private_key_b64": {
+            "minLength": 88,
+            "maxLength": 88
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "slh-dsa-sha2-128s"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pubkey_b64": {
+            "minLength": 44,
+            "maxLength": 44
           },
           "private_key_b64": {
             "minLength": 88,

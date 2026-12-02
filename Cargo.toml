@@ -6,3 +6,12 @@ resolver = "3"
 inherits = "release"
 strip = true
 lto = "thin"
+
+# SLH-DSA-SHA2-128s signing makes millions of SHA-256 calls; unoptimized it takes seconds per
+# signature, which slows the archive tests and coverage runs. Optimize only these
+# dependencies in development and test builds. Release profiles are unchanged.
+[profile.dev.package.fips205]
+opt-level = 3
+
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3

@@ -15,9 +15,12 @@
 //! recommended default, through the `ml-dsa` crate's own `sign_randomized` with the operating
 //! system random number generator (`getrandom::SysRng`). Issued ML-DSA-65 and hybrid signatures
 //! are therefore not byte-reproducible; verification is unaffected. Ed25519 is deterministic by
-//! definition. [`MlDsaRandomness::ZeroForTestVectors`] selects the crate's deterministic
-//! `sign_deterministic` and exists only so the recorded test vectors can be regenerated; the
-//! command line never uses it.
+//! definition. SLH-DSA-SHA2-128s signatures use the hedged FIPS 205 `slh_sign` (Algorithm 22)
+//! through the `fips205` crate's `try_sign_with_rng`, with a fresh 16-byte `opt_rand` from the
+//! same operating system source, so they are not byte-reproducible either.
+//! [`MlDsaRandomness::ZeroForTestVectors`] selects the deterministic variants (ML-DSA
+//! `sign_deterministic`, SLH-DSA `opt_rand = PK.seed`) and exists only so the recorded test
+//! vectors can be regenerated; the command line never uses it.
 
 use crate::json;
 use crate::renewal::{
@@ -50,8 +53,8 @@ pub const SEALED_AT_BASIS: &str = "signer_claimed";
 /// An issuing failure. Codes are stable snake_case strings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IssueError {
-    /// The algorithm cannot be issued by this build (`ml-dsa-65` and `ed25519+ml-dsa-65`
-    /// need `pq-seal`; `slh-dsa-sha2-128s` is never issued).
+    /// The algorithm cannot be issued by this build (`ml-dsa-65`, `ed25519+ml-dsa-65`, and
+    /// `slh-dsa-sha2-128s` need `pq-seal`).
     UnsupportedAlgorithm,
     UnknownAlgorithm,
     KeyFileTooLarge,
@@ -120,19 +123,30 @@ pub fn parse_algorithm(name: &str) -> Result<SealAlgorithm, IssueError> {
 pub const fn issuing_supported(alg: SealAlgorithm) -> bool {
     match alg {
         SealAlgorithm::Ed25519 => true,
-        SealAlgorithm::MlDsa65 | SealAlgorithm::Ed25519MlDsa65 => PQ_SEAL_ENABLED,
-        SealAlgorithm::SlhDsaSha2_128s => false,
+        SealAlgorithm::MlDsa65 | SealAlgorithm::Ed25519MlDsa65 | SealAlgorithm::SlhDsaSha2_128s => {
+            PQ_SEAL_ENABLED
+        }
     }
 }
 
 /// Private key bytes stored in the key file for `alg`: the 32-byte Ed25519 secret key, the
-/// 32-byte FIPS 204 ML-DSA-65 seed `xi`, or the 64-byte RFC 10073 composite private key
-/// `ml_dsa_65_seed || ed25519_secret`.
+/// 32-byte FIPS 204 ML-DSA-65 seed `xi`, the 64-byte RFC 10073 composite private key
+/// `ml_dsa_65_seed || ed25519_secret`, or the 64-byte FIPS 205 SLH-DSA-SHA2-128s private key
+/// `SK.seed || SK.prf || PK.seed || PK.root` (16 bytes each).
 pub const fn private_key_len(alg: SealAlgorithm) -> Option<usize> {
     match alg {
         SealAlgorithm::Ed25519 | SealAlgorithm::MlDsa65 => Some(32),
-        SealAlgorithm::Ed25519MlDsa65 => Some(64),
-        SealAlgorithm::SlhDsaSha2_128s => None,
+        SealAlgorithm::Ed25519MlDsa65 | SealAlgorithm::SlhDsaSha2_128s => Some(64),
+    }
+}
+
+/// Random bytes a new key needs: the private key itself, except for SLH-DSA-SHA2-128s, whose
+/// key generation (FIPS 205 Algorithm 21) draws only `SK.seed`, `SK.prf`, and `PK.seed` and
+/// computes `PK.root`.
+const fn key_seed_len(alg: SealAlgorithm) -> Option<usize> {
+    match alg {
+        SealAlgorithm::SlhDsaSha2_128s => Some(48),
+        other => private_key_len(other),
     }
 }
 
@@ -206,6 +220,109 @@ mod mldsa {
     }
 }
 
+#[cfg(feature = "pq-seal")]
+mod slh {
+    //! FIPS 205 SLH-DSA-SHA2-128s through the `fips205` crate.
+
+    use super::{IssueError, MlDsaRandomness};
+    use fips205::slh_dsa_sha2_128s::{KG, N, PrivateKey, SK_LEN};
+    use fips205::traits::{KeyGen, SerDes, Signer};
+    use fips205::{CryptoRng, RngCore, RngError};
+    use zeroize::Zeroizing;
+
+    /// Decode `SK.seed || SK.prf || PK.seed || PK.root`. The crate recomputes `PK.root` from
+    /// the three seeds and refuses a mismatch, which is reported as `key_material_mismatch`.
+    pub fn private_key(private: &[u8]) -> Result<PrivateKey, IssueError> {
+        let bytes: Zeroizing<[u8; SK_LEN]> = Zeroizing::new(
+            private
+                .try_into()
+                .map_err(|_| IssueError::InvalidPrivateKeyLength)?,
+        );
+        PrivateKey::try_from_bytes(*bytes).map_err(|_| IssueError::KeyMaterialMismatch)
+    }
+
+    pub fn public(key: &PrivateKey) -> Vec<u8> {
+        key.get_public_key().into_bytes().to_vec()
+    }
+
+    /// FIPS 205 Algorithm 21 from `SK.seed || SK.prf || PK.seed` (48 random bytes), returning
+    /// the 64-byte private key encoding.
+    pub fn private_from_seeds(seeds: &[u8]) -> Result<Zeroizing<Vec<u8>>, IssueError> {
+        let seeds: &[u8; 3 * N] = seeds
+            .try_into()
+            .map_err(|_| IssueError::InvalidPrivateKeyLength)?;
+        let mut parts = Zeroizing::new([[0u8; N]; 3]);
+        for (part, chunk) in parts.iter_mut().zip(seeds.as_chunks::<N>().0) {
+            *part = *chunk;
+        }
+        let (_, key) = KG::keygen_from_seed(&parts[0], &parts[1], &parts[2]);
+        Ok(Zeroizing::new(Zeroizing::new(key.into_bytes()).to_vec()))
+    }
+
+    /// Supplies FIPS 205 `opt_rand` from the operating system random number generator. The
+    /// crate draws randomness only through `try_fill_bytes`.
+    struct OsRandom;
+
+    const RNG_FAILURE: core::num::NonZeroU32 =
+        match core::num::NonZeroU32::new(RngError::CUSTOM_START) {
+            Some(code) => code,
+            None => core::num::NonZeroU32::MAX,
+        };
+
+    impl RngCore for OsRandom {
+        fn next_u32(&mut self) -> u32 {
+            let mut bytes = [0u8; 4];
+            self.fill_bytes(&mut bytes);
+            u32::from_le_bytes(bytes)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            let mut bytes = [0u8; 8];
+            self.fill_bytes(&mut bytes);
+            u64::from_le_bytes(bytes)
+        }
+
+        fn fill_bytes(&mut self, dest: &mut [u8]) {
+            assert!(
+                self.try_fill_bytes(dest).is_ok(),
+                "operating system random number generator failed"
+            );
+        }
+
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), RngError> {
+            fill(dest).map_err(|_| RngError::from(RNG_FAILURE))
+        }
+    }
+
+    impl CryptoRng for OsRandom {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn fill(dest: &mut [u8]) -> Result<(), IssueError> {
+        super::fill_random(dest)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn fill(_dest: &mut [u8]) -> Result<(), IssueError> {
+        Err(IssueError::RandomnessUnavailable)
+    }
+
+    /// FIPS 205 Algorithm 22 `slh_sign` (pure) with application context `ctx`: hedged with a
+    /// fresh `opt_rand`, or deterministic (`opt_rand = PK.seed`) only for test vectors. The
+    /// crate's opaque error covers a random number generator failure (and a context over 255
+    /// bytes, which the fixed contexts here never reach).
+    pub fn sign(
+        key: &PrivateKey,
+        message: &[u8],
+        ctx: &[u8],
+        randomness: MlDsaRandomness,
+    ) -> Result<Vec<u8>, IssueError> {
+        let hedged = randomness == MlDsaRandomness::Hedged;
+        key.try_sign_with_rng(&mut OsRandom, message, ctx, hedged)
+            .map(|signature| signature.to_vec())
+            .map_err(|_| IssueError::RandomnessUnavailable)
+    }
+}
+
 fn derive_public(alg: SealAlgorithm, private: &[u8]) -> Result<Vec<u8>, IssueError> {
     match alg {
         SealAlgorithm::Ed25519 => Ok(ed25519_signing_key(private)?
@@ -221,6 +338,9 @@ fn derive_public(alg: SealAlgorithm, private: &[u8]) -> Result<Vec<u8>, IssueErr
             public.extend_from_slice(&ed25519_signing_key(ed_secret)?.verifying_key().to_bytes());
             Ok(public)
         }
+        #[cfg(feature = "pq-seal")]
+        SealAlgorithm::SlhDsaSha2_128s => Ok(slh::public(&slh::private_key(private)?)),
+        #[cfg(not(feature = "pq-seal"))]
         _ => Err(IssueError::UnsupportedAlgorithm),
     }
 }
@@ -309,10 +429,14 @@ impl SealKey {
         if !issuing_supported(alg) {
             return Err(IssueError::UnsupportedAlgorithm);
         }
-        let length = private_key_len(alg).ok_or(IssueError::UnsupportedAlgorithm)?;
-        let mut private = Zeroizing::new(vec![0u8; length]);
-        fill(&mut private)?;
-        Self::from_private_key(alg, &private, created_at)
+        let length = key_seed_len(alg).ok_or(IssueError::UnsupportedAlgorithm)?;
+        let mut seed = Zeroizing::new(vec![0u8; length]);
+        fill(&mut seed)?;
+        #[cfg(feature = "pq-seal")]
+        if alg == SealAlgorithm::SlhDsaSha2_128s {
+            return Self::from_private_key(alg, &slh::private_from_seeds(&seed)?, created_at);
+        }
+        Self::from_private_key(alg, &seed, created_at)
     }
 
     /// Parse and check a key file. The recorded public key and `key_id` must equal the ones
@@ -397,7 +521,8 @@ impl SealKey {
     /// application context, as `DefaultSealVerifier` verifies.
     pub fn sign(&self, message: &[u8], randomness: MlDsaRandomness) -> Result<Vec<u8>, IssueError> {
         use ed25519_dalek::Signer as _;
-        // Only ML-DSA-65 uses `randomness`; builds without `pq-seal` sign Ed25519 alone.
+        // Only ML-DSA-65 and SLH-DSA use `randomness`; builds without `pq-seal` sign Ed25519
+        // alone.
         #[cfg(not(feature = "pq-seal"))]
         let _ = randomness;
         match self.alg {
@@ -433,20 +558,29 @@ impl SealKey {
                 );
                 Ok(signature)
             }
+            #[cfg(feature = "pq-seal")]
+            SealAlgorithm::SlhDsaSha2_128s => {
+                slh::sign(&slh::private_key(&self.private)?, message, b"", randomness)
+            }
+            #[cfg(not(feature = "pq-seal"))]
             _ => Err(IssueError::UnsupportedAlgorithm),
         }
     }
 }
 
-/// Which FIPS 204 Algorithm 2 variant ML-DSA-65 signing uses.
+/// Which signing variant the randomized post-quantum algorithms use: FIPS 204 Algorithm 2 for
+/// ML-DSA-65 (alone and inside the hybrid) and FIPS 205 Algorithm 22 for SLH-DSA-SHA2-128s.
+/// Ed25519 is deterministic by definition and ignores it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MlDsaRandomness {
-    /// Hedged signing (`ml-dsa` `sign_randomized`) with fresh operating system randomness: the
-    /// default and the only mode the command line uses.
+    /// Hedged signing with fresh operating system randomness (`ml-dsa` `sign_randomized`;
+    /// `fips205` `try_sign_with_rng` with a fresh 16-byte `opt_rand`): the default and the only
+    /// mode the command line uses.
     #[default]
     Hedged,
-    /// Deterministic signing (`ml-dsa` `sign_deterministic`, `rnd` = 32 zero bytes). Only for
-    /// regenerating recorded test vectors byte for byte; do not use it to issue real seals.
+    /// Deterministic signing (`ml-dsa` `sign_deterministic` with `rnd` = 32 zero bytes;
+    /// SLH-DSA with `opt_rand = PK.seed`). Only for regenerating recorded test vectors byte for
+    /// byte; do not use it to issue real seals.
     ZeroForTestVectors,
 }
 

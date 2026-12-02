@@ -6,15 +6,20 @@ mod json;
 pub mod renewal;
 pub mod seal;
 pub mod seal_crypto;
+pub mod seal_set;
 pub mod time_anchor;
 pub mod timestamp;
 
 pub use renewal::{
     ArchiveSealRenewal, ChainError, ChainLinkReport, MAX_RENEWALS, POLICY_VERSION,
-    RENEWAL_PREIMAGE_VERSION, RENEWAL_VERSION, SealChainReport, SealPolicy, build_renewal_preimage,
-    parse_seal_policy, seal_file_sha256, verify_seal_chain,
+    RENEWAL_PREIMAGE_VERSION, RENEWAL_VERSION, RequiredSealKey, SealChainReport, SealPolicy,
+    build_renewal_preimage, parse_seal_policy, seal_file_sha256, verify_seal_chain,
 };
 pub use seal::{inspect_seal_with_trust, verify_seal_envelope_with_trust};
+pub use seal_set::{
+    MAX_SEAL_SET_MEMBERS, RequiredKeyReport, SealSetMember, SealSetMemberReport, SealSetReport,
+    verify_seal_set,
+};
 pub use time_anchor::{TimeAnchorTrust, TimeAttestation};
 
 pub use issue::{

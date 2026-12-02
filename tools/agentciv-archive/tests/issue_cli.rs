@@ -81,7 +81,12 @@ impl Workspace {
 fn keygen_writes_an_owner_only_key_file_and_prints_only_public_material() {
     let ws = Workspace::new();
     let algs: &[&str] = if PQ_SEAL_ENABLED {
-        &["ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"]
+        &[
+            "ed25519",
+            "ml-dsa-65",
+            "ed25519+ml-dsa-65",
+            "slh-dsa-sha2-128s",
+        ]
     } else {
         &["ed25519"]
     };
@@ -124,7 +129,7 @@ fn keygen_defaults_to_the_hybrid_and_refuses_what_it_cannot_do() {
         fails_with(&output, "unsupported_algorithm");
         assert!(!default.exists());
         let pq = ws.path("pq.json");
-        for alg in ["ml-dsa-65", "ed25519+ml-dsa-65"] {
+        for alg in ["ml-dsa-65", "ed25519+ml-dsa-65", "slh-dsa-sha2-128s"] {
             fails_with(
                 &cli(&["keygen", "--alg", alg, "--out", path_str(&pq)]),
                 "unsupported_algorithm",
@@ -133,16 +138,6 @@ fn keygen_defaults_to_the_hybrid_and_refuses_what_it_cannot_do() {
         assert!(!pq.exists());
     }
     let other = ws.path("other.json");
-    fails_with(
-        &cli(&[
-            "keygen",
-            "--alg",
-            "slh-dsa-sha2-128s",
-            "--out",
-            path_str(&other),
-        ]),
-        "unsupported_algorithm",
-    );
     fails_with(
         &cli(&["keygen", "--alg", "rsa", "--out", path_str(&other)]),
         "unknown_algorithm",
