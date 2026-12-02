@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use regex::Regex;
+
 use crate::CheckResult;
 
 fn workflow_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
@@ -226,6 +228,64 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
+/// Check that every RustSec exception in `deny.toml` names an advisory or crate,
+/// carries a written reason, and is preceded by a `# Review by YYYY-MM-DD.` line,
+/// and that CI runs the advisories gate with a pinned cargo-deny installed with
+/// `--locked`. This checks the shape of each exception, not whether its reason is true.
+pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
+    let path = root.join("deny.toml");
+    let content = fs::read_to_string(&path)?;
+    let review = Regex::new(r"^# Review by \d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\.")?;
+    let reason = Regex::new(r#"reason = "([^"]*)""#)?;
+    let target =
+        Regex::new(r#"^\{ (id = "RUSTSEC-\d{4}-\d{4}"|crate = "[A-Za-z0-9_-]+@[0-9][^"]*")"#)?;
+    let mut issues = Vec::new();
+    if !content.lines().any(|line| line.trim() == "[advisories]") {
+        issues.push(format!("{}: missing [advisories] section", path.display()));
+    }
+    let mut previous = "";
+    for (index, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('{') {
+            let at = format!("{}:{}", path.display(), index + 1);
+            if !target.is_match(trimmed) {
+                issues.push(format!(
+                    "{at}: exception must start with a RUSTSEC id or a crate@version"
+                ));
+            }
+            if reason
+                .captures(trimmed)
+                .is_none_or(|found| found[1].trim().len() < 20)
+            {
+                issues.push(format!("{at}: exception needs a written reason"));
+            }
+            if !review.is_match(previous) {
+                issues.push(format!(
+                    "{at}: exception must follow a `# Review by YYYY-MM-DD.` comment"
+                ));
+            }
+        }
+        if !trimmed.is_empty() {
+            previous = trimmed;
+        }
+    }
+    let ci_path = root.join(".github/workflows/ci.yml");
+    let ci = fs::read_to_string(&ci_path)?;
+    if !Regex::new(r"cargo install cargo-deny --locked --version \d+\.\d+\.\d+\b")?.is_match(&ci) {
+        issues.push(format!(
+            "{}: install a pinned cargo-deny with `cargo install cargo-deny --locked --version X.Y.Z`",
+            ci_path.display()
+        ));
+    }
+    if !ci.contains("cargo deny --locked check advisories") {
+        issues.push(format!(
+            "{}: run `cargo deny --locked check advisories`",
+            ci_path.display()
+        ));
+    }
+    Ok(issues)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +408,69 @@ mod tests {
                 .iter()
                 .any(|issue| issue.contains("inline-bad.yml") && issue.contains("queue: max"))
         );
+    }
+
+    fn write_advisory_fixture(root: &Path, deny: &str, ci: &str) {
+        fs::write(root.join("deny.toml"), deny).unwrap();
+        write_workflow(root, "ci.yml", ci);
+    }
+
+    const GATE_CI: &str = "      - run: cargo install cargo-deny --locked --version 0.20.2\n      - run: cargo deny --locked check advisories\n";
+
+    #[test]
+    fn real_repository_advisory_exceptions_pass() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let issues = check_advisory_exceptions(&root).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn advisory_exceptions_need_target_reason_and_review_date() {
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir.path(),
+            concat!(
+                "[advisories]\nignore = [\n",
+                "    # Review by 2027-03-01. Tracks an issue.\n",
+                "    { id = \"RUSTSEC-2026-0329\", reason = \"Unreachable under the only offered ciphersuite.\" },\n",
+                "\n    # Review by 2027-03-01.\n",
+                "    { crate = \"yoke-derive@0.8.3\", reason = \"Yanked without an advisory; lock refresh pending.\" },\n",
+                "    { id = \"RUSTSEC-2026-0330\", reason = \"short\" },\n",
+                "    # Review by 2027-13-01.\n",
+                "    { id = \"RUSTSEC-2026-0331\" },\n",
+                "    # Review by 2027-03-01.\n",
+                "    { id = \"GHSA-xxxx\", reason = \"Not a RustSec identifier and no crate version.\" },\n",
+                "]\n",
+            ),
+            GATE_CI,
+        );
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert_eq!(issues.len(), 5, "{issues:?}");
+        assert!(issues[0].contains(":8:") && issues[0].contains("written reason"));
+        assert!(issues[1].contains(":8:") && issues[1].contains("Review by"));
+        assert!(issues[2].contains(":10:") && issues[2].contains("written reason"));
+        assert!(issues[3].contains(":10:") && issues[3].contains("Review by"));
+        assert!(issues[4].contains(":12:") && issues[4].contains("RUSTSEC id"));
+    }
+
+    #[test]
+    fn advisory_gate_requires_section_pinned_install_and_check_step() {
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir.path(),
+            "[graph]\nall-features = true\n",
+            "      - run: cargo install cargo-deny --locked\n      - run: cargo deny check\n",
+        );
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert_eq!(issues.len(), 3, "{issues:?}");
+        assert!(issues[0].contains("[advisories]"));
+        assert!(issues[1].contains("pinned cargo-deny"));
+        assert!(issues[2].contains("check advisories"));
+    }
+
+    #[test]
+    fn advisory_gate_reports_a_missing_deny_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_advisory_exceptions(dir.path()).is_err());
     }
 }

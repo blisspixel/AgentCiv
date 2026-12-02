@@ -22,7 +22,7 @@ pub use notices::check_notices;
 pub use release_builds::check_release_builds;
 pub use research::check_research_fixtures;
 pub use signed_requests::check_signed_request_vectors;
-pub use workflows::check_workflows;
+pub use workflows::{check_advisory_exceptions, check_workflows};
 
 pub(crate) type CheckResult<T> = Result<T, Box<dyn Error>>;
 

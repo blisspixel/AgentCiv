@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from typing import Any
 import unittest
 import uuid
@@ -2185,6 +2186,243 @@ class TownSquareEdgeTests(EdgeRuntime):
                 self.assertEqual(pq_del_doc["post"]["post_id"], pq_post_id)
                 self.assertEqual(pq_del_doc["post"]["state"], "deleted_by_author")
                 self.assertIsNone(pq_del_doc["post"]["body_text"])
+
+
+# Probe worker for WebCrypto signature checks. It imports the exact inline
+# JavaScript that cloudflare.rs ships to the Worker, so `ts_verify_sig` and
+# `ts_ml_dsa_65_kat` here are the deployed functions byte for byte. The context
+# probes below are test-only: the deployed Worker never passes a context.
+WEBCRYPTO_PROBE_WORKER = """
+import { ts_verify_sig, ts_ml_dsa_65_kat } from "./glue.mjs";
+
+function bytes(b64) {
+    return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+function b64(buffer) {
+    let text = "";
+    for (const value of new Uint8Array(buffer)) {
+        text += String.fromCharCode(value);
+    }
+    return btoa(text);
+}
+
+function failure(error) {
+    return { error: String(error && error.name ? error.name : error) };
+}
+
+async function verifyWithContext(check) {
+    try {
+        const key = await crypto.subtle.importKey("raw-public", bytes(check.pk), { name: "ML-DSA-65" }, false, ["verify"]);
+        const alg = { name: "ML-DSA-65", context: bytes(check.ctx) };
+        return { result: Boolean(await crypto.subtle.verify(alg, key, bytes(check.sig), bytes(check.msg))) };
+    } catch (error) {
+        return failure(error);
+    }
+}
+
+async function signWithContext(check) {
+    try {
+        const plain = { name: "ML-DSA-65" };
+        const withContext = { name: "ML-DSA-65", context: bytes(check.ctx) };
+        const pair = await crypto.subtle.generateKey(plain, true, ["sign", "verify"]);
+        const msg = bytes(check.msg);
+        const sig = await crypto.subtle.sign(withContext, pair.privateKey, msg);
+        return {
+            pk: b64(await crypto.subtle.exportKey("raw-public", pair.publicKey)),
+            sig: b64(sig),
+            with_same_context: Boolean(await crypto.subtle.verify(withContext, pair.publicKey, sig, msg)),
+            without_context: Boolean(await crypto.subtle.verify(plain, pair.publicKey, sig, msg)),
+        };
+    } catch (error) {
+        return failure(error);
+    }
+}
+
+export default {
+    async fetch(request) {
+        if (request.method === "GET") {
+            return new Response("ready");
+        }
+        const results = [];
+        for (const check of await request.json()) {
+            if (check.kind === "verify") {
+                results.push({ result: await ts_verify_sig(check.alg, bytes(check.pk), bytes(check.sig), bytes(check.msg)) });
+            } else if (check.kind === "verify_context") {
+                results.push(await verifyWithContext(check));
+            } else if (check.kind === "sign_context") {
+                results.push(await signWithContext(check));
+            } else if (check.kind === "kat") {
+                results.push({ result: await ts_ml_dsa_65_kat() });
+            } else {
+                results.push({ error: "unknown check" });
+            }
+        }
+        return Response.json(results);
+    },
+};
+"""
+WEBCRYPTO_ALGS = {"ed25519": "Ed25519", "ml-dsa-65": "ML-DSA-65"}
+RFC10073_PREFIX = b"CompositeAlgorithmSignatures2025"
+RFC10073_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _rfc10073_representative(message: bytes, ctx: bytes) -> bytes:
+    """RFC 10073 `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` for id-MLDSA65-Ed25519-SHA512."""
+    return RFC10073_PREFIX + RFC10073_LABEL + bytes([len(ctx)]) + ctx + hashlib.sha512(message).digest()
+
+
+class WebCryptoVectorTests(unittest.TestCase):
+    """Repository signature vectors through local workerd WebCrypto with the Worker's flags."""
+
+    temporary: tempfile.TemporaryDirectory[str]
+    workspace: Path
+    process: subprocess.Popen[bytes]
+    origin: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temporary = tempfile.TemporaryDirectory(prefix="agentciv-webcrypto-fixtures-")
+        cls.workspace = Path(cls.temporary.name).resolve()
+        source = (SERVICE / "src" / "cloudflare.rs").read_text(encoding="utf-8")
+        glue = re.search(r'inline_js = r#"(.*?)"#\)\]', source, re.DOTALL)
+        if glue is None or "export async function ts_verify_sig" not in glue.group(1):
+            cls.temporary.cleanup()
+            raise RuntimeError("inline WebCrypto JavaScript not found in cloudflare.rs")
+        (cls.workspace / "glue.mjs").write_text(glue.group(1), encoding="utf-8")
+        (cls.workspace / "worker.mjs").write_text(WEBCRYPTO_PROBE_WORKER, encoding="utf-8")
+        service = tomllib.loads((SERVICE / "wrangler.toml").read_text(encoding="utf-8"))
+        (cls.workspace / "wrangler.toml").write_text(
+            'name = "agentciv-webcrypto-probe"\nmain = "worker.mjs"\n'
+            f"compatibility_date = {json.dumps(service['compatibility_date'])}\n"
+            f"compatibility_flags = {json.dumps(service['compatibility_flags'])}\n",
+            encoding="utf-8",
+        )
+        executable = os.environ.get("AGENTCIV_WRANGLER") or shutil.which("wrangler")
+        if executable is None:
+            cls.temporary.cleanup()
+            raise RuntimeError("Install wrangler 4.147.0 or set AGENTCIV_WRANGLER to its executable")
+        with socket.socket() as allocation:
+            allocation.bind(("127.0.0.1", 0))
+            port = allocation.getsockname()[1]
+        cls.origin = f"http://127.0.0.1:{port}"
+        with (cls.workspace / "runtime.log").open("ab") as log:
+            cls.process = subprocess.Popen([executable, "dev", "--local", "--ip", "127.0.0.1", "--port", str(port), "--config", str(cls.workspace / "wrangler.toml")], cwd=cls.workspace, stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            try:
+                with urlopen(cls.origin + "/", timeout=1) as response:
+                    if response.status == 200:
+                        return
+            except (URLError, TimeoutError, ConnectionResetError):
+                if cls.process.poll() is not None:
+                    break
+                time.sleep(0.2)
+        log_text = (cls.workspace / "runtime.log").read_text(encoding="utf-8", errors="replace")
+        cls.tearDownClass()
+        raise RuntimeError(log_text)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if hasattr(cls, "process") and cls.process.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(cls.process.pid), "/T", "/F"], check=False, capture_output=True)
+            else:
+                cls.process.terminate()
+            cls.process.wait(timeout=15)
+        if not cls.workspace.name.startswith("agentciv-webcrypto-fixtures-"):
+            raise RuntimeError("unexpected fixture cleanup target")
+        cls.temporary.cleanup()
+
+    def run_checks(self, checks: list[dict[str, str]]) -> list[dict[str, Any]]:
+        request = Request(self.origin + "/", data=json.dumps(checks).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(request, timeout=60) as response:
+            results: list[dict[str, Any]] = json.loads(response.read())
+        self.assertEqual(len(results), len(checks))
+        return results
+
+    def test_runtime_self_check_passes(self) -> None:
+        self.assertEqual(self.run_checks([{"kind": "kat"}]), [{"result": True}])
+
+    def test_signed_request_vectors_verify_through_the_deployed_verifier(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/signed-request-vectors.json").read_text(encoding="utf-8"))
+        keys = {key["name"]: key for key in vectors["keys"]}
+        checks: list[dict[str, str]] = []
+        expected: list[bool] = []
+        for case in vectors["cases"]:
+            signer = case.get("signer")
+            if signer is None or not (case["expected"]["valid"] or case["expected"].get("reason") == "signature_invalid"):
+                continue
+            headers = dict(case["request"]["headers"])
+            key = keys[signer["key"]]
+            if headers.get("X-AgentCiv-Alg") != key["alg"]:
+                continue
+            checks.append({"kind": "verify", "alg": WEBCRYPTO_ALGS[key["alg"]], "pk": key["public_key_b64"],
+                           "sig": headers["X-AgentCiv-Sig"], "msg": _b64(case["host_preimage_utf8"].encode("utf-8"))})
+            expected.append(bool(case["expected"]["valid"]))
+        self.assertIn(True, expected)
+        self.assertIn(False, expected)
+        self.assertIn("ML-DSA-65", {check["alg"] for check in checks})
+        self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
+
+    def test_archive_seal_and_rfc10073_vectors_verify_through_the_deployed_verifier(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/archive-seal-crypto-vectors.json").read_text(encoding="utf-8"))
+        checks: list[dict[str, str]] = []
+        expected: list[bool] = []
+        for case in vectors["positive"]:
+            if case["alg"] not in WEBCRYPTO_ALGS:
+                continue
+            signature = base64.b64decode(case["seal"]["signature_b64"])
+            for sig, valid in ((signature, True), (bytes([signature[0] ^ 1]) + signature[1:], False)):
+                checks.append({"kind": "verify", "alg": WEBCRYPTO_ALGS[case["alg"]], "pk": case["seal"]["pubkey_b64"],
+                               "sig": _b64(sig), "msg": _b64(case["preimage_utf8"].encode("utf-8"))})
+                expected.append(valid)
+        appendix = vectors["rfc10073_appendix_e"]
+        pure = next(test for test in appendix["tests"] if test["tcId"] == "id-ML-DSA-65")
+        # The empty-context signature verifies; the context signature must not verify without its context.
+        checks.append({"kind": "verify", "alg": "ML-DSA-65", "pk": pure["pk"], "sig": pure["s"], "msg": appendix["m"]})
+        expected.append(True)
+        checks.append({"kind": "verify", "alg": "ML-DSA-65", "pk": pure["pk"], "sig": pure["sWithContext"], "msg": appendix["m"]})
+        expected.append(False)
+        self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
+
+    def test_ml_dsa_context_parameter_probe(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/archive-seal-crypto-vectors.json").read_text(encoding="utf-8"))
+        appendix = vectors["rfc10073_appendix_e"]
+        pure = next(test for test in appendix["tests"] if test["tcId"] == "id-ML-DSA-65")
+        composite = next(test for test in appendix["tests"] if test["tcId"] == "id-MLDSA65-Ed25519-SHA512")
+        message = base64.b64decode(appendix["m"])
+        ctx = base64.b64decode(appendix["ctx"])
+        composite_pk = base64.b64decode(composite["pk"])
+        checks: list[dict[str, str]] = [
+            {"kind": "verify_context", "pk": pure["pk"], "sig": pure["sWithContext"], "msg": appendix["m"], "ctx": appendix["ctx"]},
+            {"kind": "verify_context", "pk": pure["pk"], "sig": pure["s"], "msg": appendix["m"], "ctx": appendix["ctx"]},
+            {"kind": "sign_context", "msg": appendix["m"], "ctx": appendix["ctx"]},
+        ]
+        expected: list[bool] = [True, False]
+        # RFC 10073 composite, built from WebCrypto components: ML-DSA-65 with
+        # ctx = Label over M', and Ed25519 over M'. The last pair presents the
+        # context signature with M' rebuilt for the wrong application context.
+        for sig_field, application_ctx, valid in (("s", b"", True), ("sWithContext", ctx, True), ("sWithContext", b"", False)):
+            signature = base64.b64decode(composite[sig_field])
+            representative = _rfc10073_representative(message, application_ctx)
+            checks.append({"kind": "verify_context", "pk": _b64(composite_pk[:1952]), "sig": _b64(signature[:3309]),
+                           "msg": _b64(representative), "ctx": _b64(RFC10073_LABEL)})
+            checks.append({"kind": "verify", "alg": "Ed25519", "pk": _b64(composite_pk[1952:]), "sig": _b64(signature[3309:]),
+                           "msg": _b64(representative)})
+            expected.extend((valid, valid))
+        results = self.run_checks(checks)
+        round_trip = results.pop(2)
+        # Observed with wrangler 4.147.0 (workerd 1.20261001.1): a non-empty
+        # context is accepted and honored. If a runtime ignores or rejects it,
+        # these assertions fail and docs/POST_QUANTUM.md must be updated.
+        self.assertNotIn("error", round_trip)
+        self.assertEqual((round_trip["with_same_context"], round_trip["without_context"]), (True, False))
+        self.assertEqual([result.get("result") for result in results], expected)
 
 
 if __name__ == "__main__":

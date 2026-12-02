@@ -1,0 +1,34 @@
+# RustSec advisory gate. CI runs `cargo deny check advisories` with a pinned
+# cargo-deny against the resolved workspace graph (all targets, all features).
+# Licenses and package review stay in release/NOTICE_INVENTORY.json; this file
+# configures only the advisories check.
+#
+# Every exception below is a reviewed, explicit decision, not a silence. Each
+# names why the advisory does not apply or cannot be fixed yet, the issue or
+# change that removes it, and a review date. When a review date passes, either
+# remove the entry or re-review it and move the date in the same pull request.
+# An entry whose advisory no longer matches the lock is reported by cargo-deny
+# and should be deleted.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+ignore = [
+    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
+    { id = "RUSTSEC-2026-0329", reason = "libcrux-hmac-drbg 0.0.1, mls-client only. Pinned by openmls_libcrux_crypto 0.4.0 via hpke-rs-libcrux 0.7.0; the patched path exists only in openmls_libcrux_crypto 0.5.0-rc.1 with openmls 0.10 (release candidates). The client never requests DRBG output of 65536 bytes or more. reference/mls-client is publish = false and not in any release asset." },
+    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
+    { id = "RUSTSEC-2026-0330", reason = "libcrux-kem 0.0.9, mls-client only, same pin as RUSTSEC-2026-0329. The panic is in hybrid KEM encapsulation from a short seed; the client offers and accepts only ciphersuite 0x0001 (DHKEM X25519), so the hybrid KEM paths are unreachable." },
+    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
+    { id = "RUSTSEC-2026-0331", reason = "libcrux-kem 0.0.9, mls-client only, same pin as RUSTSEC-2026-0329. The panic is in decoding short hybrid X25519MLKEM768 or X-Wing keys; the client checks the KeyPackage and Welcome ciphersuite is 0x0001 before decoding key material, so these decoders are unreachable." },
+    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 is unmaintained (informational, no vulnerability). Build-time proc macro reached only through hax-lib-macros in the libcrux graph of the mls-client; no maintained replacement is selectable until the libcrux and openmls upgrade." },
+    # Review by 2027-03-01. Revisit on the next worker crate release.
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained (informational, no vulnerability). Pulled in only by the worker 0.8.7 crate for services/bulletin; no safe upgrade exists. Remove when worker drops chrono or a maintained successor is selectable." },
+    # Review by 2026-12-16. Remove with a lock refresh that selects pin-project-lite 0.2.19.
+    { crate = "pin-project-lite@0.2.17", reason = "Yanked on 2026-12-02 together with every release before 0.2.19, which fixes the pin_project! macro accepting some invalid declarations (a PinnedDrop with project_replace, a cfg-disabled PinnedDrop beside a handwritten Drop). The flaw is in macro input written by crate authors; no runtime input reaches it, and no RustSec advisory was published as of 2026-12-02. Reached through tokio, hyper, reqwest, futures-util, and axum. Updating it is a Cargo.lock and notice-inventory change, left to a separate lock pull request." },
+    # Review by 2026-12-16. Remove with a lock refresh that selects yoke-derive 0.8.4.
+    { crate = "yoke-derive@0.8.3", reason = "Yanked from crates.io on or after 2026-09-15 with no published yank message and no RustSec advisory; 0.8.4 exists. Build-time proc macro reached through yoke, icu, idna, and url. Updating it is a Cargo.lock and notice-inventory change, left to a separate lock pull request." },
+]

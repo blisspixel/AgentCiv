@@ -1,0 +1,108 @@
+{
+  "address_family": "4",
+  "cdn_trace": {
+    "http": "http/1.1",
+    "kex": "X25519MLKEM768",
+    "sni": "plaintext",
+    "tls": "TLSv1.3",
+    "visit_scheme": "https"
+  },
+  "certificate_chain": [
+    {
+      "depth": 0,
+      "issuer": "C=US, O=Google Trust Services, CN=WE1",
+      "public_key": "EC, (prime256v1)",
+      "signature_algorithm": "ecdsa-with-SHA256",
+      "subject": "CN=agentciv.io"
+    },
+    {
+      "depth": 1,
+      "issuer": "C=US, O=Google Trust Services LLC, CN=GTS Root R4",
+      "public_key": "EC, (prime256v1)",
+      "signature_algorithm": "ecdsa-with-SHA384",
+      "subject": "C=US, O=Google Trust Services, CN=WE1"
+    },
+    {
+      "depth": 2,
+      "issuer": "C=BE, O=GlobalSign nv-sa, OU=Root CA, CN=GlobalSign Root CA",
+      "public_key": "EC, (secp384r1)",
+      "signature_algorithm": "sha256WithRSAEncryption",
+      "subject": "C=US, O=Google Trust Services LLC, CN=GTS Root R4"
+    }
+  ],
+  "client": {
+    "openssl": "OpenSSL 3.6.5 29 Sep 2026 (Library: OpenSSL 3.6.5 29 Sep 2026)",
+    "python_ssl": "OpenSSL 3.5.9 29 Sep 2026"
+  },
+  "format": "agentciv-tls-observation/0.1",
+  "hello_retry": {
+    "client_hello_count": 2,
+    "established": true,
+    "hello_retry_group": "X25519MLKEM768",
+    "hello_retry_request": true,
+    "key_exchange_group": "X25519MLKEM768"
+  },
+  "host": "agentciv.io",
+  "observed_at": "2026-12-02T11:12:15Z",
+  "port": 443,
+  "probes": {
+    "classical_only": {
+      "alert": null,
+      "ciphersuite": "TLS_AES_256_GCM_SHA384",
+      "established": true,
+      "key_exchange_group": "X25519",
+      "peer_signature_type": "ecdsa_secp256r1_sha256",
+      "protocol": "TLSv1.3",
+      "verification": "OK"
+    },
+    "default": {
+      "alert": null,
+      "ciphersuite": "TLS_AES_256_GCM_SHA384",
+      "established": true,
+      "key_exchange_group": "X25519MLKEM768",
+      "peer_signature_type": "ecdsa_secp256r1_sha256",
+      "protocol": "TLSv1.3",
+      "verification": "OK"
+    },
+    "hybrid_only": {
+      "alert": null,
+      "ciphersuite": "TLS_AES_256_GCM_SHA384",
+      "established": true,
+      "key_exchange_group": "X25519MLKEM768",
+      "peer_signature_type": "ecdsa_secp256r1_sha256",
+      "protocol": "TLSv1.3",
+      "verification": "OK"
+    },
+    "p256_hybrid_only": {
+      "alert": 40,
+      "ciphersuite": null,
+      "established": false,
+      "key_exchange_group": null,
+      "peer_signature_type": null,
+      "protocol": null,
+      "verification": null
+    },
+    "tls1_2": {
+      "alert": null,
+      "ciphersuite": "ECDHE-ECDSA-CHACHA20-POLY1305",
+      "established": true,
+      "key_exchange_group": "X25519",
+      "peer_signature_type": "ecdsa_secp256r1_sha256",
+      "protocol": "TLSv1.2",
+      "verification": "OK"
+    }
+  },
+  "summary": {
+    "classical_only_client_accepted": true,
+    "default_is_hybrid_pq": true,
+    "default_key_exchange_group": "X25519MLKEM768",
+    "hello_retry_request_for_hybrid": true,
+    "hybrid_only_client_accepted": true,
+    "leaf_public_key": "EC, (prime256v1)",
+    "leaf_signature_algorithm": "ecdsa-with-SHA256",
+    "p256_hybrid_only_client_accepted": false,
+    "tls1_2_accepted": true,
+    "tls1_2_key_exchange_group": "X25519",
+    "trace_kex": "X25519MLKEM768"
+  }
+}

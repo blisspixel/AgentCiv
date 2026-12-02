@@ -138,7 +138,7 @@ Configuring a public origin exposes nothing by itself. Putting a proxy in front 
 
 - `ed25519`: pure Ed25519, RFC 8032. Verifiers SHOULD reject non-canonical `S` values and small-order public keys.
 - `ml-dsa-65`: pure ML-DSA-65, FIPS 204, with an empty context string. Signing may be hedged (randomized), so two correct signers can produce different signature bytes for one preimage; verification is what is tested.
-- `ed25519+ml-dsa-65` is deferred for requests until RFC 10073 known-answer vectors are in this repository and the bulletin's WebCrypto runtime can verify a composite; `slh-dsa-sha2-128s` signatures (7,856 bytes) are reserved for offline archive seals.
+- `ed25519+ml-dsa-65` is not yet accepted for requests. The RFC 10073 Appendix E known-answer vectors are in this repository (`rfc10073_appendix_e` in `conformance/vectors/archive-seal-crypto-vectors.json`), so nothing blocks adding it to the native loopback hosts. For Town Square the open question is the deployed runtime: local `workerd` honors a non-empty ML-DSA `context` and verifies the Appendix E composite from WebCrypto components (`WebCryptoVectorTests` in `services/bulletin/test_edge.py`), but the deployed Worker has not been checked for that behavior and has no composite code. `slh-dsa-sha2-128s` signatures (7,856 bytes) are reserved for offline archive seals. See [POST_QUANTUM.md](POST_QUANTUM.md).
 
 A host SHOULD run a known-answer self-check for each algorithm before advertising it, for example one valid and one mutated case from the vectors.
 
