@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
+  "source_lock_sha256": "24c3e188834126d8dbe6d0f5cb984f772d31554f3dfc6b80af4e6992d45b0dc9",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
   "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources. Project MIT does not relicense third-party components.",
@@ -17165,5 +17165,19 @@
     "packages_without_selected_notice_files": [],
     "rustsec_review": "No new registry packages. ed25519-dalek 3.0.0 and ml-dsa 0.1.2 were reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2022-0093 and RUSTSEC-2025-0144).",
     "release_scope": "agentciv-conformance is a native release tool, so ed25519-dalek and ml-dsa (both already inventoried with their notices and already built into the release host binary) are now also built into the release conformance binary. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_archive_seal_issuing": {
+    "reviewed": "2026-12-02",
+    "reason": "tools/agentciv-archive now issues seals and renewals (issue #194, wave Q2, docs/ARCHIVE_BUNDLE.md). It depends directly on the already locked getrandom 0.3.4 (key generation from the operating system CSPRNG, native targets only) and zeroize 1.9.0, and enables the zeroize feature of the already locked ml-dsa 0.1.2, which adds zeroize to the dependency lists of block-buffer, digest, hybrid-array, module-lattice, and sponge-cursor. Only dependency lists in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
+    "current_lock_sha256": "24c3e188834126d8dbe6d0f5cb984f772d31554f3dfc6b80af4e6992d45b0dc9",
+    "previous_notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
+    "previous_notices_bytes": 19981548,
+    "current_notices_bytes": 19981548,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. getrandom 0.3.4 and zeroize 1.9.0 were already locked and inventoried; ml-dsa 0.1.2 was reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2025-0144).",
+    "release_scope": "agentciv-archive is a native release tool. getrandom 0.3.4 and zeroize 1.9.0 were already built into native release binaries through other dependencies. The release build does not enable pq-seal, so this change does not build ml-dsa into the release archive binary. Native audit, candidate build products and publication remain separate gates."
   }
 }
