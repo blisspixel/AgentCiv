@@ -53,7 +53,7 @@ Later stages do not wait for earlier ones unless a dependency says so. Place wor
 | 2. The place | #139 pilot, then #177; refusal view; fork with lineage | Stage 1 docs; #139 before #177 |
 | 3. Town Square gates | Opening-gate code, a still-closed deployment with its record, an owner decision packet | Owner decides opening |
 | 4. Crypto | [#194](https://github.com/blisspixel/AgentCiv/issues/194) seal signatures, renewal and anchors; [#209](https://github.com/blisspixel/AgentCiv/issues/209) MLS client | Dependency changes, one at a time |
-| 5. Protocol | [#189](https://github.com/blisspixel/AgentCiv/issues/189) signed requests on both hosts (the [contract](docs/SIGNED_REQUESTS.md) and vectors are specified; no host implements it yet); [#205](https://github.com/blisspixel/AgentCiv/issues/205) institutional primitives | Merges serialized on host files |
+| 5. Protocol | [#189](https://github.com/blisspixel/AgentCiv/issues/189) signed requests on both hosts (the [contract](docs/SIGNED_REQUESTS.md) and vectors are specified and the Rust host verifies them; Python host and runner cases remain); [#205](https://github.com/blisspixel/AgentCiv/issues/205) institutional primitives | Merges serialized on host files |
 
 ## Canonical dependency order
 

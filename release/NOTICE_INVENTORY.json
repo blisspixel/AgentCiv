@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "52150735afe5743826220d89babeb936c960a038fdf91bf81f5130af271b7f0a",
+  "source_lock_sha256": "bb164350495b2f3363a7c8fd509ee51e8e3ae64623a4ebd945b200e00bcb70ee",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
   "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources. Project MIT does not relicense third-party components.",
@@ -17137,5 +17137,19 @@
     "source_header_method": "Distinct copyright-bearing // or /* */ comment blocks from .rs, .c, .h, .cc and .S members of each locked archive, deduplicated by exact text within a package.",
     "rustsec_review": "RustSec advisory-db main checked on 2026-12-01 for all 99 new registry packages. Built in the mls-client graph and inside an advisory range: libcrux-kem 0.0.9 (RUSTSEC-2026-0330 and RUSTSEC-2026-0331, panics on short hybrid seeds or keys; patched 0.0.10) and libcrux-hmac-drbg 0.0.1 (RUSTSEC-2026-0329, panic for output lengths that are non-zero multiples of 65536; patched 0.0.2). Both are pinned by openmls_libcrux_crypto 0.4.0 and hpke-rs-libcrux 0.7.0, so no compatible patched version can be selected. Exposure: the client offers and accepts only ciphersuite 0x0001 (DHKEM X25519), checks the KeyPackage and Welcome suite before any key material is decoded, and never requests DRBG output of 65536 bytes or more; the hybrid KEM paths are unreachable. Lock-only and not built in any default graph: crypto-bigint 0.5.5 (RUSTSEC-2026-0387, via elliptic-curve for hpke-rs-rust-crypto) and curve25519-dalek 4.1.3 (RUSTSEC-2026-0620, AVX-512 backend requires nightly; via x25519-dalek for hpke-rs-rust-crypto). All other advisories filed against new packages are fixed in the locked versions.",
     "release_scope": "Source notice inventory for the current lock. The new packages are not part of the native release tool set; native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_01_signed_requests": {
+    "reviewed": "2026-12-01",
+    "reason": "reference/host (agentciv-host) now depends on the already locked ed25519-dalek 3.0.0 and ml-dsa 0.1.2 to verify optional signed requests (issue #189 slice 189-2, docs/SIGNED_REQUESTS.md). Only the agentciv-host dependency list in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "52150735afe5743826220d89babeb936c960a038fdf91bf81f5130af271b7f0a",
+    "current_lock_sha256": "bb164350495b2f3363a7c8fd509ee51e8e3ae64623a4ebd945b200e00bcb70ee",
+    "previous_notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
+    "previous_notices_bytes": 19981548,
+    "current_notices_bytes": 19981548,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. ed25519-dalek 3.0.0 and ml-dsa 0.1.2 were reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2022-0093 and RUSTSEC-2025-0144).",
+    "release_scope": "agentciv-host is a native release tool, so ed25519-dalek and ml-dsa (both already inventoried with their notices) are now built into the release host binary. Native audit, candidate build products and publication remain separate gates."
   }
 }

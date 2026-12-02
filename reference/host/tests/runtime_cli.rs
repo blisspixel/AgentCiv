@@ -167,6 +167,7 @@ async fn fixed_actual_child_runs_once_and_history_denial_never_spawns() {
         visibility: Visibility::Members,
         retention_seconds: 86400,
         max_payload_bytes: 4096,
+        signing_keys: Vec::new(),
         credentials: vec![Credential {
             principal: "agent:one".to_owned(),
             token: "private-world-capability-0123456789".to_owned(),
@@ -215,6 +216,7 @@ async fn wrong_discovered_world_fails_child_without_silent_retry() {
         visibility: Visibility::Members,
         retention_seconds: 86400,
         max_payload_bytes: 4096,
+        signing_keys: Vec::new(),
         credentials: vec![Credential {
             principal: "agent:one".to_owned(),
             token: "private-world-capability-0123456789".to_owned(),
