@@ -13,6 +13,7 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
         title: "Merkle Test Room".to_owned(),
         database_path: dir.join("world.sqlite"),
         listen: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+        public_origin: None,
         visibility: Visibility::Members,
         retention_seconds: 3600,
         max_payload_bytes: 4096,
@@ -20,13 +21,13 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
         credentials: vec![
             Credential {
                 principal: "agent:writer".to_owned(),
-                token: "token-writer".to_owned(),
+                token: Some("token-writer".to_owned()),
                 read: true,
                 write: true,
             },
             Credential {
                 principal: "agent:write-only".to_owned(),
-                token: "token-write-only".to_owned(),
+                token: Some("token-write-only".to_owned()),
                 read: false,
                 write: true,
             },

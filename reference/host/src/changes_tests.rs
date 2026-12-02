@@ -156,7 +156,7 @@ async fn hidden_changes_leave_no_entry_and_no_token_change() {
     let mut settings = config(directory.path(), Visibility::Addressed);
     settings.credentials.push(Credential {
         principal: "agent:peer".into(),
-        token: "token-peer".into(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });
@@ -195,7 +195,7 @@ async fn change_cursors_fail_like_event_cursors_and_never_cross_feeds() {
     let mut settings = config(directory.path(), Visibility::Members);
     settings.credentials.push(Credential {
         principal: "agent:writer-only".into(),
-        token: "token-writer-only".into(),
+        token: Some("token-writer-only".to_owned()),
         read: false,
         write: true,
     });

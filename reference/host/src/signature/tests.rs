@@ -25,6 +25,7 @@ fn registered(document: &Value) -> Vec<RegisteredKey> {
             alg: SignatureAlg::parse(key["alg"].as_str().expect("alg")).expect("known alg"),
             public_key: canonical_b64decode(key["public_key_b64"].as_str().expect("key"))
                 .expect("canonical key"),
+            not_after: None,
         })
         .collect()
 }
@@ -120,6 +121,7 @@ fn evaluate(
     match result {
         Err(Failure::UnknownKey) => unauthorized("unknown_key"),
         Err(Failure::AlgMismatch) => unauthorized("alg_mismatch"),
+        Err(Failure::KeyExpired) => unauthorized("key_expired"),
         Err(Failure::TimestampSkew) => unauthorized("timestamp_skew"),
         Err(Failure::SignatureInvalid) => unauthorized("signature_invalid"),
         Ok(_) if seen.contains(&(signed.key_id.clone(), signed.nonce.clone())) => {
@@ -294,4 +296,84 @@ fn base64_is_canonical_only() {
     for bad in ["", "Zg", "Zh==", "Zg=", "Z===", "Zm9-", "Zm9v\n"] {
         assert!(canonical_b64decode(bad).is_none(), "{bad}");
     }
+}
+
+#[test]
+fn not_after_accepts_only_the_strict_utc_form() {
+    assert_eq!(parse_not_after("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(parse_not_after("2000-03-01T00:00:00Z"), Some(951_868_800));
+    assert_eq!(parse_not_after("2024-02-29T23:59:59Z"), Some(1_709_251_199));
+    assert_eq!(parse_not_after("2027-01-01T00:00:00Z"), Some(1_798_761_600));
+    assert_eq!(
+        parse_not_after("9999-12-31T23:59:59Z"),
+        Some(253_402_300_799)
+    );
+    for refused in [
+        "",
+        "1969-12-31T23:59:59Z",
+        "2023-02-29T00:00:00Z",
+        "2100-02-29T00:00:00Z",
+        "2027-13-01T00:00:00Z",
+        "2027-00-01T00:00:00Z",
+        "2027-04-31T00:00:00Z",
+        "2027-01-00T00:00:00Z",
+        "2027-01-01T24:00:00Z",
+        "2027-01-01T00:60:00Z",
+        "2016-12-31T23:59:60Z",
+        "2027-01-01t00:00:00Z",
+        "2027-01-01T00:00:00z",
+        "2027-01-01 00:00:00Z",
+        "2027-01-01T00:00:00+00:00",
+        "2027-01-01T00:00:00.5Z",
+        "2027-01-01T00:00:00",
+        "2027/01/01T00:00:00Z",
+        "+027-01-01T00:00:00Z",
+        "2027-01-01T00:00:0\u{0661}Z",
+    ] {
+        assert_eq!(parse_not_after(refused), None, "{refused}");
+    }
+}
+
+#[test]
+fn an_expired_key_fails_like_any_other_key() {
+    let document = vectors();
+    let mut keys = registered(&document);
+    let now = document["host"]["now_unix"].as_i64().expect("now");
+    let case = document["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|case| case["expected"]["valid"] == true)
+        .expect("accepted case");
+    let HeaderOutcome::Signed(signed) = classify(&header_map(&case["request"]["headers"])) else {
+        panic!("signed headers");
+    };
+    let index = keys
+        .iter()
+        .position(|key| key.key_id() == signed.key_id)
+        .expect("registered key");
+    let check = |keys: &[RegisteredKey]| {
+        Verifier {
+            origin: document["host"]["canonical_origin"]
+                .as_str()
+                .expect("origin"),
+            world: document["host"]["world"].as_str().expect("world"),
+            keys,
+        }
+        .verify(
+            &signed,
+            case["request"]["method"].as_str().expect("method"),
+            case["request"]["target"].as_str().expect("target"),
+            case["request"]["body_utf8"]
+                .as_str()
+                .expect("body")
+                .as_bytes(),
+            now,
+        )
+        .map(|key| key.principal.clone())
+    };
+    keys[index].not_after = Some(now);
+    assert!(check(&keys).is_ok(), "the last second is still accepted");
+    keys[index].not_after = Some(now - 1);
+    assert_eq!(check(&keys), Err(Failure::KeyExpired));
 }

@@ -65,12 +65,61 @@ pub struct RegisteredKey {
     pub principal: String,
     pub alg: SignatureAlg,
     pub public_key: Vec<u8>,
+    /// Optional last second, as Unix time on the host clock, at which this key
+    /// is accepted. A later request signed by it fails like any other key.
+    pub not_after: Option<i64>,
 }
 
 impl RegisteredKey {
     pub fn key_id(&self) -> String {
         key_id(self.alg, &self.public_key)
     }
+}
+
+/// Parse a key's `not_after`: RFC 3339 in UTC, exactly `YYYY-MM-DDTHH:MM:SSZ`,
+/// from 1970 on. Fractional seconds, offsets, lowercase separators, and leap
+/// seconds are refused so both local hosts read one value the same way.
+pub fn parse_not_after(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 20 {
+        return None;
+    }
+    for (index, byte) in bytes.iter().enumerate() {
+        let expected = match index {
+            4 | 7 => Some(b'-'),
+            10 => Some(b'T'),
+            13 | 16 => Some(b':'),
+            19 => Some(b'Z'),
+            _ => None,
+        };
+        match expected {
+            Some(separator) if *byte != separator => return None,
+            None if !byte.is_ascii_digit() => return None,
+            _ => {}
+        }
+    }
+    let number = |start: usize, end: usize| text[start..end].parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if year < 1970 || day < 1 || day > month_days || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    // Days since 1970-01-01 in the proleptic Gregorian calendar.
+    let shifted = if month <= 2 { year - 1 } else { year };
+    let era = shifted.div_euclid(400);
+    let year_of_era = shifted - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -267,6 +316,7 @@ pub fn preimage(
 pub enum Failure {
     UnknownKey,
     AlgMismatch,
+    KeyExpired,
     TimestampSkew,
     SignatureInvalid,
 }
@@ -295,6 +345,10 @@ impl Verifier<'_> {
             .ok_or(Failure::UnknownKey)?;
         if key.alg != signed.alg {
             return Err(Failure::AlgMismatch);
+        }
+        // Expiry reads the host clock, never the signer's `X-AgentCiv-Ts`.
+        if key.not_after.is_some_and(|limit| now_unix > limit) {
+            return Err(Failure::KeyExpired);
         }
         if now_unix.abs_diff(signed.ts_unix) > CLOCK_SKEW_SECONDS.unsigned_abs() {
             return Err(Failure::TimestampSkew);

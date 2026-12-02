@@ -48,7 +48,7 @@ async fn exact_integral_citations_roundtrip_retry_and_keep_target_permissions() 
     settings.max_payload_bytes = 8192;
     settings.credentials.push(Credential {
         principal: "agent:other".into(),
-        token: "token-other".into(),
+        token: Some("token-other".to_owned()),
         read: true,
         write: true,
     });
@@ -215,7 +215,7 @@ async fn integral_spellings_do_not_reveal_hidden_citation_targets() {
         let mut settings = config(directory.path(), visibility);
         settings.credentials.push(Credential {
             principal: "agent:other".into(),
-            token: "token-other".into(),
+            token: Some("token-other".to_owned()),
             read: true,
             write: true,
         });

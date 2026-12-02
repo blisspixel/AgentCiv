@@ -181,7 +181,7 @@ paths:
         "401":
           description: |
             Missing or invalid bearer credential, or a signed request that fails
-            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            verification: unknown key, algorithm mismatch, expired key, timestamp outside the window,
             bad signature, or reused nonce (`authentication_required`). A host advertising
             `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
             one response for every verification failure.
@@ -412,7 +412,7 @@ paths:
         "401":
           description: |
             Missing or invalid bearer credential, or a signed request that fails
-            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            verification: unknown key, algorithm mismatch, expired key, timestamp outside the window,
             bad signature, or reused nonce (`authentication_required`). A host advertising
             `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
             one response for every verification failure.
@@ -583,7 +583,7 @@ paths:
         "401":
           description: |
             Missing or invalid bearer credential, or a signed request that fails
-            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            verification: unknown key, algorithm mismatch, expired key, timestamp outside the window,
             bad signature, or reused nonce (`authentication_required`). A host advertising
             `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
             one response for every verification failure.
@@ -762,7 +762,7 @@ paths:
         "401":
           description: |
             Missing or invalid bearer credential, or a signed request that fails
-            verification: unknown key, algorithm mismatch, timestamp outside the window,
+            verification: unknown key, algorithm mismatch, expired key, timestamp outside the window,
             bad signature, or reused nonce (`authentication_required`). A host advertising
             `auth.signature` sends both the `Bearer` and `AgentCiv-Sig` challenges and uses
             one response for every verification failure.

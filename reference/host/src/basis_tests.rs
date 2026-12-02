@@ -49,7 +49,7 @@ async fn start(visibility: Visibility) -> (crate::TestHost, String, tempfile::Te
     let mut settings = config(directory.path(), visibility);
     settings.credentials.push(Credential {
         principal: "agent:peer".into(),
-        token: "token-peer".into(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });

@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-pub const SIGNATURE_CASES: [&str; 13] = [
+pub const SIGNATURE_CASES: [&str; 14] = [
     "signature.discovery",
     "signature.submit_valid",
     "signature.read_valid",
@@ -32,11 +32,15 @@ pub const SIGNATURE_CASES: [&str; 13] = [
     "signature.malformed",
     "signature.oversize",
     "signature.refusal_spends_nonce",
+    "signature.key_expired",
 ];
+/// The `not_after` printed for the optional expired key: already past on any host clock.
+pub const EXPIRED_NOT_AFTER: &str = "2000-01-01T00:00:00Z";
 const DOMAIN: &str = "agentciv-commons-req-v1";
 const NOT_ADVERTISED: &str =
     "host does not advertise auth.signature; the signed-request extension was not tested";
 const NO_SEED: &str = "auth.signature is advertised but no signing seed was supplied; the signed-request extension was not tested";
+const NO_EXPIRED_SEED: &str = "no expired-key seed was supplied; key expiry was not tested";
 const NO_DISCOVERY: &str = "signature discovery did not pass";
 const NO_SUBMISSION: &str = "signed submission did not return a receipt";
 const NONCE_HEADER: &str = "X-AgentCiv-Nonce";
@@ -64,6 +68,8 @@ impl Alg {
 pub struct SigningSeeds {
     ed25519: [u8; 32],
     ml_dsa_65: Option<[u8; 32]>,
+    /// An Ed25519 key registered to the writer with a `not_after` in the past.
+    expired_ed25519: Option<[u8; 32]>,
 }
 
 impl fmt::Debug for SigningSeeds {
@@ -71,6 +77,7 @@ impl fmt::Debug for SigningSeeds {
         formatter
             .debug_struct("SigningSeeds")
             .field("ml_dsa_65", &self.ml_dsa_65.is_some())
+            .field("expired_ed25519", &self.expired_ed25519.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -96,7 +103,29 @@ impl SigningSeeds {
         if ml_dsa_65 == Some(ed25519) {
             return Err("use distinct seeds for the two keys".to_owned());
         }
-        Ok(Self { ed25519, ml_dsa_65 })
+        Ok(Self {
+            ed25519,
+            ml_dsa_65,
+            expired_ed25519: None,
+        })
+    }
+
+    /// Add the seed of an Ed25519 key the operator registered to the writer with
+    /// `not_after` already past, which enables `signature.key_expired`.
+    pub fn with_expired_ed25519(mut self, seed: &str) -> Result<Self, String> {
+        let seed = parse_seed(seed)?;
+        if seed == self.ed25519 || self.ml_dsa_65 == Some(seed) {
+            return Err("use distinct seeds for the expired key and the other keys".to_owned());
+        }
+        self.expired_ed25519 = Some(seed);
+        Ok(self)
+    }
+
+    fn expired(&self) -> Option<Key> {
+        self.expired_ed25519.map(|seed| Key {
+            alg: Alg::Ed25519,
+            seed,
+        })
     }
 
     fn keys(&self) -> Vec<Key> {
@@ -115,19 +144,28 @@ impl SigningSeeds {
 
     /// The public keys in the host credential form
     /// `{"alg": ..., "public_key_b64": ...}`, so an operator can register them.
+    /// The expired key, when supplied, carries `not_after` set to [`EXPIRED_NOT_AFTER`].
     pub fn public_keys(&self) -> Value {
-        Value::Array(
-            self.keys()
-                .iter()
-                .map(|key| json!({"alg": key.alg.tag(), "public_key_b64": b64(&key.public_key())}))
-                .collect(),
-        )
+        let mut keys: Vec<Value> = self
+            .keys()
+            .iter()
+            .map(|key| json!({"alg": key.alg.tag(), "public_key_b64": b64(&key.public_key())}))
+            .collect();
+        if let Some(key) = self.expired() {
+            keys.push(json!({
+                "alg": key.alg.tag(),
+                "public_key_b64": b64(&key.public_key()),
+                "not_after": EXPIRED_NOT_AFTER
+            }));
+        }
+        Value::Array(keys)
     }
 
     /// Hex forms to withhold from a report if a host ever reflects them.
     pub(super) fn secrets(&self) -> Vec<String> {
         self.keys()
             .iter()
+            .chain(self.expired().iter())
             .flat_map(|key| {
                 let lower = hex(&key.seed);
                 [lower.to_ascii_uppercase(), lower]
@@ -279,6 +317,7 @@ struct Run<'a> {
     writer: Party<'a>,
     reader: Party<'a>,
     keys: Vec<Key>,
+    expired: Option<Key>,
     entropy: [u8; 32],
     counter: Cell<u64>,
     world: &'a Value,
@@ -329,6 +368,7 @@ pub(super) fn run(input: &SignatureInput<'_>, cases: &mut Vec<Case>) {
         writer: input.writer,
         reader: input.reader,
         keys,
+        expired: seeds.expired(),
         entropy: Sha256::digest(&entropy_input).into(),
         counter: Cell::new(0),
         world: input.world,
@@ -650,6 +690,10 @@ impl Run<'_> {
             "signature.refusal_spends_nonce",
             self.refusal_spends_nonce(),
         ));
+        cases.push(match self.expired {
+            Some(key) => result_case("signature.key_expired", self.key_expired(key)),
+            None => Case::skipped_optional("signature.key_expired", NO_EXPIRED_SEED),
+        });
     }
 
     fn submit_valid(&self) -> Result<Recorded, String> {
@@ -932,6 +976,31 @@ impl Run<'_> {
                 .and_then(expect_signed_401),
         )
         .map(drop)
+    }
+
+    /// A valid signature by a key whose `not_after` has passed gets the same
+    /// 401 body as a key that was never registered.
+    fn key_expired(&self, expired: Key) -> Result<(), String> {
+        let body = self.message("message:signature-expired-key", self.writer.principal);
+        let headers = self.sign(&self.draft(expired, "POST", self.submit, &body))?;
+        let refused = labelled(
+            "expired key",
+            self.send("POST", self.submit, &headers, &body)
+                .and_then(expect_signed_401),
+        )?;
+        let unknown = self.fresh_key(Alg::Ed25519);
+        let headers = self.sign(&self.draft(unknown, "POST", self.submit, &body))?;
+        let unregistered = labelled(
+            "unknown key",
+            self.send("POST", self.submit, &headers, &body)
+                .and_then(expect_signed_401),
+        )?;
+        if refused != unregistered {
+            return Err(
+                "the expired-key 401 body differs from the unknown-key 401 body".to_owned(),
+            );
+        }
+        Ok(())
     }
 }
 

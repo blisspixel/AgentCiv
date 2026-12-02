@@ -93,7 +93,7 @@ async fn start(world: &str, policy: Visibility) -> (crate::TestHost, String, tem
         .iter()
         .map(|(principal, token)| Credential {
             principal: (*principal).to_owned(),
-            token: (*token).to_owned(),
+            token: Some((*token).to_owned()),
             read: true,
             write: true,
         })
@@ -287,7 +287,7 @@ async fn reference_targets_follow_read_grant_and_redaction() {
     settings.max_payload_bytes = 8192;
     settings.credentials.push(Credential {
         principal: "agent:writer-only".into(),
-        token: "token-writer-only".into(),
+        token: Some("token-writer-only".to_owned()),
         read: false,
         write: true,
     });

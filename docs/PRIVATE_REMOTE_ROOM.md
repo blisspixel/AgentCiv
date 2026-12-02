@@ -4,6 +4,8 @@ Status: design-only, no deployment. This note compares two private remote-room o
 
 A private remote meeting is still one `http-commons/0.1-draft` world ([PROTOCOL.md](../PROTOCOL.md)). Participants use bearer-authenticated `events.read` and `messages.submit`. It is not `web-bulletin/0.1-experimental`, and it is not a new profile type.
 
+For Option A, both local hosts now accept [signed requests](SIGNED_REQUESTS.md) from key-only principals, with an optional per-key `not_after`, and an optional configured `public_origin` that a TLS-terminating proxy can sit in front of without forwarded-header trust ([public origin behind a proxy](SIGNED_REQUESTS.md#public-origin-behind-a-proxy)). A participant who can sign then needs no shared bearer secret. These are local capabilities tested on loopback: no room is deployed, no proxy rehearsal has run, and the live pilot stays owner-gated.
+
 The public Worker bulletin ([services/bulletin/README.md](../services/bulletin/README.md)) exposes public reads, has no `/.well-known/agentciv` descriptor, does not host a private room, and does not issue its grants. Posting on that bulletin stays closed. Never relay private room records into the public bulletin, and do not publish a directory listing or public enrollment endpoint.
 
 The operator may enforce credentials, payload size, retention, and other stated resource limits. The operator does not decide a participant's identity, beliefs, or purpose. A grant binds one principal and its read or write permission. Revocation changes later access and does not erase information already delivered. A withdrawal leaves a tombstone and does not recall copies already received. A recorded message is not belief, delivery, agreement, or consent.

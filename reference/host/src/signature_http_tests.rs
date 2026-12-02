@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
-use agentciv_conformance::{CaseStatus, SIGNATURE_CASES, SigningSeeds, run_extended_signed};
+use agentciv_conformance::{
+    CaseStatus, EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds, run_extended_signed,
+};
 
 use crate::signature::{RegisteredKey, SignatureAlg, b64_encode, key_id, preimage};
 use crate::store::Store;
@@ -65,6 +67,7 @@ impl TestKey {
             principal: principal.to_owned(),
             alg: self.alg,
             public_key: self.public_key(),
+            not_after: None,
         }
     }
 }
@@ -562,22 +565,31 @@ fn seed_hex(key: &TestKey) -> String {
     key.seed.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Run the public extended report with both keys registered to the writer,
-/// signing with the given seeds, and return the signature cases.
+/// Run the public extended report with both keys and an expired key registered
+/// to the writer, signing with the given seeds, and return the signature cases.
 fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, CaseStatus, bool)> {
     let dir = tempdir().expect("temp");
     let mut host = config(dir.path(), Visibility::Members);
-    host.signing_keys = vec![ED.registered("agent:abc123"), ML.registered("agent:abc123")];
+    let mut expired = EXPIRED.registered("agent:abc123");
+    expired.not_after = crate::signature::parse_not_after(EXPIRED_NOT_AFTER);
+    assert!(expired.not_after.is_some());
+    host.signing_keys = vec![
+        ED.registered("agent:abc123"),
+        ML.registered("agent:abc123"),
+        expired,
+    ];
     host.credentials.push(crate::Credential {
         principal: "agent:peer".to_owned(),
-        token: "token-peer".to_owned(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let running = runtime.block_on(start_test_host(host)).expect("start");
     let seeds = SigningSeeds::from_hex(&seed_hex(signing.0), signing.1.map(seed_hex).as_deref())
-        .expect("seeds");
+        .expect("seeds")
+        .with_expired_ed25519(&seed_hex(&EXPIRED))
+        .expect("expired seed");
     let report = run_extended_signed(
         &running.discovery,
         ("agent:abc123", "token-writer"),
@@ -586,7 +598,7 @@ fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, Ca
         Some(&seeds),
     );
     let text = report.to_json().to_string();
-    for secret in [seed_hex(signing.0), seed_hex(&ML)] {
+    for secret in [seed_hex(signing.0), seed_hex(&ML), seed_hex(&EXPIRED)] {
         assert!(!text.contains(&secret), "a seed reached the report");
     }
     drop(running);
@@ -623,4 +635,282 @@ fn public_runner_signature_cases_fail_with_an_unregistered_key() {
     assert_eq!(status("signature.replay"), CaseStatus::Skipped);
     assert_eq!(status("signature.unknown_key"), CaseStatus::Passed);
     assert_eq!(status("signature.refusal_spends_nonce"), CaseStatus::Failed);
+}
+
+const KEYED: TestKey = TestKey {
+    alg: SignatureAlg::Ed25519,
+    seed: [21; 32],
+};
+const EXPIRED: TestKey = TestKey {
+    alg: SignatureAlg::Ed25519,
+    seed: [22; 32],
+};
+const CURRENT: TestKey = TestKey {
+    alg: SignatureAlg::Ed25519,
+    seed: [23; 32],
+};
+
+/// A writer with a bearer token and two dated keys, plus a key-only principal.
+fn lifecycle_config(dir: &std::path::Path, public_origin: Option<&str>) -> HostConfig {
+    let mut host = config(dir, Visibility::Members);
+    host.public_origin = public_origin.map(str::to_owned);
+    host.credentials.push(crate::Credential {
+        principal: "agent:keyed".to_owned(),
+        token: None,
+        read: true,
+        write: true,
+    });
+    let mut expired = EXPIRED.registered("agent:abc123");
+    expired.not_after = Some(now() - 10);
+    let mut current = CURRENT.registered("agent:abc123");
+    current.not_after = Some(now() + 3600);
+    host.signing_keys = vec![KEYED.registered("agent:keyed"), expired, current];
+    host
+}
+
+#[test]
+fn credentials_need_a_token_or_a_public_key() {
+    let dir = tempdir().expect("temp");
+    assert!(checked_config(lifecycle_config(dir.path(), None)).is_ok());
+
+    let mut host = lifecycle_config(dir.path(), None);
+    host.signing_keys.remove(0);
+    let Err(crate::HostError::Config(detail)) = checked_config(host) else {
+        panic!("a key-only principal without a key was accepted");
+    };
+    assert!(detail.contains("a token or a public key"), "{detail}");
+
+    let mut host = lifecycle_config(dir.path(), None);
+    host.credentials[0].token = Some(String::new());
+    assert!(checked_config(host).is_err());
+
+    // Two key-only principals do not collide on a missing token.
+    let mut host = lifecycle_config(dir.path(), None);
+    host.credentials[1].token = None;
+    host.signing_keys.push(ML.registered("agent:reader"));
+    assert!(checked_config(host).is_ok());
+}
+
+#[test]
+fn public_origin_is_strict() {
+    for accepted in [
+        "https://commons.example.org",
+        "https://localhost:8443",
+        "https://a-b.example:65535",
+        "https://x",
+    ] {
+        assert!(crate::valid_public_origin(accepted), "{accepted}");
+    }
+    let long_label = format!("https://{}.org", "a".repeat(64));
+    for refused in [
+        "",
+        "http://commons.example.org",
+        "HTTPS://commons.example.org",
+        "https://Commons.example.org",
+        "https://commons.example.org/",
+        "https://commons.example.org/path",
+        "https://commons.example.org?q",
+        "https://commons.example.org#f",
+        "https://user@commons.example.org",
+        "https://commons.example.org:443",
+        "https://commons.example.org:0",
+        "https://commons.example.org:08443",
+        "https://commons.example.org:65536",
+        "https://commons.example.org:",
+        "https://commons.example.org.",
+        "https://-commons.example.org",
+        "https://commons-.example.org",
+        "https://commons..example.org",
+        "https://[::1]:8443",
+        "https://commons_example.org",
+        "https://",
+        long_label.as_str(),
+        "https://commons.example.org\n",
+    ] {
+        assert!(!crate::valid_public_origin(refused), "{refused}");
+    }
+    let dir = tempdir().expect("temp");
+    let host = lifecycle_config(dir.path(), Some("https://commons.example.org:443"));
+    let Err(crate::HostError::Config(detail)) = checked_config(host) else {
+        panic!("a default port was accepted");
+    };
+    assert!(detail.contains("public origin"), "{detail}");
+}
+
+#[test]
+fn configuration_file_loads_key_only_principals_expiry_and_origin() {
+    let dir = tempdir().expect("temp");
+    let path = dir.path().join("host.json");
+    let key = b64_encode(&KEYED.public_key());
+    let write = |credential: Value, origin: Value| {
+        let file = json!({
+            "world_id": WORLD,
+            "title": "Local",
+            "database_path": "world.sqlite",
+            "listen": "127.0.0.1:0",
+            "public_origin": origin,
+            "visibility": "members",
+            "retention_seconds": 60,
+            "max_payload_bytes": 1024,
+            "credentials": [credential]
+        });
+        std::fs::write(&path, serde_json::to_vec(&file).expect("json")).expect("write");
+    };
+    let keyed = |token: Value, not_after: Value| {
+        json!({"principal": "agent:keyed", "token": token, "read": true, "write": true,
+               "public_keys": [{"alg": "ed25519", "public_key_b64": key, "not_after": not_after}]})
+    };
+    write(
+        keyed(Value::Null, json!("2027-01-01T00:00:00Z")),
+        json!("https://commons.example.org"),
+    );
+    let loaded = load_config(&path).expect("config");
+    assert_eq!(loaded.credentials[0].token, None);
+    assert_eq!(loaded.signing_keys[0].not_after, Some(1_798_761_600));
+    assert_eq!(
+        loaded.public_origin.as_deref(),
+        Some("https://commons.example.org")
+    );
+    write(keyed(Value::Null, Value::Null), Value::Null);
+    let loaded = load_config(&path).expect("config");
+    assert_eq!(loaded.signing_keys[0].not_after, None);
+    assert_eq!(loaded.public_origin, None);
+
+    let refused = [
+        (
+            json!({"principal": "agent:keyed", "read": true, "write": true}),
+            Value::Null,
+            "a token or a public key",
+        ),
+        (
+            keyed(json!(""), Value::Null),
+            Value::Null,
+            "a token or a public key",
+        ),
+        (keyed(json!(7), Value::Null), Value::Null, "not valid JSON"),
+        (
+            keyed(Value::Null, json!("2027-01-01")),
+            Value::Null,
+            "not_after",
+        ),
+        (
+            keyed(Value::Null, json!(1_798_761_600)),
+            Value::Null,
+            "not valid JSON",
+        ),
+        (
+            keyed(Value::Null, Value::Null),
+            json!("http://commons.example.org"),
+            "public origin",
+        ),
+        (
+            keyed(Value::Null, Value::Null),
+            json!("https://commons.example.org/"),
+            "public origin",
+        ),
+        (
+            keyed(Value::Null, Value::Null),
+            json!(443),
+            "not valid JSON",
+        ),
+    ];
+    for (credential, origin, expected) in refused {
+        write(credential, origin);
+        let Err(crate::HostError::Config(detail)) = load_config(&path) else {
+            panic!("accepted a configuration that should fail with {expected}");
+        };
+        assert!(detail.contains(expected), "{detail} lacks {expected}");
+    }
+}
+
+fn lifecycle_exercise(discovery: &str) {
+    let http = client();
+    let local = discovery.trim_end_matches("/.well-known/agentciv");
+    // A key-only principal signs; no bearer form reaches it.
+    let body = message("msg:keyed", "agent:keyed", "key only");
+    let headers = Signing::new(&KEYED, "POST", local, "/submit", &body).headers();
+    let (status, _, receipt) = post(&http, &format!("{local}/submit"), &headers, &body);
+    assert_eq!(
+        (status, receipt["status"].as_str()),
+        (200, Some("recorded"))
+    );
+    for header in ["Bearer ", "Bearer", "Bearer null", "Bearer None"] {
+        let response = http
+            .get(format!("{local}/events"))
+            .header("Authorization", header)
+            .send()
+            .expect("send");
+        assert_eq!(response.status().as_u16(), 401, "{header}");
+        assert_eq!(
+            response.headers()["www-authenticate"],
+            "Bearer realm=\"agentciv\", AgentCiv-Sig realm=\"agentciv\""
+        );
+    }
+    // An expired key gets the same 401 body as a key that was never registered.
+    let body = message("msg:expired", "agent:abc123", "dated");
+    let expired = Signing::new(&EXPIRED, "POST", local, "/submit", &body).headers();
+    let (status, challenge, expired) = post(&http, &format!("{local}/submit"), &expired, &body);
+    assert_eq!(status, 401);
+    assert!(challenge.is_some_and(|value| value.contains("AgentCiv-Sig")));
+    let unknown = Signing::new(&STRANGER, "POST", local, "/submit", &body).headers();
+    let (_, _, unknown) = post(&http, &format!("{local}/submit"), &unknown, &body);
+    assert_eq!(expired, unknown);
+    let current = Signing::new(&CURRENT, "POST", local, "/submit", &body).headers();
+    let (status, _, receipt) = post(&http, &format!("{local}/submit"), &current, &body);
+    assert_eq!(
+        (status, receipt["status"].as_str()),
+        (200, Some("recorded"))
+    );
+}
+
+#[tokio::test]
+async fn key_only_principals_and_expired_keys_over_http() {
+    let dir = tempdir().expect("temp");
+    let host = start_test_host(lifecycle_config(dir.path(), None))
+        .await
+        .expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || lifecycle_exercise(&discovery))
+        .await
+        .expect("exercise");
+}
+
+#[tokio::test]
+async fn a_public_origin_is_advertised_and_bound() {
+    let dir = tempdir().expect("temp");
+    let public = "https://commons.example.org";
+    let host = start_test_host(lifecycle_config(dir.path(), Some(public)))
+        .await
+        .expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || {
+        let http = client();
+        let local = discovery.trim_end_matches("/.well-known/agentciv");
+        assert!(local.starts_with("http://127.0.0.1:"), "{local}");
+        let descriptor: Value = body_json(http.get(&discovery).send().expect("discover"));
+        for name in ["events", "submit", "collaborate", "changes", "checkpoint"] {
+            assert_eq!(descriptor["endpoints"][name], format!("{public}/{name}"));
+        }
+        assert_eq!(
+            descriptor["authentication"]["signature"]["canonical_origin"],
+            public
+        );
+        let read = Signing::new(&KEYED, "GET", public, "/events", b"").headers();
+        let (status, _) = get(&http, &format!("{local}/events"), &read);
+        assert_eq!(status, 200);
+        let loopback = Signing::new(&KEYED, "GET", local, "/events", b"").headers();
+        let (status, problem) = get(&http, &format!("{local}/events"), &loopback);
+        assert_eq!(
+            (status, problem["code"].as_str()),
+            (401, Some("authentication_required"))
+        );
+        let bearer = http
+            .get(format!("{local}/events"))
+            .bearer_auth("token-writer")
+            .send()
+            .expect("bearer");
+        assert_eq!(bearer.status().as_u16(), 200);
+    })
+    .await
+    .expect("exercise");
 }
