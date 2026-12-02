@@ -97,26 +97,41 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
 
 async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
     let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "Authentication required",
+            ),
+        )
+        .await;
     };
     if !credential.write {
-        return problem(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Write access is required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Write access is required",
+            ),
+        )
+        .await;
     }
     let condition = parse_prefix_condition(&headers);
     if condition.is_some() && !credential.read {
-        return problem(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Read access is required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Read access is required",
+            ),
+        )
+        .await;
     }
     let bytes = match read_body(body, app.max_payload).await {
         Ok(bytes) => bytes,
@@ -153,26 +168,41 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
 
 async fn collaborate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
     let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "Authentication required",
+            ),
+        )
+        .await;
     };
     if !credential.write {
-        return problem(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Write access is required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Write access is required",
+            ),
+        )
+        .await;
     }
     let condition = parse_prefix_condition(&headers);
     if condition.is_some() && !credential.read {
-        return problem(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "Read access is required",
-        );
+        return refuse_unread(
+            body,
+            app.max_payload,
+            problem(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "Read access is required",
+            ),
+        )
+        .await;
     }
     let bytes = match read_body(body, app.max_payload).await {
         Ok(bytes) => bytes,
@@ -577,6 +607,16 @@ fn accept_collaboration(
 pub struct EventQuery {
     after: Option<String>,
     prefix: Option<String>,
+}
+
+/// Consume a body within the published limit before an early refusal.
+///
+/// Closing a connection with request bytes still unread lets the operating
+/// system reset it, which can discard the refusal before the caller reads it
+/// (seen on Windows). A body over the limit is not read further.
+async fn refuse_unread(body: Body, limit: usize, response: Response) -> Response {
+    let _ = axum::body::to_bytes(body, limit).await;
+    response
 }
 
 async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Box<Response>> {
