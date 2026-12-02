@@ -138,6 +138,8 @@ pub enum TownSquareError {
     InvalidReportReason,
     InvalidReportNote,
     InvalidPage,
+    InvalidEpoch,
+    EpochChanged,
     StorageFailed,
 }
 
@@ -158,7 +160,8 @@ impl TownSquareError {
             | Self::InvalidChallenge
             | Self::ChallengeActionMismatch
             | Self::InvalidPowNonce
-            | Self::InvalidPage => 400,
+            | Self::InvalidPage
+            | Self::InvalidEpoch => 400,
             Self::TimestampSkew
             | Self::ChallengeMacInvalid
             | Self::ChallengeExpired
@@ -173,7 +176,8 @@ impl TownSquareError {
             | Self::KeyAlreadyRegistered
             | Self::PostAlreadyExists
             | Self::PostAlreadyTombstoned
-            | Self::ReportAlreadyExists => 409,
+            | Self::ReportAlreadyExists
+            | Self::EpochChanged => 409,
             Self::BodyTooLarge => 413,
             Self::InvalidHandle
             | Self::ReservedHandle
@@ -243,6 +247,8 @@ impl TownSquareError {
             Self::InvalidReportReason => "invalid_report_reason",
             Self::InvalidReportNote => "invalid_report_note",
             Self::InvalidPage => "invalid_page",
+            Self::InvalidEpoch => "invalid_epoch",
+            Self::EpochChanged => "epoch_changed",
             Self::StorageFailed => "storage_failed",
         }
     }
@@ -1716,6 +1722,153 @@ fn report_review_from_row(row: &Value) -> Result<ReportReview, TownSquareError> 
     Ok(ReportReview { report, post })
 }
 
+/// Length of a feed epoch: 16 random bytes as lowercase hex.
+pub const EPOCH_HEX_LEN: usize = 32;
+
+/// Validate a feed epoch (32 lowercase hex characters).
+pub fn validate_epoch(raw: &str) -> Result<(), TownSquareError> {
+    if is_lower_hex(raw, EPOCH_HEX_LEN) {
+        Ok(())
+    } else {
+        Err(TownSquareError::InvalidEpoch)
+    }
+}
+
+/// Restore and pruning boundary of the `/v1` feeds.
+///
+/// * `epoch` names one continuous storage history. It is random, set when a
+///   store is first seen by this code, and replaced only by an explicit
+///   operator rotation (for example after a point-in-time restore). Sequence
+///   numbers are comparable only within one epoch.
+/// * `high_water_change_seq` is the largest change sequence ever issued in
+///   this storage (`sqlite_sequence`), including pruned changes. A saved
+///   cursor above it means storage was rewound.
+/// * `oldest_retained_change_seq` is the smallest change still served, or
+///   `high_water_change_seq + 1` when none are retained. Changes between a
+///   saved cursor and this value were pruned and are unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FeedBoundary {
+    pub epoch: String,
+    pub epoch_started_at: i64,
+    pub oldest_retained_change_seq: i64,
+    pub high_water_change_seq: i64,
+}
+
+impl FeedBoundary {
+    /// Add the boundary fields to a feed response object.
+    pub fn annotate(&self, value: &mut Value) {
+        value["epoch"] = json!(self.epoch);
+        value["epoch_started_at"] = json!(self.epoch_started_at);
+        value["oldest_retained_change_seq"] = json!(self.oldest_retained_change_seq);
+        value["high_water_change_seq"] = json!(self.high_water_change_seq);
+    }
+}
+
+/// What a reader holding `(saved_epoch, saved_after_change_seq)` should do
+/// with a fresh [`FeedBoundary`]. The reference client applies the same rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeDecision {
+    /// Keep reading from the saved cursor.
+    Continue,
+    /// Discard derived state and read again from `after_change_seq=0`.
+    Resync(ResyncReason),
+    /// Changes after `saved` and before `oldest_retained` were pruned before
+    /// this reader saw them. Their number and kinds are unknown; refresh live
+    /// posts from `GET /v1/posts` and continue from `oldest_retained - 1`.
+    Gap { saved: i64, oldest_retained: i64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResyncReason {
+    /// The epoch differs from the saved one.
+    EpochChanged,
+    /// The saved cursor is above the high-water mark: storage was rewound
+    /// (for example restored) without an epoch rotation.
+    CursorAheadOfHighWater,
+}
+
+impl ResyncReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EpochChanged => "epoch_changed",
+            Self::CursorAheadOfHighWater => "cursor_ahead_of_high_water",
+        }
+    }
+}
+
+/// Apply the documented client resync rules, in order.
+pub fn classify_resume(
+    saved_epoch: &str,
+    saved_after_change_seq: i64,
+    boundary: &FeedBoundary,
+) -> ResumeDecision {
+    if saved_epoch != boundary.epoch {
+        return ResumeDecision::Resync(ResyncReason::EpochChanged);
+    }
+    if saved_after_change_seq > boundary.high_water_change_seq {
+        return ResumeDecision::Resync(ResyncReason::CursorAheadOfHighWater);
+    }
+    if saved_after_change_seq < boundary.oldest_retained_change_seq - 1 {
+        return ResumeDecision::Gap {
+            saved: saved_after_change_seq,
+            oldest_retained: boundary.oldest_retained_change_seq,
+        };
+    }
+    ResumeDecision::Continue
+}
+
+/// Parsed `GET /v1/posts` or `GET /v1/changes` query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedQuery {
+    pub after: i64,
+    pub limit: usize,
+    /// Optional `epoch` guard: a mismatch fails with `409 epoch_changed`.
+    pub epoch: Option<String>,
+}
+
+/// Parse a feed query: optional single `cursor_name` (canonical non-negative
+/// integer), `limit` (`1..=max_limit`), and `epoch` (32 lowercase hex).
+/// Unknown or repeated parameters are rejected with `invalid_page`, and a
+/// malformed epoch with `invalid_epoch`.
+pub fn parse_feed_query<K, V>(
+    pairs: impl IntoIterator<Item = (K, V)>,
+    cursor_name: &str,
+    default_limit: usize,
+    max_limit: usize,
+) -> Result<FeedQuery, TownSquareError>
+where
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut after: Option<i64> = None;
+    let mut limit: Option<usize> = None;
+    let mut epoch: Option<String> = None;
+    for (name, value) in pairs {
+        let (name, value) = (name.as_ref(), value.as_ref());
+        if name == cursor_name && after.is_none() {
+            after =
+                Some(crate::parse_canonical_nonneg_i64(value).ok_or(TownSquareError::InvalidPage)?);
+        } else if name == "limit" && limit.is_none() {
+            limit = Some(
+                crate::parse_canonical_pos_i64(value)
+                    .and_then(|v| usize::try_from(v).ok())
+                    .filter(|&v| v <= max_limit)
+                    .ok_or(TownSquareError::InvalidPage)?,
+            );
+        } else if name == "epoch" && epoch.is_none() {
+            validate_epoch(value)?;
+            epoch = Some(value.to_owned());
+        } else {
+            return Err(TownSquareError::InvalidPage);
+        }
+    }
+    Ok(FeedQuery {
+        after: after.unwrap_or(0),
+        limit: limit.unwrap_or(default_limit),
+        epoch,
+    })
+}
+
 /// Canonical SQLite store for `ephemeral-bbs/0.1-draft` over `crate::Database`.
 pub struct TownSquareStore<'a, D: Database> {
     db: &'a D,
@@ -1802,6 +1955,11 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             )",
             "CREATE INDEX IF NOT EXISTS idx_ts_reports_expires ON ts_reports(expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_reports_created ON ts_reports(created_at)",
+            "CREATE TABLE IF NOT EXISTS ts_meta (
+                id               INTEGER PRIMARY KEY CHECK (id = 1),
+                epoch            TEXT NOT NULL,
+                epoch_started_at INTEGER NOT NULL
+            )",
         ] {
             self.exec(statement, vec![])?;
         }
@@ -2420,6 +2578,77 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             changes,
             has_more,
             next_after_change_seq,
+        })
+    }
+
+    /// Record `candidate` as the feed epoch if this store has none yet. An
+    /// existing epoch is kept. Reads first so a woken Durable Object with an
+    /// epoch performs no write.
+    pub fn ensure_epoch(&self, candidate: &str, now: i64) -> Result<(), TownSquareError> {
+        validate_epoch(candidate)?;
+        if !self
+            .exec("SELECT epoch FROM ts_meta WHERE id = 1", vec![])?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        self.exec(
+            "INSERT OR IGNORE INTO ts_meta (id, epoch, epoch_started_at) VALUES (1, ?1, ?2)",
+            vec![Binding::Text(candidate.to_owned()), Binding::Integer(now)],
+        )?;
+        Ok(())
+    }
+
+    /// Operator epoch rotation: replace the epoch with `candidate` so every
+    /// reader resynchronizes. Required after a storage restore, because a
+    /// restore also reverts the stored epoch.
+    pub fn rotate_epoch(&self, candidate: &str, now: i64) -> Result<FeedBoundary, TownSquareError> {
+        validate_epoch(candidate)?;
+        self.exec(
+            "INSERT INTO ts_meta (id, epoch, epoch_started_at) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET epoch = excluded.epoch, epoch_started_at = excluded.epoch_started_at",
+            vec![Binding::Text(candidate.to_owned()), Binding::Integer(now)],
+        )?;
+        self.feed_boundary(now)
+    }
+
+    /// Current restore and pruning boundary. Read-only.
+    pub fn feed_boundary(&self, now: i64) -> Result<FeedBoundary, TownSquareError> {
+        let meta = self.exec(
+            "SELECT epoch, epoch_started_at FROM ts_meta WHERE id = 1",
+            vec![],
+        )?;
+        let meta = meta.first().ok_or(TownSquareError::StorageFailed)?;
+        let epoch = meta["epoch"]
+            .as_str()
+            .ok_or(TownSquareError::StorageFailed)?
+            .to_owned();
+        let epoch_started_at = meta["epoch_started_at"]
+            .as_i64()
+            .ok_or(TownSquareError::StorageFailed)?;
+        // AUTOINCREMENT records the largest change_seq ever issued here, even
+        // after every change row has been pruned.
+        let high_water_change_seq = self
+            .exec(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'ts_changes'",
+                vec![],
+            )?
+            .first()
+            .map_or(Some(0), |row| row["seq"].as_i64())
+            .ok_or(TownSquareError::StorageFailed)?;
+        let oldest = self.exec(
+            "SELECT MIN(change_seq) AS oldest FROM ts_changes WHERE expires_at > ?1",
+            vec![Binding::Integer(now)],
+        )?;
+        let oldest_retained_change_seq = oldest
+            .first()
+            .and_then(|row| row["oldest"].as_i64())
+            .unwrap_or(high_water_change_seq.saturating_add(1));
+        Ok(FeedBoundary {
+            epoch,
+            epoch_started_at,
+            oldest_retained_change_seq,
+            high_water_change_seq,
         })
     }
 

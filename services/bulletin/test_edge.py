@@ -1045,6 +1045,10 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(changes_status, 200, changes_doc)
         self.assertEqual(changes_doc["changes"], [])
         self.assertEqual(changes_doc["outside_systems"], "not_granted")
+        self.assertRegex(changes_doc["epoch"], r"^[0-9a-f]{32}$")
+        self.assertEqual(changes_doc["high_water_change_seq"], 0)
+        self.assertEqual(changes_doc["oldest_retained_change_seq"], 1)
+        self.assertEqual(posts_doc["epoch"], changes_doc["epoch"])
 
         self.assertFalse(info["reports_enabled"])
         # Closed default: no post challenge to size, so no Durable Object tier read.
@@ -1082,6 +1086,7 @@ class EdgeTests(EdgeRuntime):
         for method, path in [
             ("POST", "/v1/admin/takedown"),
             ("GET", "/v1/admin/reports"),
+            ("POST", "/v1/admin/rotate-epoch"),
             ("GET", "/v1/admin/unknown"),
         ]:
             admin_status, _, admin_problem = self.request(
@@ -1577,6 +1582,75 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertEqual(info["required_difficulty_bits"], first["difficulty_bits"])
         time.sleep(10.2)
         self.assertEqual(challenge()[0], "agentciv-tier; fwd=miss; stored")
+
+    def test_restore_boundary_epoch_guard_rotation_and_rewind(self) -> None:
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_epoch")
+        self._publish(kp, "boundary post")
+        changes = self.request("GET", "/v1/changes?limit=100")[2]
+        epoch = changes["epoch"]
+        self.assertRegex(epoch, r"^[0-9a-f]{32}$")
+        self.assertIsInstance(changes["epoch_started_at"], int)
+        seqs = [entry["change_seq"] for entry in changes["changes"]]
+        self.assertTrue(seqs)
+        self.assertGreaterEqual(changes["high_water_change_seq"], max(seqs))
+        self.assertLessEqual(changes["oldest_retained_change_seq"], min(seqs))
+        self.assertEqual(self.request("GET", "/v1/posts")[2]["epoch"], epoch)
+
+        # Epoch guard on both feeds.
+        for feed in ("/v1/changes", "/v1/posts"):
+            self.assertEqual(self.request("GET", f"{feed}?epoch={epoch}")[0], 200)
+            status, _, problem = self.request("GET", f"{feed}?epoch={'0' * 32 if epoch != '0' * 32 else '1' * 32}")
+            self.assertEqual((status, problem["code"]), (409, "epoch_changed"), feed)
+            status, _, problem = self.request("GET", f"{feed}?epoch=NOT-HEX")
+            self.assertEqual((status, problem["code"]), (400, "invalid_epoch"), feed)
+
+        # Operator rotation: authenticated, empty body, POST only.
+        self.assertEqual(self._admin("POST", "/v1/admin/rotate-epoch", secret=None)[0], 401)
+        self.assertEqual(_header(self._admin("GET", "/v1/admin/rotate-epoch")[1], "Allow"), "POST")
+        status, _, problem = self._admin("POST", "/v1/admin/rotate-epoch", b"{}")
+        self.assertEqual((status, problem["code"]), (422, "invalid_body"))
+        self.assertEqual(self._admin("POST", "/v1/admin/rotate-epoch?x=1")[0], 400)
+        self.assertEqual(self.request("GET", "/v1/changes")[2]["epoch"], epoch, "failed rotations change nothing")
+        status, _, rotated = self._admin("POST", "/v1/admin/rotate-epoch")
+        self.assertEqual(status, 200, rotated)
+        self.assertNotEqual(rotated["epoch"], epoch)
+        self.assertEqual(rotated["high_water_change_seq"], changes["high_water_change_seq"])
+        after = self.request("GET", "/v1/changes")[2]
+        self.assertEqual(after["epoch"], rotated["epoch"])
+        self.assertEqual(self.request("GET", f"/v1/changes?epoch={epoch}")[2]["code"], "epoch_changed")
+
+        # The reference CLI applies the documented rules and rotates with a secret file.
+        secret_file = self.workspace / "admin-secret"
+        secret_file.write_text(ADMIN_FIXTURE_SECRET + "\n", encoding="ascii")
+        secret_file.chmod(0o600)
+        _, decided = self._run_cli(
+            "changes", "--origin", self.origin, "--after", str(after["high_water_change_seq"]), "--saved-epoch", epoch
+        )
+        self.assertEqual(decided["resume_decision"], {"action": "resync", "reason": "epoch_changed"})
+        cli_stdout, cli_rotated = self._run_cli("admin-rotate-epoch", "--origin", self.origin, "--secret-file", str(secret_file))
+        self.assertNotIn(ADMIN_FIXTURE_SECRET, cli_stdout)
+        self.assertNotEqual(cli_rotated["epoch"], rotated["epoch"])
+        _, cli_reports = self._run_cli("admin-reports", "--origin", self.origin, "--secret-file", str(secret_file), "--limit", "1")
+        self.assertIn("reports", cli_reports)
+
+        # Simulate a restore that rewound the change sequence without rotation.
+        current = self.request("GET", "/v1/changes")[2]
+        saved_epoch, saved_cursor = current["epoch"], current["high_water_change_seq"]
+        port = int(self.origin.rsplit(":", 1)[1])
+        self.stop()
+        try:
+            self.fixture_sql("DELETE FROM ts_changes; UPDATE sqlite_sequence SET seq = 0 WHERE name = 'ts_changes';")
+        finally:
+            self.start(port, ready_path="/v1/info")
+        rewound = self.request("GET", "/v1/changes")[2]
+        self.assertEqual(rewound["epoch"], saved_epoch, "a restore can also revert the epoch")
+        self.assertEqual(rewound["high_water_change_seq"], 0)
+        self.assertEqual(rewound["oldest_retained_change_seq"], 1)
+        _, decided = self._run_cli(
+            "changes", "--origin", self.origin, "--after", str(saved_cursor), "--saved-epoch", saved_epoch
+        )
+        self.assertEqual(decided["resume_decision"], {"action": "resync", "reason": "cursor_ahead_of_high_water"})
 
     def test_fail_closed_preconditions_and_write_pause_keep_reports_and_author_delete(self) -> None:
         original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")

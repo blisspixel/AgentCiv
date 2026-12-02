@@ -17,6 +17,7 @@ import tempfile
 import threading
 from typing import Any
 import unittest
+import unittest.mock
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
@@ -819,6 +820,210 @@ class LoopbackLifecycleTests(unittest.TestCase):
                 meta = client.generate_keypair("ed25519", dash_dir, backend="node")
                 sig = client.sign_preimage(dash_dir, meta, b"agentciv-bbs-v1\ntest")
                 self.assertEqual(len(sig), 64)
+
+
+_EPOCH = "0123456789abcdef0123456789abcdef"
+_OTHER_EPOCH = "fedcba9876543210fedcba9876543210"
+_ADMIN_SECRET = "operator-test-secret-0123456789abcdef-0123"
+
+
+class _AdminRecorder:
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
+
+
+def _make_admin_handler(recorder: _AdminRecorder) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _reply(self, status: int, doc: dict[str, Any]) -> None:
+            raw = json.dumps(doc).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json" if status < 400 else "application/problem+json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _handle(self, method: str) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            headers = {k.lower(): v for k, v in self.headers.items()}
+            recorder.requests.append((method, self.path, headers, body))
+            if self.path.startswith("/v1/admin/") and headers.get("authorization") != "Bearer " + _ADMIN_SECRET:
+                self._reply(401, {"code": "authentication_required", "status": 401})
+                return
+            split = urlsplit(self.path)
+            query = parse_qs(split.query)
+            boundary = {
+                "epoch": _EPOCH,
+                "epoch_started_at": 1,
+                "oldest_retained_change_seq": 5,
+                "high_water_change_seq": 9,
+            }
+            if split.path == "/v1/changes":
+                if query.get("epoch", [_EPOCH])[0] != _EPOCH:
+                    self._reply(409, {"code": "epoch_changed", "status": 409})
+                    return
+                self._reply(200, {"changes": [], "has_more": False, "next_after_change_seq": 9, **boundary})
+            elif split.path == "/v1/posts":
+                self._reply(200, {"posts": [{"post_id": "x"}], "has_more": False, "next_after_seq": 0, **boundary})
+            elif split.path == "/v1/admin/reports":
+                self._reply(200, {"reports": [], "has_more": False, "next_cursor": query.get("cursor", [None])[0]})
+            elif split.path == "/v1/admin/takedown":
+                self._reply(200, {"post": {"state": "removed_by_operator", "body_text": None}})
+            elif split.path == "/v1/admin/rotate-epoch":
+                self._reply(200, {**boundary, "epoch": _OTHER_EPOCH})
+            else:
+                self._reply(404, {"code": "not_found", "status": 404})
+
+        def do_GET(self) -> None:
+            self._handle("GET")
+
+        def do_POST(self) -> None:
+            self._handle("POST")
+
+    return Handler
+
+
+class RestoreBoundaryAndAdminTests(unittest.TestCase):
+    server: HTTPServer
+    thread: threading.Thread
+    recorder: _AdminRecorder
+    origin: str
+    workdir: Path
+
+    def setUp(self) -> None:
+        self.recorder = _AdminRecorder()
+        self.server = HTTPServer(("127.0.0.1", 0), _make_admin_handler(self.recorder))
+        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self._tmp = tempfile.TemporaryDirectory(prefix="agentciv-admin-client-")
+        self.workdir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self._tmp.cleanup()
+
+    def _secret_file(self, content: str = _ADMIN_SECRET + "\n", mode: int = 0o600) -> Path:
+        path = self.workdir / f"secret-{uuid.uuid4().hex}"
+        path.write_text(content, encoding="ascii")
+        path.chmod(mode)
+        return path
+
+    def test_classify_resume_follows_the_documented_rules_in_order(self) -> None:
+        page = {"epoch": _EPOCH, "oldest_retained_change_seq": 5, "high_water_change_seq": 9}
+        self.assertEqual(client.classify_resume(_OTHER_EPOCH, 9, page), {"action": "resync", "reason": "epoch_changed"})
+        self.assertEqual(
+            client.classify_resume(_EPOCH, 10, page), {"action": "resync", "reason": "cursor_ahead_of_high_water"}
+        )
+        self.assertEqual(client.classify_resume(_EPOCH, 3, page), {"action": "gap", "saved": 3, "oldest_retained": 5})
+        for saved in (4, 5, 9):
+            self.assertEqual(client.classify_resume(_EPOCH, saved, page), {"action": "continue"})
+        for broken in (
+            {},
+            {**page, "epoch": None},
+            {**page, "high_water_change_seq": True},
+            {**page, "oldest_retained_change_seq": "5"},
+        ):
+            with self.assertRaises(client.ClientError):
+                client.classify_resume(_EPOCH, 5, broken)
+        with self.assertRaises(client.ClientError):
+            client.classify_resume(_EPOCH, True, page)
+        client.validate_epoch(_EPOCH)
+        for bad in ("", _EPOCH.upper(), _EPOCH + "0", "g" * 32):
+            with self.assertRaises(ValueError):
+                client.validate_epoch(bad)
+
+    def test_epoch_guard_and_resume_decision_through_the_cli(self) -> None:
+        doc = client.cmd_changes(self.origin, after=3, epoch=_EPOCH)
+        self.assertEqual(doc["epoch"], _EPOCH)
+        self.assertIn(f"epoch={_EPOCH}", self.recorder.requests[-1][1])
+        with self.assertRaises(client.ClientError) as changed:
+            client.cmd_changes(self.origin, epoch=_OTHER_EPOCH)
+        self.assertEqual(changed.exception.status, 409)
+        posts = client.cmd_posts(self.origin, epoch=_EPOCH)
+        self.assertEqual(posts["posts"][0]["content_trust"], "untrusted_peer_text")
+        with self.assertRaises(ValueError):
+            client.cmd_posts(self.origin, epoch="nope")
+
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            code = client.main(["changes", "--origin", self.origin, "--after", "3", "--saved-epoch", _EPOCH])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["resume_decision"], {"action": "gap", "saved": 3, "oldest_retained": 5})
+        err = io.StringIO()
+        with unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(client.main(["changes", "--origin", self.origin, "--saved-epoch", "bad"]), 1)
+
+    def test_admin_commands_send_the_secret_only_as_a_bearer_header(self) -> None:
+        secret_file = self._secret_file()
+        reports = client.cmd_admin_reports(self.origin, secret_file, cursor="7:x", limit=2)
+        self.assertEqual(reports["next_cursor"], "7:x")
+        method, path, headers, body = self.recorder.requests[-1]
+        self.assertEqual((method, body), ("GET", b""))
+        self.assertIn("limit=2", path)
+        self.assertEqual(headers["authorization"], "Bearer " + _ADMIN_SECRET)
+        self.assertNotIn(_ADMIN_SECRET, path)
+
+        post_id = str(uuid.uuid4())
+        removed = client.cmd_admin_takedown(self.origin, secret_file, post_id)
+        self.assertEqual(removed["post"]["state"], "removed_by_operator")
+        self.assertEqual(json.loads(self.recorder.requests[-1][3]), {"post_id": post_id})
+        with self.assertRaises(ValueError):
+            client.cmd_admin_takedown(self.origin, secret_file, "not-a-uuid")
+
+        rotated = client.cmd_admin_rotate_epoch(self.origin, secret_file)
+        self.assertEqual(rotated["epoch"], _OTHER_EPOCH)
+        self.assertEqual(self.recorder.requests[-1][3], b"")
+        with self.assertRaises(ValueError):
+            client.cmd_admin_reports(self.origin, secret_file, limit=0)
+
+        out = io.StringIO()
+        with unittest.mock.patch("sys.stdout", out):
+            self.assertEqual(
+                client.main(["admin-rotate-epoch", "--origin", self.origin, "--secret-file", str(secret_file)]), 0
+            )
+        self.assertNotIn(_ADMIN_SECRET, out.getvalue())
+
+        wrong = self._secret_file("x" * 40)
+        err = io.StringIO()
+        with unittest.mock.patch("sys.stderr", err):
+            self.assertEqual(
+                client.main(["admin-reports", "--origin", self.origin, "--secret-file", str(wrong)]), 1
+            )
+        self.assertIn("401", err.getvalue())
+        self.assertNotIn("x" * 40, err.getvalue())
+        with unittest.mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(
+                client.main(
+                    ["admin-takedown", "--origin", self.origin, "--secret-file", str(secret_file), "--post-id", post_id]
+                ),
+                0,
+            )
+
+    def test_admin_secret_file_must_be_private_long_printable_and_not_a_symlink(self) -> None:
+        self.assertEqual(client.load_admin_secret(self._secret_file()), _ADMIN_SECRET)
+        for content in ("short\n", "x" * 31, "has space " + "x" * 40, "x" * 2000):
+            with self.assertRaises(ValueError, msg=content[:12]):
+                client.load_admin_secret(self._secret_file(content))
+        non_ascii = self.workdir / "non-ascii"
+        non_ascii.write_bytes(("é" * 40).encode("utf-8"))
+        non_ascii.chmod(0o600)
+        with self.assertRaises(ValueError):
+            client.load_admin_secret(non_ascii)
+        with self.assertRaises(ValueError):
+            client.load_admin_secret(self.workdir / "missing")
+        if os.name == "posix":
+            with self.assertRaises(ValueError):
+                client.load_admin_secret(self._secret_file(mode=0o644))
+            link = self.workdir / "link"
+            link.symlink_to(self._secret_file())
+            with self.assertRaises(ValueError):
+                client.load_admin_secret(link)
 
 
 if __name__ == "__main__":
