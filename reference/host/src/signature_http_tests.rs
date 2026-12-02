@@ -388,6 +388,14 @@ fn exercise(discovery: &str) {
     let checkpoint = Signing::new(&ML, "GET", &origin, "/checkpoint", b"").headers();
     let (status, body) = get(&http, &format!("{origin}/checkpoint"), &checkpoint);
     assert_eq!(status, 200, "{body}");
+    let changes = Signing::new(&ML, "GET", &origin, "/changes", b"").headers();
+    let (status, body) = get(&http, &format!("{origin}/changes"), &changes);
+    assert_eq!(status, 200, "{body}");
+    let (status, problem) = get(&http, &format!("{origin}/changes"), &changes);
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (401, Some("authentication_required"))
+    );
 }
 
 #[tokio::test]

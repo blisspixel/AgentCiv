@@ -365,14 +365,13 @@ async fn events(
 async fn changes(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    uri: Uri,
     query: Result<Query<ChangeQuery>, QueryRejection>,
+    body: Body,
 ) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
     };
     let principal = credential.principal.clone();
     let can_read = credential.read;
