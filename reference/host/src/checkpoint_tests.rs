@@ -30,6 +30,7 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
                 write: true,
             },
         ],
+        charter: None,
     }
 }
 

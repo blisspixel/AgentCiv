@@ -101,6 +101,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "references.supersedes", "references.supersedes_other_author", "references.addresses_objection",
         "references.withdrawn_target", "references.unknown_target", "references.wrong_type",
         "references.invalid",
+        "charter.descriptor", "charter.addressed", "charter.history",
     }
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
@@ -167,7 +168,7 @@ def checked_bounded(text: str, returncode: int, scope: str, expected: set[str]) 
     return report
 
 
-def configure(directory: Path, policy: str) -> tuple[Path, dict[str, str]]:
+def configure(directory: Path, policy: str, charter: bool = False) -> tuple[Path, dict[str, str]]:
     if policy not in POLICIES:
         raise ValidationFailure("unknown visibility policy")
     parties = (
@@ -191,6 +192,11 @@ def configure(directory: Path, policy: str) -> tuple[Path, dict[str, str]]:
         "max_payload_bytes": 4096,
         "credentials": credentials,
     }
+    if charter:
+        # The extended matrix exercises the optional world.charter cases against a small file.
+        charter_path = directory / "charter.md"
+        charter_path.write_text("# Disposable validation charter\n\nRecords are public to members.\n", encoding="utf-8")
+        config["charter_path"] = str(charter_path)
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return path, environment
@@ -200,7 +206,7 @@ def run_one(
     label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str,
 ) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="agentciv-validation-") as temporary:
-        config, environment = configure(Path(temporary), policy)
+        config, environment = configure(Path(temporary), policy, charter=True)
         host = walk.start_host(argv_for(config))
         try:
             discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"

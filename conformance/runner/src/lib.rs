@@ -422,7 +422,15 @@ fn run_authorized_cases(
         .map_err(|error| format!("authorized event request failed: {error}"))
         .and_then(|response| check_page(response, world_id))
         .and_then(|page| {
-            if page["events"].as_array().is_some_and(Vec::is_empty) {
+            // A fresh world holds no participant records. It may hold operator
+            // `charter.changed` events (`world.charter`), which have no actor.
+            if page["has_more"] == false
+                && page["events"].as_array().is_some_and(|events| {
+                    events
+                        .iter()
+                        .all(|event| event["kind"] == "charter.changed" && event["actor"].is_null())
+                })
+            {
                 Ok(page["next_cursor"]
                     .as_str()
                     .expect("validated cursor")
@@ -1174,7 +1182,14 @@ fn check_pagination(
     }) {
         return Err("second page repeated an event from the first".to_owned());
     }
-    if first_ids.len() + events_second.len() != 101 {
+    // Operator `charter.changed` events from a fresh `world.charter` world are not participant
+    // records; the 101 submitted messages must still all be covered.
+    let operator = events_first
+        .iter()
+        .chain(events_second)
+        .filter(|event| event["kind"] == "charter.changed" && event["actor"].is_null())
+        .count();
+    if first_ids.len() + events_second.len() != 101 + operator {
         return Err("pages did not cover the 101 recorded events".to_owned());
     }
     Ok(())
@@ -1328,6 +1343,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     conditional_submit::run(input.world, &ctx, &submit, cases);
     boundaries::collaboration(input.world, &ctx, &submit, cases);
     references::run(input.world, &ctx, cases);
+    charter::run(input.world, input.discovery, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {
         Ok(recorded) => {
             cases.push(Case::passed("collaborate.revision"));
@@ -2308,6 +2324,7 @@ mod tests;
 
 mod adversarial;
 mod boundaries;
+mod charter;
 mod collaboration_retries;
 mod concurrent_revisions;
 mod conditional_submit;

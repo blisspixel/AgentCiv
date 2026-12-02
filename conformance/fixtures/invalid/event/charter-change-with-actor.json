@@ -1,0 +1,11 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:charter-1",
+  "world": "civ:earth-17",
+  "sequence": 3,
+  "timestamp": "2026-12-01T00:00:00Z",
+  "kind": "charter.changed",
+  "actor": "agent:abc123",
+  "body": {"charter": {"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "previous_sha256": null, "version": 1, "media_type": "text/markdown", "byte_length": 2048}}
+}

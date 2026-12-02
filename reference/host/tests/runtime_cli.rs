@@ -173,6 +173,7 @@ async fn fixed_actual_child_runs_once_and_history_denial_never_spawns() {
             read: true,
             write: true,
         }],
+        charter: None,
     })
     .await
     .unwrap();
@@ -220,6 +221,7 @@ async fn wrong_discovered_world_fails_child_without_silent_retry() {
             read: true,
             write: true,
         }],
+        charter: None,
     })
     .await
     .unwrap();

@@ -30,6 +30,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "references.supersedes", "references.supersedes_other_author", "references.addresses_objection",
         "references.withdrawn_target", "references.unknown_target", "references.wrong_type",
         "references.invalid",
+        "charter.descriptor", "charter.addressed", "charter.history",
     })
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
@@ -87,8 +88,13 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(len(set(tokens)), 3)
             self.assertFalse(credentials[2]["write"])
             self.assertEqual(environment["AGENTCIV_CONFORMANCE_TOKEN"], tokens[0])
+            self.assertNotIn("charter_path", config)
             with self.assertRaises(validate.ValidationFailure):
                 validate.configure(Path(temporary), "public")
+        with tempfile.TemporaryDirectory() as temporary:
+            path, _ = validate.configure(Path(temporary), "members", charter=True)
+            charter = Path(json.loads(path.read_text(encoding="utf-8"))["charter_path"])
+            self.assertTrue(charter.read_text(encoding="utf-8").startswith("# "))
 
     def test_revision_cases_cannot_be_missing_skipped_failed_or_demoted(self) -> None:
         for case_id in ("collaborate.revision_sequence", "collaborate.revision_sequence_retry",
