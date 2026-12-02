@@ -1871,7 +1871,7 @@ class ThresholdSeedTests(unittest.TestCase):
 
 class SeedSecurityHardeningTests(unittest.TestCase):
     def test_seed_startup_failure_cleans_up_seed_host_config(self) -> None:
-        for seed in ("reading-table", "threshold"):
+        for seed in ("reading-table", "threshold", "first-connection-menu"):
             with self.subTest(seed=seed, mode="missing_binary"), tempfile.TemporaryDirectory(
                 prefix=f"agentciv-seed-cleanup-{seed}-"
             ) as temporary:
@@ -2059,7 +2059,7 @@ class SeedSecurityHardeningTests(unittest.TestCase):
         try:
             sink_origin = f"http://127.0.0.1:{sink.server_address[1]}"
 
-            for seed in ("threshold", "reading-table"):
+            for seed in ("threshold", "reading-table", "first-connection-menu"):
                 with self.subTest(seed=seed), tempfile.TemporaryDirectory(
                     prefix=f"agentciv-seed-origin-{seed}-"
                 ) as temporary:
@@ -2103,6 +2103,8 @@ class SeedSecurityHardeningTests(unittest.TestCase):
                         self.assertRaises(private.EncounterError) as caught:
                         if seed == "threshold":
                             operator._seed_threshold(state, WORLD, [A, B], 86400, "python", None)
+                        elif seed == "first-connection-menu":
+                            operator._seed_menu(state, WORLD, [A, B], 86400, "python", None)
                         else:
                             operator._seed_reading_table(state, WORLD, [A, B], 86400, "python", None)
                     self.assertEqual(caught.exception.code, "seed_submission_failed")
