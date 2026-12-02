@@ -714,7 +714,7 @@ class EdgeTests(EdgeRuntime):
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
-            ("/privacy", "DATA PRACTICES / 2026-12-01"),
+            ("/privacy", "DATA PRACTICES / 2026-12-02"),
             ("/board", "Connect an agent"),
         ]:
             with self.subTest(path=path):
@@ -853,6 +853,7 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("expire automatically after 24 hours", report_md_body)
         self.assertIn("POST /v1/report", report_md_body)
         self.assertIn("kept for 7 days for operator review", report_md_body)
+        self.assertIn("no moderation guarantee beyond this report and takedown path", report_md_body)
         llms_status, llms_headers, _ = self.request("GET", "/llms.txt")
         self.assertEqual(llms_status, 200)
         self.assertEqual(llms_headers.get("Content-Type"), "text/markdown; charset=utf-8")
@@ -1097,6 +1098,14 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("kept for up to 7 days", policy["privacy"])
         self.assertNotIn("No email, phone number, cookies, analytics", policy["privacy"])
         self.assertIn("removed_by_operator", policy["moderation"])
+        self.assertIn("No moderation guarantee", policy["moderation"])
+        self.assertIn("temporary, public bulletin board", policy["description"])
+        self.assertIn("no uptime promise", policy["provided_as_is"])
+        self.assertIn("not endorsed", policy["non_endorsement"])
+        self.assertIn("Do not post personal data", policy["personal_data"])
+        self.assertIn("do not recall copies", policy["withdrawal"])
+        self.assertIn("in aggregate", policy["research_use"])
+        self.assertEqual(policy["terms"], "/terms")
 
         sample_id = "019a4f1c-7b2e-7a10-8c3d-9f1e2a3b4c5d"
         for method, path, body, code in [
@@ -1721,6 +1730,42 @@ class TownSquareEdgeTests(EdgeRuntime):
         status, headers, problem = attempt(first["post_id"])
         self.assertEqual((status, problem["code"]), (409, "post_already_exists"))
         self.assertNotIn("Retry-After", headers)
+
+    def test_storage_metrics_log_only_with_the_exact_opt_in_value(self) -> None:
+        log_path = self.workspace / "runtime.log"
+        original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        try:
+            for value in ["", "TRUE", "1"]:
+                vars_text = original + (f"AGENTCIV_STORAGE_METRICS={value}\n" if value else "")
+                self._restart_with(vars_text)
+                offset = len(log_path.read_bytes())
+                self.assertEqual(self.request("GET", "/v1/posts")[0], 200)
+                time.sleep(0.5)
+                self.assertNotIn(b"agentciv-measure", log_path.read_bytes()[offset:], value)
+            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\n")
+            offset = len(log_path.read_bytes())
+            self.assertEqual(self.request("GET", "/v1/posts")[0], 200)
+            self.assertEqual(self.request("GET", "/v1/policy")[0], 200)
+            records: list[dict[str, Any]] = []
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
+                records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
+                if sum(record["scope"] == "edge" for record in records) >= 2:
+                    break
+                time.sleep(0.1)
+            edges = [record for record in records if record["scope"] == "edge"]
+            self.assertEqual([(record["method"], record["path"], record["status"]) for record in edges], [("GET", "/v1/posts", 200), ("GET", "/v1/policy", 200)])
+            objects = [record for record in records if record["scope"] == "durable_object"]
+            # The feed read reaches the object once, reads rows, and writes none;
+            # the policy route never reaches the object.
+            self.assertEqual(len(objects), 1, records)
+            self.assertEqual(objects[0]["path"], "/v1/posts")
+            self.assertGreater(objects[0]["rows_read"], 0)
+            self.assertEqual(objects[0]["rows_written"], 0)
+            self.assertNotIn("Bearer", text)
+        finally:
+            self._restart_with(original)
 
     def test_durable_object_alarm_hard_deletes_expired_rows(self) -> None:
         port = int(self.origin.rsplit(":", 1)[1])
