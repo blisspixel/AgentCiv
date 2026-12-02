@@ -308,7 +308,7 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
 }
 
 pub async fn serve(config: HostConfig) -> Result<(), HostError> {
-    let (listener, app, local) = bind(config).await?;
+    let (listener, app, local) = bind(config, &[]).await?;
     println!("discovery {local}/.well-known/agentciv");
     if app.origin != local {
         println!(
@@ -336,7 +336,14 @@ impl Drop for TestHost {
 }
 
 pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> {
-    let (listener, app, local) = bind(config).await?;
+    start_host(config, &[]).await
+}
+
+/// Start a test host as if the algorithms in `forced` had failed their startup
+/// self-test. Tests use it to check that a failed algorithm is neither
+/// advertised nor accepted.
+async fn start_host(config: HostConfig, forced: &[SignatureAlg]) -> Result<TestHost, HostError> {
+    let (listener, app, local) = bind(config, forced).await?;
     let discovery = format!("{local}/.well-known/agentciv");
     let (shutdown, signal) = oneshot::channel();
     tokio::spawn(async move {
@@ -354,8 +361,24 @@ pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> 
 
 /// Bind the loopback listener. Returns the listener, the app, and the loopback
 /// origin; the app's advertised origin is the configured public origin, if any.
-async fn bind(config: HostConfig) -> Result<(TcpListener, App, String), HostError> {
-    let config = checked_config(config)?;
+///
+/// Before anything is advertised, each signature algorithm runs its
+/// known-answer self-test. Keys of an algorithm that failed, or that `forced`
+/// names, are dropped, so discovery omits the algorithm and its requests get
+/// the same `401` as an unknown key.
+async fn bind(
+    config: HostConfig,
+    forced: &[SignatureAlg],
+) -> Result<(TcpListener, App, String), HostError> {
+    let mut config = checked_config(config)?;
+    let failed = signature::self_test::failed_algorithms(forced);
+    for alg in &failed {
+        eprintln!(
+            "signature self-test failed for {}; it is not advertised or accepted",
+            alg.as_str()
+        );
+    }
+    config.signing_keys.retain(|key| !failed.contains(&key.alg));
     let grants = config
         .credentials
         .iter()

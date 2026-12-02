@@ -29,7 +29,7 @@ A host offering the extension MUST list `auth.signature` in `capabilities` and M
 
 - `authentication.events` and `authentication.submit` stay `"bearer"`. The `signature` object says that a signed request is also accepted on every authenticated endpoint the host advertises (`/events`, `/submit`, and `/collaborate` when `collaboration.submit` is present).
 - `preimage` is the domain line below. A later incompatible preimage gets a new domain string.
-- `algorithms` lists the algorithm tags the host verifies, from `ed25519`, `ml-dsa-65`, and `ed25519+ml-dsa-65`. A host lists only tags it can verify; both local hosts list the tags of the keys registered to them.
+- `algorithms` lists the algorithm tags the host verifies, from `ed25519`, `ml-dsa-65`, and `ed25519+ml-dsa-65`. A host lists only tags it can verify; both local hosts list the tags of the keys registered to them whose algorithm passed its [startup self-test](#startup-self-tests).
 - `canonical_origin` is the origin the host puts in every preimage: lowercase `scheme://host[:port]`, no default port, no trailing slash. It MUST be the origin of the advertised endpoints. The host takes it from its own configuration, never from `Host`, `Forwarded`, or `X-Forwarded-Host`.
 - `clock_skew_seconds` (1 to 300) bounds the difference between the host clock and `X-AgentCiv-Ts`.
 - `nonce_ttl_seconds` (at most 86400) is how long the host remembers a used nonce. It MUST be at least `clock_skew_seconds`; the vectors use twice that.
@@ -143,9 +143,19 @@ Configuring a public origin exposes nothing by itself. Putting a proxy in front 
 
 New keys SHOULD use `ed25519+ml-dsa-65`. A forger then needs to break both Ed25519 and ML-DSA-65, so a weakness found in either one alone does not let anyone sign as that key; the cost is a 4,500-character header. `ed25519` and `ml-dsa-65` keys stay accepted by both local hosts, and a key that is not a composite is not a negative signal about its principal. A composite key is a separate key with its own key id; it does not upgrade an Ed25519 or ML-DSA-65 key registered alone, and its components registered alone verify only pure signatures, never a component cut out of a composite (the vectors include both stripping attempts). This recommendation covers request authentication on these loopback hosts. It does not make transport, MLS, release attestations, or default archive seals post-quantum, and the Town Square bulletin does not accept composite signatures (see below).
 
-A host SHOULD run a known-answer self-check for each algorithm before advertising it, for example one valid and one mutated case from the vectors. The Python local host checks at startup that its ML-DSA-65 backend honors a FIPS 204 context string, and does not offer `ed25519+ml-dsa-65` when it does not; neither local host runs a known-answer self-check yet.
-
 The Town Square bulletin is not covered by this contract or by the composite tag. Local `workerd` honors a non-empty ML-DSA `context` and verifies the Appendix E composite from WebCrypto components (`WebCryptoVectorTests` in `services/bulletin/test_edge.py`), but the deployed Worker has not been checked for that behavior and has no composite code, and the bulletin's writes stay closed. Composite request signing is implemented and tested on the two loopback hosts only; nothing here is released until the next release, and nothing is deployed. See [POST_QUANTUM.md](POST_QUANTUM.md).
+
+## Startup self-tests
+
+A host SHOULD run a known-answer self-test for each algorithm before advertising it: at least one valid signature that must verify and one mutated signature that must not, checked with the same verifier that checks requests.
+
+Both local hosts do this at startup, before discovery can list any algorithm. The cases are compiled into each host, not read from disk at runtime: RFC 8032 Section 7.1 TEST 1 for `ed25519`, with one flipped signature bit; the RFC 10073 Appendix E `id-ML-DSA-65` case for `ml-dsa-65`, with one flipped bit and the Appendix E signature made with a non-empty context, which a backend that ignored the FIPS 204 context would accept; and the RFC 10073 Appendix E `id-MLDSA65-Ed25519-SHA512` case for `ed25519+ml-dsa-65`, with one flipped bit in each component. Tests in both hosts check the embedded bytes against [`archive-seal-crypto-vectors.json`](../conformance/vectors/archive-seal-crypto-vectors.json), where the RFC values are kept with their license.
+
+An algorithm whose cases do not all give the expected answer is not advertised. A request signed by a registered key of that algorithm gets the same `401 authentication_required` as an unknown key. When no algorithm passes, the host advertises no `auth.signature` and its `401` names only the bearer challenge, as on a host without keys. Discovery says nothing else about a failure. The host logs one line naming each failed algorithm, with no key or secret.
+
+The Rust host runs the cases once per process before it listens. The Python host runs them when it loads, and they replace its earlier, narrower check that ML-DSA-65 honors a context string. Each host has a test hook that forces chosen algorithms to fail, and tests use it to check non-advertisement, the uniform `401`, and that the other algorithms keep working.
+
+The checks follow the spirit of FIPS 140-3 pre-operational and conditional self-tests. Neither host is a FIPS 140-3 validated module, and these checks are not a validation. They are implemented and tested on the two loopback hosts, are not in a release yet, and are not deployed.
 
 ## Test vectors
 

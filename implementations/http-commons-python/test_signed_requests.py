@@ -214,47 +214,174 @@ class GrammarTests(unittest.TestCase):
             self.assertEqual(set(host.load_verifiers()), {"ed25519"})
 
     @needs_verifiers
-    def test_hybrid_needs_ml_dsa_to_honor_the_context(self) -> None:
-        with mock.patch.object(host, "ml_dsa_context_is_honored", return_value=False):
-            self.assertEqual(set(host.load_verifiers()), {"ed25519", "ml-dsa-65"})
-        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
-        from cryptography.hazmat.primitives.asymmetric import mldsa
-
-        failures = (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError)
-        self.assertTrue(host.ml_dsa_context_is_honored(mldsa, failures))
-
-        class IgnoresContext:
-            """A backend stand-in whose verify accepts any context."""
-
-            class MLDSA65PrivateKey:
-                @staticmethod
-                def generate() -> Any:
-                    class Key:
-                        def sign(self, message: bytes, context: bytes | None = None) -> bytes:
-                            return b"sig"
-
-                        def public_key(self) -> Any:
-                            class Public:
-                                def verify(self, signature: bytes, message: bytes, context: bytes | None = None) -> None:
-                                    return None
-
-                            return Public()
-
-                    return Key()
-
-        class Unsupported:
-            class MLDSA65PrivateKey:
-                @staticmethod
-                def generate() -> Any:
-                    raise UnsupportedAlgorithm("no ML-DSA in this backend")
-
-        self.assertFalse(host.ml_dsa_context_is_honored(IgnoresContext, failures))  # type: ignore[arg-type]
-        self.assertFalse(host.ml_dsa_context_is_honored(Unsupported, failures))  # type: ignore[arg-type]
-
-    @needs_verifiers
     def test_verifiers_refuse_wrong_shapes(self) -> None:
         for alg, check in host.VERIFIERS.items():
             self.assertFalse(check(b"short", b"short", b"message"), alg)
+
+
+ARCHIVE_VECTORS = ROOT / "conformance" / "vectors" / "archive-seal-crypto-vectors.json"
+
+
+class SelfTestTests(unittest.TestCase):
+    """Startup known-answer self-tests: the embedded cases, and wrong verifiers failing them."""
+
+    def test_embedded_cases_match_the_conformance_vectors(self) -> None:
+        document = json.loads(ARCHIVE_VECTORS.read_text(encoding="utf-8"))
+        rfc8032 = document["rfc8032_ed25519"]["tests"][0]
+        self.assertEqual((rfc8032["name"], rfc8032["message_hex"]), ("TEST 1", ""))
+        ed = host.KNOWN_ANSWERS["ed25519"]
+        self.assertEqual(host.canonical_b64decode(ed.public_key), bytes.fromhex(rfc8032["public_key_hex"]))
+        self.assertEqual(host.canonical_b64decode(ed.valid), bytes.fromhex(rfc8032["signature_hex"]))
+        self.assertEqual(ed.message, b"")
+        appendix = document["rfc10073_appendix_e"]
+        cases = {test["tcId"]: test for test in appendix["tests"]}
+        message_bytes = base64.b64decode(appendix["m"])
+        ml = host.KNOWN_ANSWERS["ml-dsa-65"]
+        self.assertEqual(
+            (ml.public_key, ml.message, ml.valid, ml.rejected[1]),
+            (
+                cases["id-ML-DSA-65"]["pk"],
+                message_bytes,
+                cases["id-ML-DSA-65"]["s"],
+                cases["id-ML-DSA-65"]["sWithContext"],
+            ),
+        )
+        composite = host.KNOWN_ANSWERS[host.HYBRID_ALG]
+        self.assertEqual(
+            (composite.public_key, composite.message, composite.valid),
+            (cases["id-MLDSA65-Ed25519-SHA512"]["pk"], message_bytes, cases["id-MLDSA65-Ed25519-SHA512"]["s"]),
+        )
+        self.assertEqual(set(host.KNOWN_ANSWERS), set(host.SIGNATURE_SIZES))
+
+    @needs_verifiers
+    def test_installed_verifiers_pass(self) -> None:
+        self.assertEqual(host.SELF_TEST_FAILURES, ())
+        for alg, answer in host.KNOWN_ANSWERS.items():
+            self.assertTrue(host.passes_self_test(answer, host.VERIFIERS[alg]), alg)
+        passed, failed = host.self_tested_verifiers(host.load_verifiers())
+        self.assertEqual((set(passed), failed), (set(host.KNOWN_ANSWERS), ()))
+
+    def test_a_verifier_that_accepts_refuses_or_raises_fails(self) -> None:
+        def accepts(key: bytes, signature: bytes, message: bytes) -> bool:
+            return True
+
+        def refuses(key: bytes, signature: bytes, message: bytes) -> bool:
+            return False
+
+        def raises(key: bytes, signature: bytes, message: bytes) -> bool:
+            raise RuntimeError("backend failure")
+
+        for alg, answer in host.KNOWN_ANSWERS.items():
+            for check in (accepts, refuses, raises):
+                self.assertFalse(host.passes_self_test(answer, check), (alg, check.__name__))
+        passed, failed = host.self_tested_verifiers({"ed25519": accepts, "ed448": refuses})
+        self.assertEqual((passed, failed), ({}, ("ed25519", "ed448")))
+
+    @needs_verifiers
+    def test_a_verifier_that_ignores_the_ml_dsa_context_fails(self) -> None:
+        real = host.VERIFIERS["ml-dsa-65"]
+        answer = host.KNOWN_ANSWERS["ml-dsa-65"]
+        with_context = host.canonical_b64decode(str(answer.rejected[1]))
+
+        def ignores_context(key: bytes, signature: bytes, message: bytes) -> bool:
+            return signature == with_context or real(key, signature, message)
+
+        self.assertFalse(host.passes_self_test(answer, ignores_context))
+        self.assertTrue(host.passes_self_test(answer, real))
+
+    @needs_verifiers
+    def test_a_composite_verifier_that_checks_one_component_fails(self) -> None:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
+
+        split_key, split_sig = host.MLDSA65_PUBLIC_KEY_BYTES, host.MLDSA65_SIGNATURE_BYTES
+
+        def ml_dsa_only(key: bytes, signature: bytes, message: bytes) -> bool:
+            representative = host.composite_message_representative(message)
+            try:
+                mldsa.MLDSA65PublicKey.from_public_bytes(key[:split_key]).verify(
+                    signature[:split_sig], representative, host.COMPOSITE_LABEL
+                )
+            except InvalidSignature:
+                return False
+            return True
+
+        def ed25519_only(key: bytes, signature: bytes, message: bytes) -> bool:
+            representative = host.composite_message_representative(message)
+            try:
+                ed25519.Ed25519PublicKey.from_public_bytes(key[split_key:]).verify(signature[split_sig:], representative)
+            except InvalidSignature:
+                return False
+            return True
+
+        composite = host.KNOWN_ANSWERS[host.HYBRID_ALG]
+        self.assertFalse(host.passes_self_test(composite, ml_dsa_only))
+        self.assertFalse(host.passes_self_test(composite, ed25519_only))
+
+    @needs_verifiers
+    def test_malformed_cases_fail_closed(self) -> None:
+        import dataclasses
+
+        check = host.VERIFIERS["ed25519"]
+        answer = host.KNOWN_ANSWERS["ed25519"]
+        for changes in (
+            {"public_key": "not base64"},
+            {"valid": "not base64"},
+            {"rejected": (64,)},
+            {"rejected": (-1,)},
+            {"rejected": ("not base64",)},
+            {"rejected": (answer.valid,)},
+            {"message": b"another message"},
+        ):
+            self.assertFalse(host.passes_self_test(dataclasses.replace(answer, **changes), check), changes)
+
+    @needs_verifiers
+    def test_forced_failures_withhold_only_the_named_algorithms(self) -> None:
+        passed, failed = host.self_tested_verifiers(host.load_verifiers(), frozenset({"ml-dsa-65"}))
+        self.assertEqual(failed, ("ml-dsa-65",))
+        self.assertEqual(set(passed), {"ed25519", host.HYBRID_ALG})
+
+    def test_notices_name_only_the_algorithm(self) -> None:
+        self.assertEqual(host.self_test_notices(()), [])
+        self.assertEqual(
+            host.self_test_notices(("ed25519", "ml-dsa-65")),
+            [
+                "signature self-test failed for ed25519; it is not advertised or accepted",
+                "signature self-test failed for ml-dsa-65; it is not advertised or accepted",
+            ],
+        )
+
+    def test_main_logs_each_failed_self_test(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "host.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "world_id": "civ:local",
+                        "title": "Local",
+                        "database_path": str(Path(temporary) / "world.sqlite"),
+                        "listen": "127.0.0.1:0",
+                        "visibility": "members",
+                        "retention_seconds": 60,
+                        "max_payload_bytes": 4096,
+                        "credentials": [{"principal": "agent:abc123", "token": "t", "read": True, "write": True}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(host, "SELF_TEST_FAILURES", ("ed25519+ml-dsa-65",)),
+                mock.patch.object(host, "start_server", side_effect=host.StorageFailure),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(host.main(["--config", str(path)]), 1)
+        self.assertIn(
+            "signature self-test failed for ed25519+ml-dsa-65; it is not advertised or accepted\n", stderr.getvalue()
+        )
 
 
 @needs_verifiers
@@ -406,6 +533,9 @@ class SignedConfigTests(unittest.TestCase):
             self.assertIsNotNone(notice)
             self.assertIn("1 configured key", notice or "")
             with mock.patch.dict(host.VERIFIERS, {"ed25519": lambda key, sig, msg: False}, clear=True):
+                self.assertIsNone(host.unavailable_key_notice(cfg))
+            # A failed self-test has its own log line, not this notice.
+            with mock.patch.dict(host.VERIFIERS, clear=True), mock.patch.object(host, "SELF_TEST_FAILURES", ("ed25519",)):
                 self.assertIsNone(host.unavailable_key_notice(cfg))
 
 
@@ -868,6 +998,65 @@ class KeyLifecycleHttpTests(unittest.TestCase):
         self.assertEqual(loopback[0], 401)
         self.assertEqual(json_body(loopback[2])["code"], "authentication_required")
         bearer = request("GET", f"{server.listen_origin}/events", "writer-token-value")
+        self.assertEqual(bearer[0], 200)
+
+
+@needs_verifiers
+class SelfTestHttpTests(unittest.TestCase):
+    """A forced self-test failure withholds that algorithm from discovery and from requests."""
+
+    def start(self, forced: frozenset[str]) -> tuple[host.CommonsServer, Signer, Signer, Signer]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        ed = Signer("ed25519", bytes([7]) * 32, "agent:abc123")
+        ml = Signer("ml-dsa-65", bytes([9]) * 32, "agent:reader")
+        hybrid = Signer(host.HYBRID_ALG, bytes([13]) * 32 + bytes([17]) * 32, "agent:abc123")
+        passed, failed = host.self_tested_verifiers(host.load_verifiers(), forced)
+        self.assertEqual(failed, tuple(sorted(forced)))
+        patcher = mock.patch.dict(host.VERIFIERS, passed, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cfg = replace(config(Path(temporary.name)), signing_keys=(ed.key, ml.key, hybrid.key))
+        server = host.start_server(cfg)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server, ed, ml, hybrid
+
+    def submit(self, server: host.CommonsServer, signer: Signer, body: bytes) -> tuple[int, dict[str, str], bytes]:
+        headers = signer.headers("POST", server.origin, "civ:local", "/submit", body)
+        return raw_request(server, "POST", "/submit", [("Content-Type", "application/json"), *headers], body)
+
+    def test_one_failed_algorithm_is_withheld(self) -> None:
+        server, ed, _, hybrid = self.start(frozenset({"ed25519"}))
+        descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+        signature = expect_dict(at(descriptor, "authentication", "signature"))
+        self.assertEqual(signature["algorithms"], ["ed25519+ml-dsa-65", "ml-dsa-65"])
+        self.assertEqual(
+            sorted(signature), ["algorithms", "canonical_origin", "clock_skew_seconds", "nonce_ttl_seconds", "preimage"]
+        )
+        body = message("msg:self-test", "agent:abc123")
+        withheld = self.submit(server, ed, body)
+        stranger = self.submit(server, Signer("ed25519", bytes([11]) * 32, "agent:abc123"), body)
+        self.assertEqual(withheld[0], 401)
+        self.assertEqual(withheld[1].get("www-authenticate"), BOTH)
+        self.assertEqual((withheld[0], withheld[2]), (stranger[0], stranger[2]))
+        self.assertEqual(json_body(withheld[2])["code"], "authentication_required")
+        accepted = self.submit(server, hybrid, body)
+        self.assertEqual(accepted[0], 200, accepted[2])
+
+    def test_all_failed_algorithms_leave_bearer_only(self) -> None:
+        server, ed, ml, hybrid = self.start(frozenset(host.KNOWN_ANSWERS))
+        self.assertEqual(server.signing_keys, ())
+        descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+        self.assertNotIn("auth.signature", expect_list(descriptor["capabilities"]))
+        self.assertNotIn("signature", expect_dict(descriptor["authentication"]))
+        body = message("msg:self-test", "agent:abc123")
+        for signer in (ed, ml, hybrid):
+            refused = self.submit(server, signer, body)
+            self.assertEqual(refused[0], 401, signer.alg)
+            self.assertEqual(refused[1].get("www-authenticate"), 'Bearer realm="agentciv"')
+            self.assertEqual(json_body(refused[2])["code"], "authentication_required")
+        bearer = request("POST", f"{server.origin}/submit", "writer-token-value", body)
         self.assertEqual(bearer[0], 200)
 
 

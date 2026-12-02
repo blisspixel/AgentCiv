@@ -15,6 +15,8 @@
 use axum::http::HeaderMap;
 use sha2::{Digest, Sha256, Sha512};
 
+pub mod self_test;
+
 pub const PREIMAGE_DOMAIN: &str = "agentciv-commons-req-v1";
 pub const CLOCK_SKEW_SECONDS: i64 = 300;
 pub const NONCE_TTL_SECONDS: i64 = 600;

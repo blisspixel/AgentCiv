@@ -18,7 +18,7 @@ use crate::signature::{
 };
 use crate::store::Store;
 use crate::tests::{body_json, client, config};
-use crate::{HostConfig, Visibility, checked_config, load_config, start_test_host};
+use crate::{HostConfig, Visibility, checked_config, load_config, start_host, start_test_host};
 
 const ED_SEED: [u8; 32] = [7; 32];
 const ML_SEED: [u8; 32] = [9; 32];
@@ -481,6 +481,97 @@ async fn signed_requests_authenticate_alongside_bearer_tokens() {
     tokio::task::spawn_blocking(move || exercise(&discovery))
         .await
         .expect("exercise");
+}
+
+/// A forced self-test failure for one algorithm withholds it from discovery and
+/// refuses its requests with the same `401` as an unknown key, while the other
+/// algorithms keep working. Discovery says nothing else about the failure.
+#[tokio::test]
+async fn a_failed_self_test_withholds_one_algorithm() {
+    let dir = tempdir().expect("temp");
+    let host = start_host(signed_config(dir.path()), &[SignatureAlg::Ed25519])
+        .await
+        .expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || {
+        let http = client();
+        let descriptor: Value = body_json(http.get(&discovery).send().expect("discover"));
+        let origin = discovery
+            .trim_end_matches("/.well-known/agentciv")
+            .to_owned();
+        assert_eq!(
+            descriptor["authentication"]["signature"],
+            json!({
+                "preimage": "agentciv-commons-req-v1",
+                "algorithms": ["ed25519+ml-dsa-65", "ml-dsa-65"],
+                "canonical_origin": origin,
+                "clock_skew_seconds": 300,
+                "nonce_ttl_seconds": 600
+            })
+        );
+        let submit = format!("{origin}/submit");
+        let body = message("msg:self-test-1", "agent:abc123", "hello");
+        let withheld = Signing::new(&ED, "POST", &origin, "/submit", &body).headers();
+        let (status, challenge, refused) = post(&http, &submit, &withheld, &body);
+        assert_eq!(status, 401, "{refused}");
+        let unknown = Signing::new(&STRANGER, "POST", &origin, "/submit", &body).headers();
+        let (unknown_status, unknown_challenge, unknown_body) =
+            post(&http, &submit, &unknown, &body);
+        assert_eq!(
+            (status, challenge, refused),
+            (unknown_status, unknown_challenge, unknown_body)
+        );
+        let hybrid = Signing::new(&HYBRID, "POST", &origin, "/submit", &body).headers();
+        let (status, _, receipt) = post(&http, &submit, &hybrid, &body);
+        assert_eq!(status, 200, "{receipt}");
+    })
+    .await
+    .expect("exercise");
+}
+
+/// When every algorithm fails its self-test, the host serves as if no key were
+/// registered: no `auth.signature`, a bearer-only challenge, bearer still works.
+#[tokio::test]
+async fn a_host_whose_self_tests_all_fail_offers_bearer_only() {
+    let dir = tempdir().expect("temp");
+    let host = start_host(signed_config(dir.path()), &SignatureAlg::ALL)
+        .await
+        .expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || {
+        let http = client();
+        let descriptor: Value = body_json(http.get(&discovery).send().expect("discover"));
+        assert!(
+            !descriptor["capabilities"]
+                .as_array()
+                .expect("capabilities")
+                .contains(&json!("auth.signature"))
+        );
+        assert!(descriptor["authentication"].get("signature").is_none());
+        let origin = discovery
+            .trim_end_matches("/.well-known/agentciv")
+            .to_owned();
+        let submit = format!("{origin}/submit");
+        let body = message("msg:self-test-2", "agent:abc123", "hello");
+        for key in [&ED, &ML, &HYBRID] {
+            let headers = Signing::new(key, "POST", &origin, "/submit", &body).headers();
+            let (status, challenge, problem) = post(&http, &submit, &headers, &body);
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (401, Some("authentication_required"))
+            );
+            assert_eq!(challenge.as_deref(), Some("Bearer realm=\"agentciv\""));
+        }
+        let (status, _, _) = post(
+            &http,
+            &submit,
+            &[("Authorization", "Bearer token-writer".to_owned())],
+            &body,
+        );
+        assert_eq!(status, 200);
+    })
+    .await
+    .expect("exercise");
 }
 
 #[tokio::test]
