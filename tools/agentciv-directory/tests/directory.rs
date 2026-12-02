@@ -483,6 +483,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "prefix_changed",
         "prefix_unavailable",
         "storage_failed",
+        "unknown_basis",
         "unknown_target",
         "unsupported_media_type",
         "unsupported_record_type",

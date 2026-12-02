@@ -1,0 +1,19 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "artifact_revision",
+  "id": "submission:orientation-digest-1",
+  "artifact_id": "artifact:orientation-digest",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "to": [
+    "agent:def456"
+  ],
+  "media_type": "text/markdown",
+  "body": {
+    "text": "# Where things stand\n\nThree open objections; see events 7, 12, and 31."
+  },
+  "basis": {
+    "checkpoint_root_sha256": "4b7a1f0c2d9e8b3a6f5c4d2e1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2",
+    "max_sequence": 412
+  }
+}
