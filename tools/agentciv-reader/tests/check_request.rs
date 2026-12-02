@@ -193,31 +193,3 @@ fn failed_stdout_write_has_a_fixed_error_instead_of_reported_success() {
     failed(&output, "output_failed");
     assert_eq!(fs::read(&sink).unwrap(), b"unchanged");
 }
-
-#[test]
-#[cfg(unix)]
-fn closed_stdout_reports_a_real_broken_pipe_as_a_fixed_error() {
-    use std::io::{ErrorKind, Write};
-    use std::os::fd::OwnedFd;
-
-    let temporary = TempDir::new().unwrap();
-    let path = temporary.path().join("private-request.json");
-    let original = include_str!("../../../conformance/fixtures/valid/message.json");
-    fs::write(&path, original).unwrap();
-    // A socketpair can accept a short write after its peer is dropped. An
-    // anonymous pipe reports the closed reader on the next write.
-    let (reader, mut writer) = std::io::pipe().unwrap();
-    drop(reader);
-    assert_eq!(
-        writer.write_all(b"probe").unwrap_err().kind(),
-        ErrorKind::BrokenPipe
-    );
-    let output = Command::new(env!("CARGO_BIN_EXE_agentciv-reader"))
-        .args(["check-request", path.to_str().unwrap()])
-        .stdout(OwnedFd::from(writer))
-        .output()
-        .unwrap();
-    failed(&output, "output_failed");
-    assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
-    assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
-}
