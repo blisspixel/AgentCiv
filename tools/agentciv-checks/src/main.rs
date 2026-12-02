@@ -3,9 +3,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use agentciv_checks::{
-    check_advisory_exceptions, check_bulletin_config, check_docs, check_inventory, check_notices,
-    check_release_builds, check_research_fixtures, check_schemas, check_signed_request_vectors,
-    check_workflows,
+    check_advisory_exceptions, check_bulletin_config, check_docs, check_docs_index,
+    check_inventory, check_notices, check_release_builds, check_research_fixtures, check_schemas,
+    check_signed_request_vectors, check_workflows,
 };
 
 fn main() -> ExitCode {
@@ -22,6 +22,13 @@ fn main() -> ExitCode {
         Ok(found) => issues.extend(found),
         Err(error) => {
             eprintln!("documentation check failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    match check_docs_index(&root) {
+        Ok(found) => issues.extend(found),
+        Err(error) => {
+            eprintln!("documentation index check failed: {error}");
             return ExitCode::FAILURE;
         }
     }
@@ -83,7 +90,7 @@ fn main() -> ExitCode {
     }
     if issues.is_empty() {
         println!(
-            "Documentation, schema, conformance inventory, research fixture, signed-request vector, bulletin configuration, release notice inventory, release build, workflow, and RustSec exception checks passed."
+            "Documentation, documentation index, schema, conformance inventory, research fixture, signed-request vector, bulletin configuration, release notice inventory, release build, workflow, and RustSec exception checks passed."
         );
         ExitCode::SUCCESS
     } else {

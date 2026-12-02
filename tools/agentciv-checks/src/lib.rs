@@ -11,12 +11,14 @@ use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+mod docs_index;
 mod inventory;
 mod notices;
 mod release_builds;
 mod research;
 mod signed_requests;
 mod workflows;
+pub use docs_index::check_docs_index;
 pub use inventory::check_inventory;
 pub use notices::check_notices;
 pub use release_builds::check_release_builds;
@@ -36,7 +38,7 @@ pub fn check_bulletin_config(root: &Path) -> CheckResult<Vec<String>> {
         .collect())
 }
 
-fn link_pattern() -> &'static Regex {
+pub(crate) fn link_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"\[[^\]]+\]\(([^)]+)\)").expect("valid link pattern"))
 }
@@ -65,7 +67,7 @@ fn markdown_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn is_external(target: &str) -> bool {
+pub(crate) fn is_external(target: &str) -> bool {
     target.starts_with('#')
         || target.starts_with("http://")
         || target.starts_with("https://")
