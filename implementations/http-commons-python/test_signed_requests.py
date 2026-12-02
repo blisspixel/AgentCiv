@@ -706,10 +706,12 @@ class SignedHttpTests(unittest.TestCase):
     def test_verification_failures_share_one_response(self) -> None:
         body = message("msg:fail", "agent:abc123")
         now = int(time.time())
+        # Well past the 300-second window: these requests reach the host after `now`, and a
+        # slow runner must not bring a future timestamp back inside the window.
         failures = (
             self.send(self.ed, "POST", "/submit", body, world="civ:other"),
-            self.send(self.ed, "POST", "/submit", body, ts=now - 301),
-            self.send(self.ed, "POST", "/submit", body, ts=now + 301),
+            self.send(self.ed, "POST", "/submit", body, ts=now - 360),
+            self.send(self.ed, "POST", "/submit", body, ts=now + 360),
             self.send(self.stranger, "POST", "/submit", body),
             self.send(self.ed, "POST", "/submit", body, sign_body=body + b" "),
             self.send(self.ed, "POST", "/submit", body, sign_target="/collaborate"),
