@@ -213,6 +213,87 @@ class FailurePathTests(unittest.TestCase):
         )
         self.assertEqual((outcome.status, outcome.reason), (401, "alg_mismatch"))
 
+    def test_rfc10073_appendix_e_verifies_with_the_reference_composite(self) -> None:
+        self.assertEqual(vectors.check_rfc10073_appendix_e(), [])
+        archive = json.loads(vectors.ARCHIVE_VECTORS_PATH.read_text(encoding="utf-8"))
+        test = next(
+            item for item in archive["rfc10073_appendix_e"]["tests"] if item["tcId"] == "id-MLDSA65-Ed25519-SHA512"
+        )
+        test["s"] = test["sWithContext"]
+        archive["rfc10073_appendix_e"]["tests"].append(dict(test, tcId="id-MLDSA65-Ed25519-SHA512"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "archive.json"
+            path.write_text(json.dumps(archive), encoding="utf-8")
+            issues = vectors.check_rfc10073_appendix_e(path)
+        self.assertTrue(any("s does not verify" in issue for issue in issues))
+        self.assertTrue(any("other context" in issue for issue in issues))
+        self.assertTrue(any("expected one" in issue for issue in issues))
+
+    def test_composite_cases_differ_from_valid_only_in_the_stated_way(self) -> None:
+        document = committed()
+        hybrid = vectors.KEYS[2]
+        self.assertEqual(hybrid.alg, vectors.HYBRID)
+        for case_id in (
+            "ed25519+ml-dsa-65.submit.ml_dsa_empty_context",
+            "ed25519+ml-dsa-65.submit.wrong_label",
+            "ed25519+ml-dsa-65.submit.application_context",
+        ):
+            item = case(document, case_id)
+            preimage = item["signer"]["signed_preimage_utf8"].encode("utf-8")
+            sent = vectors.canonical_b64decode(vectors.header_values(item["request"]["headers"], "X-AgentCiv-Sig")[0])
+            assert sent is not None
+            construction = vectors.construction_from(item["sent_signature_construction"])
+            self.assertTrue(vectors.verify_composite(hybrid.public_key(), sent, preimage, construction))
+            self.assertFalse(vectors.verify_composite(hybrid.public_key(), sent, preimage))
+            self.assertEqual(item["signer"]["signed_preimage_utf8"], item["host_preimage_utf8"])
+        # The stripped components are each registered on their own and still fail.
+        for case_id in (
+            "ed25519+ml-dsa-65.submit.ml_dsa_component_standalone_key",
+            "ed25519+ml-dsa-65.submit.ed25519_component_standalone_key",
+        ):
+            self.assertEqual(case(document, case_id)["expected"]["reason"], "signature_invalid")
+
+    def test_check_reports_a_bad_sent_construction(self) -> None:
+        document = committed()
+        item = case(document, "ed25519+ml-dsa-65.submit.wrong_label")
+        item["sent_signature_construction"] = vectors.STANDARD_CONSTRUCTION.describe()
+        self.assertTrue(any("non-standard" in issue for issue in vectors.check_document(document)))
+        document = committed()
+        item = case(document, "ed25519+ml-dsa-65.submit.application_context")
+        item["sent_signature_construction"]["application_context_hex"] = b"other".hex()
+        self.assertTrue(any("stated construction" in issue for issue in vectors.check_document(document)))
+
+    def test_composite_construction_limits_and_wrong_shapes(self) -> None:
+        with self.assertRaises(ValueError):
+            vectors.Construction(application_context=bytes(256)).representative(b"m")
+        self.assertEqual(
+            vectors.composite_message_representative(b"m")[:63],
+            b"CompositeAlgorithmSignatures2025COMPSIG-MLDSA65-Ed25519-SHA512\x00",
+        )
+        self.assertFalse(vectors.verify_composite(b"short", bytes(3373), b"m"))
+        self.assertFalse(vectors.verify_signature(vectors.HYBRID, bytes(1984), bytes(3373), b"m"))
+
+    def test_hybrid_signature_is_reused_only_for_the_same_preimage(self) -> None:
+        document = committed()
+        stored = vectors.stored_signatures(document)
+        regenerated = vectors.generate(document)
+        case_id = "ed25519+ml-dsa-65.submit.wrong_label"
+        self.assertEqual(
+            vectors.header_values(case(regenerated, case_id)["request"]["headers"], "X-AgentCiv-Sig")[0],
+            stored[case_id + vectors.SENT_SUFFIX][1],
+        )
+        changed = copy.deepcopy(document)
+        case(changed, case_id)["signer"]["signed_preimage_utf8"] = "other"
+        fresh = case(vectors.generate(changed), case_id)
+        raw = vectors.canonical_b64decode(vectors.header_values(fresh["request"]["headers"], "X-AgentCiv-Sig")[0])
+        assert raw is not None
+        construction = vectors.construction_from(fresh["sent_signature_construction"])
+        self.assertTrue(
+            vectors.verify_composite(
+                vectors.KEYS[2].public_key(), raw, fresh["signer"]["signed_preimage_utf8"].encode("utf-8"), construction
+            )
+        )
+
     def test_header_values_tolerate_case_and_optional_whitespace(self) -> None:
         item = case(committed(), "ed25519.submit.valid")
         request = item["request"]

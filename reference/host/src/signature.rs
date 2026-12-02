@@ -2,12 +2,18 @@
 //!
 //! This module parses the five `X-AgentCiv-*` headers, rebuilds the ten-line
 //! `agentciv-commons-req-v1` preimage from host configuration and the request
-//! as received, and verifies pure Ed25519 or pure ML-DSA-65 (empty context)
-//! against operator-registered public keys. It does not record nonces; the
-//! caller consumes the nonce in storage only after verification succeeds.
+//! as received, and verifies pure Ed25519, pure ML-DSA-65 (empty context), or
+//! the RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` (`ed25519+ml-dsa-65`,
+//! empty application context) against operator-registered public keys. It does
+//! not record nonces; the caller consumes the nonce in storage only after
+//! verification succeeds.
+//!
+//! The composite framing follows `agentciv-archive`'s `seal_crypto` module
+//! constant for constant; both use the same `ed25519-dalek` and `ml-dsa`
+//! verifiers, and tests check each against the other's vectors.
 
 use axum::http::HeaderMap;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 
 pub const PREIMAGE_DOMAIN: &str = "agentciv-commons-req-v1";
 pub const CLOCK_SKEW_SECONDS: i64 = 300;
@@ -25,35 +31,46 @@ const HEADERS: [&str; 5] = [
 pub enum SignatureAlg {
     Ed25519,
     MlDsa65,
+    /// RFC 10073 `id-MLDSA65-Ed25519-SHA512`: both components must verify.
+    Ed25519MlDsa65,
 }
 
+/// RFC 10073 Section 2.2 fixed prefix.
+pub const COMPOSITE_PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
+/// RFC 10073 Section 6 label for `id-MLDSA65-Ed25519-SHA512`. It is also the
+/// FIPS 204 context passed to the ML-DSA-65 component.
+pub const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
+const MLDSA65_PUBLIC_KEY_LEN: usize = 1952;
+const MLDSA65_SIGNATURE_LEN: usize = 3309;
+
 impl SignatureAlg {
+    pub const ALL: [Self; 3] = [Self::Ed25519, Self::MlDsa65, Self::Ed25519MlDsa65];
+
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "ed25519" => Some(Self::Ed25519),
-            "ml-dsa-65" => Some(Self::MlDsa65),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|alg| alg.as_str() == value)
     }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ed25519 => "ed25519",
             Self::MlDsa65 => "ml-dsa-65",
+            Self::Ed25519MlDsa65 => "ed25519+ml-dsa-65",
         }
     }
 
     pub const fn public_key_len(self) -> usize {
         match self {
             Self::Ed25519 => 32,
-            Self::MlDsa65 => 1952,
+            Self::MlDsa65 => MLDSA65_PUBLIC_KEY_LEN,
+            Self::Ed25519MlDsa65 => MLDSA65_PUBLIC_KEY_LEN + 32,
         }
     }
 
     pub const fn signature_len(self) -> usize {
         match self {
             Self::Ed25519 => 64,
-            Self::MlDsa65 => 3309,
+            Self::MlDsa65 => MLDSA65_SIGNATURE_LEN,
+            Self::Ed25519MlDsa65 => MLDSA65_SIGNATURE_LEN + 64,
         }
     }
 }
@@ -146,6 +163,11 @@ pub fn public_key_is_valid(alg: SignatureAlg, public_key: &[u8]) -> bool {
             .is_some_and(|bytes| ed25519_dalek::VerifyingKey::from_bytes(bytes).is_ok()),
         SignatureAlg::MlDsa65 => {
             ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(public_key).is_ok()
+        }
+        SignatureAlg::Ed25519MlDsa65 => {
+            let (ml_dsa, ed25519) = public_key.split_at(MLDSA65_PUBLIC_KEY_LEN);
+            public_key_is_valid(SignatureAlg::MlDsa65, ml_dsa)
+                && public_key_is_valid(SignatureAlg::Ed25519, ed25519)
         }
     }
 }
@@ -372,32 +394,73 @@ impl Verifier<'_> {
     }
 }
 
-/// Pure Ed25519 with strict verification, or pure ML-DSA-65 with an empty context.
+/// RFC 10073 message representative
+/// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` for `id-MLDSA65-Ed25519-SHA512`.
+/// Signed requests always pass an empty application context.
+pub fn composite_message_representative(message: &[u8], ctx: &[u8]) -> Option<Vec<u8>> {
+    let ctx_len = u8::try_from(ctx.len()).ok()?;
+    let mut representative =
+        Vec::with_capacity(COMPOSITE_PREFIX.len() + COMPOSITE_LABEL.len() + 1 + ctx.len() + 64);
+    representative.extend_from_slice(COMPOSITE_PREFIX);
+    representative.extend_from_slice(COMPOSITE_LABEL);
+    representative.push(ctx_len);
+    representative.extend_from_slice(ctx);
+    representative.extend_from_slice(&Sha512::digest(message));
+    Some(representative)
+}
+
+fn verify_ed25519(public_key: &[u8], signature: &[u8], message: &[u8]) -> bool {
+    let (Ok(public_key), Ok(signature)) = (
+        <&[u8; 32]>::try_from(public_key),
+        <&[u8; 64]>::try_from(signature),
+    ) else {
+        return false;
+    };
+    let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(public_key) else {
+        return false;
+    };
+    key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
+        .is_ok()
+}
+
+fn verify_ml_dsa_65(public_key: &[u8], signature: &[u8], message: &[u8], ctx: &[u8]) -> bool {
+    use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
+    let Ok(encoded) = EncodedVerifyingKey::<MlDsa65>::try_from(public_key) else {
+        return false;
+    };
+    let Ok(signature) = Signature::<MlDsa65>::try_from(signature) else {
+        return false;
+    };
+    VerifyingKey::<MlDsa65>::decode(&encoded).verify_with_context(message, ctx, &signature)
+}
+
+/// Verify an RFC 10073 `id-MLDSA65-Ed25519-SHA512` signature with application
+/// context `ctx`. The public key is the ML-DSA-65 key followed by the Ed25519
+/// key, and the signature is the ML-DSA-65 signature followed by the Ed25519
+/// signature. Both components are checked over `M'`, ML-DSA-65 with
+/// `context = Label`, and both must pass; no result says which one failed.
+pub fn verify_composite(public_key: &[u8], signature: &[u8], message: &[u8], ctx: &[u8]) -> bool {
+    let alg = SignatureAlg::Ed25519MlDsa65;
+    if public_key.len() != alg.public_key_len() || signature.len() != alg.signature_len() {
+        return false;
+    }
+    let Some(representative) = composite_message_representative(message, ctx) else {
+        return false;
+    };
+    let (ml_dsa_key, ed25519_key) = public_key.split_at(MLDSA65_PUBLIC_KEY_LEN);
+    let (ml_dsa_sig, ed25519_sig) = signature.split_at(MLDSA65_SIGNATURE_LEN);
+    let ml_dsa = verify_ml_dsa_65(ml_dsa_key, ml_dsa_sig, &representative, COMPOSITE_LABEL);
+    let ed25519 = verify_ed25519(ed25519_key, ed25519_sig, &representative);
+    ml_dsa & ed25519
+}
+
+/// Pure Ed25519 with strict verification, pure ML-DSA-65 with an empty
+/// context, or the RFC 10073 composite with an empty application context.
 pub fn verify_raw(alg: SignatureAlg, public_key: &[u8], signature: &[u8], message: &[u8]) -> bool {
     match alg {
-        SignatureAlg::Ed25519 => {
-            let (Ok(public_key), Ok(signature)) = (
-                <&[u8; 32]>::try_from(public_key),
-                <&[u8; 64]>::try_from(signature),
-            ) else {
-                return false;
-            };
-            let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(public_key) else {
-                return false;
-            };
-            key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
-                .is_ok()
-        }
-        SignatureAlg::MlDsa65 => {
-            use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
-            let Ok(encoded) = EncodedVerifyingKey::<MlDsa65>::try_from(public_key) else {
-                return false;
-            };
-            let Ok(signature) = Signature::<MlDsa65>::try_from(signature) else {
-                return false;
-            };
-            VerifyingKey::<MlDsa65>::decode(&encoded).verify_with_context(message, b"", &signature)
-        }
+        SignatureAlg::Ed25519 => verify_ed25519(public_key, signature, message),
+        SignatureAlg::MlDsa65 => verify_ml_dsa_65(public_key, signature, message, b""),
+        SignatureAlg::Ed25519MlDsa65 => verify_composite(public_key, signature, message, b""),
     }
 }
 

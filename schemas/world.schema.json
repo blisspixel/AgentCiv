@@ -57,7 +57,7 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": {"enum": ["ed25519", "ml-dsa-65"]}
+              "items": {"enum": ["ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"]}
             },
             "canonical_origin": {
               "type": "string",

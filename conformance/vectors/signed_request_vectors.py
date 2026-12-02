@@ -10,11 +10,18 @@ Usage:
 
 `--write` regenerates conformance/vectors/signed-request-vectors.json. Ed25519
 signatures are deterministic and are always recomputed. ML-DSA-65 signing in
-`cryptography` is hedged (randomized), so `--write` keeps a stored ML-DSA-65
-signature when it still verifies over the same preimage and signs afresh only
-when the preimage changed. `--check` regenerates the file in memory, requires
-byte equality with the committed file, verifies every stored signature, and
-runs the reference verifier over every case.
+`cryptography` is hedged (randomized), so `--write` keeps a stored ML-DSA-65 or
+`ed25519+ml-dsa-65` signature when it still verifies over the same preimage
+and signs afresh only when the preimage changed. `--check` regenerates the file
+in memory, requires byte equality with the committed file, verifies every
+stored signature, and runs the reference verifier over every case.
+
+`ed25519+ml-dsa-65` is the RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` with
+an empty application context: both components sign the message representative
+`M' = Prefix || Label || 0x00 || SHA-512(preimage)`, and the ML-DSA-65
+component is called with `context = Label`. The composite public key is the
+ML-DSA-65 public key followed by the Ed25519 public key, and the composite
+signature is the ML-DSA-65 signature followed by the Ed25519 signature.
 """
 
 from __future__ import annotations
@@ -45,8 +52,16 @@ SIGNATURE_HEADERS = (
     "X-AgentCiv-Nonce",
     "X-AgentCiv-Sig",
 )
-SIGNATURE_LENGTHS = {"ed25519": 64, "ml-dsa-65": 3309}
-PUBLIC_KEY_LENGTHS = {"ed25519": 32, "ml-dsa-65": 1952}
+HYBRID = "ed25519+ml-dsa-65"
+SIGNATURE_LENGTHS = {"ed25519": 64, "ml-dsa-65": 3309, HYBRID: 3373}
+PUBLIC_KEY_LENGTHS = {"ed25519": 32, "ml-dsa-65": 1952, HYBRID: 1984}
+MLDSA65_PUBLIC_KEY_BYTES = 1952
+MLDSA65_SIGNATURE_BYTES = 3309
+# RFC 10073 Section 2.2 prefix and the Section 6 label for id-MLDSA65-Ed25519-SHA512.
+COMPOSITE_PREFIX = b"CompositeAlgorithmSignatures2025"
+COMPOSITE_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+# Signed requests use an empty RFC 10073 application context; the preimage carries its own domain line.
+REQUEST_CONTEXT = b""
 KEY_ID_PATTERN = re.compile(r"[0-9a-f]{64}")
 NONCE_PATTERN = re.compile(r"[0-9a-f]{32}")
 TS_PATTERN = re.compile(r"0|[1-9][0-9]{0,11}")
@@ -61,6 +76,9 @@ NONCE_TTL_SECONDS = 600
 ED25519_SEED_HEX = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
 # FIPS 204 ML-DSA.KeyGen seed xi: the 32 bytes 0x00..0x1f (a published test seed).
 MLDSA65_SEED_HEX = bytes(range(32)).hex()
+# RFC 10073 composite private key: ML-DSA-65 seed 0x20..0x3f, then the RFC 8032 section 7.1
+# TEST 2 Ed25519 secret key (published test values, never a real credential).
+HYBRID_SEED_HEX = bytes(range(32, 64)).hex() + "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
 
 SUBMIT_BODY = (
     '{"protocol_version":"0.1-draft","type":"message","id":"msg:signed-1",'
@@ -73,6 +91,11 @@ MLDSA_SUBMIT_BODY = (
     '"to":["agent:abc123"],"body":{"text":"Post-quantum signed hello."}}'
 )
 TAMPERED_SUBMIT_BODY = SUBMIT_BODY.replace("Signed hello.", "Signed goodbye.")
+HYBRID_SUBMIT_BODY = (
+    '{"protocol_version":"0.1-draft","type":"message","id":"msg:signed-3",'
+    '"world":"civ:signed-request-vectors","from":"agent:ghi789",'
+    '"to":["agent:abc123"],"body":{"text":"Hybrid signed hello."}}'
+)
 
 Headers = list[list[str]]
 
@@ -128,12 +151,23 @@ class Key:
         seed = bytes.fromhex(self.seed_hex)
         if self.alg == "ed25519":
             return ed25519.Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw()
+        if self.alg == HYBRID:
+            return (
+                mldsa.MLDSA65PrivateKey.from_seed_bytes(seed[:32]).public_key().public_bytes_raw()
+                + ed25519.Ed25519PrivateKey.from_private_bytes(seed[32:]).public_key().public_bytes_raw()
+            )
         return mldsa.MLDSA65PrivateKey.from_seed_bytes(seed).public_key().public_bytes_raw()
 
-    def sign(self, message: bytes) -> bytes:
+    def sign(self, message: bytes, construction: Construction | None = None) -> bytes:
         seed = bytes.fromhex(self.seed_hex)
         if self.alg == "ed25519":
             return ed25519.Ed25519PrivateKey.from_private_bytes(seed).sign(message)
+        if self.alg == HYBRID:
+            used = STANDARD_CONSTRUCTION if construction is None else construction
+            representative = used.representative(message)
+            return mldsa.MLDSA65PrivateKey.from_seed_bytes(seed[:32]).sign(
+                representative, used.ml_dsa_context
+            ) + ed25519.Ed25519PrivateKey.from_private_bytes(seed[32:]).sign(representative)
         return mldsa.MLDSA65PrivateKey.from_seed_bytes(seed).sign(message)
 
     @property
@@ -141,13 +175,75 @@ class Key:
         return key_id_for(self.alg, self.public_key())
 
 
+@dataclass(frozen=True)
+class Construction:
+    """How an RFC 10073 composite signer built its message representative.
+
+    `label` goes into `M'`; `ml_dsa_context` is the FIPS 204 context passed to
+    the ML-DSA-65 component; `application_context` is the RFC 10073 `ctx`.
+    Requests use the standard construction. The others exist only to make
+    negative vectors whose only difference is the stated one.
+    """
+
+    label: bytes = COMPOSITE_LABEL
+    ml_dsa_context: bytes = COMPOSITE_LABEL
+    application_context: bytes = REQUEST_CONTEXT
+
+    def representative(self, message: bytes) -> bytes:
+        if len(self.application_context) > 255:
+            raise ValueError("an RFC 10073 application context is at most 255 bytes")
+        return (
+            COMPOSITE_PREFIX
+            + self.label
+            + bytes([len(self.application_context)])
+            + self.application_context
+            + hashlib.sha512(message).digest()
+        )
+
+    def describe(self) -> dict[str, str]:
+        return {
+            "label_utf8": self.label.decode("ascii"),
+            "ml_dsa_context_hex": self.ml_dsa_context.hex(),
+            "application_context_hex": self.application_context.hex(),
+        }
+
+
+STANDARD_CONSTRUCTION = Construction()
+
+
+def composite_message_representative(message: bytes, context: bytes = REQUEST_CONTEXT) -> bytes:
+    """RFC 10073 `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` for id-MLDSA65-Ed25519-SHA512."""
+    return Construction(application_context=context).representative(message)
+
+
+def verify_composite(
+    public_key: bytes, signature: bytes, message: bytes, construction: Construction = STANDARD_CONSTRUCTION
+) -> bool:
+    """Verify an RFC 10073 id-MLDSA65-Ed25519-SHA512 signature: both components must verify."""
+    if len(public_key) != PUBLIC_KEY_LENGTHS[HYBRID] or len(signature) != SIGNATURE_LENGTHS[HYBRID]:
+        return False
+    representative = construction.representative(message)
+    try:
+        mldsa.MLDSA65PublicKey.from_public_bytes(public_key[:MLDSA65_PUBLIC_KEY_BYTES]).verify(
+            signature[:MLDSA65_SIGNATURE_BYTES], representative, construction.ml_dsa_context
+        )
+        ed25519.Ed25519PublicKey.from_public_bytes(public_key[MLDSA65_PUBLIC_KEY_BYTES:]).verify(
+            signature[MLDSA65_SIGNATURE_BYTES:], representative
+        )
+    except (InvalidSignature, ValueError):
+        return False
+    return True
+
+
 def verify_signature(alg: str, public_key: bytes, signature: bytes, message: bytes) -> bool:
-    """Verify pure Ed25519 or pure ML-DSA-65 with an empty context."""
+    """Verify pure Ed25519, pure ML-DSA-65 with an empty context, or the RFC 10073 composite."""
     try:
         if alg == "ed25519":
             ed25519.Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
         elif alg == "ml-dsa-65":
             mldsa.MLDSA65PublicKey.from_public_bytes(public_key).verify(signature, message)
+        elif alg == HYBRID:
+            return verify_composite(public_key, signature, message)
         else:
             return False
     except (InvalidSignature, ValueError):
@@ -158,6 +254,11 @@ def verify_signature(alg: str, public_key: bytes, signature: bytes, message: byt
 KEYS = (
     Key("ed25519-rfc8032-test1", "ed25519", ED25519_SEED_HEX, "agent:abc123"),
     Key("ml-dsa-65-seed-00-1f", "ml-dsa-65", MLDSA65_SEED_HEX, "agent:def456"),
+    Key("ed25519+ml-dsa-65-seed-20-3f-rfc8032-test2", HYBRID, HYBRID_SEED_HEX, "agent:ghi789"),
+    # The hybrid key's two components, each also registered on its own to the same
+    # principal, so the vectors show that a stripped component cannot verify alone.
+    Key("hybrid-ml-dsa-65-component", "ml-dsa-65", HYBRID_SEED_HEX[:64], "agent:ghi789"),
+    Key("hybrid-ed25519-component", "ed25519", HYBRID_SEED_HEX[64:], "agent:ghi789"),
 )
 
 
@@ -264,6 +365,8 @@ class CaseSpec:
     signed_alg: str | None = None
     signed_key_id: str | None = None
     sent_alg: str | None = None
+    sent_key_id: str | None = None
+    sent_construction: Construction | None = None
     extra_headers: tuple[tuple[str, str], ...] = ()
     drop_header: str | None = None
     duplicate_header: str | None = None
@@ -275,7 +378,7 @@ def nonce_hex(index: int) -> str:
 
 
 def case_specs() -> list[CaseSpec]:
-    ed, pq = KEYS
+    ed, pq, hybrid, hybrid_ml_dsa, hybrid_ed = KEYS
     return [
         CaseSpec(
             "ed25519.submit.valid",
@@ -396,6 +499,111 @@ def case_specs() -> list[CaseSpec]:
             "The signature uses the base64url alphabet instead of standard base64.",
             ed, "POST", "/submit", SUBMIT_BODY, NOW_UNIX, nonce_hex(23), replace_sig=to_url_safe,
         ),
+        *hybrid_case_specs(ed, hybrid, hybrid_ml_dsa, hybrid_ed),
+    ]
+
+
+def hybrid_case_specs(ed: Key, hybrid: Key, hybrid_ml_dsa: Key, hybrid_ed: Key) -> list[CaseSpec]:
+    """RFC 10073 composite cases: accepted requests, then one difference per rejection."""
+    body = HYBRID_SUBMIT_BODY
+    return [
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.valid",
+            "RFC 10073 ML-DSA-65 plus Ed25519 composite signed POST /submit; the host binds the request to "
+            "agent:ghi789.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(24),
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.events.query.valid",
+            "Composite signed GET /events with a query.",
+            hybrid, "GET", "/events?after=cursor-a&limit=10", "", NOW_UNIX - 60, nonce_hex(25),
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.body_tampered",
+            "Composite signature over one body; a different body was sent.",
+            hybrid, "POST", "/submit", body.replace("Hybrid", "Classical"), NOW_UNIX, nonce_hex(26),
+            signed_body=body,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ml_dsa_component_invalid",
+            "Valid composite request with the lowest bit of the first ML-DSA-65 component byte flipped; the "
+            "Ed25519 component still verifies, and one valid component is not enough.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(27), replace_sig=flip_first_bit,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ed25519_component_invalid",
+            "Valid composite request with the lowest bit of the first Ed25519 component byte flipped; the "
+            "ML-DSA-65 component still verifies, and one valid component is not enough.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(28), replace_sig=flip_ed25519_component_bit,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.components_swapped",
+            "Both components are valid but sent in the wrong order (Ed25519 signature first); the length still "
+            "fits the tag.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(29), replace_sig=swap_components,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ml_dsa_empty_context",
+            "Both components are over the correct message representative, but the ML-DSA-65 component was "
+            "signed with an empty FIPS 204 context instead of the RFC 10073 label.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(30),
+            sent_construction=Construction(ml_dsa_context=b""),
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.wrong_label",
+            "Both components are valid for a message representative and ML-DSA-65 context built with the "
+            "RFC 10073 label of another composite (COMPSIG-MLDSA65-ECDSA-P256-SHA512).",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(31),
+            sent_construction=Construction(
+                label=b"COMPSIG-MLDSA65-ECDSA-P256-SHA512", ml_dsa_context=b"COMPSIG-MLDSA65-ECDSA-P256-SHA512"
+            ),
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.application_context",
+            "Both components are valid for a message representative built with the application context "
+            "\"agentciv\"; signed requests use an empty application context.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(32),
+            sent_construction=Construction(application_context=b"agentciv"),
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.truncated",
+            "A valid composite signature with its last byte removed; the length no longer fits the tag.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(33), replace_sig=drop_last_byte,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ml_dsa_component_as_ml_dsa_65",
+            "The ML-DSA-65 component of a valid composite signature sent alone with X-AgentCiv-Alg: ml-dsa-65 "
+            "and the composite key id; the registered algorithm for that key id is ed25519+ml-dsa-65.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(34),
+            sent_alg="ml-dsa-65", replace_sig=ml_dsa_component,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ml_dsa_component_standalone_key",
+            "The ML-DSA-65 component of a valid composite signature sent as a pure ML-DSA-65 signature under "
+            "the component key, which is also registered on its own; it signs the RFC 10073 representative "
+            "with the label as context, so it does not verify over this request.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(35),
+            sent_alg="ml-dsa-65", sent_key_id=hybrid_ml_dsa.key_id, replace_sig=ml_dsa_component,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.ed25519_component_standalone_key",
+            "The Ed25519 component of a valid composite signature sent as a pure Ed25519 signature under the "
+            "component key, which is also registered on its own; it signs the RFC 10073 representative, so it "
+            "does not verify over this request.",
+            hybrid, "POST", "/submit", body, NOW_UNIX, nonce_hex(36),
+            sent_alg="ed25519", sent_key_id=hybrid_ed.key_id, replace_sig=ed25519_component,
+        ),
+        CaseSpec(
+            "alg_confusion.ed25519_key_id_with_hybrid",
+            "Names the registered Ed25519 key id with alg ed25519+ml-dsa-65 and a composite signature made by "
+            "another key; the registered algorithm for that key id is ed25519.",
+            hybrid, "POST", "/submit", SUBMIT_BODY, NOW_UNIX, nonce_hex(37), signed_key_id=ed.key_id,
+        ),
+        CaseSpec(
+            "ed25519+ml-dsa-65.submit.stale_timestamp",
+            "Correct composite signature, but the timestamp is 900 seconds before the host clock.",
+            hybrid, "POST", "/submit", body, NOW_UNIX - 900, nonce_hex(38),
+        ),
     ]
 
 
@@ -403,6 +611,37 @@ def flip_first_bit(sig_b64: str) -> str:
     raw = bytearray(base64.b64decode(sig_b64))
     raw[0] ^= 0x01
     return base64.b64encode(bytes(raw)).decode("ascii")
+
+
+def _raw(sig_b64: str) -> bytes:
+    return base64.b64decode(sig_b64)
+
+
+def _encode(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+def flip_ed25519_component_bit(sig_b64: str) -> str:
+    raw = bytearray(_raw(sig_b64))
+    raw[MLDSA65_SIGNATURE_BYTES] ^= 0x01
+    return _encode(bytes(raw))
+
+
+def swap_components(sig_b64: str) -> str:
+    raw = _raw(sig_b64)
+    return _encode(raw[MLDSA65_SIGNATURE_BYTES:] + raw[:MLDSA65_SIGNATURE_BYTES])
+
+
+def drop_last_byte(sig_b64: str) -> str:
+    return _encode(_raw(sig_b64)[:-1])
+
+
+def ml_dsa_component(sig_b64: str) -> str:
+    return _encode(_raw(sig_b64)[:MLDSA65_SIGNATURE_BYTES])
+
+
+def ed25519_component(sig_b64: str) -> str:
+    return _encode(_raw(sig_b64)[MLDSA65_SIGNATURE_BYTES:])
 
 
 def to_url_safe(sig_b64: str) -> str:
@@ -418,7 +657,7 @@ def host_state() -> HostState:
     return HostState(
         world=WORLD_ID,
         origin=CANONICAL_ORIGIN,
-        algorithms=("ed25519", "ml-dsa-65"),
+        algorithms=("ed25519", HYBRID, "ml-dsa-65"),
         now_unix=NOW_UNIX,
         clock_skew_seconds=CLOCK_SKEW_SECONDS,
         nonce_ttl_seconds=NONCE_TTL_SECONDS,
@@ -427,8 +666,15 @@ def host_state() -> HostState:
     )
 
 
+SENT_SUFFIX = "#sent"
+
+
 def stored_signatures(previous: Mapping[str, Any] | None) -> dict[str, tuple[str, str]]:
-    """Map case id to (signed preimage, stored base64 signature) from a prior file."""
+    """Map case id to (signed preimage, stored base64 signature) from a prior file.
+
+    A case whose request carries a signature made with another composite
+    construction also stores that signature, under the case id plus `#sent`.
+    """
     stored: dict[str, tuple[str, str]] = {}
     if previous is None:
         return stored
@@ -438,17 +684,31 @@ def stored_signatures(previous: Mapping[str, Any] | None) -> dict[str, tuple[str
         signature = signer.get("signature_b64")
         if isinstance(preimage, str) and isinstance(signature, str):
             stored[str(case.get("id"))] = (preimage, signature)
+            if case.get("sent_signature_construction") is not None:
+                sent = header_values(case.get("request", {}).get("headers", []), "X-AgentCiv-Sig")
+                if len(sent) == 1:
+                    stored[str(case.get("id")) + SENT_SUFFIX] = (preimage, sent[0])
     return stored
 
 
-def signer_signature(spec: CaseSpec, preimage: bytes, stored: Mapping[str, tuple[str, str]]) -> str:
-    if spec.key.alg == "ml-dsa-65":
-        prior = stored.get(spec.case_id)
-        if prior is not None and prior[0] == preimage.decode("utf-8"):
-            raw = canonical_b64decode(prior[1])
-            if raw is not None and verify_signature("ml-dsa-65", spec.key.public_key(), raw, preimage):
+def reuse_or_sign(
+    key: Key, preimage: bytes, prior: tuple[str, str] | None, construction: Construction | None = None
+) -> str:
+    """Keep a stored hedged signature while it still verifies over the same preimage."""
+    if key.alg != "ed25519" and prior is not None and prior[0] == preimage.decode("utf-8"):
+        raw = canonical_b64decode(prior[1])
+        if raw is not None:
+            if construction is not None:
+                still_valid = verify_composite(key.public_key(), raw, preimage, construction)
+            else:
+                still_valid = verify_signature(key.alg, key.public_key(), raw, preimage)
+            if still_valid:
                 return prior[1]
-    return base64.b64encode(spec.key.sign(preimage)).decode("ascii")
+    return base64.b64encode(key.sign(preimage, construction)).decode("ascii")
+
+
+def signer_signature(spec: CaseSpec, preimage: bytes, stored: Mapping[str, tuple[str, str]]) -> str:
+    return reuse_or_sign(spec.key, preimage, stored.get(spec.case_id))
 
 
 def build_case(spec: CaseSpec, state: HostState, stored: Mapping[str, tuple[str, str]]) -> dict[str, Any]:
@@ -469,12 +729,19 @@ def build_case(spec: CaseSpec, state: HostState, stored: Mapping[str, tuple[str,
         raw_body_sha256=body_sha256(signed_body.encode("utf-8")),
     )
     signature_b64 = signer_signature(spec, signed_preimage, stored)
-    sent_sig = signature_b64 if spec.replace_sig is None else spec.replace_sig(signature_b64)
+    sent_sig = signature_b64
+    if spec.sent_construction is not None:
+        sent_sig = reuse_or_sign(
+            spec.key, signed_preimage, stored.get(spec.case_id + SENT_SUFFIX), spec.sent_construction
+        )
+    if spec.replace_sig is not None:
+        sent_sig = spec.replace_sig(sent_sig)
+    sent_key_id = signed_key_id if spec.sent_key_id is None else spec.sent_key_id
     headers: Headers = []
     if spec.method == "POST":
         headers.append(["Content-Type", "application/json"])
     values = {
-        "X-AgentCiv-Key-Id": signed_key_id,
+        "X-AgentCiv-Key-Id": sent_key_id,
         "X-AgentCiv-Alg": sent_alg,
         "X-AgentCiv-Ts": str(spec.ts),
         "X-AgentCiv-Nonce": spec.nonce,
@@ -493,7 +760,7 @@ def build_case(spec: CaseSpec, state: HostState, stored: Mapping[str, tuple[str,
         origin=state.origin,
         world=state.world,
         target=spec.target,
-        key_id=signed_key_id,
+        key_id=sent_key_id,
         alg=sent_alg,
         ts=str(spec.ts),
         nonce=spec.nonce,
@@ -506,7 +773,7 @@ def build_case(spec: CaseSpec, state: HostState, stored: Mapping[str, tuple[str,
         expected["principal"] = outcome.principal
     else:
         expected.update({"status": outcome.status, "code": outcome.code, "reason": outcome.reason})
-    return {
+    built: dict[str, Any] = {
         "id": spec.case_id,
         "description": spec.description,
         "signer": {
@@ -534,6 +801,9 @@ def build_case(spec: CaseSpec, state: HostState, stored: Mapping[str, tuple[str,
         "host_preimage_sha256": None if syntax_failure else hashlib.sha256(host_preimage).hexdigest(),
         "expected": expected,
     }
+    if spec.sent_construction is not None:
+        built["sent_signature_construction"] = spec.sent_construction.describe()
+    return built
 
 
 def descriptor_example() -> dict[str, Any]:
@@ -555,7 +825,7 @@ def descriptor_example() -> dict[str, Any]:
             "outside_systems": "not_granted",
             "signature": {
                 "preimage": PREIMAGE_DOMAIN,
-                "algorithms": ["ed25519", "ml-dsa-65"],
+                "algorithms": ["ed25519", HYBRID, "ml-dsa-65"],
                 "canonical_origin": CANONICAL_ORIGIN,
                 "clock_skew_seconds": CLOCK_SKEW_SECONDS,
                 "nonce_ttl_seconds": NONCE_TTL_SECONDS,
@@ -572,11 +842,20 @@ def generate(previous: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         "format": FORMAT,
         "notes": [
-            "Real Ed25519 (RFC 8032) and ML-DSA-65 (FIPS 204, pure, empty context) signatures over the "
+            "Real Ed25519 (RFC 8032), ML-DSA-65 (FIPS 204, pure, empty context), and ed25519+ml-dsa-65 "
+            "(RFC 10073 id-MLDSA65-Ed25519-SHA512, empty application context) signatures over the "
             "agentciv-commons-req-v1 preimage in docs/SIGNED_REQUESTS.md.",
             "Keys come from published test seeds. They are not credentials and must never be registered on a reachable host.",
-            "Ed25519 signatures are deterministic. ML-DSA-65 signatures were produced by hedged signing and are verify-only: "
-            "a correct implementation may produce different ML-DSA-65 signature bytes for the same preimage.",
+            "Ed25519 signatures are deterministic. ML-DSA-65 signatures, including the ML-DSA-65 component of each "
+            "composite, were produced by hedged signing and are verify-only: a correct implementation may produce "
+            "different ML-DSA-65 signature bytes for the same preimage.",
+            "A composite public key is the 1952-byte ML-DSA-65 public key followed by the 32-byte Ed25519 public key; "
+            "a composite signature is the 3309-byte ML-DSA-65 signature followed by the 64-byte Ed25519 signature, "
+            "both over M' = Prefix || Label || 0x00 || SHA-512(preimage), with the ML-DSA-65 context set to the label. "
+            "The RFC 10073 Appendix E known-answer tests for this composite are in archive-seal-crypto-vectors.json "
+            "(rfc10073_appendix_e) and are checked by the same reference verifier.",
+            "sent_signature_construction, where present, describes the composite construction that produced the "
+            "request's signature, so a negative case differs from a valid one only in the stated way.",
             "Each case lists what the signer signed, the exact request the host received, the preimage the host rebuilds "
             "from its own configuration and the request, and the expected outcome. The reason field is a test label, "
             "not a wire field.",
@@ -662,6 +941,7 @@ def check_document(document: Mapping[str, Any]) -> list[str]:
         preimage = str(signer["signed_preimage_utf8"]).encode("utf-8")
         if signature is None or not verify_signature(str(key["alg"]), public_key, signature, preimage):
             issues.append(f"{case_id}: stored signer signature does not verify")
+        issues.extend(check_sent_construction(case, str(key["alg"]), public_key, preimage))
         request = case["request"]
         outcome = reference_verify(
             state,
@@ -695,6 +975,69 @@ def check_document(document: Mapping[str, Any]) -> list[str]:
     return issues
 
 
+def construction_from(described: Mapping[str, Any]) -> Construction:
+    return Construction(
+        label=str(described["label_utf8"]).encode("ascii"),
+        ml_dsa_context=bytes.fromhex(str(described["ml_dsa_context_hex"])),
+        application_context=bytes.fromhex(str(described["application_context_hex"])),
+    )
+
+
+def check_sent_construction(case: Mapping[str, Any], alg: str, public_key: bytes, preimage: bytes) -> list[str]:
+    """A constructed negative must verify under its stated construction and differ from the standard one."""
+    described = case.get("sent_signature_construction")
+    if described is None:
+        return []
+    case_id = str(case["id"])
+    construction = construction_from(described)
+    if alg != HYBRID or construction == STANDARD_CONSTRUCTION:
+        return [f"{case_id}: sent_signature_construction must describe a non-standard composite construction"]
+    sent = header_values(case["request"]["headers"], "X-AgentCiv-Sig")
+    raw = canonical_b64decode(sent[0]) if len(sent) == 1 else None
+    if raw is None or not verify_composite(public_key, raw, preimage, construction):
+        return [f"{case_id}: the sent signature does not verify under its stated construction"]
+    return []
+
+
+ARCHIVE_VECTORS_PATH = Path(__file__).resolve().parent / "archive-seal-crypto-vectors.json"
+
+
+def check_rfc10073_appendix_e(path: Path = ARCHIVE_VECTORS_PATH) -> list[str]:
+    """Run the composite verifier on the RFC 10073 Appendix E id-MLDSA65-Ed25519-SHA512 tests.
+
+    `s` is over `m` with an empty application context and `sWithContext` is over `m`
+    with `ctx`; both must verify, and neither may verify under the other context.
+    """
+    appendix = json.loads(path.read_text(encoding="utf-8"))["rfc10073_appendix_e"]
+    message = base64.b64decode(appendix["m"])
+    context = base64.b64decode(appendix["ctx"])
+    issues: list[str] = []
+    found = 0
+    for test in appendix["tests"]:
+        if test["tcId"] != "id-MLDSA65-Ed25519-SHA512":
+            continue
+        found += 1
+        public_key = base64.b64decode(test["pk"])
+        plain = base64.b64decode(test["s"])
+        with_context = base64.b64decode(test["sWithContext"])
+        empty = STANDARD_CONSTRUCTION
+        given = Construction(application_context=context)
+        if not verify_composite(public_key, plain, message, empty):
+            issues.append("RFC 10073 Appendix E: s does not verify with an empty context")
+        if not verify_composite(public_key, with_context, message, given):
+            issues.append("RFC 10073 Appendix E: sWithContext does not verify with ctx")
+        if verify_composite(public_key, plain, message, given) or verify_composite(
+            public_key, with_context, message, empty
+        ):
+            issues.append("RFC 10073 Appendix E: a signature verified under the other context")
+        secret = base64.b64decode(test["sk"])
+        if Key("appendix-e", HYBRID, secret.hex(), "").public_key() != public_key:
+            issues.append("RFC 10073 Appendix E: sk does not derive pk")
+    if found != 1:
+        issues.append("RFC 10073 Appendix E: expected one id-MLDSA65-Ed25519-SHA512 test")
+    return issues
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -714,7 +1057,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if previous is None:
         print(f"{path}: missing", file=sys.stderr)
         return 1
-    issues = check_document(previous)
+    issues = check_document(previous) + check_rfc10073_appendix_e()
     if path.read_text(encoding="utf-8") != rendered:
         issues.append(f"{path}: differs from generator output; run with --write and review the diff")
     for issue in issues:

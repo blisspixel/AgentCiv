@@ -377,3 +377,126 @@ fn an_expired_key_fails_like_any_other_key() {
     keys[index].not_after = Some(now - 1);
     assert_eq!(check(&keys), Err(Failure::KeyExpired));
 }
+
+fn archive_vectors() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../conformance/vectors/archive-seal-crypto-vectors.json"
+    ))
+    .expect("archive vectors parse")
+}
+
+/// The RFC 10073 Appendix E known-answer test for `id-MLDSA65-Ed25519-SHA512`,
+/// stored with the archive seal vectors, verifies with this host's composite code:
+/// `s` with an empty application context and `sWithContext` with `ctx`, and
+/// neither under the other context.
+#[test]
+fn rfc10073_appendix_e_verifies_with_the_host_composite() {
+    let document = archive_vectors();
+    let appendix = &document["rfc10073_appendix_e"];
+    let decode = |value: &Value| canonical_b64decode(value.as_str().expect("b64")).expect("b64");
+    let message = decode(&appendix["m"]);
+    let ctx = decode(&appendix["ctx"]);
+    let test = appendix["tests"]
+        .as_array()
+        .expect("tests")
+        .iter()
+        .find(|test| test["tcId"] == "id-MLDSA65-Ed25519-SHA512")
+        .expect("composite test");
+    let public_key = decode(&test["pk"]);
+    let plain = decode(&test["s"]);
+    let with_context = decode(&test["sWithContext"]);
+    assert!(public_key_is_valid(
+        SignatureAlg::Ed25519MlDsa65,
+        &public_key
+    ));
+    assert!(verify_composite(&public_key, &plain, &message, b""));
+    assert!(verify_raw(
+        SignatureAlg::Ed25519MlDsa65,
+        &public_key,
+        &plain,
+        &message
+    ));
+    assert!(verify_composite(&public_key, &with_context, &message, &ctx));
+    assert!(!verify_composite(&public_key, &plain, &message, &ctx));
+    assert!(!verify_composite(&public_key, &with_context, &message, b""));
+    let mut tampered = plain.clone();
+    tampered[3309] ^= 1;
+    assert!(!verify_composite(&public_key, &tampered, &message, b""));
+}
+
+#[test]
+fn composite_framing_and_lengths() {
+    let representative = composite_message_representative(b"m", b"").expect("representative");
+    assert!(
+        representative
+            .starts_with(b"CompositeAlgorithmSignatures2025COMPSIG-MLDSA65-Ed25519-SHA512\0")
+    );
+    assert_eq!(representative.len(), 32 + 30 + 1 + 64);
+    assert!(composite_message_representative(b"m", &[0; 256]).is_none());
+    assert!(composite_message_representative(b"m", &[0; 255]).is_some());
+    assert!(!verify_composite(&[0; 1984], &[0; 3373], b"", &[0; 256]));
+    assert!(!verify_composite(&[0; 1983], &[0; 3373], b"", b""));
+    assert!(!verify_composite(&[0; 1984], &[0; 3372], b"", b""));
+    assert!(!public_key_is_valid(
+        SignatureAlg::Ed25519MlDsa65,
+        &[0; 1983]
+    ));
+    // A valid ML-DSA-65 half with an Ed25519 half that is not a curve point.
+    let document = vectors();
+    let hybrid = document["keys"]
+        .as_array()
+        .expect("keys")
+        .iter()
+        .find(|key| key["alg"] == "ed25519+ml-dsa-65")
+        .expect("hybrid key");
+    let mut public_key =
+        canonical_b64decode(hybrid["public_key_b64"].as_str().expect("key")).expect("key");
+    assert!(public_key_is_valid(
+        SignatureAlg::Ed25519MlDsa65,
+        &public_key
+    ));
+    let mut off_curve = [0u8; 32];
+    off_curve[0] = 2;
+    public_key[1952..].copy_from_slice(&off_curve);
+    assert!(!public_key_is_valid(
+        SignatureAlg::Ed25519MlDsa65,
+        &public_key
+    ));
+    assert_eq!(
+        SignatureAlg::parse("ed25519+ml-dsa-65"),
+        Some(SignatureAlg::Ed25519MlDsa65)
+    );
+    assert_eq!(SignatureAlg::parse("ml-dsa-65+ed25519"), None);
+    for alg in SignatureAlg::ALL {
+        assert_eq!(SignatureAlg::parse(alg.as_str()), Some(alg));
+    }
+}
+
+/// The vectors cover each composite defect: one component invalid, swapped
+/// order, wrong context or label, truncation, and stripped components.
+#[test]
+fn composite_vectors_cover_component_order_context_and_stripping() {
+    let document = vectors();
+    let ids: BTreeSet<&str> = document["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .filter_map(|case| case["id"].as_str())
+        .collect();
+    for id in [
+        "ed25519+ml-dsa-65.submit.valid",
+        "ed25519+ml-dsa-65.submit.ml_dsa_component_invalid",
+        "ed25519+ml-dsa-65.submit.ed25519_component_invalid",
+        "ed25519+ml-dsa-65.submit.components_swapped",
+        "ed25519+ml-dsa-65.submit.ml_dsa_empty_context",
+        "ed25519+ml-dsa-65.submit.wrong_label",
+        "ed25519+ml-dsa-65.submit.application_context",
+        "ed25519+ml-dsa-65.submit.truncated",
+        "ed25519+ml-dsa-65.submit.ml_dsa_component_as_ml_dsa_65",
+        "ed25519+ml-dsa-65.submit.ml_dsa_component_standalone_key",
+        "ed25519+ml-dsa-65.submit.ed25519_component_standalone_key",
+        "alg_confusion.ed25519_key_id_with_hybrid",
+    ] {
+        assert!(ids.contains(id), "{id}");
+    }
+}

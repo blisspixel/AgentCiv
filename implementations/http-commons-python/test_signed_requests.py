@@ -31,7 +31,7 @@ from test_host import at, config, expect_dict, expect_list, json_body, message, 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "conformance" / "vectors" / "signed-request-vectors.json"
 BOTH = 'Bearer realm="agentciv", AgentCiv-Sig realm="agentciv"'
-HAS_BOTH_VERIFIERS = {"ed25519", "ml-dsa-65"} <= set(host.VERIFIERS)
+HAS_BOTH_VERIFIERS = {"ed25519", "ml-dsa-65", host.HYBRID_ALG} <= set(host.VERIFIERS)
 needs_verifiers = unittest.skipUnless(HAS_BOTH_VERIFIERS, "the cryptography package with ML-DSA is not installed")
 
 
@@ -64,6 +64,17 @@ class Signer:
             ed_key = ed25519.Ed25519PrivateKey.from_private_bytes(seed)
             self.public_key = ed_key.public_key().public_bytes_raw()
             self._sign = ed_key.sign
+        elif alg == host.HYBRID_ALG:
+            # RFC 10073 private key: the ML-DSA-65 seed, then the Ed25519 secret.
+            ml_part = mldsa.MLDSA65PrivateKey.from_seed_bytes(seed[:32])
+            ed_part = ed25519.Ed25519PrivateKey.from_private_bytes(seed[32:])
+            self.public_key = ml_part.public_key().public_bytes_raw() + ed_part.public_key().public_bytes_raw()
+
+            def sign_hybrid(message: bytes) -> bytes:
+                representative = host.composite_message_representative(message)
+                return ml_part.sign(representative, host.COMPOSITE_LABEL) + ed_part.sign(representative)
+
+            self._sign = sign_hybrid
         else:
             ml_key = mldsa.MLDSA65PrivateKey.from_seed_bytes(seed)
             self.public_key = ml_key.public_key().public_bytes_raw()
@@ -203,6 +214,44 @@ class GrammarTests(unittest.TestCase):
             self.assertEqual(set(host.load_verifiers()), {"ed25519"})
 
     @needs_verifiers
+    def test_hybrid_needs_ml_dsa_to_honor_the_context(self) -> None:
+        with mock.patch.object(host, "ml_dsa_context_is_honored", return_value=False):
+            self.assertEqual(set(host.load_verifiers()), {"ed25519", "ml-dsa-65"})
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+
+        failures = (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError)
+        self.assertTrue(host.ml_dsa_context_is_honored(mldsa, failures))
+
+        class IgnoresContext:
+            """A backend stand-in whose verify accepts any context."""
+
+            class MLDSA65PrivateKey:
+                @staticmethod
+                def generate() -> Any:
+                    class Key:
+                        def sign(self, message: bytes, context: bytes | None = None) -> bytes:
+                            return b"sig"
+
+                        def public_key(self) -> Any:
+                            class Public:
+                                def verify(self, signature: bytes, message: bytes, context: bytes | None = None) -> None:
+                                    return None
+
+                            return Public()
+
+                    return Key()
+
+        class Unsupported:
+            class MLDSA65PrivateKey:
+                @staticmethod
+                def generate() -> Any:
+                    raise UnsupportedAlgorithm("no ML-DSA in this backend")
+
+        self.assertFalse(host.ml_dsa_context_is_honored(IgnoresContext, failures))  # type: ignore[arg-type]
+        self.assertFalse(host.ml_dsa_context_is_honored(Unsupported, failures))  # type: ignore[arg-type]
+
+    @needs_verifiers
     def test_verifiers_refuse_wrong_shapes(self) -> None:
         for alg, check in host.VERIFIERS.items():
             self.assertFalse(check(b"short", b"short", b"message"), alg)
@@ -336,6 +385,8 @@ class SignedConfigTests(unittest.TestCase):
                 ((host.SigningKey("agent:abc123", "ed448", self.ED_KEY),), "registered algorithm"),
                 ((host.SigningKey("agent:abc123", "ml-dsa-65", self.ED_KEY),), "registered algorithm"),
                 ((host.SigningKey("agent:abc123", "ed25519", bytes(32)),), "large order"),
+                ((host.SigningKey("agent:abc123", host.HYBRID_ALG, bytes(1984)),), "Ed25519 half"),
+                ((host.SigningKey("agent:abc123", host.HYBRID_ALG, self.ED_KEY),), "registered algorithm"),
                 ((good, host.SigningKey("agent:reader", "ed25519", self.ED_KEY)), "only once"),
             )
             for keys, pattern in cases:
@@ -411,7 +462,8 @@ class SignedHttpTests(unittest.TestCase):
         self.ed = Signer("ed25519", bytes([7]) * 32, "agent:abc123")
         self.ml = Signer("ml-dsa-65", bytes([9]) * 32, "agent:reader")
         self.stranger = Signer("ed25519", bytes([11]) * 32, "agent:abc123")
-        cfg = replace(config(Path(self.temporary.name)), signing_keys=(self.ed.key, self.ml.key))
+        self.hybrid = Signer(host.HYBRID_ALG, bytes([13]) * 32 + bytes([17]) * 32, "agent:abc123")
+        cfg = replace(config(Path(self.temporary.name)), signing_keys=(self.ed.key, self.ml.key, self.hybrid.key))
         self.server = host.start_server(cfg)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -442,7 +494,7 @@ class SignedHttpTests(unittest.TestCase):
             signature,
             {
                 "preimage": "agentciv-commons-req-v1",
-                "algorithms": ["ed25519", "ml-dsa-65"],
+                "algorithms": ["ed25519", "ed25519+ml-dsa-65", "ml-dsa-65"],
                 "canonical_origin": self.origin,
                 "clock_skew_seconds": 300,
                 "nonce_ttl_seconds": 600,
@@ -481,6 +533,36 @@ class SignedHttpTests(unittest.TestCase):
         self.assertIn("changes", json_body(changes[2]))
         replay = self.send(self.ml, "GET", "/changes", nonce=nonce, ts=stamp)
         self.assert_problem(replay, 401, "authentication_required")
+
+    def test_hybrid_signatures_need_both_components(self) -> None:
+        body = message("msg:hybrid", "agent:abc123")
+        headers = self.hybrid.headers("POST", self.origin, "civ:local", "/submit", body)
+        self.assertEqual(len(headers[4][1]), 4500)
+        accepted = raw_request(self.server, "POST", "/submit", [("Content-Type", "application/json"), *headers], body)
+        self.assertEqual(accepted[0], 200, accepted[2])
+        self.assertEqual(self.send(self.hybrid, "GET", "/events?limit=5")[0], 200)
+
+        def mutated(change: Callable[[bytes], bytes], alg: str | None = None) -> tuple[int, dict[str, str], bytes]:
+            sent = self.hybrid.headers("POST", self.origin, "civ:local", "/submit", body)
+            raw = base64.b64decode(sent[4][1])
+            sent[4] = ("X-AgentCiv-Sig", base64.b64encode(change(raw)).decode("ascii"))
+            if alg is not None:
+                sent[1] = ("X-AgentCiv-Alg", alg)
+            return raw_request(self.server, "POST", "/submit", [("Content-Type", "application/json"), *sent], body)
+
+        split = host.MLDSA65_SIGNATURE_BYTES
+        failures = (
+            mutated(lambda raw: bytes([raw[0] ^ 1]) + raw[1:]),
+            mutated(lambda raw: raw[:split] + bytes([raw[split] ^ 1]) + raw[split + 1 :]),
+            mutated(lambda raw: raw[split:] + raw[:split]),
+            mutated(lambda raw: raw[:split], alg="ml-dsa-65"),
+            self.send(self.stranger, "POST", "/submit", body),
+        )
+        bodies = {response[2] for response in failures}
+        for response in failures:
+            self.assert_problem(response, 401, "authentication_required")
+        self.assertEqual(len(bodies), 1)
+        self.assert_problem(mutated(lambda raw: raw[:-1]), 400, "invalid_signature_headers")
 
     def test_grant_refusal_spends_the_nonce(self) -> None:
         body = message("msg:reader", "agent:reader")

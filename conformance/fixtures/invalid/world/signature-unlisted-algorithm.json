@@ -25,7 +25,7 @@
       "preimage": "agentciv-commons-req-v1",
       "algorithms": [
         "ed25519",
-        "ed25519+ml-dsa-65"
+        "slh-dsa-sha2-128s"
       ],
       "canonical_origin": "https://some-civ.example",
       "clock_skew_seconds": 300,

@@ -12,7 +12,10 @@ use agentciv_conformance::{
     CaseStatus, EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds, run_extended_signed,
 };
 
-use crate::signature::{RegisteredKey, SignatureAlg, b64_encode, key_id, preimage};
+use crate::signature::{
+    COMPOSITE_LABEL, RegisteredKey, SignatureAlg, b64_encode, composite_message_representative,
+    key_id, preimage,
+};
 use crate::store::Store;
 use crate::tests::{body_json, client, config};
 use crate::{HostConfig, Visibility, checked_config, load_config, start_test_host};
@@ -26,20 +29,40 @@ struct TestKey {
     seed: [u8; 32],
 }
 
+fn ml_dsa_key(seed: [u8; 32]) -> ml_dsa::SigningKey<ml_dsa::MlDsa65> {
+    use ml_dsa::{MlDsa65, Seed, SigningKey};
+    SigningKey::<MlDsa65>::from_seed(&Seed::from(seed))
+}
+
 impl TestKey {
+    /// For a composite key, the Ed25519 secret derived from the ML-DSA-65 seed.
+    fn second(&self) -> [u8; 32] {
+        self.seed.map(|byte| byte ^ 0x5a)
+    }
+
     fn public_key(&self) -> Vec<u8> {
         match self.alg {
             SignatureAlg::Ed25519 => ed25519_dalek::SigningKey::from_bytes(&self.seed)
                 .verifying_key()
                 .to_bytes()
                 .to_vec(),
-            SignatureAlg::MlDsa65 => {
-                use ml_dsa::{MlDsa65, Seed, SigningKey};
-                SigningKey::<MlDsa65>::from_seed(&Seed::from(self.seed))
+            SignatureAlg::MlDsa65 => ml_dsa_key(self.seed)
+                .expanded_key()
+                .verifying_key()
+                .encode()
+                .to_vec(),
+            SignatureAlg::Ed25519MlDsa65 => {
+                let mut key = ml_dsa_key(self.seed)
                     .expanded_key()
                     .verifying_key()
                     .encode()
-                    .to_vec()
+                    .to_vec();
+                key.extend_from_slice(
+                    &ed25519_dalek::SigningKey::from_bytes(&self.second())
+                        .verifying_key()
+                        .to_bytes(),
+                );
+                key
             }
         }
     }
@@ -50,14 +73,27 @@ impl TestKey {
                 .sign(message)
                 .to_bytes()
                 .to_vec(),
-            SignatureAlg::MlDsa65 => {
-                use ml_dsa::{MlDsa65, Seed, SigningKey};
-                SigningKey::<MlDsa65>::from_seed(&Seed::from(self.seed))
+            SignatureAlg::MlDsa65 => ml_dsa_key(self.seed)
+                .expanded_key()
+                .sign_deterministic(message, b"")
+                .expect("ML-DSA-65 signature")
+                .encode()
+                .to_vec(),
+            SignatureAlg::Ed25519MlDsa65 => {
+                let representative =
+                    composite_message_representative(message, b"").expect("representative");
+                let mut signature = ml_dsa_key(self.seed)
                     .expanded_key()
-                    .sign_deterministic(message, b"")
+                    .sign_deterministic(&representative, COMPOSITE_LABEL)
                     .expect("ML-DSA-65 signature")
                     .encode()
-                    .to_vec()
+                    .to_vec();
+                signature.extend_from_slice(
+                    &ed25519_dalek::SigningKey::from_bytes(&self.second())
+                        .sign(&representative)
+                        .to_bytes(),
+                );
+                signature
             }
         }
     }
@@ -79,6 +115,10 @@ const ED: TestKey = TestKey {
 const ML: TestKey = TestKey {
     alg: SignatureAlg::MlDsa65,
     seed: ML_SEED,
+};
+const HYBRID: TestKey = TestKey {
+    alg: SignatureAlg::Ed25519MlDsa65,
+    seed: [11; 32],
 };
 const STRANGER: TestKey = TestKey {
     alg: SignatureAlg::Ed25519,
@@ -195,7 +235,11 @@ fn message(id: &str, from: &str, text: &str) -> Vec<u8> {
 
 fn signed_config(dir: &std::path::Path) -> HostConfig {
     let mut host = config(dir, Visibility::Members);
-    host.signing_keys = vec![ED.registered("agent:abc123"), ML.registered("agent:reader")];
+    host.signing_keys = vec![
+        ED.registered("agent:abc123"),
+        ML.registered("agent:reader"),
+        HYBRID.registered("agent:abc123"),
+    ];
     host
 }
 
@@ -241,7 +285,7 @@ fn exercise(discovery: &str) {
         descriptor["authentication"]["signature"],
         json!({
             "preimage": "agentciv-commons-req-v1",
-            "algorithms": ["ed25519", "ml-dsa-65"],
+            "algorithms": ["ed25519", "ed25519+ml-dsa-65", "ml-dsa-65"],
             "canonical_origin": origin,
             "clock_skew_seconds": 300,
             "nonce_ttl_seconds": 600
@@ -277,6 +321,30 @@ fn exercise(discovery: &str) {
     let (status, _, again) = post(&http, &submit, &retry, &first);
     assert_eq!((status, &again), (200, &receipt));
 
+    // An RFC 10073 composite submission; a 4,500-character signature header fits.
+    let hybrid_body = message("msg:hybrid-1", "agent:abc123", "hybrid hello");
+    let hybrid = Signing::new(&HYBRID, "POST", &origin, "/submit", &hybrid_body).headers();
+    assert_eq!(hybrid[4].1.len(), 4500);
+    let (status, _, hybrid_receipt) = post(&http, &submit, &hybrid, &hybrid_body);
+    assert_eq!(status, 200, "{hybrid_receipt}");
+    // One valid component is not enough, and neither is a stripped component.
+    let mut broken = Signing::new(&HYBRID, "POST", &origin, "/submit", &hybrid_body).headers();
+    let mut raw = crate::signature::canonical_b64decode(&broken[4].1).expect("signature");
+    raw[3309] ^= 1;
+    broken[4].1 = b64_encode(&raw);
+    let (status, challenge, problem) = post(&http, &submit, &broken, &hybrid_body);
+    assert_eq!(
+        (status, problem["code"].as_str()),
+        (401, Some("authentication_required"))
+    );
+    assert!(challenge.expect("challenge").contains("AgentCiv-Sig"));
+    let mut stripped = Signing::new(&HYBRID, "POST", &origin, "/submit", &hybrid_body).headers();
+    let raw = crate::signature::canonical_b64decode(&stripped[4].1).expect("signature");
+    stripped[1].1 = "ml-dsa-65".to_owned();
+    stripped[4].1 = b64_encode(&raw[..3309]);
+    let (status, _, _) = post(&http, &submit, &stripped, &hybrid_body);
+    assert_eq!(status, 401);
+
     // Bearer stays first-class on the same world.
     let bearer = message("msg:bearer-1", "agent:abc123", "bearer hello");
     let (status, _, _) = post(
@@ -292,7 +360,7 @@ fn exercise(discovery: &str) {
     let read = Signing::new(&ML, "GET", &origin, target, b"").headers();
     let (status, page) = get(&http, &format!("{origin}{target}"), &read);
     assert_eq!(status, 200, "{page}");
-    assert_eq!(page["events"].as_array().expect("events").len(), 2);
+    assert_eq!(page["events"].as_array().expect("events").len(), 3);
     let cursor = page["next_cursor"].as_str().expect("cursor").to_owned();
     let query_target = format!("/events?after={cursor}");
     let paged = Signing::new(&ML, "GET", &origin, &query_target, b"").headers();
@@ -562,7 +630,11 @@ fn world_schema_accepts_loopback_origins_the_host_can_advertise() {
 }
 
 fn seed_hex(key: &TestKey) -> String {
-    key.seed.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut bytes = key.seed.to_vec();
+    if key.alg == SignatureAlg::Ed25519MlDsa65 {
+        bytes.extend_from_slice(&key.second());
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Run the public extended report with both keys and an expired key registered
@@ -576,6 +648,7 @@ fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, Ca
     host.signing_keys = vec![
         ED.registered("agent:abc123"),
         ML.registered("agent:abc123"),
+        HYBRID.registered("agent:abc123"),
         expired,
     ];
     host.credentials.push(crate::Credential {
@@ -589,7 +662,9 @@ fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, Ca
     let seeds = SigningSeeds::from_hex(&seed_hex(signing.0), signing.1.map(seed_hex).as_deref())
         .expect("seeds")
         .with_expired_ed25519(&seed_hex(&EXPIRED))
-        .expect("expired seed");
+        .expect("expired seed")
+        .with_hybrid(&seed_hex(&HYBRID))
+        .expect("hybrid key");
     let report = run_extended_signed(
         &running.discovery,
         ("agent:abc123", "token-writer"),
@@ -598,7 +673,12 @@ fn signed_report(signing: (&TestKey, Option<&TestKey>)) -> Vec<(&'static str, Ca
         Some(&seeds),
     );
     let text = report.to_json().to_string();
-    for secret in [seed_hex(signing.0), seed_hex(&ML), seed_hex(&EXPIRED)] {
+    for secret in [
+        seed_hex(signing.0),
+        seed_hex(&ML),
+        seed_hex(&EXPIRED),
+        seed_hex(&HYBRID),
+    ] {
         assert!(!text.contains(&secret), "a seed reached the report");
     }
     drop(running);

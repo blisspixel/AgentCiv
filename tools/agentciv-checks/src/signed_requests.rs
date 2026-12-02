@@ -1,8 +1,9 @@
 //! Structural checks for the signed-request vectors in
 //! `conformance/vectors/signed-request-vectors.json`.
 //!
-//! This tool has no signature library, so it does not verify Ed25519 or
-//! ML-DSA-65 signature bytes. It recomputes every key identifier, body digest,
+//! This tool has no signature library, so it does not verify Ed25519,
+//! ML-DSA-65, or `ed25519+ml-dsa-65` composite signature bytes. It recomputes
+//! every key identifier, body digest,
 //! and preimage, checks the descriptor example against the world schema, and
 //! predicts each expected outcome from header syntax, registration, clock, and
 //! nonce state plus byte equality between what the signer signed and what the
@@ -29,10 +30,14 @@ const HEADERS: [&str; 5] = [
     "X-AgentCiv-Sig",
 ];
 
+/// RFC 10073 label for `id-MLDSA65-Ed25519-SHA512`, also the ML-DSA-65 component's context.
+const COMPOSITE_LABEL: &str = "COMPSIG-MLDSA65-Ed25519-SHA512";
+
 fn signature_length(alg: &str) -> Option<usize> {
     match alg {
         "ed25519" => Some(64),
         "ml-dsa-65" => Some(3309),
+        "ed25519+ml-dsa-65" => Some(3309 + 64),
         _ => None,
     }
 }
@@ -41,8 +46,15 @@ fn public_key_length(alg: &str) -> Option<usize> {
     match alg {
         "ed25519" => Some(32),
         "ml-dsa-65" => Some(1952),
+        "ed25519+ml-dsa-65" => Some(1952 + 32),
         _ => None,
     }
+}
+
+/// Hex length of a test key's private seed: a composite key is the 32-byte
+/// ML-DSA-65 seed followed by the 32-byte Ed25519 secret.
+fn seed_hex_length(alg: &str) -> usize {
+    if alg == "ed25519+ml-dsa-65" { 128 } else { 64 }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -363,9 +375,10 @@ fn check_keys(document: &Value, issues: &mut Vec<String>) -> BTreeMap<String, Ke
         let name = text(key, "name", "keys[]", issues).to_owned();
         let at = format!("keys.{name}");
         let alg = text(key, "alg", &at, issues).to_owned();
-        if !is_lower_hex(text(key, "seed_hex", &at, issues), 64) {
+        let seed_len = seed_hex_length(&alg);
+        if !is_lower_hex(text(key, "seed_hex", &at, issues), seed_len) {
             issues.push(format!(
-                "{at}: seed_hex must be 64 lowercase hex characters"
+                "{at}: seed_hex must be {seed_len} lowercase hex characters"
             ));
         }
         let public_key = canonical_b64decode(text(key, "public_key_b64", &at, issues));
@@ -452,6 +465,7 @@ fn check_cases(
             continue;
         };
         let signed = check_signer(signer, key, host, &at, issues);
+        check_construction(case, key, &at, issues);
         let predicted = predict(case, host, &registered, signed.as_deref(), &at, issues);
         let expected = case.get("expected").unwrap_or(&Value::Null);
         let expected_valid = expected.get("valid").and_then(Value::as_bool);
@@ -514,6 +528,37 @@ fn static_reason(reason: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|known| *known == reason)
+}
+
+/// A constructed composite negative must name a composite signer and a
+/// construction that differs from the standard one: the RFC 10073 label, the
+/// label as the ML-DSA-65 context, and an empty application context. The
+/// Python check verifies the sent signature under that construction.
+fn check_construction(case: &Value, key: &KeyRecord, at: &str, issues: &mut Vec<String>) {
+    let Some(construction) = case.get("sent_signature_construction") else {
+        return;
+    };
+    let at = format!("{at}.sent_signature_construction");
+    let label = text(construction, "label_utf8", &at, issues);
+    let context = text(construction, "ml_dsa_context_hex", &at, issues);
+    let application = text(construction, "application_context_hex", &at, issues);
+    let hex_label: String = COMPOSITE_LABEL
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let hex_ok = |value: &str| value.len().is_multiple_of(2) && is_lower_hex(value, value.len());
+    if !hex_ok(context) || !hex_ok(application) || application.len() > 510 {
+        issues.push(format!(
+            "{at}: contexts must be lowercase hex of at most 255 bytes"
+        ));
+    }
+    if key.alg != "ed25519+ml-dsa-65"
+        || (label == COMPOSITE_LABEL && context == hex_label && application.is_empty())
+    {
+        issues.push(format!(
+            "{at}: must describe a non-standard composite construction"
+        ));
+    }
 }
 
 /// Rebuild what the signer signed and check its digests. Returns the signed preimage.
@@ -758,6 +803,61 @@ mod tests {
         assert!(preimage([line, line, "civ:a\nb", line, line, line, line, line, line]).is_none());
         assert!(preimage([line, line, line, line, line, line, "1\r", line, line]).is_none());
         assert_eq!(preimage([line; 9]).unwrap().split('\n').count(), 10);
+    }
+
+    #[test]
+    fn composite_cases_are_predicted_and_constructions_are_checked() {
+        let document = committed();
+        let hybrid = document["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|key| key["alg"] == "ed25519+ml-dsa-65")
+            .unwrap();
+        assert_eq!(hybrid["seed_hex"].as_str().unwrap().len(), 128);
+        assert_eq!(signature_length("ed25519+ml-dsa-65"), Some(3373));
+        assert_eq!(public_key_length("ed25519+ml-dsa-65"), Some(1984));
+        assert!(check_document(&document).is_empty());
+
+        let id = "ed25519+ml-dsa-65.submit.wrong_label";
+        let mut standard = committed();
+        case_mut(&mut standard, id)["sent_signature_construction"] = serde_json::json!({
+            "label_utf8": COMPOSITE_LABEL,
+            "ml_dsa_context_hex": COMPOSITE_LABEL.bytes().map(|b| format!("{b:02x}")).collect::<String>(),
+            "application_context_hex": ""
+        });
+        assert!(
+            check_document(&standard)
+                .iter()
+                .any(|issue| issue.contains("non-standard composite construction"))
+        );
+        let mut malformed = committed();
+        case_mut(&mut malformed, id)["sent_signature_construction"]["application_context_hex"] =
+            Value::from("ABC");
+        assert!(
+            check_document(&malformed)
+                .iter()
+                .any(|issue| issue.contains("lowercase hex"))
+        );
+        let mut wrong_key = committed();
+        case_mut(&mut wrong_key, "ed25519.submit.valid")["sent_signature_construction"] =
+            case_mut(&mut committed(), id)["sent_signature_construction"].clone();
+        assert!(
+            check_document(&wrong_key)
+                .iter()
+                .any(|issue| issue.contains("non-standard composite construction"))
+        );
+        let mut short_seed = committed();
+        for key in short_seed["keys"].as_array_mut().unwrap() {
+            if key["alg"] == "ed25519+ml-dsa-65" {
+                key["seed_hex"] = Value::from("00".repeat(32));
+            }
+        }
+        assert!(
+            check_document(&short_seed)
+                .iter()
+                .any(|issue| issue.contains("seed_hex must be 128"))
+        );
     }
 
     #[test]
