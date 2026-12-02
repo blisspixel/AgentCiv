@@ -11,6 +11,7 @@ use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+mod cbom;
 mod docs_index;
 mod inventory;
 mod notices;
@@ -19,6 +20,7 @@ mod release_keys;
 mod research;
 mod signed_requests;
 mod workflows;
+pub use cbom::check_cbom;
 pub use docs_index::check_docs_index;
 pub use inventory::check_inventory;
 pub use notices::check_notices;

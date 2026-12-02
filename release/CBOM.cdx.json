@@ -1,0 +1,2486 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:f8882174-7a34-4a52-8648-0a67dfc88bfd",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-02T00:00:00Z",
+    "component": {
+      "type": "application",
+      "bom-ref": "agentciv",
+      "name": "AgentCiv"
+    },
+    "properties": [
+      {
+        "name": "agentciv:inventory",
+        "value": "docs/POST_QUANTUM.md"
+      },
+      {
+        "name": "agentciv:latest-release",
+        "value": "v0.1.4"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-verify-ed25519",
+      "name": "Ed25519",
+      "description": "WebCrypto Ed25519 verification in the Worker.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square `/v1` post signature verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-verify-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "WebCrypto ML-DSA-65 verification with an empty context, advertised only after a runtime self-check.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square `/v1` post signature verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-client-ed25519",
+      "name": "Ed25519",
+      "description": "Signing through the local openssl or node.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-client-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Signing through the local openssl (3.5 or later) or node, empty context.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-challenge-hmac-sha-256",
+      "name": "HMAC-SHA-256",
+      "description": "Challenge tokens; unused while writes are closed.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "algorithmFamily": "HMAC",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "tag",
+            "verify"
+          ]
+        },
+        "oid": "1.2.840.113549.2.9"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square challenge tokens and proof of work"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-pow-sha-256",
+      "name": "SHA-256",
+      "description": "Hashcash proof of work; a cost, not a security boundary.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square challenge tokens and proof of work"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:key-id-sha-256",
+      "name": "SHA-256",
+      "description": "hex(SHA-256(alg \":\" public_key)).",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Key ids and short fingerprints"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-verify-ed25519",
+      "name": "Ed25519",
+      "description": "verify_strict in the Rust host; cryptography in the Python host.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed HTTP Commons requests (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-verify-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Empty context, preimage agentciv-commons-req-v1.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed HTTP Commons requests (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-verify-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 on both loopback hosts; both components must verify.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Composite signed HTTP Commons requests (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:self-test-ed25519",
+      "name": "Ed25519",
+      "description": "RFC 8032 TEST 1 known-answer test before Ed25519 is advertised.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Startup known-answer self-tests for signed requests"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:self-test-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "RFC 10073 Appendix E id-ML-DSA-65 known-answer test before ML-DSA-65 is advertised.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Startup known-answer self-tests for signed requests"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:self-test-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 Appendix E composite known-answer test before the hybrid is advertised.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Startup known-answer self-tests for signed requests"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-sign-ed25519",
+      "name": "Ed25519",
+      "description": "Conformance runner and vector script.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed request client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-sign-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Deterministic signing, empty context.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed request client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-verify-ed25519",
+      "name": "Ed25519",
+      "description": "Default archive build.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-verify-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-verify-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 behind the pq-seal feature, checked against the Appendix E known-answer tests.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-verify-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "FIPS 205 pure SLH-DSA, empty context, through fips205, behind the pq-seal feature; checked against a NIST ACVP subset.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:renewal-verify-ed25519",
+      "name": "Ed25519",
+      "description": "Renewal links use the seal algorithms.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal renewal chains and weak-algorithm policy"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:renewal-verify-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal renewal chains and weak-algorithm policy"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:renewal-verify-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal renewal chains and weak-algorithm policy"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:renewal-verify-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "Behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal renewal chains and weak-algorithm policy"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-set-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Lattice member of the recommended seal set.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal sets"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:seal-set-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "Hash-based member of the recommended seal set.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Seal sets"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:issue-ed25519",
+      "name": "Ed25519",
+      "description": "keygen, seal, and renew in every build.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal and renewal issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:issue-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Hedged FIPS 204 signing, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal and renewal issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:issue-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "The keygen default, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal and renewal issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:issue-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "Hedged FIPS 205 signing with fresh opt_rand, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Archive seal and renewal issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:anchor-verify-ed25519",
+      "name": "Ed25519",
+      "description": "c2sp tlog log signatures and cosignatures; RFC 10049 Roughtime.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Time anchors"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:anchor-verify-ml-dsa-44",
+      "name": "ML-DSA-44",
+      "description": "c2sp tlog ML-DSA-44 cosignatures behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "44",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 2
+        },
+        "oid": "2.16.840.1.101.3.4.3.17"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Time anchors"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-ed25519",
+      "name": "Ed25519",
+      "description": "Field lengths only; no signature is verified.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "other"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referrals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Field lengths only; no signature is verified.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "other"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referrals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Field lengths only; no signature is verified.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "other"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referrals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-ed25519",
+      "name": "Ed25519",
+      "description": "Offline verify-peer-list in every build.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer lists (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer lists (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "The contract's recommended room key, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer lists (verification)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:merkle-sha-256",
+      "name": "SHA-256",
+      "description": "RFC 9162 Merkle tree hashing; checkpoints are unsigned.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Merkle checkpoints"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:relay-sha-256",
+      "name": "SHA-256",
+      "description": "Ciphertext checkpoints over opaque MLS bytes.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS relay (delivery service)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-x25519",
+      "name": "x25519",
+      "description": "DHKEM(X25519) in RFC 9420 suite 0x0001.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "algorithmFamily": "ECDH",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.110"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-aes-128-gcm",
+      "name": "AES-128-GCM",
+      "description": "RFC 9420 suite 0x0001.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "algorithmFamily": "AES",
+          "parameterSetIdentifier": "128",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.1.6"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-sha-256",
+      "name": "SHA-256",
+      "description": "RFC 9420 suite 0x0001.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-ed25519",
+      "name": "Ed25519",
+      "description": "RFC 9420 suite 0x0001 credentials.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-suite-0x0001",
+      "name": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+      "description": "RFC 9420 ciphersuite 0x0001; classical only.",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "RFC 9420",
+          "cryptoRefArray": [
+            "crypto:mls-x25519",
+            "crypto:mls-aes-128-gcm",
+            "crypto:mls-sha-256",
+            "crypto:mls-ed25519"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:rust-tls-x25519mlkem768",
+      "name": "X25519MLKEM768",
+      "description": "RFC 10024 hybrid group, sent first on main with the rustls prefer-post-quantum feature; v0.1.4 offers it last.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Outbound TLS from Rust tools"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:rust-tls-x25519",
+      "name": "x25519",
+      "description": "Classical fallback on main; sent first by the v0.1.4 runner.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "algorithmFamily": "ECDH",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.110"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Outbound TLS from Rust tools"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:rust-tls-protocol",
+      "name": "TLS",
+      "description": "rustls client in the conformance runner and MLS client, and in host dev-dependencies.",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cryptoRefArray": [
+            "crypto:rust-tls-x25519mlkem768",
+            "crypto:rust-tls-x25519"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Outbound TLS from Rust tools"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:example-tls-x25519mlkem768",
+      "name": "X25519MLKEM768",
+      "description": "Offered by default by OpenSSL 3.5 or later and Go 1.24 or later; runtime behavior, not repository code.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Outbound TLS from Python and Go examples"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:site-tls-protocol",
+      "name": "TLS",
+      "description": "Cloudflare edge default, observed 2026-12-02; TLS 1.2 is still accepted.",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3",
+          "cryptoRefArray": [
+            "crypto:site-tls-x25519mlkem768",
+            "crypto:site-tls-x25519",
+            "crypto:site-tls-ecdsa-p-256"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "`agentciv.io` inbound TLS"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:site-tls-x25519mlkem768",
+      "name": "X25519MLKEM768",
+      "description": "Negotiated by default; the edge sends a HelloRetryRequest for it.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encapsulate"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "`agentciv.io` inbound TLS"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:site-tls-x25519",
+      "name": "x25519",
+      "description": "Classical key exchange for TLS 1.2 and for clients that offer nothing else.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "algorithmFamily": "ECDH",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.110"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "`agentciv.io` inbound TLS"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:site-tls-ecdsa-p-256",
+      "name": "ECDSA-P-256-SHA-256",
+      "description": "Leaf certificate key and signature; no PQ certificate exists in the public WebPKI.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ECDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.2.840.10045.4.3.2"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "`agentciv.io` inbound TLS"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-sha-256",
+      "name": "SHA-256",
+      "description": "SHA256SUMS over every release asset.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release integrity"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-attestation-ecdsa",
+      "name": "ECDSA",
+      "description": "GitHub build provenance attestation signatures (Sigstore), classical.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ECDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release integrity"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-seal-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Intended hybrid member of each release seal set; tested with public test keys only, no project key exists.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release manifest seals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-seal-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "Intended hash-based member of each release seal set; tested with public test keys only, no project key exists.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release manifest seals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-seal-ed25519",
+      "name": "Ed25519",
+      "description": "Accepted by the file seal format; not the intended release configuration.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release manifest seals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:release-seal-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Accepted by the file seal format; not the intended release configuration.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Release manifest seals"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:bearer-token",
+      "name": "Bearer token",
+      "description": "Shared secret bearer credentials on both loopback hosts.",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "token"
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Bearer credentials"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/ed25519-dalek@3.0.0",
+      "name": "ed25519-dalek",
+      "version": "3.0.0",
+      "purl": "pkg:cargo/ed25519-dalek@3.0.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/ml-dsa@0.1.2",
+      "name": "ml-dsa",
+      "version": "0.1.2",
+      "purl": "pkg:cargo/ml-dsa@0.1.2"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/fips205@0.5.0",
+      "name": "fips205",
+      "version": "0.5.0",
+      "purl": "pkg:cargo/fips205@0.5.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/sha2@0.10.9",
+      "name": "sha2",
+      "version": "0.10.9",
+      "purl": "pkg:cargo/sha2@0.10.9"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/sha2@0.11.1",
+      "name": "sha2",
+      "version": "0.11.1",
+      "purl": "pkg:cargo/sha2@0.11.1"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/rustls@0.23.46",
+      "name": "rustls",
+      "version": "0.23.46",
+      "purl": "pkg:cargo/rustls@0.23.46"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/aws-lc-rs@1.18.1",
+      "name": "aws-lc-rs",
+      "version": "1.18.1",
+      "purl": "pkg:cargo/aws-lc-rs@1.18.1"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/openmls@0.9.2",
+      "name": "openmls",
+      "version": "0.9.2",
+      "purl": "pkg:cargo/openmls@0.9.2"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.4.0",
+      "name": "openmls_libcrux_crypto",
+      "version": "0.4.0",
+      "purl": "pkg:cargo/openmls_libcrux_crypto@0.4.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:cargo/ed25519-dalek@3.0.0",
+      "provides": [
+        "crypto:request-verify-ed25519",
+        "crypto:request-verify-composite",
+        "crypto:self-test-ed25519",
+        "crypto:self-test-composite",
+        "crypto:request-sign-ed25519",
+        "crypto:seal-verify-ed25519",
+        "crypto:seal-verify-composite",
+        "crypto:renewal-verify-ed25519",
+        "crypto:renewal-verify-composite",
+        "crypto:seal-set-composite",
+        "crypto:issue-ed25519",
+        "crypto:issue-composite",
+        "crypto:anchor-verify-ed25519",
+        "crypto:peer-list-ed25519",
+        "crypto:peer-list-composite",
+        "crypto:mls-ed25519",
+        "crypto:release-seal-composite",
+        "crypto:release-seal-ed25519"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/ml-dsa@0.1.2",
+      "provides": [
+        "crypto:request-verify-ml-dsa-65",
+        "crypto:request-verify-composite",
+        "crypto:self-test-ml-dsa-65",
+        "crypto:self-test-composite",
+        "crypto:request-sign-ml-dsa-65",
+        "crypto:seal-verify-ml-dsa-65",
+        "crypto:seal-verify-composite",
+        "crypto:renewal-verify-ml-dsa-65",
+        "crypto:renewal-verify-composite",
+        "crypto:seal-set-composite",
+        "crypto:issue-ml-dsa-65",
+        "crypto:issue-composite",
+        "crypto:anchor-verify-ml-dsa-44",
+        "crypto:peer-list-ml-dsa-65",
+        "crypto:peer-list-composite",
+        "crypto:release-seal-composite",
+        "crypto:release-seal-ml-dsa-65"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/fips205@0.5.0",
+      "provides": [
+        "crypto:seal-verify-slh-dsa",
+        "crypto:renewal-verify-slh-dsa",
+        "crypto:seal-set-slh-dsa",
+        "crypto:issue-slh-dsa",
+        "crypto:release-seal-slh-dsa"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/sha2@0.10.9",
+      "provides": [
+        "crypto:seal-verify-slh-dsa",
+        "crypto:renewal-verify-slh-dsa",
+        "crypto:seal-set-slh-dsa",
+        "crypto:issue-slh-dsa",
+        "crypto:release-seal-slh-dsa"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/sha2@0.11.1",
+      "provides": [
+        "crypto:ts-challenge-hmac-sha-256",
+        "crypto:ts-pow-sha-256",
+        "crypto:key-id-sha-256",
+        "crypto:merkle-sha-256",
+        "crypto:relay-sha-256",
+        "crypto:release-sha-256"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/rustls@0.23.46",
+      "provides": [
+        "crypto:rust-tls-protocol"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/aws-lc-rs@1.18.1",
+      "provides": [
+        "crypto:rust-tls-x25519",
+        "crypto:rust-tls-x25519mlkem768"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/openmls@0.9.2",
+      "provides": [
+        "crypto:mls-suite-0x0001"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/openmls_libcrux_crypto@0.4.0",
+      "provides": [
+        "crypto:mls-x25519",
+        "crypto:mls-aes-128-gcm",
+        "crypto:mls-sha-256",
+        "crypto:mls-suite-0x0001"
+      ]
+    }
+  ]
+}
