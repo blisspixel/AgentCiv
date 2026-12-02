@@ -548,6 +548,247 @@ class SignedHttpTests(unittest.TestCase):
         self.assert_problem(response, 500, "storage_failed")
 
 
+REFUSED_NOT_AFTER = (
+    "",
+    "1969-12-31T23:59:59Z",
+    "2023-02-29T00:00:00Z",
+    "2100-02-29T00:00:00Z",
+    "2027-13-01T00:00:00Z",
+    "2027-00-01T00:00:00Z",
+    "2027-04-31T00:00:00Z",
+    "2027-01-00T00:00:00Z",
+    "2027-01-01T24:00:00Z",
+    "2027-01-01T00:60:00Z",
+    "2016-12-31T23:59:60Z",
+    "2027-01-01t00:00:00Z",
+    "2027-01-01T00:00:00z",
+    "2027-01-01 00:00:00Z",
+    "2027-01-01T00:00:00+00:00",
+    "2027-01-01T00:00:00.5Z",
+    "2027-01-01T00:00:00",
+    "2027/01/01T00:00:00Z",
+    "+027-01-01T00:00:00Z",
+    "2027-01-01T00:00:0١Z",
+    "2027-01-01T00:00:00Z\n",
+)
+ACCEPTED_ORIGINS = (
+    "https://commons.example.org",
+    "https://localhost:8443",
+    "https://a-b.example:65535",
+    "https://x",
+)
+REFUSED_ORIGINS = (
+    "",
+    "http://commons.example.org",
+    "HTTPS://commons.example.org",
+    "https://Commons.example.org",
+    "https://commons.example.org/",
+    "https://commons.example.org/path",
+    "https://commons.example.org?q",
+    "https://commons.example.org#f",
+    "https://user@commons.example.org",
+    "https://commons.example.org:443",
+    "https://commons.example.org:0",
+    "https://commons.example.org:08443",
+    "https://commons.example.org:65536",
+    "https://commons.example.org:",
+    "https://commons.example.org.",
+    "https://-commons.example.org",
+    "https://commons-.example.org",
+    "https://commons..example.org",
+    "https://[::1]:8443",
+    "https://commons_example.org",
+    "https://",
+    "https://" + "a" * 64 + ".org",
+    "https://commons.example.org\n",
+)
+
+
+class KeyLifecycleConfigTests(unittest.TestCase):
+    ED_KEY = SignedConfigTests.ED_KEY
+
+    def test_not_after_accepts_only_the_strict_utc_form(self) -> None:
+        self.assertEqual(host.parse_not_after("1970-01-01T00:00:00Z"), 0)
+        self.assertEqual(host.parse_not_after("2000-03-01T00:00:00Z"), 951_868_800)
+        self.assertEqual(host.parse_not_after("2024-02-29T23:59:59Z"), 1_709_251_199)
+        self.assertEqual(host.parse_not_after("2027-01-01T00:00:00Z"), 1_798_761_600)
+        self.assertEqual(host.parse_not_after("9999-12-31T23:59:59Z"), 253_402_300_799)
+        for refused in REFUSED_NOT_AFTER:
+            self.assertIsNone(host.parse_not_after(refused), refused)
+
+    def test_public_origin_is_strict(self) -> None:
+        for accepted in ACCEPTED_ORIGINS:
+            self.assertTrue(host.valid_public_origin(accepted), accepted)
+        for refused in REFUSED_ORIGINS:
+            self.assertFalse(host.valid_public_origin(refused), refused)
+
+    def write(self, directory: Path, credentials: list[dict[str, object]], **extra: object) -> Path:
+        path = directory / "host.json"
+        document: dict[str, object] = {
+            "world_id": "civ:local",
+            "title": "Local",
+            "database_path": str(directory / "world.sqlite"),
+            "listen": "127.0.0.1:0",
+            "visibility": "members",
+            "retention_seconds": 60,
+            "max_payload_bytes": 4096,
+            "credentials": credentials,
+            **extra,
+        }
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    def test_file_loads_key_only_principals_expiry_and_origin(self) -> None:
+        key_b64 = base64.b64encode(self.ED_KEY).decode()
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            keyed: dict[str, object] = {
+                "principal": "agent:keyed",
+                "read": True,
+                "write": True,
+                "public_keys": [{"alg": "ed25519", "public_key_b64": key_b64, "not_after": "2027-01-01T00:00:00Z"}],
+            }
+            bearer: dict[str, object] = {
+                "principal": "agent:bearer",
+                "token": "bearer-token-value",
+                "read": True,
+                "write": False,
+            }
+            loaded = host.load_config(
+                self.write(directory, [keyed, bearer], public_origin="https://commons.example.org")
+            )
+            self.assertEqual(loaded.credentials[0], host.Credential("agent:keyed", None, True, True))
+            self.assertEqual(
+                loaded.signing_keys, (host.SigningKey("agent:keyed", "ed25519", self.ED_KEY, 1_798_761_600),)
+            )
+            self.assertEqual(loaded.public_origin, "https://commons.example.org")
+            loaded = host.load_config(self.write(directory, [{**keyed, "token": None}, bearer], public_origin=None))
+            self.assertIsNone(loaded.credentials[0].token)
+            self.assertIsNone(loaded.public_origin)
+            dated = {"alg": "ed25519", "public_key_b64": key_b64, "not_after": "2027-01-01"}
+            numeric = {"alg": "ed25519", "public_key_b64": key_b64, "not_after": 1798761600}
+            failures: tuple[tuple[list[dict[str, object]], dict[str, object], str], ...] = (
+                ([{**keyed, "public_keys": []}], {}, "a token or a public key"),
+                ([{**keyed, "token": ""}], {}, "a token or a public key"),
+                ([{**keyed, "token": 7}], {}, "not valid JSON"),
+                ([{**keyed, "public_keys": [dated]}], {}, "not_after"),
+                ([{**keyed, "public_keys": [numeric]}], {}, "not valid JSON"),
+                ([keyed], {"public_origin": "http://commons.example.org"}, "public origin"),
+                ([keyed], {"public_origin": "https://commons.example.org/"}, "public origin"),
+                ([keyed], {"public_origin": 443}, "not valid JSON"),
+            )
+            for credentials, extra, pattern in failures:
+                with self.assertRaisesRegex(host.ConfigError, pattern):
+                    host.load_config(self.write(directory, credentials, **extra))
+
+    def test_checked_config_needs_a_token_or_a_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            keyed = host.SigningKey("agent:keyed", "ed25519", self.ED_KEY)
+            other = host.SigningKey(
+                "agent:other",
+                "ed25519",
+                bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"),
+            )
+            credentials = (
+                host.Credential("agent:keyed", None, True, True),
+                host.Credential("agent:other", None, True, False),
+            )
+            host.checked_config(replace(config(directory, credentials=credentials), signing_keys=(keyed, other)))
+            with self.assertRaisesRegex(host.ConfigError, "a token or a public key"):
+                host.checked_config(replace(config(directory, credentials=credentials), signing_keys=(keyed,)))
+            with self.assertRaisesRegex(host.ConfigError, "public origin"):
+                host.checked_config(replace(config(directory), public_origin="https://commons.example.org:443"))
+
+
+def replace_key(key: host.SigningKey, **changes: Any) -> host.SigningKey:
+    import dataclasses
+
+    return dataclasses.replace(key, **changes)
+
+
+@needs_verifiers
+class KeyLifecycleHttpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.keyed = Signer("ed25519", bytes([21]) * 32, "agent:keyed")
+        self.expired = Signer("ed25519", bytes([22]) * 32, "agent:abc123")
+        self.current = Signer("ed25519", bytes([23]) * 32, "agent:abc123")
+        self.stranger = Signer("ed25519", bytes([24]) * 32, "agent:abc123")
+
+    def start(self, **changes: Any) -> host.CommonsServer:
+        now = int(time.time())
+        credentials = (
+            host.Credential("agent:abc123", "writer-token-value", True, True),
+            host.Credential("agent:keyed", None, True, True),
+        )
+        keys = (
+            self.keyed.key,
+            replace_key(self.expired.key, not_after=now - 10),
+            replace_key(self.current.key, not_after=now + 3600),
+        )
+        cfg = replace(config(Path(self.temporary.name), credentials=credentials), signing_keys=keys, **changes)
+        server = host.start_server(cfg)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def send(
+        self,
+        server: host.CommonsServer,
+        signer: Signer,
+        method: str,
+        target: str,
+        body: bytes = b"",
+        origin: str | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        headers = signer.headers(method, origin or server.origin, "civ:local", target, body)
+        content = [("Content-Type", "application/json")] if body else []
+        return raw_request(server, method, target, content + headers, body)
+
+    def test_key_only_principal_authenticates_only_by_signature(self) -> None:
+        server = self.start()
+        submitted = self.send(server, self.keyed, "POST", "/submit", message("msg:keyed", "agent:keyed"))
+        self.assertEqual(submitted[0], 200, submitted[2])
+        self.assertEqual(json_body(submitted[2])["status"], "recorded")
+        for header in ("Bearer ", "Bearer", "Bearer null", "Bearer None"):
+            status, response_headers, payload = raw_request(server, "GET", "/events", [("Authorization", header)], b"")
+            self.assertEqual(status, 401, header)
+            self.assertEqual(response_headers.get("www-authenticate"), BOTH)
+            self.assertEqual(json_body(payload)["code"], "authentication_required")
+
+    def test_expired_key_gets_the_uniform_401(self) -> None:
+        server = self.start()
+        body = message("msg:expired", "agent:abc123")
+        expired = self.send(server, self.expired, "POST", "/submit", body)
+        unknown = self.send(server, self.stranger, "POST", "/submit", body)
+        self.assertEqual(expired[0], 401)
+        self.assertEqual(expired[1].get("www-authenticate"), BOTH)
+        self.assertEqual(expired[2], unknown[2])
+        current = self.send(server, self.current, "POST", "/submit", body)
+        self.assertEqual(current[0], 200, current[2])
+        # The refused attempt recorded nothing, so this is the first record with that id.
+        self.assertEqual(json_body(current[2])["status"], "recorded")
+
+    def test_public_origin_is_advertised_and_bound(self) -> None:
+        server = self.start(public_origin="https://commons.example.org")
+        self.assertEqual(server.origin, "https://commons.example.org")
+        self.assertTrue(server.listen_origin.startswith("http://127.0.0.1:"))
+        descriptor = json_body(request("GET", f"{server.listen_origin}/.well-known/agentciv")[2])
+        endpoints = expect_dict(descriptor["endpoints"])
+        for name in ("events", "submit", "collaborate", "changes"):
+            self.assertEqual(endpoints[name], f"https://commons.example.org/{name}")
+        signature = expect_dict(at(descriptor, "authentication", "signature"))
+        self.assertEqual(signature["canonical_origin"], "https://commons.example.org")
+        self.assertEqual(self.send(server, self.keyed, "GET", "/events")[0], 200)
+        loopback = self.send(server, self.keyed, "GET", "/events", origin=server.listen_origin)
+        self.assertEqual(loopback[0], 401)
+        self.assertEqual(json_body(loopback[2])["code"], "authentication_required")
+        bearer = request("GET", f"{server.listen_origin}/events", "writer-token-value")
+        self.assertEqual(bearer[0], 200)
+
+
 class UnsignedHostTests(unittest.TestCase):
     def test_host_without_keys_keeps_the_bearer_challenge(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, running(host.checked_config(config(Path(temporary)))) as server:

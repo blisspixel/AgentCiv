@@ -2383,6 +2383,6 @@ mod references;
 mod retention;
 mod signature;
 pub use retention::run_retention;
-pub use signature::{SIGNATURE_CASES, SigningSeeds};
+pub use signature::{EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds};
 mod revisions;
 pub use lifecycle::run_lifecycle;

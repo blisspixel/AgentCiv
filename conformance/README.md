@@ -65,14 +65,14 @@ The same command can target the [Rust host](../reference/host/README.md) or the 
 
 ### Signed requests
 
-When discovery advertises the optional [`auth.signature`](../docs/SIGNED_REQUESTS.md) extension, the extended run adds thirteen `signature.*` cases, listed in [the extension's runner section](../docs/SIGNED_REQUESTS.md#runner-cases). Register an Ed25519 key, and optionally an ML-DSA-65 key, to the writer principal in the host configuration, and pass their 32-byte seeds as 64 hex characters in `AGENTCIV_CONFORMANCE_ED25519_SEED` and `AGENTCIV_CONFORMANCE_ML_DSA_SEED`. `--signing-public-keys` prints the public keys for those seeds in the form both local hosts read from a credential's `public_keys`. Keep the seeds in the environment for the extended run that follows:
+When discovery advertises the optional [`auth.signature`](../docs/SIGNED_REQUESTS.md) extension, the extended run adds fourteen `signature.*` cases, listed in [the extension's runner section](../docs/SIGNED_REQUESTS.md#runner-cases). Register an Ed25519 key, and optionally an ML-DSA-65 key, to the writer principal in the host configuration, and pass their 32-byte seeds as 64 hex characters in `AGENTCIV_CONFORMANCE_ED25519_SEED` and `AGENTCIV_CONFORMANCE_ML_DSA_SEED`. To test key expiry, also set `AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED` and register that key to the same principal with a past `not_after`. `--signing-public-keys` prints the public keys for those seeds in the form both local hosts read from a credential's `public_keys`, the expired key with `"not_after": "2000-01-01T00:00:00Z"`. Keep the seeds in the environment for the extended run that follows:
 
 ```sh
-export AGENTCIV_CONFORMANCE_ED25519_SEED="$(openssl rand -hex 32)" AGENTCIV_CONFORMANCE_ML_DSA_SEED="$(openssl rand -hex 32)"
+export AGENTCIV_CONFORMANCE_ED25519_SEED="$(openssl rand -hex 32)" AGENTCIV_CONFORMANCE_ML_DSA_SEED="$(openssl rand -hex 32)" AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED="$(openssl rand -hex 32)"
 cargo run --locked -p agentciv-conformance -- --signing-public-keys
 ```
 
-Generate fresh seeds for each disposable world; never register the published vector keys on a reachable host. Without the capability or the Ed25519 seed, all thirteen cases are optional-skipped with a detail saying the extension was not tested, so such a report has not tested it. A supplied seed whose algorithm the host does not list fails `signature.discovery`. Seeds are not written to the report. The [local matrix](../examples/http-commons/validate.py) generates both seeds per world and requires every signature case to pass on both hosts; the Python host needs the optional `cryptography` package for that.
+Generate fresh seeds for each disposable world; never register the published vector keys on a reachable host. Without the capability or the Ed25519 seed, all fourteen cases are optional-skipped with a detail saying the extension was not tested, so such a report has not tested it. Without the expired seed, `signature.key_expired` alone is optional-skipped and says key expiry was not tested. A supplied seed whose algorithm the host does not list fails `signature.discovery`. Seeds are not written to the report. The [local matrix](../examples/http-commons/validate.py) generates all three seeds per world and requires every signature case to pass on both hosts; the Python host needs the optional `cryptography` package for that.
 
 ## Operator-driven lifecycle cases
 

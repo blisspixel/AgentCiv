@@ -17,6 +17,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         title: "Local".to_owned(),
         database_path: dir.join("world.sqlite"),
         listen: "127.0.0.1:0".parse().expect("loopback"),
+        public_origin: None,
         visibility,
         retention_seconds: 60,
         max_payload_bytes: 1024,
@@ -24,13 +25,13 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         credentials: vec![
             Credential {
                 principal: "agent:abc123".to_owned(),
-                token: "token-writer".to_owned(),
+                token: Some("token-writer".to_owned()),
                 read: true,
                 write: true,
             },
             Credential {
                 principal: "agent:reader".to_owned(),
-                token: "token-reader".to_owned(),
+                token: Some("token-reader".to_owned()),
                 read: true,
                 write: false,
             },
@@ -551,7 +552,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
     let mut host_config = config(dir.path(), Visibility::Members);
     host_config.credentials.push(Credential {
         principal: "agent:peer".to_owned(),
-        token: "token-peer".to_owned(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });
@@ -593,7 +594,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
     .expect("runner");
     // Without signing keys the signed-request cases are optional skips; the
     // signature HTTP tests run them against keys registered to the writer.
-    assert_eq!(report.cases.len(), 116, "{report:?}");
+    assert_eq!(report.cases.len(), 117, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",
@@ -877,13 +878,13 @@ async fn collaboration_records_survive_restart() {
     let mut host_config = config(dir.path(), Visibility::Addressed);
     host_config.credentials.push(Credential {
         principal: "agent:peer".to_owned(),
-        token: "token-peer".to_owned(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });
     host_config.credentials.push(Credential {
         principal: "agent:outsider".to_owned(),
-        token: "token-outsider".to_owned(),
+        token: Some("token-outsider".to_owned()),
         read: true,
         write: true,
     });
@@ -1298,7 +1299,7 @@ async fn reviewed_visibility_citation_number_and_query_rules_hold_on_public_http
     let mut host_config = config(dir.path(), Visibility::Members);
     host_config.credentials.push(Credential {
         principal: "agent:write-only".to_owned(),
-        token: "token-write-only".to_owned(),
+        token: Some("token-write-only".to_owned()),
         read: false,
         write: true,
     });
@@ -1712,13 +1713,13 @@ fn conditional_submit_enforces_prefix_retry_visibility_auth_and_restart() {
     let mut cfg = config(dir.path(), Visibility::Addressed);
     cfg.credentials.push(Credential {
         principal: "agent:peer".to_owned(),
-        token: "token-peer".to_owned(),
+        token: Some("token-peer".to_owned()),
         read: true,
         write: true,
     });
     cfg.credentials.push(Credential {
         principal: "agent:writeonly".to_owned(),
-        token: "token-writeonly".to_owned(),
+        token: Some("token-writeonly".to_owned()),
         read: false,
         write: true,
     });

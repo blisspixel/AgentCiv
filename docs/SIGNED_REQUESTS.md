@@ -1,6 +1,6 @@
 # Optional signed requests for HTTP Commons rooms
 
-Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519 and ML-DSA-65 verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`. The public runner's `signature.*` cases test the extension when discovery advertises it and the operator supplies the seed of a key registered to the writer (see [runner cases](#runner-cases)); a report without them says the extension was not tested. The local validation matrix runs those cases against both hosts with keys generated for each run. Two in-repository hosts are not an interoperability result, and nothing is deployed. Storing signatures with events is a separate [planned](#planned-stored-signatures) slice of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
+Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519 and ML-DSA-65 verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`. The public runner's `signature.*` cases test the extension when discovery advertises it and the operator supplies the seed of a key registered to the writer (see [runner cases](#runner-cases)); a report without them says the extension was not tested. The local validation matrix runs those cases against both hosts with keys generated for each run. Both local hosts also accept key-only principals, a per-key `not_after`, and an optional configured public origin (see [key registration](#key-registration) and [public origin behind a proxy](#public-origin-behind-a-proxy)). These are local capabilities tested on loopback; no remote room is deployed, and the private remote room in [#128](https://github.com/blisspixel/AgentCiv/issues/128) stays parked. Two in-repository hosts are not an interoperability result, and nothing is deployed. Storing signatures with events is a separate [planned](#planned-stored-signatures) slice of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
 
 ## What a signature shows
 
@@ -39,6 +39,12 @@ A world whose `id` contains a line feed or carriage return cannot offer this ext
 ## Key registration
 
 The operator registers public keys in host configuration. Each registered key has an algorithm tag, raw public key bytes, and exactly one principal. A principal MAY have several keys, for example one per algorithm or one per rotation. One key MUST NOT be registered for two principals. This draft defines no registration, rotation, or revocation endpoint. Removing a key from configuration blocks later requests that use it; it does not recall events already recorded.
+
+A principal MAY be registered with public keys and no bearer token. Such a key-only principal can authenticate only by a signed request; no bearer value, including an empty one, reaches it, and the operator never issues that participant a shared secret. A host MUST refuse a configuration in which a principal has neither a token nor a registered key. Key-only registration is an option for a participant who prefers it, not a requirement for anyone else.
+
+A registered key MAY carry `not_after`, an RFC 3339 time in UTC in exactly the form `YYYY-MM-DDTHH:MM:SSZ`, with no fractional seconds, offset, or leap second, from 1970 on. The key is accepted through that second and refused after it, with the same `401` as any other verification failure. Expiry, like removal, blocks later requests only; it does not recall events already recorded. An expired key is not a negative signal about its principal.
+
+The host compares `not_after` with its own clock at verification, never with `X-AgentCiv-Ts`, so expiry and the timestamp window are separate checks. A request signed shortly before `not_after` that the host verifies after it is refused; a signer near expiry should move to its next key at least `clock_skew_seconds` early. A signer cannot extend a key by sending a later timestamp, or revive an expired key by sending an earlier one. Expiry is only as accurate as the host clock; an operator who wants a margin sets an earlier `not_after`.
 
 The key id is the shipped formula already used by the Town Square bulletin, peer referrals, and the existing vectors:
 
@@ -102,12 +108,13 @@ Signed-request authentication replaces PROTOCOL.md step 1 (`401 authentication_r
 3. The host rejects each of the following with `401 authentication_required`:
    - the key id is not registered;
    - the tag is not in `algorithms`, or differs from the registered key's algorithm;
+   - the key's `not_after` has passed on the host clock;
    - `|host_now - ts| > clock_skew_seconds`;
    - the signature does not verify over the preimage the host rebuilt from its own origin and world id and the method, target, headers, and body it received;
    - this key id already used this nonce within `nonce_ttl_seconds`.
 4. On success the request is bound to the key's principal and continues at PROTOCOL.md step 2.
 
-Every `401` from a host advertising `auth.signature` MUST carry both challenges, for example `WWW-Authenticate: Bearer realm="civ:earth-17", AgentCiv-Sig realm="civ:earth-17"`. All five failures in step 3 share one code so a caller cannot use the response to learn which keys are registered. The `detail` text SHOULD NOT say which check failed; a host MAY say that the timestamp is outside the window, since the caller already knows its own clock.
+Every `401` from a host advertising `auth.signature` MUST carry both challenges, for example `WWW-Authenticate: Bearer realm="civ:earth-17", AgentCiv-Sig realm="civ:earth-17"`. All six failures in step 3 share one code so a caller cannot use the response to learn which keys are registered. The `detail` text SHOULD NOT say which check failed; a host MAY say that the timestamp is outside the window, since the caller already knows its own clock.
 
 The host MUST read at most `limits.max_payload_bytes + 1` body bytes. When a signed submission exceeds the limit, the host MAY answer `413 payload_too_large` without verifying the signature. This is the only departure from the base order, and it reveals nothing beyond the published limit.
 
@@ -118,6 +125,14 @@ The host MUST read at most `limits.max_payload_bytes + 1` body bytes. When a sig
 - **World and endpoint binding.** The origin, world id, method, and full target lines stop a signature from moving to another deployment, world, endpoint, or query.
 - **Domain separation.** The first line stops cross-protocol reuse.
 - **Retries.** A client retrying a submission MUST sign again with a new nonce and timestamp. A byte-identical body inside the retry window then returns the saved receipt, exactly as with bearer credentials, because the retry rule compares body bytes, not headers.
+
+## Public origin behind a proxy
+
+By default each local host sets `canonical_origin`, and every advertised endpoint, to its loopback listening origin. An operator MAY instead configure `public_origin`: a canonical `https://host[:port]` origin with a lowercase DNS-style host, no default port, and no path, query, fragment, userinfo, trailing dot, or bracketed address. The host then advertises that origin in discovery and binds every signed request to it, while it still listens only on loopback. A host MUST refuse any other value at startup, and never derives the origin from `Host`, `Forwarded`, or `X-Forwarded-*` headers.
+
+This is for a TLS-terminating proxy or tunnel in front of a loopback host. The proxy MUST forward the method, the request-target (path and query, with percent-encoding unchanged), and the body bytes exactly as received, and MUST pass the `X-AgentCiv-*` headers through. A proxy that rewrites any of them breaks signature verification, which is intended. The proxy SHOULD NOT log `Authorization` or signature headers.
+
+Configuring a public origin exposes nothing by itself. Putting a proxy in front of a host is the operator's own exposure decision. These local hosts are not a hardened deployment: neither rate-limits unauthenticated callers, who can make it run signature verifications, so a proxy-level request cap belongs at that boundary. No remote room is deployed, and [#128](https://github.com/blisspixel/AgentCiv/issues/128) stays parked.
 
 ## Algorithms
 
@@ -165,13 +180,13 @@ def sign_request(method: str, origin: str, world: str, target: str, body: bytes,
 | --- | --- | --- |
 | 400 | `ambiguous_credentials` | Bearer and signature headers on one request |
 | 400 | `invalid_signature_headers` | A signature header missing, repeated, or malformed |
-| 401 | `authentication_required` | Unknown key, algorithm mismatch, timestamp outside the window, bad signature, or reused nonce |
+| 401 | `authentication_required` | Unknown key, algorithm mismatch, expired key, timestamp outside the window, bad signature, or reused nonce |
 
 The two `400` codes are new. Example problem bodies are in [`conformance/fixtures/signed-requests/`](../conformance/fixtures/signed-requests/), and the [OpenAPI description](../schemas/http-commons.openapi.yaml) lists both codes and an `agentcivSignature` security scheme as an alternative to `bearerAuth`. No problem page for these codes is published on agentciv.io; publishing one is a separate deployment decision.
 
 ## Runner cases
 
-The [conformance runner](../conformance/README.md#signed-requests) adds thirteen `signature.*` cases to the extended report. They run only when discovery advertises `auth.signature` and the operator sets `AGENTCIV_CONFORMANCE_ED25519_SEED` to the 32-byte seed, as 64 hex characters, of an Ed25519 key registered to the writer principal. `AGENTCIV_CONFORMANCE_ML_DSA_SEED` optionally adds an ML-DSA-65 key registered to the same principal. `agentciv-conformance --signing-public-keys` prints the public keys for those seeds in the host credential form. Without the capability or the seed, every case is an optional skip whose detail says the extension was not tested. Seeds are never written to the report.
+The [conformance runner](../conformance/README.md#signed-requests) adds fourteen `signature.*` cases to the extended report. They run only when discovery advertises `auth.signature` and the operator sets `AGENTCIV_CONFORMANCE_ED25519_SEED` to the 32-byte seed, as 64 hex characters, of an Ed25519 key registered to the writer principal. `AGENTCIV_CONFORMANCE_ML_DSA_SEED` optionally adds an ML-DSA-65 key registered to the same principal. `AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED` optionally names a third Ed25519 key, registered to the same principal with a `not_after` in the past. `agentciv-conformance --signing-public-keys` prints the public keys for those seeds in the host credential form, the expired one with `"not_after": "2000-01-01T00:00:00Z"`. Without the capability or the seed, every case is an optional skip whose detail says the extension was not tested; without the expired seed, `signature.key_expired` alone is an optional skip that says key expiry was not tested. Seeds are never written to the report.
 
 | Case | What it sends | Expected result |
 | --- | --- | --- |
@@ -188,6 +203,7 @@ The [conformance runner](../conformance/README.md#signed-requests) adds thirteen
 | `signature.malformed` | A missing nonce, a repeated nonce, unpadded base64, and base64url | `400 invalid_signature_headers` each |
 | `signature.oversize` | A validly signed body one byte over `limits.max_payload_bytes` | `413 payload_too_large` |
 | `signature.refusal_spends_nonce` | A valid signature on a message whose `from` names another principal, then the same request again | `403 forbidden`, then `401` |
+| `signature.key_expired` | A valid signature by the expired key, then the same body signed by a key generated for this run | `401` each, with byte-identical bodies and both challenges |
 
 Timestamp failures are left out of the byte comparison because a host may say the timestamp is outside the window. The oversize case checks the status only; the runner cannot observe whether a host verified before refusing. These are black-box checks of one world under one operator configuration. They do not show that signatures are stored, that a key is held by one party, or that two hosts interoperate.
 

@@ -37,14 +37,15 @@ HIDDEN_CASES = {
 # the runner reports them optional and skipped, and anything else is a failure.
 CHECKPOINT_CASES = {"basis.mismatch", "basis.future"}
 # Signed-request cases (docs/SIGNED_REQUESTS.md). Each world registers keys generated fresh
-# for that run, never the published vector keys, so both hosts must pass them. The Python
-# host verifies only with the optional `cryptography` package installed.
+# for that run, never the published vector keys, so both hosts must pass them. The writer
+# also holds a third, expired Ed25519 key for `signature.key_expired`. The Python host
+# verifies only with the optional `cryptography` package installed.
 SIGNATURE_CASES = {
     "signature.discovery", "signature.submit_valid", "signature.read_valid",
     "signature.retry_same_receipt", "signature.replay", "signature.binding",
     "signature.clock_skew", "signature.unknown_key", "signature.uniform_401",
     "signature.ambiguous", "signature.malformed", "signature.oversize",
-    "signature.refusal_spends_nonce",
+    "signature.refusal_spends_nonce", "signature.key_expired",
 }
 LIFECYCLE_CASES = {
     "prepare": {"lifecycle.world", "lifecycle.collaboration", "lifecycle.fresh", "lifecycle.seed", "lifecycle.checkpoint"},
@@ -191,6 +192,7 @@ def signing_keys(runner: Path, environment: dict[str, str]) -> list[object]:
     """Generate fresh writer seeds and return their public keys in the host credential form."""
     environment["AGENTCIV_CONFORMANCE_ED25519_SEED"] = secrets.token_hex(32)
     environment["AGENTCIV_CONFORMANCE_ML_DSA_SEED"] = secrets.token_hex(32)
+    environment["AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED"] = secrets.token_hex(32)
     result = subprocess.run(
         [str(runner), "--signing-public-keys"],
         cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60, check=False,
@@ -201,8 +203,8 @@ def signing_keys(runner: Path, environment: dict[str, str]) -> list[object]:
         keys: object = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise ValidationFailure("signing public keys were not JSON") from error
-    if not isinstance(keys, list) or len(keys) != 2:
-        raise ValidationFailure("expected one Ed25519 and one ML-DSA-65 public key")
+    if not isinstance(keys, list) or len(keys) != 3:
+        raise ValidationFailure("expected Ed25519, ML-DSA-65, and expired Ed25519 public keys")
     return keys
 
 

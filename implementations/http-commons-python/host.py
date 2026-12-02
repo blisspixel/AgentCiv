@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import datetime
 import hashlib
 import hmac
 import ipaddress
@@ -130,7 +131,8 @@ class PrefixCondition:
 @dataclass(frozen=True)
 class Credential:
     principal: str
-    token: str
+    # None makes a key-only principal: it can authenticate only by a signed request.
+    token: str | None
     read: bool
     write: bool
 
@@ -151,6 +153,11 @@ SIGNATURE_SIZES = {"ed25519": (32, 64), "ml-dsa-65": (1952, 3309)}
 LOWER_HEX = frozenset("0123456789abcdef")
 ASCII_DIGITS = frozenset("0123456789")
 BOTH_CHALLENGES = 'Bearer realm="agentciv", AgentCiv-Sig realm="agentciv"'
+# A key's optional `not_after`: RFC 3339 in UTC, exactly this form, from 1970 on.
+NOT_AFTER_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+# One lowercase DNS-style label of a configured public origin.
+ORIGIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+ORIGIN_PORT = re.compile(r"[1-9][0-9]{0,4}")
 
 SignatureCheck = Callable[[bytes, bytes, bytes], bool]
 
@@ -239,6 +246,35 @@ def ed25519_public_key_is_strong(raw: bytes) -> bool:
     return point != (0, 1)
 
 
+def parse_not_after(text: str) -> int | None:
+    """Unix seconds for `YYYY-MM-DDTHH:MM:SSZ`, or None.
+
+    Fractional seconds, offsets, lowercase separators, leap seconds, and years
+    before 1970 are refused, matching the Rust local host.
+    """
+    if NOT_AFTER_FORM.fullmatch(text) is None:
+        return None
+    year, month, day = int(text[0:4]), int(text[5:7]), int(text[8:10])
+    hour, minute, second = int(text[11:13]), int(text[14:16]), int(text[17:19])
+    if year < 1970 or hour > 23 or minute > 59 or second > 59:
+        return None
+    try:
+        days = (datetime.date(year, month, day) - datetime.date(1970, 1, 1)).days
+    except ValueError:
+        return None
+    return days * 86400 + hour * 3600 + minute * 60 + second
+
+
+def valid_public_origin(value: str) -> bool:
+    """A canonical `https://host[:port]`: lowercase DNS-style host, no default port, nothing else."""
+    if not value.startswith("https://"):
+        return False
+    host, separator, port = value[len("https://") :].partition(":")
+    if separator and (ORIGIN_PORT.fullmatch(port) is None or int(port) > 65535 or int(port) == 443):
+        return False
+    return 0 < len(host) <= 253 and all(ORIGIN_LABEL.fullmatch(label) is not None for label in host.split("."))
+
+
 def signature_key_id(alg: str, public_key: bytes) -> str:
     """The shipped key id: lowercase hex SHA-256(alg ":" raw public key)."""
     return hashlib.sha256(alg.encode("ascii") + b":" + public_key).hexdigest()
@@ -278,6 +314,8 @@ class SigningKey:
     principal: str
     alg: str
     public_key: bytes
+    # Last accepted second, as Unix time on the host clock; None never expires.
+    not_after: int | None = None
 
     @property
     def key_id(self) -> str:
@@ -351,6 +389,9 @@ def verify_signed_request(
         return "unknown_key"
     if key.alg != signed.alg:
         return "alg_mismatch"
+    # Expiry reads the host clock, never the signer's `X-AgentCiv-Ts`.
+    if key.not_after is not None and now > key.not_after:
+        return "key_expired"
     if abs(now - signed.ts_unix) > SIGNATURE_CLOCK_SKEW_SECONDS:
         return "timestamp_skew"
     message = signature_preimage(
@@ -385,6 +426,8 @@ class HostConfig:
     charter_media_type: str = "text/markdown"
     # Public keys for optional signed requests; each acts as its principal's credential.
     signing_keys: tuple[SigningKey, ...] = ()
+    # Canonical https origin advertised behind a TLS-terminating proxy; the listener stays loopback.
+    public_origin: str | None = None
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -431,21 +474,28 @@ def checked_config(config: HostConfig) -> HostConfig:
         len(config.charter_media_type) > 127 or not MEDIA_TOKEN.match(config.charter_media_type)
     ):
         raise ConfigError("charter media type must be a type/subtype token")
+    if config.public_origin is not None and not valid_public_origin(config.public_origin):
+        raise ConfigError(
+            "public origin must be https://host[:port] in lowercase, without a path, userinfo, or port 443"
+        )
     principals: list[str] = []
     tokens: list[str] = []
+    keyed = {key.principal for key in config.signing_keys}
     for credential in config.credentials:
         if (
             not credential.principal
-            or not credential.token
+            or credential.token == ""
+            or (credential.token is None and credential.principal not in keyed)
             or (not credential.read and not credential.write)
         ):
             raise ConfigError(
-                "each credential needs a principal, token, and a read or write grant"
+                "each credential needs a principal, a token or a public key, and a read or write grant"
             )
-        if credential.principal in principals or credential.token in tokens:
+        if credential.principal in principals or (credential.token is not None and credential.token in tokens):
             raise ConfigError("credentials must use distinct principals and tokens")
         principals.append(credential.principal)
-        tokens.append(credential.token)
+        if credential.token is not None:
+            tokens.append(credential.token)
     if config.signing_keys and ("\n" in config.world_id or "\r" in config.world_id):
         raise ConfigError("a world id with a line break cannot accept signed requests")
     key_ids: list[str] = []
@@ -479,12 +529,13 @@ def load_config(path: Path) -> HostConfig:
                 raise ConfigError("configuration file is not valid JSON")
             if not isinstance(item.get("read"), bool) or not isinstance(item.get("write"), bool):
                 raise ConfigError("configuration file is not valid JSON")
-            if not isinstance(item.get("principal"), str) or not isinstance(item.get("token"), str):
+            token = item.get("token")
+            if not isinstance(item.get("principal"), str) or not (token is None or isinstance(token, str)):
                 raise ConfigError("configuration file is not valid JSON")
             credentials.append(
                 Credential(
                     principal=item["principal"],
-                    token=item["token"],
+                    token=token,
                     read=item["read"],
                     write=item["write"],
                 )
@@ -497,12 +548,17 @@ def load_config(path: Path) -> HostConfig:
                     not isinstance(entry, dict)
                     or not isinstance(entry.get("alg"), str)
                     or not isinstance(entry.get("public_key_b64"), str)
+                    or not isinstance(entry.get("not_after", ""), (str, type(None)))
                 ):
                     raise ConfigError("configuration file is not valid JSON")
                 raw = canonical_b64decode(entry["public_key_b64"])
                 if raw is None:
                     raise ConfigError("a signing key is not canonical padded base64")
-                signing_keys.append(SigningKey(item["principal"], entry["alg"], raw))
+                not_after_text = entry.get("not_after")
+                not_after = None if not_after_text is None else parse_not_after(not_after_text)
+                if not_after_text is not None and not_after is None:
+                    raise ConfigError("a signing key not_after must be UTC like 2027-01-01T00:00:00Z")
+                signing_keys.append(SigningKey(item["principal"], entry["alg"], raw, not_after))
         config = HostConfig(
             world_id=file["world_id"],
             title=file["title"],
@@ -515,6 +571,7 @@ def load_config(path: Path) -> HostConfig:
             charter_path=None if file.get("charter_path") is None else Path(file["charter_path"]),
             charter_media_type=file.get("charter_media_type", "text/markdown"),
             signing_keys=tuple(signing_keys),
+            public_origin=file.get("public_origin"),
         )
     except ConfigError:
         raise
@@ -529,6 +586,8 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file["max_payload_bytes"], int) or isinstance(file["max_payload_bytes"], bool):
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file.get("charter_path", ""), str) or not isinstance(file.get("charter_media_type", ""), str):
+        raise ConfigError("configuration file is not valid JSON")
+    if not isinstance(file.get("public_origin", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
     return checked_config(config)
 
@@ -1981,7 +2040,7 @@ def authenticate(header: str | None, credentials: tuple[Credential, ...]) -> Cre
     if not token:
         return None
     for credential in credentials:
-        if tokens_equal(credential.token, token):
+        if credential.token is not None and tokens_equal(credential.token, token):
             return credential
     return None
 
@@ -2024,7 +2083,10 @@ class CommonsServer(ThreadingHTTPServer):
     allow_reuse_address = True
     config: HostConfig
     store: Store
+    # The advertised origin: the configured public origin, or the loopback listening origin.
     origin: str
+    # Where this process actually listens; always loopback.
+    listen_origin: str
     serve_thread: threading.Thread
     # Configured keys whose algorithm this Python can verify; empty disables signed requests.
     signing_keys: tuple[SigningKey, ...]
@@ -2043,7 +2105,8 @@ class CommonsServer(ThreadingHTTPServer):
         super().__init__(config.listen, Handler)
         self.config = config
         self.store = store
-        self.origin = http_origin(self.server_address)
+        self.listen_origin = http_origin(self.server_address)
+        self.origin = config.public_origin or self.listen_origin
         self.signing_keys = usable_signing_keys(config)
 
     def descriptor(self) -> JsonObject:
@@ -2595,7 +2658,9 @@ def main(argv: list[str] | None = None) -> int:
     except StorageFailure:
         print("storage could not be opened", file=sys.stderr)
         return 1
-    print(f"discovery {server.origin}/.well-known/agentciv", flush=True)
+    print(f"discovery {server.listen_origin}/.well-known/agentciv", flush=True)
+    if server.origin != server.listen_origin:
+        print(f"advertised origin {server.origin} (the listener stays on loopback)", flush=True)
     try:
         server.serve_thread.join()
     except KeyboardInterrupt:

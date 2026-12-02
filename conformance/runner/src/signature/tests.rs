@@ -107,6 +107,23 @@ fn seeds_parse_strictly_and_never_print() {
     assert!(secrets.contains(&ED_SEED.to_owned()));
     assert!(secrets.contains(&ED_SEED.to_ascii_uppercase()));
     assert!(secrets.contains(&ML_SEED.to_owned()));
+
+    let expired = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+    assert!(seeds.clone().with_expired_ed25519(ED_SEED).is_err());
+    assert!(seeds.clone().with_expired_ed25519(ML_SEED).is_err());
+    assert!(seeds.clone().with_expired_ed25519("zz").is_err());
+    let dated = seeds.with_expired_ed25519(expired).unwrap();
+    let printed = format!("{dated:?}");
+    assert!(!printed.contains(expired), "{printed}");
+    assert!(dated.secrets().contains(&expired.to_owned()));
+    assert_eq!(
+        dated.keys().len(),
+        2,
+        "the expired key never signs other cases"
+    );
+    let keys = dated.public_keys();
+    assert_eq!(keys[2]["not_after"], EXPIRED_NOT_AFTER);
+    assert!(keys[0].get("not_after").is_none());
 }
 
 #[test]
@@ -317,6 +334,10 @@ fn lax_run<'a>(client: &'a Client, world: &'a Value, events: &'a Url, submit: &'
             token: "reader-token",
         },
         keys: seeds().keys(),
+        expired: Some(Key {
+            alg: Alg::Ed25519,
+            seed: [5; 32],
+        }),
         entropy: [1; 32],
         counter: Cell::new(0),
         world,
@@ -397,6 +418,18 @@ fn a_host_that_refuses_every_signature_fails_the_positive_cases() {
     assert_eq!(status("signature.ambiguous"), Some(CaseStatus::Failed));
     assert_eq!(status("signature.malformed"), Some(CaseStatus::Failed));
     assert_eq!(status("signature.uniform_401"), Some(CaseStatus::Failed));
+    assert_eq!(status("signature.key_expired"), Some(CaseStatus::Passed));
+
+    let mut run = lax_run(&client, &world, &events, &submit);
+    run.expired = None;
+    let mut cases = Vec::new();
+    run.cases(&mut cases);
+    let skipped = cases
+        .iter()
+        .find(|case| case.id == "signature.key_expired")
+        .unwrap();
+    assert_eq!(skipped.status, CaseStatus::Skipped);
+    assert!(!skipped.required && skipped.detail.contains("not tested"));
 }
 
 #[test]
@@ -424,4 +457,10 @@ fn differing_unauthorized_bodies_are_reported() {
         expect_signed_401(second).unwrap()
     );
     assert!(run.uniform_401().is_err());
+    let expired = run.expired.unwrap();
+    assert!(
+        run.key_expired(expired)
+            .unwrap_err()
+            .contains("expired-key 401 body differs")
+    );
 }

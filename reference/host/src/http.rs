@@ -765,9 +765,12 @@ fn authenticate<'a>(headers: &HeaderMap, credentials: &'a [Credential]) -> Optio
         return None;
     }
     let token = token.trim();
-    credentials
-        .iter()
-        .find(|credential| tokens_equal(&credential.token, token))
+    credentials.iter().find(|credential| {
+        credential
+            .token
+            .as_deref()
+            .is_some_and(|expected| tokens_equal(expected, token))
+    })
 }
 
 fn tokens_equal(left: &str, right: &str) -> bool {

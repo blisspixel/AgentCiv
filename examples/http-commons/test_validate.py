@@ -161,7 +161,11 @@ class ReportTests(unittest.TestCase):
                     validate.checked_report(json.dumps(payload), 0, "members")
 
     def test_signing_keys_are_fresh_and_registered_only_to_the_writer(self) -> None:
-        keys = [{"alg": "ed25519", "public_key_b64": "a"}, {"alg": "ml-dsa-65", "public_key_b64": "b"}]
+        keys = [
+            {"alg": "ed25519", "public_key_b64": "a"},
+            {"alg": "ml-dsa-65", "public_key_b64": "b"},
+            {"alg": "ed25519", "public_key_b64": "c", "not_after": "2000-01-01T00:00:00Z"},
+        ]
         outputs = [json.dumps(keys), json.dumps(keys)]
         seeds: list[str] = []
 
@@ -179,8 +183,9 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(credentials[0]["public_keys"], keys)
                 self.assertTrue(all("public_keys" not in item for item in credentials[1:]))
                 self.assertEqual(len(environment["AGENTCIV_CONFORMANCE_ML_DSA_SEED"]), 64)
+                self.assertEqual(len(environment["AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED"]), 64)
         self.assertEqual(len(set(seeds)), 2)
-        for stdout, code in (("[]", 0), ("invalid", 0), (json.dumps(keys), 1)):
+        for stdout, code in (("[]", 0), ("invalid", 0), (json.dumps(keys[:2]), 0), (json.dumps(keys), 1)):
             completed = subprocess.CompletedProcess(["runner"], code, stdout, "")
             with tempfile.TemporaryDirectory() as temporary, \
                     patch.object(subprocess, "run", return_value=completed), \

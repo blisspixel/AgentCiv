@@ -55,7 +55,9 @@ impl Visibility {
 #[derive(Clone)]
 pub struct Credential {
     pub principal: String,
-    pub token: String,
+    /// Bearer token. `None` makes a key-only principal that can authenticate
+    /// only by a signed request with one of its registered public keys.
+    pub token: Option<String>,
     pub read: bool,
     pub write: bool,
 }
@@ -66,6 +68,10 @@ pub struct HostConfig {
     pub title: String,
     pub database_path: PathBuf,
     pub listen: SocketAddr,
+    /// Optional canonical public origin (`https://host[:port]`) for operation
+    /// behind a TLS-terminating proxy that forwards requests unchanged. Discovery
+    /// advertises it and signed requests bind to it. The listener stays loopback.
+    pub public_origin: Option<String>,
     pub visibility: Visibility,
     pub retention_seconds: i64,
     pub max_payload_bytes: usize,
@@ -107,6 +113,8 @@ struct ConfigFile {
     title: String,
     database_path: PathBuf,
     listen: String,
+    #[serde(default)]
+    public_origin: Option<String>,
     visibility: String,
     retention_seconds: i64,
     max_payload_bytes: u64,
@@ -120,7 +128,8 @@ struct ConfigFile {
 #[derive(Deserialize)]
 struct CredentialFile {
     principal: String,
-    token: String,
+    #[serde(default)]
+    token: Option<String>,
     read: bool,
     write: bool,
     #[serde(default)]
@@ -131,6 +140,8 @@ struct CredentialFile {
 struct PublicKeyFile {
     alg: String,
     public_key_b64: String,
+    #[serde(default)]
+    not_after: Option<String>,
 }
 
 pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
@@ -153,10 +164,19 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 signature::canonical_b64decode(&key.public_key_b64).ok_or_else(|| {
                     HostError::Config("public key is not canonical base64".to_owned())
                 })?;
+            let not_after = match &key.not_after {
+                Some(text) => Some(signature::parse_not_after(text).ok_or_else(|| {
+                    HostError::Config(
+                        "public key not_after must be UTC like 2027-01-01T00:00:00Z".to_owned(),
+                    )
+                })?),
+                None => None,
+            };
             signing_keys.push(RegisteredKey {
                 principal: credential.principal.clone(),
                 alg,
                 public_key,
+                not_after,
             });
         }
     }
@@ -175,6 +195,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         title: file.title,
         database_path: file.database_path,
         listen,
+        public_origin: file.public_origin,
         visibility,
         retention_seconds: file.retention_seconds,
         max_payload_bytes: usize::try_from(file.max_payload_bytes)
@@ -218,24 +239,45 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
             "charter media type must be a type/subtype token".to_owned(),
         ));
     }
+    if let Some(origin) = &config.public_origin
+        && !valid_public_origin(origin)
+    {
+        return Err(HostError::Config(
+            "public origin must be https://host[:port] in lowercase, without a path, userinfo, or port 443"
+                .to_owned(),
+        ));
+    }
     let mut principals = Vec::new();
     let mut tokens = Vec::new();
     for credential in &config.credentials {
+        let keyed = config
+            .signing_keys
+            .iter()
+            .any(|key| key.principal == credential.principal);
         if credential.principal.is_empty()
-            || credential.token.is_empty()
+            || credential.token.as_ref().is_some_and(String::is_empty)
+            || (credential.token.is_none() && !keyed)
             || (!credential.read && !credential.write)
         {
             return Err(HostError::Config(
-                "each credential needs a principal, token, and a read or write grant".to_owned(),
+                "each credential needs a principal, a token or a public key, and a read or write grant"
+                    .to_owned(),
             ));
         }
-        if principals.contains(&credential.principal) || tokens.contains(&credential.token) {
+        if principals.contains(&credential.principal)
+            || credential
+                .token
+                .as_ref()
+                .is_some_and(|token| tokens.contains(token))
+        {
             return Err(HostError::Config(
                 "credentials must use distinct principals and tokens".to_owned(),
             ));
         }
         principals.push(credential.principal.clone());
-        tokens.push(credential.token.clone());
+        if let Some(token) = &credential.token {
+            tokens.push(token.clone());
+        }
     }
     let mut key_ids = Vec::new();
     for key in &config.signing_keys {
@@ -266,8 +308,14 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
 }
 
 pub async fn serve(config: HostConfig) -> Result<(), HostError> {
-    let (listener, app) = bind(config).await?;
-    println!("discovery {}/.well-known/agentciv", app.origin);
+    let (listener, app, local) = bind(config).await?;
+    println!("discovery {local}/.well-known/agentciv");
+    if app.origin != local {
+        println!(
+            "advertised origin {} (the listener stays on loopback)",
+            app.origin
+        );
+    }
     let _ = std::io::Write::flush(&mut std::io::stdout());
     axum::serve(listener, router(app))
         .await
@@ -288,8 +336,8 @@ impl Drop for TestHost {
 }
 
 pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> {
-    let (listener, app) = bind(config).await?;
-    let discovery = format!("{}/.well-known/agentciv", app.origin);
+    let (listener, app, local) = bind(config).await?;
+    let discovery = format!("{local}/.well-known/agentciv");
     let (shutdown, signal) = oneshot::channel();
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(app))
@@ -304,7 +352,9 @@ pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> 
     })
 }
 
-async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
+/// Bind the loopback listener. Returns the listener, the app, and the loopback
+/// origin; the app's advertised origin is the configured public origin, if any.
+async fn bind(config: HostConfig) -> Result<(TcpListener, App, String), HostError> {
     let config = checked_config(config)?;
     let grants = config
         .credentials
@@ -360,7 +410,8 @@ async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
             "bound address is not loopback".to_owned(),
         ));
     }
-    let origin = origin_for(address);
+    let local = origin_for(address);
+    let origin = config.public_origin.unwrap_or_else(|| local.clone());
     let app = App {
         world_id: config.world_id,
         title: config.title,
@@ -372,7 +423,7 @@ async fn bind(config: HostConfig) -> Result<(TcpListener, App), HostError> {
         signing_keys: Arc::from(config.signing_keys),
         store,
     };
-    Ok((listener, app))
+    Ok((listener, app, local))
 }
 
 /// A bounded read: a charter larger than `MAX_CHARTER_BYTES` is a configuration error.
@@ -404,6 +455,37 @@ fn valid_media_type(value: &str) -> bool {
         && value
             .split_once('/')
             .is_some_and(|(kind, subtype)| token(kind) && token(subtype))
+}
+
+/// A canonical `https` origin: lowercase DNS-style host, optional port other
+/// than 443 without leading zeros, and nothing else (no path, query, fragment,
+/// userinfo, trailing dot, or IP literal in brackets).
+fn valid_public_origin(value: &str) -> bool {
+    let Some(authority) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let port_ok = port.is_none_or(|port| {
+        !port.is_empty()
+            && port.len() <= 5
+            && !port.starts_with('0')
+            && port.bytes().all(|byte| byte.is_ascii_digit())
+            && port
+                .parse::<u32>()
+                .is_ok_and(|number| number <= 65_535 && number != 443)
+    });
+    let label_ok = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    port_ok && (1..=253).contains(&host.len()) && host.split('.').all(label_ok)
 }
 
 fn is_loopback(ip: IpAddr) -> bool {

@@ -2,17 +2,22 @@ use std::env;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance --signing-public-keys";
-const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. --signing-public-keys prints their public keys in the host credential form.";
+const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED optionally names an Ed25519 key registered to that principal with a past not_after, for signature.key_expired. --signing-public-keys prints their public keys in the host credential form.";
 
 /// Read the optional signing seeds. `Ok(None)` when no Ed25519 seed is set.
 fn signing_seeds() -> Result<Option<agentciv_conformance::SigningSeeds>, String> {
     let ml_dsa = env::var("AGENTCIV_CONFORMANCE_ML_DSA_SEED").ok();
+    let expired = env::var("AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED").ok();
     match env::var("AGENTCIV_CONFORMANCE_ED25519_SEED") {
         Ok(ed25519) => {
-            agentciv_conformance::SigningSeeds::from_hex(&ed25519, ml_dsa.as_deref()).map(Some)
+            let seeds = agentciv_conformance::SigningSeeds::from_hex(&ed25519, ml_dsa.as_deref())?;
+            match expired {
+                Some(expired) => seeds.with_expired_ed25519(&expired).map(Some),
+                None => Ok(Some(seeds)),
+            }
         }
-        Err(_) if ml_dsa.is_some() => Err(
-            "AGENTCIV_CONFORMANCE_ML_DSA_SEED requires AGENTCIV_CONFORMANCE_ED25519_SEED"
+        Err(_) if ml_dsa.is_some() || expired.is_some() => Err(
+            "AGENTCIV_CONFORMANCE_ML_DSA_SEED and AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED require AGENTCIV_CONFORMANCE_ED25519_SEED"
                 .to_owned(),
         ),
         Err(_) => Ok(None),
