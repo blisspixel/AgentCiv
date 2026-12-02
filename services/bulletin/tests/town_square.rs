@@ -2631,3 +2631,129 @@ fn feed_query_parser_accepts_an_epoch_guard_and_rejects_everything_else() {
     let invalid: Problem = TownSquareError::InvalidEpoch.into();
     assert_eq!((invalid.status, invalid.code), (400, "invalid_epoch"));
 }
+
+#[test]
+fn quota_refusals_report_retry_after_from_the_oldest_counted_event_without_writes() {
+    let now = 1_795_651_200;
+    assert_eq!(retry_after_seconds(now - 10, now), 86_390);
+    assert_eq!(retry_after_seconds(now - RETENTION_SECONDS, now), 1);
+    assert_eq!(retry_after_seconds(now - RETENTION_SECONDS - 5, now), 1);
+    assert_eq!(retry_after_seconds(now + 10, now), RETENTION_SECONDS);
+    assert_eq!(retry_after_seconds(i64::MIN, now), 1);
+    assert_eq!(retry_after_seconds(i64::MAX, now), RETENTION_SECONDS);
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+
+    // Empty windows and non-quota errors give no header.
+    for error in [
+        TownSquareError::BoardFull24h,
+        TownSquareError::KeyRegistrationLimit,
+        TownSquareError::ReportLimitReached,
+    ] {
+        assert_eq!(store.quota_retry_after(error, None, now), None, "{error:?}");
+    }
+    assert_eq!(
+        store.quota_retry_after(TownSquareError::PostNotFound, None, now),
+        None
+    );
+
+    let key_id = register_test_key(&store, 41, now);
+    let mut posts = Vec::new();
+    for n in 0..5_u64 {
+        let at = now + 10 + i64::try_from(n).expect("small");
+        posts.push(publish_test_post(
+            &store,
+            &key_id,
+            500 + n,
+            "quota body",
+            at,
+        ));
+    }
+    let refused = store
+        .publish_post(
+            &PublishPostInput {
+                post_id: uuid_v7(80_600),
+                parent_id: None,
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                body_text: "over quota".into(),
+                raw_body_sha256: sha256_hex(b"over quota"),
+                signed_ts: now + 100,
+                signed_nonce: nonce_hex(80_600),
+                sig_b64: fake_sig_b64(Algorithm::Ed25519, 3),
+                challenge_salt_hex: salt_hex(80_600),
+                challenge_expires_at: now + 220,
+                challenge_difficulty_bits: 18,
+            },
+            now + 100,
+        )
+        .expect_err("sixth post refused");
+    assert_eq!(refused, TownSquareError::PerKeyPostLimit);
+    assert_eq!(refused.status(), 429);
+
+    db.reset_writes();
+    // The oldest counted post was created at now + 10.
+    assert_eq!(
+        store.quota_retry_after(refused, Some(&key_id), now + 100),
+        Some(86_310)
+    );
+    assert_eq!(
+        store.quota_retry_after(TownSquareError::BoardFull24h, None, now + 100),
+        Some(86_310)
+    );
+    // The key was registered at now.
+    assert_eq!(
+        store.quota_retry_after(TownSquareError::KeyRegistrationLimit, None, now + 100),
+        Some(86_300)
+    );
+    // Per-key quotas need the acting key.
+    assert_eq!(store.quota_retry_after(refused, None, now + 100), None);
+    assert_eq!(
+        store.quota_retry_after(TownSquareError::PerKeyDeleteLimit, None, now + 100),
+        None
+    );
+    // Once the oldest post leaves the window the next one sets the wait.
+    assert_eq!(
+        store.quota_retry_after(refused, Some(&key_id), now + 10 + RETENTION_SECONDS),
+        Some(1)
+    );
+    assert_eq!(db.write_count(), 0, "computing Retry-After never writes");
+
+    // An unrelated key has no posts in its window.
+    let other = register_test_key(&store, 42, now + 100);
+    assert_eq!(
+        store.quota_retry_after(refused, Some(&other), now + 100),
+        None
+    );
+
+    store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: posts[0].post_id.clone(),
+                key_id: key_id.clone(),
+                alg: Algorithm::Ed25519,
+                signed_ts: now + 200,
+                signed_nonce: nonce_hex(80_700),
+            },
+            now + 200,
+        )
+        .expect("author delete");
+    let reported = publish_test_post(&store, &other, 800, "reported body", now + 300);
+    submit_test_report(&store, &reported.post_id, 1, now + 400);
+
+    db.reset_writes();
+    assert_eq!(
+        store.quota_retry_after(
+            TownSquareError::PerKeyDeleteLimit,
+            Some(&key_id),
+            now + 1_000
+        ),
+        Some(85_600)
+    );
+    assert_eq!(
+        store.quota_retry_after(TownSquareError::ReportLimitReached, None, now + 1_000),
+        Some(85_800)
+    );
+    assert_eq!(db.write_count(), 0, "computing Retry-After never writes");
+}

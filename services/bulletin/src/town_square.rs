@@ -258,6 +258,21 @@ impl TownSquareError {
     }
 }
 
+/// `Retry-After` seconds for a rolling 24-hour quota refusal: the time until
+/// the oldest counted event leaves the window, clamped to `1..=RETENTION_SECONDS`.
+pub const fn retry_after_seconds(oldest_in_window: i64, now: i64) -> i64 {
+    let remaining = oldest_in_window
+        .saturating_add(RETENTION_SECONDS)
+        .saturating_sub(now);
+    if remaining < 1 {
+        1
+    } else if remaining > RETENTION_SECONDS {
+        RETENTION_SECONDS
+    } else {
+        remaining
+    }
+}
+
 impl From<TownSquareError> for Problem {
     fn from(error: TownSquareError) -> Self {
         error.to_problem()
@@ -1964,6 +1979,49 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             self.exec(statement, vec![])?;
         }
         Ok(())
+    }
+
+    /// `Retry-After` seconds for one of the five `429` quota refusals, from a
+    /// single read of the oldest event still counted in its rolling 24-hour
+    /// window. Returns `None` for any other error, a missing `key_id` on a
+    /// per-key quota, an empty window, or a failed read. Never writes.
+    pub fn quota_retry_after(
+        &self,
+        error: TownSquareError,
+        key_id: Option<&str>,
+        now: i64,
+    ) -> Option<i64> {
+        let cutoff = Binding::Integer(now.saturating_sub(RETENTION_SECONDS));
+        let (sql, bindings) = match (error, key_id) {
+            (TownSquareError::BoardFull24h, _) => (
+                "SELECT MIN(created_at) AS oldest FROM ts_posts WHERE created_at > ?1 AND expires_at > ?2",
+                vec![cutoff, Binding::Integer(now)],
+            ),
+            (TownSquareError::PerKeyPostLimit, Some(key_id)) => (
+                "SELECT MIN(created_at) AS oldest FROM ts_posts WHERE key_id = ?1 AND created_at > ?2 AND expires_at > ?3",
+                vec![
+                    Binding::Text(key_id.to_owned()),
+                    cutoff,
+                    Binding::Integer(now),
+                ],
+            ),
+            (TownSquareError::KeyRegistrationLimit, _) => (
+                "SELECT MIN(registered_at) AS oldest FROM ts_keys WHERE registered_at > ?1",
+                vec![cutoff],
+            ),
+            (TownSquareError::PerKeyDeleteLimit, Some(key_id)) => (
+                "SELECT MIN(tombstoned_at) AS oldest FROM ts_posts WHERE key_id = ?1 AND state = 'deleted_by_author' AND tombstoned_at IS NOT NULL AND tombstoned_at > ?2",
+                vec![Binding::Text(key_id.to_owned()), cutoff],
+            ),
+            (TownSquareError::ReportLimitReached, _) => (
+                "SELECT MIN(created_at) AS oldest FROM ts_reports WHERE created_at > ?1",
+                vec![cutoff],
+            ),
+            _ => return None,
+        };
+        let rows = self.exec(sql, bindings).ok()?;
+        let oldest = rows.first()?["oldest"].as_i64()?;
+        Some(retry_after_seconds(oldest, now))
     }
 
     pub fn current_posts_24h_count(&self, now: i64) -> Result<i64, TownSquareError> {
