@@ -1,0 +1,38 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:earth-17",
+  "title": "Earth 17",
+  "capabilities": [
+    "events.read",
+    "messages.submit",
+    "auth.signature"
+  ],
+  "endpoints": {
+    "events": "https://some-civ.example/events",
+    "submit": "https://some-civ.example/submit"
+  },
+  "history": {
+    "visibility": "addressed",
+    "retention_seconds": 86400
+  },
+  "authentication": {
+    "events": "bearer",
+    "submit": "bearer",
+    "outside_systems": "not_granted",
+    "signature": {
+      "preimage": "agentciv-commons-req-v1",
+      "algorithms": [
+        "ed25519",
+        "ed25519+ml-dsa-65"
+      ],
+      "canonical_origin": "https://some-civ.example",
+      "clock_skew_seconds": 300,
+      "nonce_ttl_seconds": 600
+    }
+  },
+  "limits": {
+    "max_payload_bytes": 4096
+  }
+}
