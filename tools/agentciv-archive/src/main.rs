@@ -1,16 +1,25 @@
+use agentciv_archive::issue::files::{
+    OWNER_ONLY_ENFORCED, ensure_absent, read_key_file, write_new,
+};
+use agentciv_archive::issue::{
+    IssueError, IssueOptions, MAX_TIME_ANCHOR_FILE_BYTES, MlDsaRandomness, RECOMMENDED_ALGORITHM,
+    SealKey, parse_algorithm,
+};
 use agentciv_archive::renewal::MAX_POLICY_BYTES;
+use agentciv_archive::timestamp::format_utc_seconds;
 use agentciv_archive::{
     DefaultSealVerifier, MAX_INPUT_BYTES, MAX_RENEWALS, MAX_SEAL_BYTES, Result, SealError,
-    compute_root_digest, export, inspect, inspect_seal_with_trust, parse_seal_policy, validate,
-    verify_seal_chain, verify_seal_envelope_with_trust,
+    compute_root_digest, export, inspect, inspect_seal_with_trust, issue_renewal, issue_seal,
+    parse_seal_policy, validate, verify_seal_chain, verify_seal_envelope_with_trust,
 };
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | demo\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | keygen [--alg ALG] --out KEYFILE | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), ed25519\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -43,6 +52,130 @@ fn now_seconds() -> Result<i64> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| SealError::InvalidEvaluationTime.code())?;
     i64::try_from(elapsed.as_secs()).map_err(|_| SealError::InvalidEvaluationTime.code())
+}
+
+fn now_text() -> Result<String> {
+    format_utc_seconds(now_seconds()?).ok_or(SealError::InvalidEvaluationTime.code())
+}
+
+/// Positional arguments and `--name VALUE` options for the issuing commands.
+#[derive(Default)]
+struct IssueArgs {
+    positional: Vec<String>,
+    out: Option<String>,
+    alg: Option<String>,
+    sealed_at: Option<String>,
+    signer_note: Option<String>,
+    time_anchor: Option<String>,
+}
+
+fn parse_issue_args(args: &[String], allowed: &[&str]) -> Result<IssueArgs> {
+    let mut parsed = IssueArgs::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if !arg.starts_with("--") {
+            parsed.positional.push(arg.clone());
+            continue;
+        }
+        if !allowed.contains(&arg.as_str()) {
+            return Err(USAGE);
+        }
+        let value = iter.next().ok_or(USAGE)?.clone();
+        let slot = match arg.as_str() {
+            "--out" => &mut parsed.out,
+            "--alg" => &mut parsed.alg,
+            "--sealed-at" => &mut parsed.sealed_at,
+            "--signer-note" => &mut parsed.signer_note,
+            _ => &mut parsed.time_anchor,
+        };
+        if slot.replace(value).is_some() {
+            return Err(USAGE);
+        }
+    }
+    Ok(parsed)
+}
+
+const ISSUE_FLAGS: &[&str] = &["--out", "--sealed-at", "--signer-note", "--time-anchor"];
+
+fn keygen(args: &[String]) -> Result<Outcome> {
+    let parsed = parse_issue_args(args, &["--out", "--alg"])?;
+    let (Some(out), true) = (parsed.out, parsed.positional.is_empty()) else {
+        return Err(USAGE);
+    };
+    let alg = match parsed.alg.as_deref() {
+        Some(name) => parse_algorithm(name).map_err(|error| error.code())?,
+        None => RECOMMENDED_ALGORITHM,
+    };
+    let out = Path::new(&out);
+    ensure_absent(out)?;
+    let key = SealKey::generate(alg, &now_text()?).map_err(|error| error.code())?;
+    write_new(out, key.to_key_file().as_bytes(), true)?;
+    let mut report =
+        serde_json::to_value(key.public_summary()).map_err(|_| "serialization_failed")?;
+    report["key_file"] = json!(out.display().to_string());
+    report["key_file_permissions"] = json!(if OWNER_ONLY_ENFORCED {
+        "unix_mode_0600"
+    } else {
+        "inherited_from_directory_not_checked"
+    });
+    report["private_key_printed"] = json!(false);
+    Ok((report, true))
+}
+
+fn issue(args: &[String], renewal: bool) -> Result<Outcome> {
+    let parsed = parse_issue_args(args, ISSUE_FLAGS)?;
+    let out = parsed.out.as_deref().ok_or(USAGE)?;
+    let (bundle, key_path, prior) = match (parsed.positional.as_slice(), renewal) {
+        ([bundle, key], false) => (bundle, key, None),
+        ([bundle, key, prior], true) => (bundle, key, Some(prior)),
+        _ => return Err(USAGE),
+    };
+    let out = Path::new(out);
+    ensure_absent(out)?;
+    let key_text = read_key_file(Path::new(key_path))?;
+    let key = SealKey::parse_key_file(&key_text).map_err(|error| error.code())?;
+    let bundle = read(bundle)?;
+    let prior = prior.map(|path| read_seal(path)).transpose()?;
+    let anchor = parsed
+        .time_anchor
+        .as_deref()
+        .map(|path| {
+            read_bounded(
+                path,
+                MAX_TIME_ANCHOR_FILE_BYTES,
+                "time_anchor_file_too_large",
+            )
+        })
+        .transpose()?;
+    let sealed_at = match parsed.sealed_at {
+        Some(text) => text,
+        None => now_text()?,
+    };
+    let options = IssueOptions {
+        sealed_at: &sealed_at,
+        signer_note: parsed.signer_note.as_deref(),
+        time_anchor_json: anchor.as_deref(),
+        ml_dsa_randomness: MlDsaRandomness::Hedged,
+    };
+    let issued = match prior {
+        Some(prior) => issue_renewal(&bundle, &prior, &key, &options),
+        None => issue_seal(&bundle, &key, &options),
+    };
+    let issued = match issued {
+        Ok(issued) => issued,
+        // Name the prior link so its failure is not mistaken for a bundle problem.
+        Err(IssueError::Prior(error)) => {
+            return Ok((
+                json!({"issued": false, "error": error.code(), "error_link": "prior"}),
+                false,
+            ));
+        }
+        Err(error) => return Err(error.code()),
+    };
+    write_new(out, issued.file.as_bytes(), false)?;
+    let mut report = serde_json::to_value(issued.report).map_err(|_| "serialization_failed")?;
+    report["written"] = json!(out.display().to_string());
+    Ok((report, true))
 }
 
 /// A command result: the JSON report and whether the process should exit successfully.
@@ -133,6 +266,9 @@ fn run(args: &[String]) -> Result<Outcome> {
         [command, rest @ ..] if command == "inspect-seal" => seal_report(rest, false),
         [command, rest @ ..] if command == "verify-seal" => seal_report(rest, true),
         [command, rest @ ..] if command == "verify-seal-chain" => chain_report(rest),
+        [command, rest @ ..] if command == "keygen" => keygen(rest),
+        [command, rest @ ..] if command == "seal" => issue(rest, false),
+        [command, rest @ ..] if command == "renew" => issue(rest, true),
         [command] if command == "demo" => {
             let mut report = inspect(include_str!(
                 "../../../conformance/fixtures/valid/archive-bundle.json"

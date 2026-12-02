@@ -1,6 +1,7 @@
 //! Optional offline utility. The written archive contract and schemas are authoritative.
 //! Nothing here authenticates a source, grants authority, fetches links, or executes records.
 
+pub mod issue;
 mod json;
 pub mod renewal;
 pub mod seal;
@@ -16,6 +17,10 @@ pub use renewal::{
 pub use seal::{inspect_seal_with_trust, verify_seal_envelope_with_trust};
 pub use time_anchor::{TimeAnchorTrust, TimeAttestation};
 
+pub use issue::{
+    IssueError, IssueOptions, IssueReport, IssuedFile, KEY_FILE_VERSION, PublicKeySummary,
+    RECOMMENDED_ALGORITHM, SealKey, issue_renewal, issue_seal,
+};
 pub use seal::{
     ArchiveSeal, MAX_SEAL_BYTES, MAX_SIGNER_NOTE_BYTES, MAX_TIME_ANCHOR_AUTHORITY_BYTES,
     MAX_TIME_ANCHOR_PROOF_BYTES, PREIMAGE_VERSION, ROOT_DIGEST_PREFIX, RootDigestSummary,

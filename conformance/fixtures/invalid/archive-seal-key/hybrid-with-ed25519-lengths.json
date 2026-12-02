@@ -1,0 +1,8 @@
+{
+  "key_file_version": "agentciv-archive-seal-key/0.1-draft",
+  "alg": "ed25519+ml-dsa-65",
+  "key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447",
+  "created_at": "2026-12-01T00:00:00Z",
+  "pubkey_b64": "LAXGEOGg+3pTJ9LcJ06+CpKAby3TD3zJvVJiG7kK9+E=",
+  "private_key_b64": "Y5n8cwkLdaNd0qXra5EWcaujVUPvsZwqECzH8pMnJpk="
+}

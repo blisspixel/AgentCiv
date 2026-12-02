@@ -9,18 +9,26 @@ publish = false
 
 [features]
 default = []
-# Opt-in post-quantum seal verification (ML-DSA-65 and RFC 10073 composite).
+# Opt-in post-quantum seal verification and issuing (ML-DSA-65 and RFC 10073 composite).
 # Off by default for source builds. The native release workflow builds the
-# archive binary with this feature from the next release after v0.1.4.
+# archive binary with this feature from the next release after v0.1.4, so
+# release binaries from then on verify, keygen, seal, and renew with every
+# algorithm.
 pq-seal = ["dep:ml-dsa"]
 
 [dependencies]
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 jsonschema = { version = "=0.63.1", default-features = false }
-ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"], optional = true }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["raw_value"] }
 sha2 = "=0.11.1"
+zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
+
+# Key generation reads the operating system CSPRNG. The wasm32 library build used by the
+# Cloudflare bulletin has no key generation and does not link it.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = { version = "=0.4.3", default-features = false, features = ["sys_rng"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

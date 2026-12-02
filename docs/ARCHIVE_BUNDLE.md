@@ -171,7 +171,7 @@ Earlier drafts of this document described an Ed25519-first concatenation signed 
 
 Ed25519 verification uses `ed25519-dalek` `verify_strict`: it is cofactorless, rejects small-order public keys and `R` values, and rejects non-canonical `S`. Other Ed25519 verifiers (for example WebCrypto or a Python client) can accept a slightly different set of edge-case signatures; the negative vectors below pin the set this tool rejects. ML-DSA signatures may be produced with either the hedged or deterministic FIPS 204 signing variant; verification is the same.
 
-The `pq-seal` feature is off by default for source builds. Published native binaries up to v0.1.4 do not enable it. The release and native audit workflows now build and test the `agentciv-archive` binary with `--features pq-seal` in a separate cargo invocation (so the reader's copy of the library keeps its default features) and assert that the built binary reports `pq_seal_feature_enabled: true`; the first release built this way will be the next one after v0.1.4, which is not yet released. A default build reports `ml-dsa-65` and `ed25519+ml-dsa-65` seals as `unsupported_algorithm` rather than failed or verified.
+The `pq-seal` feature is off by default for source builds. Published native binaries up to v0.1.4 do not enable it. The release and native audit workflows now build and test the `agentciv-archive` binary with `--features pq-seal` in a separate cargo invocation (so the reader's copy of the library keeps its default features) and assert that the built binary reports `pq_seal_feature_enabled: true`; the first release built this way will be the next one after v0.1.4, which is not yet released. From that release, the native binaries also run `keygen`, `seal`, and `renew` with every algorithm, including ML-DSA-65 and the hybrid (see [Issuing seals and renewals](#issuing-seals-and-renewals)). A default source build reports `ml-dsa-65` and `ed25519+ml-dsa-65` seals as `unsupported_algorithm` rather than failed or verified, and issues only Ed25519.
 
 ### Cryptographic test vectors
 
@@ -282,4 +282,54 @@ cargo run --locked -p agentciv-archive -- verify-seal BUNDLE SEAL POLICY
 cargo run --locked -p agentciv-archive --features pq-seal -- verify-seal-chain BUNDLE POLICY SEAL RENEWAL
 ```
 
-Status: renewal seals, the policy, chain verification, and transparency log and Roughtime anchor verification are implemented and tested offline. Nothing issues seals, renewals, or anchors yet, no AgentCiv log or witness is deployed, and no real Roughtime server response or real transparency log checkpoint has been checked by this tool beyond the RFC 10049 erratum examples. RFC 3161 verification and SLH-DSA remain unimplemented.
+### Issuing seals and renewals
+
+`agentciv-archive` can make keys, seals, and renewals on the local machine. These commands read and write local files only: nothing is fetched, sent, or anchored on a network service.
+
+```sh
+agentciv-archive keygen [--alg ALG] --out KEYFILE
+agentciv-archive seal BUNDLE KEYFILE --out SEAL [--sealed-at YYYY-MM-DDTHH:MM:SSZ] [--signer-note TEXT] [--time-anchor ANCHOR.json]
+agentciv-archive renew BUNDLE KEYFILE PRIOR --out RENEWAL [--sealed-at ...] [--signer-note ...] [--time-anchor ...]
+```
+
+| `--alg` | Builds that can issue it | Notes |
+| --- | --- | --- |
+| `ed25519+ml-dsa-65` | `pq-seal` | Recommended default, and what `keygen` uses when `--alg` is omitted. RFC 10073 hybrid: forging it needs both Ed25519 and ML-DSA-65 broken |
+| `ml-dsa-65` | `pq-seal` | FIPS 204 alone |
+| `ed25519` | every build | Classical only; plan to renew under a post-quantum algorithm |
+
+A build without `pq-seal` fails `keygen` without `--alg` with `unsupported_algorithm` instead of quietly choosing a classical key; pass `--alg ed25519` explicitly to make one. `slh-dsa-sha2-128s` is never issued. The native release workflow builds the archive binary with `pq-seal`, so release binaries from the next release after v0.1.4 include these commands and can issue all three algorithms. Published binaries up to v0.1.4 do not include issuing at all, and any build without `pq-seal` issues only `ed25519`.
+
+**Key file.** `keygen` writes a versioned JSON key file (`key_file_version`: `agentciv-archive-seal-key/0.1-draft`, schema [schemas/archive-seal-key.schema.json](../schemas/archive-seal-key.schema.json), fixture [conformance/fixtures/valid/archive-seal-key.json](../conformance/fixtures/valid/archive-seal-key.json) with a public test key) and prints only its public part.
+
+| Field | Meaning |
+| --- | --- |
+| `key_file_version` | `agentciv-archive-seal-key/0.1-draft` |
+| `alg` | `ed25519`, `ml-dsa-65`, or `ed25519+ml-dsa-65` |
+| `key_id` | `SHA-256(alg \|\| ":" \|\| pubkey_bytes)` in lowercase hex, the same `key_id` its seals carry |
+| `created_at` | `YYYY-MM-DDTHH:MM:SSZ` from the local clock when the file was made; not evidence of anything |
+| `pubkey_b64` | Canonical base64 public key, laid out as in a seal |
+| `private_key_b64` | Canonical base64 private key: the 32-byte RFC 8032 Ed25519 secret key, the 32-byte FIPS 204 ML-DSA-65 seed `xi`, or for the hybrid the 64-byte RFC 10073 private key (ML-DSA-65 seed, then Ed25519 secret key) |
+
+Reading a key file rejects unknown or duplicate members, a wrong version, a non-canonical `created_at` or base64, a wrong private key length, and a `pubkey_b64` or `key_id` that the private key does not derive (`invalid_key_file`, `invalid_created_at`, `invalid_base64`, `invalid_private_key_length`, `key_material_mismatch`). A key file for an algorithm this build cannot issue fails with `unsupported_algorithm`. Key files are bounded to 16 KiB (`key_file_too_large`).
+
+**File handling.** Every output (key file, seal, renewal) is written to a temporary file in the destination directory, flushed, and then hard-linked into place, so no reader sees a partial file and an existing path is never replaced (`output_exists`, checked before a key is generated or anything is signed). The destination file system must support hard links; FAT and exFAT do not (`output_unwritable`). On Unix the key file is created with mode `0600`, and `seal` and `renew` refuse a key file with any group or other permission bit (`key_file_permissions_too_open`); `0400` is accepted. On Windows the tool does not set or check permissions: the key file inherits the access control list of its directory, so keep it in a directory only you can read, such as your user profile. Neither platform's check covers the owning account, backups, synchronization services, or copies. There is no passphrase encryption. Protection at rest relies on these file permissions and on the operator's own disk encryption. Keep the key file offline (for example on removable media or a machine that is not networked) except while sealing, and do not put it in a synchronized folder or a repository. The tool zeroizes private key buffers it holds when they are dropped, as a best effort: process memory, swap, crash dumps, and file system copies are outside its control. New keys come from the operating system random number generator (`getrandom`); if it fails, `keygen` stops with `randomness_unavailable`, and so do `seal` and `renew` with an ML-DSA-65 or hybrid key.
+
+**Signing.** `seal` builds the [seal preimage](#ascii-seal-preimage) and `renew` the [renewal preimage](#renewal-seals), and both sign it with the constructions in [Signature constructions](#signature-constructions). Ed25519 is deterministic. ML-DSA-65 (alone and inside the hybrid) uses the hedged FIPS 204 `ML-DSA.Sign`, the standard's recommended default, through the `ml-dsa` crate's own `sign_randomized`: each signature mixes in 32 fresh bytes from the operating system random number generator (`getrandom`), which hardens signing against fault and side-channel attacks. Issued ML-DSA-65 and hybrid signatures are therefore not byte-reproducible: signing the same bundle twice gives two different valid files. Verification is unaffected. The library keeps a deterministic mode (the crate's `sign_deterministic`, `rnd` = 32 zero bytes) only so the recorded test vectors regenerate exactly; the command line never uses it. `--sealed-at` defaults to the local clock. Either way it is the signer's claim, reported as `"sealed_at_basis": "signer_claimed"`. Every issued file is checked with the same verifier `verify-seal` and `verify-seal-chain` use before anything is written (`"self_verified": true`); a file that does not verify is not written (`self_verification_failed`).
+
+`renew` takes the previous link, the original seal or an earlier renewal, and refuses it unless it passes structural checks for the same bundle and its own signature verifies in this build. A prior-link failure prints `{"issued": false, "error": CODE, "error_link": "prior"}` and exits nonzero, so it is not mistaken for a bundle problem. The renewal commits to the exact bytes of that file, so keep it byte for byte.
+
+**Time anchors.** Issuing never asks a time-stamping service, Roughtime server, or transparency log for anything. The report's `preimage_sha256` is the digest an anchor must bind. The preimage depends only on the bundle, algorithm, `key_id`, and `sealed_at`, not on the signature, so a caller who later obtains an anchor for that digest can run the same command again with the same `--sealed-at` plus `--time-anchor ANCHOR.json` (a `time_anchor` object as in [the table above](#optional-trusted-time-anchor-time_anchor)) and get a seal with the same preimage and the anchor attached. For Ed25519 the signature bytes are identical; for ML-DSA-65 and the hybrid the new file carries a different, equally valid signature, so keep the anchored file and renew that one, because a renewal commits to exact file bytes. The anchor's `anchored_digest_sha256` must equal that preimage digest (`time_anchor_digest_mismatch`), its shape is checked (`invalid_time_anchor`, `time_anchor_file_too_large` at 32 KiB), and it is reported as `"time_anchor_verification": "not_attempted"`: issuing binds it but does not judge it. Verify it with `verify-seal` or `verify-seal-chain` and a policy holding the trust roots you choose.
+
+The issuing report also carries `kind`, `alg`, `key_id`, `bundle_sha256`, `root_digest_sha256`, `record_count`, `prior_seal_sha256`, `file_sha256` (the digest a later renewal commits to), `pq_seal_feature_enabled`, `"source_authenticity": "key_possession_only"`, `"authority_transferred": false`, and `written`. `keygen` prints `key_file_version`, `alg`, `key_id`, `pubkey_b64`, `created_at`, `key_file`, `key_file_permissions` (`unix_mode_0600` or `inherited_from_directory_not_checked`), and `"private_key_printed": false`.
+
+**What issuing does and does not establish.**
+
+- Key custody is the operator's. Whoever holds a key file can make seals under its `key_id`; AgentCiv keeps no copy, cannot revoke a key, and publishes no key list. After a leak, stop using the key and renew what matters under a new key. A verifier cannot tell a thief's later seal from yours by the signature, and only time anchors made before the leak can separate them.
+- A verified seal shows that the holder of the key signed those exact preimage bytes. It does not show who the holder is, that they had authority over the records, that the records are true, that copying is permitted, or when the signature was made.
+- Withdrawal cannot recall a seal. Deleting a key file, a seal, or a renewal does not remove copies that others already hold, and those copies keep verifying. A renewal adds a link; it never replaces an earlier one.
+- A `key_id` is a stable pseudonym. Using one key for seals in different worlds links them.
+
+[conformance/vectors/archive-seal-issuing-vectors.json](../conformance/vectors/archive-seal-issuing-vectors.json) records key files built from the public test keys in the crypto vectors, the exact seal and renewal file bytes issued from them (the seals equal the positive crypto vectors), and invalid key files with expected codes and whether the schema alone rejects them. The tests in [tools/agentciv-archive/tests/issue.rs](../tools/agentciv-archive/tests/issue.rs) also regenerate every valid seal chain file in the renewal vectors byte for byte, anchors included, from the recorded key derivations.
+
+Status: renewal seals, the policy, chain verification, transparency log and Roughtime anchor verification, and offline issuing of keys, seals, and renewals are implemented and tested. Issuing is not in any released binary yet (the release workflow builds it, with `pq-seal`, into the next release after v0.1.4), and AgentCiv has not created a project key or issued a real seal. Nothing issues time anchors, no AgentCiv log or witness is deployed, and no real Roughtime server response or real transparency log checkpoint has been checked by this tool beyond the RFC 10049 erratum examples. RFC 3161 verification and SLH-DSA remain unimplemented.

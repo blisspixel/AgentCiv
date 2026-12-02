@@ -459,7 +459,7 @@ pub struct SealChainReport {
     pub authority_transferred: bool,
 }
 
-struct CheckedLink {
+pub(crate) struct CheckedLink {
     kind: &'static str,
     file_sha256: String,
     prior_seal_sha256: Option<String>,
@@ -471,7 +471,7 @@ struct CheckedLink {
     anchor: AnchorOutcome,
 }
 
-fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> {
+pub(crate) fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> {
     if input.len() > MAX_SEAL_BYTES {
         return Err(SealError::SealTooLarge);
     }
@@ -482,12 +482,14 @@ fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> 
     serde_json::from_value(value).map_err(|_| SealError::InvalidRenewalSchema)
 }
 
-fn check_renewal<V: SealVerifier + ?Sized>(
+/// Check one renewal link. With `trust = None` a present anchor is checked for structure and
+/// digest binding only (`not_attempted`), as the issuing self-check needs.
+pub(crate) fn check_renewal<V: SealVerifier + ?Sized>(
     summary: &RootDigestSummary,
     input: &str,
     expected_prior: &str,
     verifier: &V,
-    trust: &TimeAnchorTrust,
+    trust: Option<&TimeAnchorTrust>,
 ) -> Result<CheckedLink, SealError> {
     let renewal = parse_renewal_document(input)?;
     let (pubkey, signature) = check_signed_fields(
@@ -518,7 +520,7 @@ fn check_renewal<V: SealVerifier + ?Sized>(
         validate_time_anchor(anchor, &preimage_sha256)?;
     }
     verifier.verify(renewal.alg, &pubkey, preimage.as_bytes(), &signature)?;
-    let anchor = anchor_outcome(renewal.time_anchor.as_ref(), Some(trust));
+    let anchor = anchor_outcome(renewal.time_anchor.as_ref(), trust);
     if let Some(error) = anchor.failure() {
         return Err(error);
     }
@@ -602,8 +604,14 @@ pub fn verify_seal_chain<V: SealVerifier + ?Sized>(
     for (offset, input) in renewal_inputs.iter().enumerate() {
         let index = offset + 1;
         checked.push(
-            check_renewal(&summary, input, &hashes[index - 1], verifier, &policy.trust)
-                .map_err(at(index))?,
+            check_renewal(
+                &summary,
+                input,
+                &hashes[index - 1],
+                verifier,
+                Some(&policy.trust),
+            )
+            .map_err(at(index))?,
         );
     }
     let evidence: Vec<LinkEvidence> = checked

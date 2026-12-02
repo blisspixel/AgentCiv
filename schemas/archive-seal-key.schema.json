@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/archive-seal-key.schema.json",
+  "title": "AgentCiv offline archive seal key file, draft 0.1",
+  "description": "A local private signing key file for issuing archive seals and renewals. It holds secret key material: keep it owner-only and never publish it. Only the alg, key_id, and pubkey_b64 values are public. Runtime checks must also verify canonical base64 and that pubkey_b64 and key_id are the ones the private key derives.",
+  "type": "object",
+  "required": [
+    "key_file_version",
+    "alg",
+    "key_id",
+    "created_at",
+    "pubkey_b64",
+    "private_key_b64"
+  ],
+  "properties": {
+    "key_file_version": {
+      "const": "agentciv-archive-seal-key/0.1-draft"
+    },
+    "alg": {
+      "description": "Seal algorithm this key signs with. ed25519+ml-dsa-65 (RFC 10073 id-MLDSA65-Ed25519-SHA512) is the recommended default where post-quantum issuing is available.",
+      "type": "string",
+      "enum": [
+        "ed25519",
+        "ml-dsa-65",
+        "ed25519+ml-dsa-65"
+      ]
+    },
+    "key_id": {
+      "description": "Lowercase hex SHA-256(alg || \":\" || public key bytes), the same key_id a seal carries.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "created_at": {
+      "description": "When the key file was made, by the clock of the machine that made it. Not evidence of anything.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "pubkey_b64": {
+      "description": "Canonical RFC 4648 base64 public key bytes, laid out exactly as in a seal's pubkey_b64.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "private_key_b64": {
+      "description": "Canonical RFC 4648 base64 private key bytes. ed25519: the 32-byte RFC 8032 secret key. ml-dsa-65: the 32-byte FIPS 204 seed xi. ed25519+ml-dsa-65: the 64-byte RFC 10073 private key, the ML-DSA-65 seed followed by the Ed25519 secret key.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "ed25519"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pubkey_b64": {
+            "minLength": 44,
+            "maxLength": 44
+          },
+          "private_key_b64": {
+            "minLength": 44,
+            "maxLength": 44
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "ml-dsa-65"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pubkey_b64": {
+            "minLength": 2604,
+            "maxLength": 2604
+          },
+          "private_key_b64": {
+            "minLength": 44,
+            "maxLength": 44
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "alg": {
+            "const": "ed25519+ml-dsa-65"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pubkey_b64": {
+            "minLength": 2648,
+            "maxLength": 2648
+          },
+          "private_key_b64": {
+            "minLength": 88,
+            "maxLength": 88
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}
