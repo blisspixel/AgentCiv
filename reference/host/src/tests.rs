@@ -20,6 +20,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         visibility,
         retention_seconds: 60,
         max_payload_bytes: 1024,
+        signing_keys: Vec::new(),
         credentials: vec![
             Credential {
                 principal: "agent:abc123".to_owned(),

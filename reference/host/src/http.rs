@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::signature::{CLOCK_SKEW_SECONDS, NONCE_TTL_SECONDS, PREIMAGE_DOMAIN, RegisteredKey};
 use crate::store::{
     CheckpointError, CollaborateError, PrefixCondition, PrefixConditionError, ReadError, Store,
     SubmitError,
@@ -21,6 +22,9 @@ use crate::validate::{
     collaboration_error, exact_integers, message_error, parse_unique_json, world_matches,
 };
 use crate::{Credential, Visibility};
+
+mod auth;
+use auth::identify;
 
 #[derive(Clone)]
 pub struct App {
@@ -31,6 +35,7 @@ pub struct App {
     pub max_payload: usize,
     pub origin: String,
     pub credentials: Arc<[Credential]>,
+    pub signing_keys: Arc<[RegisteredKey]>,
     pub store: Store,
 }
 
@@ -104,6 +109,26 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             capabilities.push(json!("world.charter"));
         }
     }
+    if !app.signing_keys.is_empty() {
+        let mut algorithms = Vec::new();
+        for key in app.signing_keys.iter() {
+            if !algorithms.contains(&key.alg.as_str()) {
+                algorithms.push(key.alg.as_str());
+            }
+        }
+        algorithms.sort_unstable();
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("auth.signature"));
+        }
+        authentication["signature"] = json!({
+            "preimage": PREIMAGE_DOMAIN,
+            "algorithms": algorithms,
+            "canonical_origin": app.origin,
+            "clock_skew_seconds": CLOCK_SKEW_SECONDS,
+            "nonce_ttl_seconds": NONCE_TTL_SECONDS
+        });
+        descriptor["authentication"] = authentication.clone();
+    }
     if app.visibility == Visibility::Members {
         endpoints["checkpoint"] = json!(format!("{}/checkpoint", app.origin));
         authentication["checkpoint"] = json!("bearer");
@@ -159,45 +184,37 @@ async fn charter_response(app: &App, digest: Option<String>, cache: &'static str
     }
 }
 
-async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::UNAUTHORIZED,
-                "authentication_required",
-                "Authentication required",
-            ),
-        )
-        .await;
+async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri, body: Body) -> Response {
+    let (credential, pending) = match identify(&app, &headers, "POST", &uri, body).await {
+        Ok(resolved) => resolved,
+        Err(response) => return *response,
     };
     if !credential.write {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "Write access is required",
-            ),
-        )
-        .await;
+        return pending
+            .refuse(
+                app.max_payload,
+                problem(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Write access is required",
+                ),
+            )
+            .await;
     }
     let condition = parse_prefix_condition(&headers);
     if condition.is_some() && !credential.read {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "Read access is required",
-            ),
-        )
-        .await;
+        return pending
+            .refuse(
+                app.max_payload,
+                problem(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Read access is required",
+                ),
+            )
+            .await;
     }
-    let bytes = match read_body(body, app.max_payload).await {
+    let bytes = match pending.bytes(app.max_payload).await {
         Ok(bytes) => bytes,
         Err(response) => return *response,
     };
@@ -230,45 +247,42 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> 
     }
 }
 
-async fn collaborate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::UNAUTHORIZED,
-                "authentication_required",
-                "Authentication required",
-            ),
-        )
-        .await;
+async fn collaborate(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Body,
+) -> Response {
+    let (credential, pending) = match identify(&app, &headers, "POST", &uri, body).await {
+        Ok(resolved) => resolved,
+        Err(response) => return *response,
     };
     if !credential.write {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "Write access is required",
-            ),
-        )
-        .await;
+        return pending
+            .refuse(
+                app.max_payload,
+                problem(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Write access is required",
+                ),
+            )
+            .await;
     }
     let condition = parse_prefix_condition(&headers);
     if condition.is_some() && !credential.read {
-        return refuse_unread(
-            body,
-            app.max_payload,
-            problem(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "Read access is required",
-            ),
-        )
-        .await;
+        return pending
+            .refuse(
+                app.max_payload,
+                problem(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Read access is required",
+                ),
+            )
+            .await;
     }
-    let bytes = match read_body(body, app.max_payload).await {
+    let bytes = match pending.bytes(app.max_payload).await {
         Ok(bytes) => bytes,
         Err(response) => return *response,
     };
@@ -312,14 +326,13 @@ async fn collaborate(State(app): State<Arc<App>>, headers: HeaderMap, body: Body
 async fn events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    uri: Uri,
     query: Result<Query<EventQuery>, QueryRejection>,
+    body: Body,
 ) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
     };
     let principal = credential.principal.clone();
     let can_read = credential.read;
@@ -353,14 +366,13 @@ async fn events(
 async fn changes(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    uri: Uri,
     query: Result<Query<ChangeQuery>, QueryRejection>,
+    body: Body,
 ) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
     };
     let principal = credential.principal.clone();
     let can_read = credential.read;
@@ -434,14 +446,13 @@ pub struct CheckpointQuery {
 async fn checkpoint(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
+    uri: Uri,
     query: Result<Query<CheckpointQuery>, QueryRejection>,
+    body: Body,
 ) -> Response {
-    let Some(credential) = authenticate(&headers, &app.credentials) else {
-        return problem(
-            StatusCode::UNAUTHORIZED,
-            "authentication_required",
-            "Authentication required",
-        );
+    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+        Ok((credential, _)) => credential,
+        Err(response) => return *response,
     };
     if !credential.read {
         return problem(

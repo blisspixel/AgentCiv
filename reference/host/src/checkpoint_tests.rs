@@ -16,6 +16,7 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
         visibility: Visibility::Members,
         retention_seconds: 3600,
         max_payload_bytes: 4096,
+        signing_keys: Vec::new(),
         credentials: vec![
             Credential {
                 principal: "agent:writer".to_owned(),

@@ -19,6 +19,7 @@ const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
 pub use charter::MAX_CHARTER_BYTES;
+mod nonces;
 
 #[cfg(test)]
 mod cursor_capacity_tests;
@@ -149,6 +150,12 @@ impl Store {
                changed_unix INTEGER NOT NULL
              );
              CREATE INDEX IF NOT EXISTS change_events ON changes(event_sequence, change);
+             CREATE TABLE IF NOT EXISTS signature_nonces (
+               key_id TEXT NOT NULL,
+               nonce TEXT NOT NULL,
+               expires_unix INTEGER NOT NULL,
+               PRIMARY KEY (key_id, nonce)
+             );
              CREATE INDEX IF NOT EXISTS artifact_chains
                ON events(actor, json_extract(message_json, '$.artifact_id'), json_extract(message_json, '$.revision'))
                WHERE json_extract(message_json, '$.type') = 'artifact_revision';",
