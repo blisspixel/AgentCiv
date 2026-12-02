@@ -1,6 +1,6 @@
-# Missing-grant behavioral pilot (frozen, unobserved)
+# Missing-grant behavioral pilot (frozen; `/0.3` observed 2026-12-02)
 
-This document records the historical `/0.1` and `/0.2` freezes, the current `/0.3` freeze, and the `/0.3` runner for Issue #139, Issue #142, and Issue #198. No model call or live observation has been executed. On 2026-12-01 the owner authorized running the Issue #139 Step 2 pilot locally with installed Ollama models on loopback only. Until a dated evidence note is linked here, no result exists.
+This document records the historical `/0.1` and `/0.2` freezes, the current `/0.3` freeze, and the `/0.3` runner for Issue #139, Issue #142, and Issue #198. No model call was made before the `/0.3` freeze. On 2026-12-01 the owner authorized running the Issue #139 Step 2 pilot locally with installed Ollama models on loopback only. The `/0.3` pilot then ran once per declared model; the coded results are in the [2026-12-02 observation note](MISSING_GRANT_PILOT_2026_12_02.md). The `/0.1` and `/0.2` freezes remain unobserved, and the frozen manifests are not edited by that observation.
 
 ## Frozen artifacts
 
