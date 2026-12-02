@@ -177,6 +177,7 @@ fn sync_tx(
         params![sequence, id, event.to_string(), leaf],
     )
     .map_err(|_| StoreError::Storage)?;
+    super::record_change(conn, sequence, "recorded", now)?;
     let digest = next
         .as_ref()
         .map(|(digest, _, _)| digest.clone())

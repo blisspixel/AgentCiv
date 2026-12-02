@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/change-page.schema.json",
+  "title": "AgentCiv HTTP Commons ordered change page, draft 0.1",
+  "type": "object",
+  "required": ["protocol_version", "type", "world", "changes", "next_cursor", "has_more"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "change_page"},
+    "world": {"type": "string", "minLength": 1},
+    "changes": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["change", "changed_at", "event"],
+        "properties": {
+          "change": {"enum": ["recorded", "withdrawn", "redacted"]},
+          "changed_at": {"type": "string", "format": "date-time"},
+          "event": {"$ref": "event.schema.json"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "next_cursor": {"type": "string", "minLength": 1},
+    "has_more": {"type": "boolean"}
+  },
+  "additionalProperties": true
+}

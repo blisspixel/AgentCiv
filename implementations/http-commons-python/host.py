@@ -734,6 +734,7 @@ class Store:
                     """,
                     (sequence, event_id, json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False), now),
                 )
+                self._record_change(connection, sequence, "recorded", now)
                 for key, value in (("charter_sha256", digest), ("charter_media_type", media),
                                    ("charter_version", str(version)), ("charter_previous_sha256", previous or ""),
                                    ("charter_changed_at", timestamp)):
@@ -878,16 +879,44 @@ class Store:
                 media_type TEXT NOT NULL,
                 bytes BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS changes (
+                change_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_sequence INTEGER NOT NULL,
+                change TEXT NOT NULL,
+                changed_unix INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS change_events ON changes(event_sequence, change);
             CREATE INDEX IF NOT EXISTS artifact_chains
                 ON events(actor, json_extract(message_json, '$.artifact_id'), json_extract(message_json, '$.revision'))
                 WHERE json_extract(message_json, '$.type') = 'artifact_revision';
             """
         )
 
-        for table, column, kind in (("cursors", "prefix_sha256", "TEXT"), ("cursor_owners", "view_revision", "INTEGER"), ("cursor_owners", "view_fingerprint", "TEXT")):
+        for table, column, kind in (("cursors", "prefix_sha256", "TEXT"), ("cursor_owners", "view_revision", "INTEGER"), ("cursor_owners", "view_fingerprint", "TEXT"), ("cursors", "feed", "TEXT")):
             columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        # A history written before the change stream gets one `recorded` row per event, in
+        # sequence order and stamped with the event's own time, then one row per current
+        # tombstone stamped now, because the removal time was not kept. Idempotent.
+        connection.execute(
+            """
+            INSERT INTO changes (event_sequence, change, changed_unix)
+            SELECT sequence, 'recorded', created_unix FROM events
+            WHERE NOT EXISTS (SELECT 1 FROM changes WHERE event_sequence = events.sequence AND change = 'recorded')
+            ORDER BY sequence
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO changes (event_sequence, change, changed_unix)
+            SELECT sequence, CASE json_extract(event_json, '$.kind') WHEN 'artifact.withdrawn' THEN 'withdrawn' ELSE 'redacted' END, ?
+            FROM events WHERE json_extract(event_json, '$.kind') IN ('artifact.withdrawn', 'event.redacted')
+              AND NOT EXISTS (SELECT 1 FROM changes WHERE event_sequence = events.sequence AND change <> 'recorded')
+            ORDER BY sequence
+            """,
+            (self.clock(),),
+        )
 
     def submit(
         self,
@@ -996,6 +1025,7 @@ class Store:
                 now,
             ),
         )
+        self._record_change(connection, sequence, "recorded", now)
         connection.execute(
             """
             INSERT INTO retries (principal, message_id, request_bytes, receipt_json, created_unix)
@@ -1122,6 +1152,7 @@ class Store:
                 "UPDATE events SET event_json = ? WHERE sequence = ?",
                 (json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False), int(row["sequence"])),
             )
+            self._record_change(connection, int(row["sequence"]), "withdrawn", now)
             receipt = {
                 "protocol_version": PROTOCOL_VERSION,
                 "type": "receipt",
@@ -1315,7 +1346,15 @@ class Store:
                 now,
             ),
         )
+        self._record_change(connection, sequence, "recorded", now)
         return receipt
+
+    @staticmethod
+    def _record_change(connection: sqlite3.Connection, sequence: int, change: str, now: int) -> None:
+        connection.execute(
+            "INSERT INTO changes (event_sequence, change, changed_unix) VALUES (?, ?, ?)",
+            (sequence, change, now),
+        )
 
     def read_page(self, principal: str, after: str | None, can_read: bool, prefix: bool = False) -> JsonObject:
         if not can_read:
@@ -1348,7 +1387,7 @@ class Store:
             if not after:
                 raise InvalidCursor
             row = connection.execute(
-                "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?",
+                "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ? AND feed IS NULL",
                 (after,),
             ).fetchone()
             if row is None:
@@ -1406,6 +1445,87 @@ class Store:
             page.update(prefix_validation="prefix-view/0.1-experimental", validated_prefix_sha256=validated_prefix, prefix_sha256=next_prefix)
         return page
 
+    def read_changes(self, principal: str, after: str | None, can_read: bool) -> JsonObject:
+        """Read the ordered change stream (`events.changes`) under the `/events` rules."""
+        if not can_read:
+            raise ReadForbidden
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                page = self._read_changes(connection, principal, after)
+                connection.execute("COMMIT")
+                return page
+            except (InvalidCursor, ReadForbidden, CursorExpired, CursorCapacity, StorageFailure):
+                _rollback(connection)
+                raise
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def _read_changes(self, connection: sqlite3.Connection, principal: str, after: str | None) -> JsonObject:
+        visibility = self._required_meta(connection, "visibility")
+        revision = int(self._required_meta(connection, "policy_revision"))
+        owner = connection.execute("SELECT view_revision FROM cursor_owners WHERE principal = ?", (principal,)).fetchone()
+        if owner is not None and owner[0] is not None:
+            revision = int(owner[0])
+        start = 0
+        if after is not None:
+            if not after:
+                raise InvalidCursor
+            row = connection.execute(
+                "SELECT principal, last_sequence, revision FROM cursors WHERE token = ? AND feed = 'changes'",
+                (after,),
+            ).fetchone()
+            if row is None:
+                raise InvalidCursor
+            if row["principal"] != principal:
+                raise ReadForbidden("Cursor belongs to another principal")
+            if int(row["revision"]) != revision:
+                raise CursorExpired
+            start = int(row["last_sequence"])
+        rows = connection.execute(
+            """
+            SELECT changes.change_seq, changes.change, changes.changed_unix,
+                   events.actor, events.event_json, events.message_json
+            FROM changes JOIN events ON events.sequence = changes.event_sequence
+            WHERE changes.change_seq > ? ORDER BY changes.change_seq ASC
+            """,
+            (start,),
+        )
+        entries: list[JsonObject] = []
+        last = start
+        has_more = False
+        for row in rows:
+            actor = row["actor"]
+            if not isinstance(actor, str):
+                raise StorageFailure
+            # The event's current audience decides; a hidden change leaves no trace.
+            if not visible_to(visibility, principal, actor, parse_object(str(row["message_json"]))):
+                continue
+            if len(entries) == PAGE_LIMIT:
+                has_more = True
+                break
+            try:
+                changed_at = unix_to_rfc3339(int(row["changed_unix"]))
+            except (OverflowError, OSError, ValueError) as error:
+                raise StorageFailure from error
+            entries.append({"change": str(row["change"]), "changed_at": changed_at,
+                            "event": parse_object(str(row["event_json"]))})
+            last = int(row["change_seq"])
+        rows.close()
+        token = self._cursor_at(connection, principal, revision, last, None, "changes")
+        return {
+            "protocol_version": PROTOCOL_VERSION,
+            "type": "change_page",
+            "world": self.config.world_id,
+            "changes": entries,
+            "next_cursor": token,
+            "has_more": has_more,
+        }
+
     def _prefix_digest(self, connection: sqlite3.Connection, principal: str, visibility: str, boundary: int) -> str:
         digest = hashlib.sha256(b"agentciv-prefix/0.1\0")
         count = total = 0
@@ -1434,7 +1554,7 @@ class Store:
         if owner is not None and owner[0] is not None:
             revision = int(owner[0])
         row = connection.execute(
-            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?",
+            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ? AND feed IS NULL",
             (condition.cursor,),
         ).fetchone()
         if row is None or row["principal"] != principal or int(row["revision"]) != revision:
@@ -1469,10 +1589,12 @@ class Store:
             raise CursorCapacity
         connection.execute("INSERT INTO cursor_owners(principal) VALUES (?)", (principal,))
 
-    def _cursor_at(self, connection: sqlite3.Connection, principal: str, revision: int, last_sequence: int, prefix: str | None = None) -> str:
+    def _cursor_at(self, connection: sqlite3.Connection, principal: str, revision: int, last_sequence: int,
+                   prefix: str | None = None, feed: str | None = None) -> str:
+        """`feed` is None for event cursors and "changes" for the change stream; the feeds never mix."""
         saved = connection.execute(
-            "SELECT token FROM cursors WHERE principal = ? AND revision = ? AND last_sequence = ? AND prefix_sha256 IS ? LIMIT 1",
-            (principal, revision, last_sequence, prefix),
+            "SELECT token FROM cursors WHERE principal = ? AND revision = ? AND last_sequence = ? AND prefix_sha256 IS ? AND feed IS ? LIMIT 1",
+            (principal, revision, last_sequence, prefix, feed),
         ).fetchone()
         if saved is not None:
             return str(saved[0])
@@ -1486,10 +1608,10 @@ class Store:
         token = secrets.token_urlsafe(24)
         connection.execute(
                 """
-                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (token, principal, last_sequence, revision, prefix),
+                (token, principal, last_sequence, revision, prefix, feed),
         )
         return token
 
@@ -1603,11 +1725,13 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.references",
                 "events.prefix.validate",
                 "submit.prefix.condition",
+                "events.changes",
             ],
             "endpoints": {
                 "events": f"{self.origin}/events",
                 "submit": f"{self.origin}/submit",
                 "collaborate": f"{self.origin}/collaborate",
+                "changes": f"{self.origin}/changes",
             },
             "history": {
                 "visibility": self.config.visibility,
@@ -1617,6 +1741,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "events": "bearer",
                 "submit": "bearer",
                 "collaborate": "bearer",
+                "changes": "bearer",
                 "outside_systems": "not_granted",
             },
             "limits": {"max_payload_bytes": self.config.max_payload_bytes,
@@ -1669,6 +1794,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/charter" or path.path.startswith("/charter/sha256/"):
             self._charter(path.path)
+            return
+        if path.path == "/changes":
+            self._changes(path.query)
             return
         self._problem(404, "not_found", "Not found")
 
@@ -1744,6 +1872,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
+    def _changes(self, query: str) -> None:
+        server = self._commons()
+        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        if credential is None:
+            self._problem(401, "authentication_required", "Authentication required")
+            return
+        values = urllib.parse.parse_qs(query, keep_blank_values=True).get("after")
+        after = None if values is None else values[0] if len(values) == 1 else ""
+        try:
+            page = server.store.read_changes(credential.principal, after, credential.read)
+        except ReadForbidden as error:
+            self._problem(403, "forbidden", error.title)
+            return
+        except InvalidCursor:
+            self._problem(400, "invalid_cursor", "Cursor is malformed")
+            return
+        except CursorExpired:
+            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+            return
+        except CursorCapacity:
+            self._problem(429, "cursor_capacity", "Caller cursor capacity is exhausted")
+            return
+        except StorageFailure:
+            self._problem(500, "storage_failed", "Changes could not be read")
+            return
+        self._json(200, page)
 
     def _parse_prefix_condition(self) -> PrefixCondition | None:
         sha_values = self.headers.get_all("AgentCiv-If-Prefix-Sha256") or []

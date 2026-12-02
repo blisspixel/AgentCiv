@@ -18,6 +18,7 @@ REQUIRED_PATHS = (
     "/events",
     "/submit",
     "/collaborate",
+    "/changes",
 )
 
 CORE_ERROR_CODES = (
@@ -44,6 +45,7 @@ REFERENCED_SCHEMAS = (
     "event.schema.json",
     "event-page.schema.json",
     "prefix-page.schema.json",
+    "change-page.schema.json",
     "problem.schema.json",
     "collaboration-artifact.schema.json",
     "collaboration-objection.schema.json",

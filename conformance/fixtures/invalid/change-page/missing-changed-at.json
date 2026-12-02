@@ -1,0 +1,1 @@
+{"protocol_version": "0.1-draft", "type": "change_page", "world": "civ:earth-17", "changes": [{"change": "recorded", "event": {"protocol_version": "0.1-draft", "type": "event", "id": "event:a1", "world": "civ:earth-17", "sequence": 7, "timestamp": "2026-12-01T00:00:00Z", "kind": "artifact.withdrawn", "body": {}}}], "next_cursor": "c", "has_more": false}

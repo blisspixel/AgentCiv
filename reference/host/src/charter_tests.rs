@@ -160,6 +160,27 @@ async fn charter_is_content_addressed_and_its_change_is_visible_to_every_reader(
         assert_eq!(events[1]["body"]["charter"]["previous_sha256"], old);
         assert_eq!(events[1]["body"]["charter"]["sha256"], new);
         assert!(events[1]["sequence"].as_i64() > events[0]["sequence"].as_i64());
+        // A charter change made after the change stream exists is recorded there in order.
+        let changes = body_json(
+            client()
+                .get(format!("{url}/changes"))
+                .header(AUTHORIZATION, "Bearer token-reader")
+                .send()
+                .unwrap(),
+        );
+        let entries: Vec<(Value, Value)> = changes["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["change"].clone(), entry["event"]["sequence"].clone()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                (json!("recorded"), events[0]["sequence"].clone()),
+                (json!("recorded"), events[1]["sequence"].clone())
+            ]
+        );
         let current = client().get(format!("{url}/charter")).send().unwrap();
         assert_eq!(current.bytes().unwrap().as_ref(), second);
         let earlier = client()

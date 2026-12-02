@@ -42,6 +42,7 @@ pub fn router(app: App) -> Router {
         .route("/events", get(events))
         .route("/charter", get(current_charter))
         .route("/charter/sha256/{digest}", get(charter_version))
+        .route("/changes", get(changes))
         .route("/checkpoint", get(checkpoint))
         .with_state(Arc::new(app))
 }
@@ -50,12 +51,14 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
     let mut endpoints = json!({
         "events": format!("{}/events", app.origin),
         "submit": format!("{}/submit", app.origin),
-        "collaborate": format!("{}/collaborate", app.origin)
+        "collaborate": format!("{}/collaborate", app.origin),
+        "changes": format!("{}/changes", app.origin)
     });
     let mut authentication = json!({
         "events": "bearer",
         "submit": "bearer",
         "collaborate": "bearer",
+        "changes": "bearer",
         "outside_systems": "not_granted"
     });
     let mut descriptor = json!({
@@ -70,7 +73,8 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.submit",
             "collaboration.references",
             "events.prefix.validate",
-            "submit.prefix.condition"
+            "submit.prefix.condition",
+            "events.changes"
         ],
         "endpoints": endpoints,
         "history": {
@@ -341,6 +345,41 @@ async fn events(
         }
     })
     .await;
+    read_response(page, "Events could not be read")
+}
+
+/// `events.changes`: the ordered change stream. Checks run in the same order as `/events`.
+async fn changes(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    query: Result<Query<ChangeQuery>, QueryRejection>,
+) -> Response {
+    let Some(credential) = authenticate(&headers, &app.credentials) else {
+        return problem(
+            StatusCode::UNAUTHORIZED,
+            "authentication_required",
+            "Authentication required",
+        );
+    };
+    let principal = credential.principal.clone();
+    let can_read = credential.read;
+    let world_id = app.world_id.clone();
+    let store = app.store.clone();
+    let after = match query {
+        Ok(Query(query)) => query.after,
+        Err(_) => Some(String::new()),
+    };
+    let page = tokio::task::spawn_blocking(move || {
+        store.read_changes(&principal, &world_id, after.as_deref(), can_read)
+    })
+    .await;
+    read_response(page, "Changes could not be read")
+}
+
+fn read_response(
+    page: Result<Result<Value, ReadError>, tokio::task::JoinError>,
+    storage_title: &'static str,
+) -> Response {
     match page {
         Ok(Ok(body)) => json_no_store(StatusCode::OK, body),
         Ok(Err(ReadError::InvalidCursor)) => problem(
@@ -381,7 +420,7 @@ async fn events(
         Ok(Err(ReadError::Storage)) | Err(_) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "storage_failed",
-            "Events could not be read",
+            storage_title,
         ),
     }
 }
@@ -676,6 +715,11 @@ pub struct EventQuery {
 async fn refuse_unread(body: Body, limit: usize, response: Response) -> Response {
     let _ = axum::body::to_bytes(body, limit).await;
     response
+}
+
+#[derive(Deserialize)]
+pub struct ChangeQuery {
+    after: Option<String>,
 }
 
 async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Box<Response>> {
