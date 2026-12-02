@@ -1,5 +1,6 @@
 # Type check for the maintained Python. This file does not make a
-# Python package. The host process imports only the standard library.
+# Python package. The host process imports only the standard library,
+# plus the optional `cryptography` package for signed requests.
 
 [tool.mypy]
 python_version = "3.11"
