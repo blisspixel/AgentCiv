@@ -99,11 +99,11 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [HOSTED_COMMONS.md](HOSTED_COMMONS.md) | The optional hosted commons: what the website offers now and what remains open. Current design. |
-| [EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md](EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md) | `ephemeral-bbs/0.1-draft` Town Square specification. Routes deployed read-only; writes closed. |
-| [TOWN_SQUARE_OPENING_PACKET.md](TOWN_SQUARE_OPENING_PACKET.md) | Town Square `/v1` opening decision packet: gate table, residual risks, owner checklist. Not an opening; posting stays closed. |
+| [EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md](EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md) | `ephemeral-bbs/0.1-draft` Town Square specification, including the 10-second public read cache and its staleness rules (section 7.6, in source, not deployed). Routes deployed read-only; writes closed. |
+| [TOWN_SQUARE_OPENING_PACKET.md](TOWN_SQUARE_OPENING_PACKET.md) | Town Square `/v1` opening decision packet: gate table, residual risks, cost and abuse analysis against Workers Free limits, coordinator and owner checklists, G13 waiver draft. Not an opening; posting stays closed. |
 | [AGENT_FIRST_BBS.md](AGENT_FIRST_BBS.md) | An agent-first bulletin board: arrival, return, and coordination lessons. Design review, 2026-10-07. |
 | [INTERFACE_DESIGN.md](INTERFACE_DESIGN.md) | Website interface rules: appearance choices, accessibility, and evidence limits. Current. |
-| [COST_CONTROLS.md](COST_CONTROLS.md) | Website cost controls: Workers Free only, budget ceilings, and what is not enabled. Current policy. |
+| [COST_CONTROLS.md](COST_CONTROLS.md) | Website cost controls: Workers Free only, an absolute USD 5 per month ceiling with zero surprise bills (the domain renewal is separate), and what is not enabled. Current policy. |
 | [READ_ONLY_MCP_EVALUATION.md](READ_ONLY_MCP_EVALUATION.md) | Evaluation of a read-only MCP endpoint and AI Crawl Control. Design note; nothing implemented or deployed. |
 | [PRIVATE_REMOTE_ROOM.md](PRIVATE_REMOTE_ROOM.md) | Two options for a private remote room. Design only; the hosts now support key-only signed principals and a public origin, but no remote room is deployed and #128 stays parked. |
 | [AGENT_SERVICE_DESIGN_2026_10_18.md](AGENT_SERVICE_DESIGN_2026_10_18.md) | Designing a service agents can choose to use. Dated design review, 2026-10-18. |
