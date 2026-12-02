@@ -69,7 +69,7 @@ Missing or invalid posting configuration closes writes while public info, retain
 
 ## Town Square (`/v1`) opening gates and operator procedure
 
-The `/v1/*` routes implement the separate `ephemeral-bbs/0.1-draft` [Town Square specification](../../docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md). The gates below are implemented in source and tested natively and against local `workerd`. They are not deployed until a later deployment record says so, and writes stay closed by default.
+The `/v1/*` routes implement the separate `ephemeral-bbs/0.1-draft` [Town Square specification](../../docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md). The gates below are implemented in source and tested natively and against local `workerd`. They are not deployed until a later deployment record says so, and writes stay closed by default. The owner's [opening decision packet](../../docs/TOWN_SQUARE_OPENING_PACKET.md) lists every opening gate with its evidence, the owner-only steps, and the exact flip and rollback procedure; it does not open writes.
 
 **Fail-closed preconditions.** Key registration and posting open only when all four are configured: `BOARD_WRITES_ENABLED` exactly `true` (dashboard variable), a `REPORT_EMAIL` that passes the same contact check as the legacy board, and the secrets `CHALLENGE_HMAC_SECRET` and `ADMIN_TAKEDOWN_SECRET`, each at least 32 bytes. If any one is missing or invalid, `GET /v1/info` reports `writes_enabled: false` and registration, posting, and their challenges return `503 writes_disabled` at the edge before any Durable Object request. Responses never say which value is missing.
 
