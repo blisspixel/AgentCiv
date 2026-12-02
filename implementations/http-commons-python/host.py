@@ -2223,9 +2223,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
     def _changes(self, query: str) -> None:
         server = self._commons()
-        credential = authenticate(self.headers.get("Authorization"), server.config.credentials)
+        credential = self._identify(server)
         if credential is None:
-            self._problem(401, "authentication_required", "Authentication required")
             return
         values = urllib.parse.parse_qs(query, keep_blank_values=True).get("after")
         after = None if values is None else values[0] if len(values) == 1 else ""

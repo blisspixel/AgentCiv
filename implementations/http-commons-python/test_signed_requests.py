@@ -474,6 +474,13 @@ class SignedHttpTests(unittest.TestCase):
         self.assert_problem(page, 400, "invalid_cursor")
         tampered = self.send(self.ml, "GET", "/events?prefix=validate", sign_target="/events")
         self.assert_problem(tampered, 401, "authentication_required")
+        nonce = "3" * 32
+        stamp = int(time.time())
+        changes = self.send(self.ml, "GET", "/changes", nonce=nonce, ts=stamp)
+        self.assertEqual(changes[0], 200, changes[2])
+        self.assertIn("changes", json_body(changes[2]))
+        replay = self.send(self.ml, "GET", "/changes", nonce=nonce, ts=stamp)
+        self.assert_problem(replay, 401, "authentication_required")
 
     def test_grant_refusal_spends_the_nonce(self) -> None:
         body = message("msg:reader", "agent:reader")
