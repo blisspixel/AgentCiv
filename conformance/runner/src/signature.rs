@@ -2,9 +2,10 @@
 //!
 //! These cases run only when discovery advertises `auth.signature` and the
 //! operator supplies the private seed of an Ed25519 key registered to the
-//! writer principal (and, optionally, of an ML-DSA-65 key registered to the
-//! same principal). A report that skips them says that the extension was not
-//! tested. The seeds are used only to sign requests and are never reported.
+//! writer principal (and, optionally, of an ML-DSA-65 key and an RFC 10073
+//! `ed25519+ml-dsa-65` composite key registered to the same principal). A
+//! report that skips them says that the extension was not tested. The seeds are
+//! used only to sign requests and are never reported.
 
 use std::cell::Cell;
 use std::fmt;
@@ -14,11 +15,11 @@ use ed25519_dalek::Signer as _;
 use reqwest::Method;
 use reqwest::blocking::RequestBuilder;
 use reqwest::header::AUTHORIZATION;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 
 use super::*;
 
-pub const SIGNATURE_CASES: [&str; 14] = [
+pub const SIGNATURE_CASES: [&str; 16] = [
     "signature.discovery",
     "signature.submit_valid",
     "signature.read_valid",
@@ -33,7 +34,18 @@ pub const SIGNATURE_CASES: [&str; 14] = [
     "signature.oversize",
     "signature.refusal_spends_nonce",
     "signature.key_expired",
+    "signature.hybrid_valid",
+    "signature.hybrid_component_invalid",
 ];
+/// The cases that need the optional composite key.
+const HYBRID_CASES: [&str; 2] = [
+    "signature.hybrid_valid",
+    "signature.hybrid_component_invalid",
+];
+/// RFC 10073 Section 2.2 prefix and the Section 6 label for `id-MLDSA65-Ed25519-SHA512`.
+const COMPOSITE_PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
+const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
+const MLDSA65_SIGNATURE_LEN: usize = 3309;
 /// The `not_after` printed for the optional expired key: already past on any host clock.
 pub const EXPIRED_NOT_AFTER: &str = "2000-01-01T00:00:00Z";
 const DOMAIN: &str = "agentciv-commons-req-v1";
@@ -41,6 +53,8 @@ const NOT_ADVERTISED: &str =
     "host does not advertise auth.signature; the signed-request extension was not tested";
 const NO_SEED: &str = "auth.signature is advertised but no signing seed was supplied; the signed-request extension was not tested";
 const NO_EXPIRED_SEED: &str = "no expired-key seed was supplied; key expiry was not tested";
+const NO_HYBRID_SEED: &str =
+    "no ed25519+ml-dsa-65 seed was supplied; composite signed requests were not tested";
 const NO_DISCOVERY: &str = "signature discovery did not pass";
 const NO_SUBMISSION: &str = "signed submission did not return a receipt";
 const NONCE_HEADER: &str = "X-AgentCiv-Nonce";
@@ -50,6 +64,8 @@ const SIG_HEADER: &str = "X-AgentCiv-Sig";
 enum Alg {
     Ed25519,
     MlDsa65,
+    /// RFC 10073 `id-MLDSA65-Ed25519-SHA512` with an empty application context.
+    Ed25519MlDsa65,
 }
 
 impl Alg {
@@ -57,8 +73,29 @@ impl Alg {
         match self {
             Self::Ed25519 => "ed25519",
             Self::MlDsa65 => "ml-dsa-65",
+            Self::Ed25519MlDsa65 => "ed25519+ml-dsa-65",
         }
     }
+}
+
+/// How a composite signer builds `M'` and the ML-DSA-65 context. Only the
+/// standard construction is valid; the others make negative requests.
+#[derive(Clone, Copy)]
+struct Construction {
+    ml_dsa_context: &'static [u8],
+}
+
+const STANDARD: Construction = Construction {
+    ml_dsa_context: COMPOSITE_LABEL,
+};
+
+/// RFC 10073 `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` with an empty `ctx`.
+fn composite_representative(message: &[u8]) -> Vec<u8> {
+    let mut representative = COMPOSITE_PREFIX.to_vec();
+    representative.extend_from_slice(COMPOSITE_LABEL);
+    representative.push(0);
+    representative.extend_from_slice(&Sha512::digest(message));
+    representative
 }
 
 /// Private seeds for keys the operator registered to the writer principal.
@@ -70,6 +107,8 @@ pub struct SigningSeeds {
     ml_dsa_65: Option<[u8; 32]>,
     /// An Ed25519 key registered to the writer with a `not_after` in the past.
     expired_ed25519: Option<[u8; 32]>,
+    /// An RFC 10073 composite private key: the ML-DSA-65 seed, then the Ed25519 secret.
+    hybrid: Option<([u8; 32], [u8; 32])>,
 }
 
 impl fmt::Debug for SigningSeeds {
@@ -78,6 +117,7 @@ impl fmt::Debug for SigningSeeds {
             .debug_struct("SigningSeeds")
             .field("ml_dsa_65", &self.ml_dsa_65.is_some())
             .field("expired_ed25519", &self.expired_ed25519.is_some())
+            .field("hybrid", &self.hybrid.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -107,6 +147,33 @@ impl SigningSeeds {
             ed25519,
             ml_dsa_65,
             expired_ed25519: None,
+            hybrid: None,
+        })
+    }
+
+    /// Add an RFC 10073 `ed25519+ml-dsa-65` private key, as 128 hex characters
+    /// (the 32-byte ML-DSA-65 seed, then the 32-byte Ed25519 secret), registered
+    /// to the writer. This enables the `signature.hybrid_*` cases.
+    pub fn with_hybrid(mut self, key: &str) -> Result<Self, String> {
+        let key = key.trim();
+        if key.len() != 128 {
+            return Err("an ed25519+ml-dsa-65 key must be 128 hexadecimal characters".to_owned());
+        }
+        let ml_dsa = parse_seed(&key[..64])?;
+        let ed25519 = parse_seed(&key[64..])?;
+        let others = [Some(self.ed25519), self.ml_dsa_65, self.expired_ed25519];
+        if ml_dsa == ed25519 || others.contains(&Some(ml_dsa)) || others.contains(&Some(ed25519)) {
+            return Err("use distinct seeds for the composite key and the other keys".to_owned());
+        }
+        self.hybrid = Some((ml_dsa, ed25519));
+        Ok(self)
+    }
+
+    fn hybrid(&self) -> Option<Key> {
+        self.hybrid.map(|(seed, second)| Key {
+            alg: Alg::Ed25519MlDsa65,
+            seed,
+            second,
         })
     }
 
@@ -114,7 +181,11 @@ impl SigningSeeds {
     /// `not_after` already past, which enables `signature.key_expired`.
     pub fn with_expired_ed25519(mut self, seed: &str) -> Result<Self, String> {
         let seed = parse_seed(seed)?;
-        if seed == self.ed25519 || self.ml_dsa_65 == Some(seed) {
+        let hybrid = self.hybrid.map(|(ml_dsa, ed25519)| [ml_dsa, ed25519]);
+        if seed == self.ed25519
+            || self.ml_dsa_65 == Some(seed)
+            || hybrid.is_some_and(|parts| parts.contains(&seed))
+        {
             return Err("use distinct seeds for the expired key and the other keys".to_owned());
         }
         self.expired_ed25519 = Some(seed);
@@ -122,22 +193,14 @@ impl SigningSeeds {
     }
 
     fn expired(&self) -> Option<Key> {
-        self.expired_ed25519.map(|seed| Key {
-            alg: Alg::Ed25519,
-            seed,
-        })
+        self.expired_ed25519
+            .map(|seed| Key::single(Alg::Ed25519, seed))
     }
 
     fn keys(&self) -> Vec<Key> {
-        let mut keys = vec![Key {
-            alg: Alg::Ed25519,
-            seed: self.ed25519,
-        }];
+        let mut keys = vec![Key::single(Alg::Ed25519, self.ed25519)];
         if let Some(seed) = self.ml_dsa_65 {
-            keys.push(Key {
-                alg: Alg::MlDsa65,
-                seed,
-            });
+            keys.push(Key::single(Alg::MlDsa65, seed));
         }
         keys
     }
@@ -149,6 +212,7 @@ impl SigningSeeds {
         let mut keys: Vec<Value> = self
             .keys()
             .iter()
+            .chain(self.hybrid().iter())
             .map(|key| json!({"alg": key.alg.tag(), "public_key_b64": b64(&key.public_key())}))
             .collect();
         if let Some(key) = self.expired() {
@@ -166,9 +230,17 @@ impl SigningSeeds {
         self.keys()
             .iter()
             .chain(self.expired().iter())
+            .chain(self.hybrid().iter())
             .flat_map(|key| {
-                let lower = hex(&key.seed);
-                [lower.to_ascii_uppercase(), lower]
+                let mut forms = vec![hex(&key.seed)];
+                if key.alg == Alg::Ed25519MlDsa65 {
+                    forms.push(hex(&key.second));
+                    forms.push(format!("{}{}", hex(&key.seed), hex(&key.second)));
+                }
+                forms
+                    .into_iter()
+                    .flat_map(|lower| [lower.to_ascii_uppercase(), lower])
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
@@ -177,23 +249,54 @@ impl SigningSeeds {
 #[derive(Clone, Copy)]
 struct Key {
     alg: Alg,
+    /// The Ed25519 secret or ML-DSA-65 seed; for a composite, the ML-DSA-65 seed.
     seed: [u8; 32],
+    /// For a composite, the Ed25519 secret; unused otherwise.
+    second: [u8; 32],
+}
+
+fn ed25519_public(seed: &[u8; 32]) -> Vec<u8> {
+    ed25519_dalek::SigningKey::from_bytes(seed)
+        .verifying_key()
+        .to_bytes()
+        .to_vec()
+}
+
+fn ml_dsa_public(seed: [u8; 32]) -> Vec<u8> {
+    use ml_dsa::{MlDsa65, Seed, SigningKey};
+    SigningKey::<MlDsa65>::from_seed(&Seed::from(seed))
+        .expanded_key()
+        .verifying_key()
+        .encode()
+        .to_vec()
+}
+
+fn ml_dsa_sign(seed: [u8; 32], message: &[u8], context: &[u8]) -> Result<Vec<u8>, String> {
+    use ml_dsa::{MlDsa65, Seed, SigningKey};
+    SigningKey::<MlDsa65>::from_seed(&Seed::from(seed))
+        .expanded_key()
+        .sign_deterministic(message, context)
+        .map(|signature| signature.encode().to_vec())
+        .map_err(|_| "ML-DSA-65 signing failed".to_owned())
 }
 
 impl Key {
+    const fn single(alg: Alg, seed: [u8; 32]) -> Self {
+        Self {
+            alg,
+            seed,
+            second: [0; 32],
+        }
+    }
+
     fn public_key(&self) -> Vec<u8> {
         match self.alg {
-            Alg::Ed25519 => ed25519_dalek::SigningKey::from_bytes(&self.seed)
-                .verifying_key()
-                .to_bytes()
-                .to_vec(),
-            Alg::MlDsa65 => {
-                use ml_dsa::{MlDsa65, Seed, SigningKey};
-                SigningKey::<MlDsa65>::from_seed(&Seed::from(self.seed))
-                    .expanded_key()
-                    .verifying_key()
-                    .encode()
-                    .to_vec()
+            Alg::Ed25519 => ed25519_public(&self.seed),
+            Alg::MlDsa65 => ml_dsa_public(self.seed),
+            Alg::Ed25519MlDsa65 => {
+                let mut key = ml_dsa_public(self.seed);
+                key.extend_from_slice(&ed25519_public(&self.second));
+                key
             }
         }
     }
@@ -206,18 +309,26 @@ impl Key {
     }
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, String> {
+        self.sign_with(message, STANDARD)
+    }
+
+    fn sign_with(&self, message: &[u8], construction: Construction) -> Result<Vec<u8>, String> {
         match self.alg {
             Alg::Ed25519 => Ok(ed25519_dalek::SigningKey::from_bytes(&self.seed)
                 .sign(message)
                 .to_bytes()
                 .to_vec()),
-            Alg::MlDsa65 => {
-                use ml_dsa::{MlDsa65, Seed, SigningKey};
-                SigningKey::<MlDsa65>::from_seed(&Seed::from(self.seed))
-                    .expanded_key()
-                    .sign_deterministic(message, b"")
-                    .map(|signature| signature.encode().to_vec())
-                    .map_err(|_| "ML-DSA-65 signing failed".to_owned())
+            Alg::MlDsa65 => ml_dsa_sign(self.seed, message, b""),
+            Alg::Ed25519MlDsa65 => {
+                let representative = composite_representative(message);
+                let mut signature =
+                    ml_dsa_sign(self.seed, &representative, construction.ml_dsa_context)?;
+                signature.extend_from_slice(
+                    &ed25519_dalek::SigningKey::from_bytes(&self.second)
+                        .sign(&representative)
+                        .to_bytes(),
+                );
+                Ok(signature)
             }
         }
     }
@@ -318,6 +429,7 @@ struct Run<'a> {
     reader: Party<'a>,
     keys: Vec<Key>,
     expired: Option<Key>,
+    hybrid: Option<Key>,
     entropy: [u8; 32],
     counter: Cell<u64>,
     world: &'a Value,
@@ -340,7 +452,9 @@ pub(super) fn run(input: &SignatureInput<'_>, cases: &mut Vec<Case>) {
         return;
     };
     let keys = seeds.keys();
-    let (origin, skew) = match check_discovery(input.world, input.events, input.submit, &keys) {
+    let mut listed = keys.clone();
+    listed.extend(seeds.hybrid());
+    let (origin, skew) = match check_discovery(input.world, input.events, input.submit, &listed) {
         Ok(found) => found,
         Err(detail) => {
             cases.push(Case::failed("signature.discovery", detail));
@@ -369,6 +483,7 @@ pub(super) fn run(input: &SignatureInput<'_>, cases: &mut Vec<Case>) {
         reader: input.reader,
         keys,
         expired: seeds.expired(),
+        hybrid: seeds.hybrid(),
         entropy: Sha256::digest(&entropy_input).into(),
         counter: Cell::new(0),
         world: input.world,
@@ -404,7 +519,7 @@ fn check_discovery(
     if algorithms.is_empty()
         || algorithms
             .iter()
-            .any(|alg| !matches!(*alg, "ed25519" | "ml-dsa-65"))
+            .any(|alg| !matches!(*alg, "ed25519" | "ml-dsa-65" | "ed25519+ml-dsa-65"))
     {
         return Err("authentication.signature.algorithms must list registered tags".to_owned());
     }
@@ -562,9 +677,11 @@ impl Run<'_> {
         let mut input = b"unregistered".to_vec();
         input.extend_from_slice(&self.entropy);
         input.extend_from_slice(self.nonce().as_bytes());
+        let seed: [u8; 32] = Sha256::digest(&input).into();
         Key {
             alg,
-            seed: Sha256::digest(&input).into(),
+            seed,
+            second: Sha256::digest(seed).into(),
         }
     }
 
@@ -694,6 +811,19 @@ impl Run<'_> {
             Some(key) => result_case("signature.key_expired", self.key_expired(key)),
             None => Case::skipped_optional("signature.key_expired", NO_EXPIRED_SEED),
         });
+        match self.hybrid {
+            Some(key) => {
+                cases.push(result_case(
+                    "signature.hybrid_valid",
+                    self.hybrid_valid(key),
+                ));
+                cases.push(result_case(
+                    "signature.hybrid_component_invalid",
+                    self.hybrid_component_invalid(key),
+                ));
+            }
+            None => cases.extend(HYBRID_CASES.map(|id| Case::skipped_optional(id, NO_HYBRID_SEED))),
+        }
     }
 
     fn submit_valid(&self) -> Result<Recorded, String> {
@@ -1002,6 +1132,175 @@ impl Run<'_> {
         }
         Ok(())
     }
+}
+
+impl Run<'_> {
+    /// A composite-signed submission and a composite-signed read with a query.
+    fn hybrid_valid(&self, key: Key) -> Result<(), String> {
+        let id = "message:signature-hybrid";
+        let body = self.message(id, self.writer.principal);
+        let headers = self.sign(&self.draft(key, "POST", self.submit, &body))?;
+        labelled(
+            "submit",
+            self.send("POST", self.submit, &headers, &body)
+                .and_then(|response| check_receipt(response, self.world_id, id)),
+        )?;
+        let cursor = self.cursor()?;
+        let mut url = self.events.clone();
+        url.query_pairs_mut().append_pair("after", &cursor);
+        let bearer = check_page(
+            read_events(self.client, self.events, self.writer.token, Some(&cursor))?,
+            self.world_id,
+        )?;
+        let headers = self.sign(&self.draft(key, "GET", &url, b""))?;
+        let page = labelled(
+            "read",
+            self.send("GET", &url, &headers, b"")
+                .and_then(|response| check_page(response, self.world_id)),
+        )?;
+        if page["events"] != bearer["events"] {
+            return Err(
+                "a composite-signed read returned different events than the writer's bearer read"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// One component invalid, swapped components, the wrong ML-DSA-65 context,
+    /// and a stripped ML-DSA-65 component each get the same `401` body as an
+    /// unknown key; a truncated composite signature is a `400`.
+    fn hybrid_component_invalid(&self, key: Key) -> Result<(), String> {
+        let mut bodies: Vec<(&str, Vec<u8>)> = Vec::new();
+        let (url, headers) = self.signed_read(self.fresh_key(Alg::Ed25519MlDsa65))?;
+        bodies.push((
+            "unknown key",
+            self.send("GET", &url, &headers, b"")
+                .and_then(expect_signed_401)?,
+        ));
+        let mutations: [(&str, Mutation); 3] = [
+            ("ML-DSA-65 component invalid", |raw| raw[0] ^= 1),
+            ("Ed25519 component invalid", |raw| {
+                raw[MLDSA65_SIGNATURE_LEN] ^= 1;
+            }),
+            ("components swapped", |raw| {
+                raw.rotate_left(MLDSA65_SIGNATURE_LEN);
+            }),
+        ];
+        for (label, mutate) in mutations {
+            let draft = self.draft(key, "GET", self.events, b"");
+            let nonce = self.nonce();
+            let mut headers = signed_headers(&self.origin, &draft, nonce)?;
+            let mut raw = canonical_signature(&headers)?;
+            mutate(&mut raw);
+            headers.replace(SIG_HEADER, b64(&raw));
+            bodies.push((
+                label,
+                labelled(
+                    label,
+                    self.send("GET", self.events, &headers, b"")
+                        .and_then(expect_signed_401),
+                )?,
+            ));
+        }
+        let draft = self.draft(key, "GET", self.events, b"");
+        let mut headers = signed_headers(&self.origin, &draft, self.nonce())?;
+        let preimage = preimage_of(&self.origin, &draft, &headers);
+        let empty_context = Construction {
+            ml_dsa_context: b"",
+        };
+        headers.replace(SIG_HEADER, b64(&key.sign_with(&preimage, empty_context)?));
+        bodies.push((
+            "ML-DSA-65 empty context",
+            labelled(
+                "ML-DSA-65 empty context",
+                self.send("GET", self.events, &headers, b"")
+                    .and_then(expect_signed_401),
+            )?,
+        ));
+        let mut stripped = self.sign(&self.draft(key, "GET", self.events, b""))?;
+        let raw = canonical_signature(&stripped)?;
+        stripped.replace("X-AgentCiv-Alg", Alg::MlDsa65.tag().to_owned());
+        stripped.replace(SIG_HEADER, b64(&raw[..MLDSA65_SIGNATURE_LEN]));
+        bodies.push((
+            "ML-DSA-65 component presented as ml-dsa-65",
+            labelled(
+                "stripped component",
+                self.send("GET", self.events, &stripped, b"")
+                    .and_then(expect_signed_401),
+            )?,
+        ));
+        if let Some((label, _)) = bodies.iter().find(|(_, body)| *body != bodies[0].1) {
+            return Err(format!(
+                "the {label} 401 body differs from the unknown-key 401 body"
+            ));
+        }
+        let mut truncated = self.sign(&self.draft(key, "GET", self.events, b""))?;
+        let raw = canonical_signature(&truncated)?;
+        truncated.replace(SIG_HEADER, b64(&raw[..raw.len() - 1]));
+        labelled(
+            "truncated",
+            self.send("GET", self.events, &truncated, b"")
+                .and_then(|response| {
+                    expect_problem(
+                        response,
+                        StatusCode::BAD_REQUEST,
+                        "invalid_signature_headers",
+                    )
+                }),
+        )
+    }
+}
+
+/// A change to raw composite signature bytes that must make verification fail.
+type Mutation = fn(&mut Vec<u8>);
+
+/// Decode the signature header this runner produced.
+fn canonical_signature(headers: &Headers) -> Result<Vec<u8>, String> {
+    let text = headers.value(SIG_HEADER);
+    let decoded = b64_decode(text).ok_or("runner produced a malformed signature header")?;
+    Ok(decoded)
+}
+
+/// The preimage the signed headers commit to, rebuilt from the draft.
+fn preimage_of(origin: &str, draft: &Draft<'_>, headers: &Headers) -> Vec<u8> {
+    [
+        DOMAIN,
+        draft.method,
+        origin,
+        draft.world,
+        &draft.target,
+        headers.value("X-AgentCiv-Key-Id"),
+        draft.alg,
+        headers.value("X-AgentCiv-Ts"),
+        headers.value(NONCE_HEADER),
+        &hex(&Sha256::digest(draft.body)),
+    ]
+    .join("\n")
+    .into_bytes()
+}
+
+/// Decode standard padded base64 produced by [`b64`].
+fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    for chunk in text.as_bytes().chunks(4) {
+        let mut value = 0_u32;
+        let mut padding = 0;
+        for byte in chunk {
+            value <<= 6;
+            if *byte == b'=' {
+                padding += 1;
+            } else {
+                value |= u32::try_from(ALPHABET.iter().position(|item| item == byte)?).ok()?;
+            }
+        }
+        let bytes = value.to_be_bytes();
+        out.extend_from_slice(&bytes[1..4 - padding]);
+    }
+    Some(out)
 }
 
 struct Recorded {

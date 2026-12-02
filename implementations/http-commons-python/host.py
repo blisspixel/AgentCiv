@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import ModuleType
 from typing import TypeGuard
 
 JsonObject = dict[str, object]
@@ -149,7 +150,14 @@ SIGNATURE_HEADERS = (
     "X-AgentCiv-Sig",
 )
 # Registered algorithm tag: (raw public key bytes, raw signature bytes).
-SIGNATURE_SIZES = {"ed25519": (32, 64), "ml-dsa-65": (1952, 3309)}
+HYBRID_ALG = "ed25519+ml-dsa-65"
+SIGNATURE_SIZES = {"ed25519": (32, 64), "ml-dsa-65": (1952, 3309), HYBRID_ALG: (1984, 3373)}
+# RFC 10073 id-MLDSA65-Ed25519-SHA512: Section 2.2 prefix and Section 6 label. The label is
+# also the FIPS 204 context of the ML-DSA-65 component. Requests use an empty application context.
+COMPOSITE_PREFIX = b"CompositeAlgorithmSignatures2025"
+COMPOSITE_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+MLDSA65_PUBLIC_KEY_BYTES = 1952
+MLDSA65_SIGNATURE_BYTES = 3309
 LOWER_HEX = frozenset("0123456789abcdef")
 ASCII_DIGITS = frozenset("0123456789")
 BOTH_CHALLENGES = 'Bearer realm="agentciv", AgentCiv-Sig realm="agentciv"'
@@ -162,12 +170,20 @@ ORIGIN_PORT = re.compile(r"[1-9][0-9]{0,4}")
 SignatureCheck = Callable[[bytes, bytes, bytes], bool]
 
 
+def composite_message_representative(message: bytes) -> bytes:
+    """RFC 10073 `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` with an empty `ctx`."""
+    return COMPOSITE_PREFIX + COMPOSITE_LABEL + b"\x00" + hashlib.sha512(message).digest()
+
+
 def load_verifiers() -> dict[str, SignatureCheck]:
     """Verifiers for the tags this Python can check, from the optional `cryptography` package.
 
     Without the package the host still runs, serves bearer credentials only, and
-    does not advertise `auth.signature`. Each check takes (public key, signature,
-    message) and returns whether the signature verifies.
+    does not advertise `auth.signature`. ML-DSA-65 needs `cryptography` 48.0.0 or
+    later with its wheels (OpenSSL 3.5), or 47.0.0 or later built on AWS-LC or
+    BoringSSL. The `ed25519+ml-dsa-65` composite is added only when a startup
+    self-check shows that ML-DSA-65 honors a FIPS 204 context string. Each check
+    takes (public key, signature, message) and returns whether it verifies.
     """
     try:
         from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -198,7 +214,45 @@ def load_verifiers() -> dict[str, SignatureCheck]:
         return True
 
     verifiers["ml-dsa-65"] = check_ml_dsa_65
+
+    def check_hybrid(public_key: bytes, signature: bytes, message: bytes) -> bool:
+        # RFC 10073 id-MLDSA65-Ed25519-SHA512, empty application context: both
+        # components must verify over M', the ML-DSA-65 one with context = Label.
+        if len(public_key) != SIGNATURE_SIZES[HYBRID_ALG][0] or len(signature) != SIGNATURE_SIZES[HYBRID_ALG][1]:
+            return False
+        representative = composite_message_representative(message)
+        try:
+            mldsa.MLDSA65PublicKey.from_public_bytes(public_key[:MLDSA65_PUBLIC_KEY_BYTES]).verify(
+                signature[:MLDSA65_SIGNATURE_BYTES], representative, COMPOSITE_LABEL
+            )
+            ed25519.Ed25519PublicKey.from_public_bytes(public_key[MLDSA65_PUBLIC_KEY_BYTES:]).verify(
+                signature[MLDSA65_SIGNATURE_BYTES:], representative
+            )
+        except failures:
+            return False
+        return True
+
+    if ml_dsa_context_is_honored(mldsa, failures):
+        verifiers[HYBRID_ALG] = check_hybrid
     return verifiers
+
+
+def ml_dsa_context_is_honored(module: ModuleType, failures: tuple[type[BaseException], ...]) -> bool:
+    """Self-check: an ML-DSA-65 signature made with the composite label as context verifies
+    with that context and not with an empty one. A backend that ignored the context would
+    accept a composite component outside its composite, so the composite stays off."""
+    try:
+        key = module.MLDSA65PrivateKey.generate()
+        message = b"agentciv composite self-check"
+        signature = key.sign(message, COMPOSITE_LABEL)
+        key.public_key().verify(signature, message, COMPOSITE_LABEL)
+    except failures:
+        return False
+    try:
+        key.public_key().verify(signature, message)
+    except failures:
+        return True
+    return False
 
 
 VERIFIERS: dict[str, SignatureCheck] = load_verifiers()
@@ -507,6 +561,8 @@ def checked_config(config: HostConfig) -> HostConfig:
             raise ConfigError("each signing key needs a registered algorithm and a raw key of its length")
         if key.alg == "ed25519" and not ed25519_public_key_is_strong(key.public_key):
             raise ConfigError("an ed25519 signing key is not a canonical point of large order")
+        if key.alg == HYBRID_ALG and not ed25519_public_key_is_strong(key.public_key[MLDSA65_PUBLIC_KEY_BYTES:]):
+            raise ConfigError("the Ed25519 half of an ed25519+ml-dsa-65 key is not a canonical point of large order")
         if key.key_id in key_ids:
             raise ConfigError("a signing key may be registered only once")
         key_ids.append(key.key_id)

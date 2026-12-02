@@ -44,6 +44,7 @@ fn public_keys(ed25519: Option<&str>, ml_dsa: Option<&str>) -> std::process::Out
         .arg("--signing-public-keys")
         .env_remove("AGENTCIV_CONFORMANCE_ED25519_SEED")
         .env_remove("AGENTCIV_CONFORMANCE_ML_DSA_SEED")
+        .env_remove("AGENTCIV_CONFORMANCE_HYBRID_SEED")
         .env_remove("AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED");
     if let Some(seed) = ed25519 {
         command.env("AGENTCIV_CONFORMANCE_ED25519_SEED", seed);
@@ -92,6 +93,7 @@ fn an_expired_key_is_printed_with_a_past_not_after() {
             .arg("--signing-public-keys")
             .env_remove("AGENTCIV_CONFORMANCE_ED25519_SEED")
             .env_remove("AGENTCIV_CONFORMANCE_ML_DSA_SEED")
+            .env_remove("AGENTCIV_CONFORMANCE_HYBRID_SEED")
             .env("AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED", expired);
         if let Some(seed) = ed25519 {
             command.env("AGENTCIV_CONFORMANCE_ED25519_SEED", seed);
@@ -117,6 +119,53 @@ fn an_expired_key_is_printed_with_a_past_not_after() {
         (Some(ed25519), "zz"),
     ] {
         let output = run(ed25519, expired);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn a_composite_key_is_printed_without_its_private_halves() {
+    let ed25519 = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+    let ml_dsa = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+    let ed_half = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+    let hybrid = format!("{ml_dsa}{ed_half}");
+    let run = |ed25519: Option<&str>, hybrid: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agentciv-conformance"));
+        command
+            .arg("--signing-public-keys")
+            .env_remove("AGENTCIV_CONFORMANCE_ED25519_SEED")
+            .env_remove("AGENTCIV_CONFORMANCE_ML_DSA_SEED")
+            .env_remove("AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED")
+            .env("AGENTCIV_CONFORMANCE_HYBRID_SEED", hybrid);
+        if let Some(seed) = ed25519 {
+            command.env("AGENTCIV_CONFORMANCE_ED25519_SEED", seed);
+        }
+        command.output().unwrap()
+    };
+    let output = run(Some(ed25519), &hybrid);
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains(ml_dsa) && !text.contains(ed_half));
+    let keys: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(keys.as_array().unwrap().len(), 2);
+    assert_eq!(keys[1]["alg"], "ed25519+ml-dsa-65");
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../vectors/signed-request-vectors.json")).unwrap();
+    let published = vectors["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|key| key["alg"] == "ed25519+ml-dsa-65")
+        .unwrap();
+    assert_eq!(keys[1]["public_key_b64"], published["public_key_b64"]);
+    for (ed25519, hybrid) in [
+        (None, hybrid.as_str()),
+        (Some(ed25519), ml_dsa),
+        (Some(ed25519), &format!("{ed25519}{ed_half}")),
+    ] {
+        let output = run(ed25519, hybrid);
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         assert!(!output.stderr.is_empty());
