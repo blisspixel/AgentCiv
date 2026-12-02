@@ -163,6 +163,20 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
         Some(compiler) => groups.push(("compiler".to_owned(), compiler)),
         None => issues.push(format!("{INVENTORY}: compiler must be present")),
     }
+    // Optional notices for material that is not a registry crate or the
+    // toolchain, such as RFC code components embedded in a release binary.
+    match inventory.get("non_crate_sources") {
+        None => {}
+        Some(Value::Array(sources)) => {
+            for (index, source) in sources.iter().enumerate() {
+                let name = source.get("name").and_then(Value::as_str).unwrap_or("?");
+                groups.push((format!("non_crate_sources[{index}] ({name})"), source));
+            }
+        }
+        Some(_) => issues.push(format!(
+            "{INVENTORY}: non_crate_sources must be an array when present"
+        )),
+    }
     let mut count = 0usize;
     for (label, group) in groups {
         let Some(notices) = group.get("source_notices").and_then(Value::as_array) else {
@@ -420,6 +434,59 @@ mod tests {
             issues
                 .iter()
                 .any(|i| i.contains("filename must be a string"))
+        );
+    }
+
+    #[test]
+    fn non_crate_sources_are_checked_when_present() {
+        let issues = issues_with(|_, inventory| {
+            inventory["non_crate_sources"] = json!([{
+                "name": "rfc",
+                "source_notices": [{
+                    "filename": "RFC code components",
+                    "sha256": sha256_hex(NOTICE_B),
+                    "byte_offset": NOTICE_A.len(),
+                    "byte_length": NOTICE_B.len(),
+                }],
+            }]);
+        });
+        assert_eq!(issues, Vec::<String>::new());
+
+        let issues = issues_with(|_, inventory| {
+            inventory["non_crate_sources"] = json!([{
+                "name": "rfc",
+                "source_notices": [{
+                    "filename": "RFC code components",
+                    "sha256": sha256_hex(NOTICE_A),
+                    "byte_offset": NOTICE_A.len(),
+                    "byte_length": NOTICE_B.len(),
+                }],
+            }]);
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("non_crate_sources[0] (rfc)")
+                    && i.contains("notice slice hash mismatch"))
+        );
+
+        let issues = issues_with(|_, inventory| {
+            inventory["non_crate_sources"] = json!([{"name": "rfc"}]);
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("non_crate_sources[0] (rfc)")
+                    && i.contains("source_notices must be an array"))
+        );
+
+        let issues = issues_with(|_, inventory| {
+            inventory["non_crate_sources"] = json!({});
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("non_crate_sources must be an array when present"))
         );
     }
 

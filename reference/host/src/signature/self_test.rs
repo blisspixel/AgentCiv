@@ -16,7 +16,9 @@
 //! The RFC 8032 values are Copyright (c) 2017 IETF Trust and the persons
 //! identified as the document authors. The RFC 10073 values are Copyright (c)
 //! 2026 IETF Trust and the persons identified as the document authors. All
-//! rights reserved. Both are used under this license:
+//! rights reserved. Both are used under this license, which is reproduced for
+//! the release binary in `release/THIRD_PARTY_NOTICES.txt` (`non_crate_sources`
+//! in `release/NOTICE_INVENTORY.json`):
 //!
 //! Redistribution and use in source and binary forms, with or without
 //! modification, are permitted provided that the following conditions are met:
