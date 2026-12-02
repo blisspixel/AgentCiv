@@ -11,12 +11,14 @@ use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+mod cbom;
 mod inventory;
 mod notices;
 mod release_builds;
 mod research;
 mod signed_requests;
 mod workflows;
+pub use cbom::check_cbom;
 pub use inventory::check_inventory;
 pub use notices::check_notices;
 pub use release_builds::check_release_builds;
