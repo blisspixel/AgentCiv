@@ -659,6 +659,23 @@ class HttpTests(unittest.TestCase):
         self.servers.append(server)
         return server
 
+    def test_early_refusals_arrive_after_a_large_body_within_the_limit(self) -> None:
+        # Closing with request bytes unread resets the connection and can discard the
+        # refusal (intermittent on Windows with small bodies, deterministic here with a
+        # body larger than the socket buffers). The host now consumes bounded bodies first.
+        server = self.start(max_payload_bytes=host.MAX_PAYLOAD_CAP)
+        body = b'{"pad":"' + b"x" * (6 * 1024 * 1024) + b'"}'
+        for path in ("/submit", "/collaborate"):
+            for token, expected, code in (
+                ("reader-token-value", 403, "forbidden"),
+                (None, 401, "authentication_required"),
+            ):
+                for _ in range(3):
+                    with self.subTest(path=path, expected=expected):
+                        status, _, payload = request("POST", server.origin + path, token, body)
+                        self.assertEqual(status, expected)
+                        self.assertEqual(json_body(payload)["code"], code)
+
     def test_cursor_capacity_keeps_hidden_activity_and_error_precedence_distinct(self) -> None:
         server = self.start(visibility="sender_only")
         url = server.origin + "/events"
