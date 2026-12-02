@@ -1,13 +1,13 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
+  "source_lock_sha256": "42cc5e3780733267e0c3012fd3b7f32dc68570e42ead91c6f36949e539fab45f",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
-  "notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
+  "notices_sha256": "f7cb49ffaf641907e6290b7e6940a2a70d8a76be6de7559d1c10e5d4d36d9e15",
   "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources. Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
-    "full_metadata_status": "succeeded_offline_locked_2026_12_01_all_platform_dependencies",
+    "full_metadata_status": "succeeded_offline_locked_2026_12_02_all_platform_dependencies",
     "available_metadata_command": "cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc",
     "available_metadata_status": "succeeded",
     "notice_collection": "License, licence, copying, notice, copyright, unlicense and authors files, plus files under licenses/licences directories. Original bytes are preserved. README license claims are not substituted for license text.",
@@ -2113,7 +2113,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -2965,7 +2965,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -3704,7 +3704,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -4124,7 +4124,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -4926,37 +4926,37 @@
     },
     {
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+      "registry_archive_sha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "118b1d87e862ea329b8bc84b389085a2f8e049d4c0b8b3c38ac2bffbe3501928"
+        "sha256": "47a39fced5fea0239010d6cc5e65bdd6312ef348e029be8389e4be8a14b5ce99"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 540724,
+          "byte_offset": 19981600,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e",
-          "byte_offset": 551621,
+          "byte_offset": 19992497,
           "byte_length": 1072,
           "kind": "license_text"
         },
         {
           "filename": "src/lib.rs",
           "source_byte_offset": 0,
-          "source_file_sha256": "766b5d679064e01f7e6cce6f127a23885f79806ce3bccc49e4fe41933b83fd8d",
+          "source_file_sha256": "99f16d4890b77f5a809476ff957babda3c08b7f3455726915162fdeb50d87da3",
           "sha256": "891519f4249e526687d08cdbd096a2dcb96be60b408870b2f722fcf3915daec1",
-          "byte_offset": 552761,
+          "byte_offset": 19993637,
           "byte_length": 351,
           "kind": "original_source_header"
         }
@@ -7233,7 +7233,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -8824,7 +8824,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -8857,7 +8857,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -10079,7 +10079,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -12063,7 +12063,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -12666,7 +12666,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -12997,7 +12997,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -13354,7 +13354,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -13387,7 +13387,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -14588,28 +14588,28 @@
     },
     {
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+      "registry_archive_sha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7003e5562b5ab8454b9d78376303151af79011f5dd684c1891e0f46bc9112016"
+        "sha256": "8f084b776440d30dd3c1334d0a35126ecf2d2fa8ef18d3ac6c4318ec747adbbd"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-          "byte_offset": 2148195,
+          "byte_offset": 19994029,
           "byte_length": 10847,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5",
-          "byte_offset": 2159080,
+          "byte_offset": 20004914,
           "byte_length": 1072,
           "kind": "license_text"
         },
@@ -14618,34 +14618,34 @@
           "source_byte_offset": 0,
           "source_file_sha256": "24bba45b14cb843ea0fe5c857284d458097a13a84847f5c6a15a14c9e1334335",
           "sha256": "891519f4249e526687d08cdbd096a2dcb96be60b408870b2f722fcf3915daec1",
-          "byte_offset": 2160209,
+          "byte_offset": 20006043,
           "byte_length": 351,
           "kind": "original_source_header"
         },
         {
           "filename": "src/lib.rs",
           "source_byte_offset": 0,
-          "source_file_sha256": "51f47a93654528f3b8cb92c94fc26ad25775860d84197fff0c3124a687f8c5e3",
+          "source_file_sha256": "208c0d522e74e04bafe1107b58acd2c932095b013a86de60e9126f15cb73f0c8",
           "sha256": "f5cbe693d113f7e741c7fcff6320e653cf93d6268c9cafa89c52d2ceb98c3c2f",
-          "byte_offset": 2160616,
+          "byte_offset": 20006450,
           "byte_length": 351,
           "kind": "original_source_header"
         },
         {
           "filename": "src/origin.rs",
           "source_byte_offset": 0,
-          "source_file_sha256": "e8ffaf759aa78c92574c6ae49f76999a751064621c399059b3d4eb819cb0d821",
+          "source_file_sha256": "53d1fb0b3832609ba6be7001df906f03226a501acee1d114e22c6d572ebfadad",
           "sha256": "2783634945c09a84be6e10ebee557dd377beb699a168eaeb8a3026ba0f25ecf8",
-          "byte_offset": 2161026,
+          "byte_offset": 20006860,
           "byte_length": 346,
           "kind": "original_source_header"
         },
         {
           "filename": "tests/unit.rs",
           "source_byte_offset": 0,
-          "source_file_sha256": "7eb96c1194fba03fd7f469c44cbbe28699dae14399be72e4c5c675a90fe08dc7",
+          "source_file_sha256": "3c95ebee99f84189407ec0ec68e3a10903249d09fe59957eb4711ecb76d287e2",
           "sha256": "454f6f9525490bd6421568b9a3ecc5642b2d43ff41f2199a7836ac480a9b4386",
-          "byte_offset": 2161431,
+          "byte_offset": 20007265,
           "byte_length": 351,
           "kind": "original_source_header"
         }
@@ -16802,7 +16802,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-01",
+  "source_review_date": "2026-12-02",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -17165,5 +17165,110 @@
     "packages_without_selected_notice_files": [],
     "rustsec_review": "No new registry packages. ed25519-dalek 3.0.0 and ml-dsa 0.1.2 were reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2022-0093 and RUSTSEC-2025-0144).",
     "release_scope": "agentciv-conformance is a native release tool, so ed25519-dalek and ml-dsa (both already inventoried with their notices and already built into the release host binary) are now also built into the release conformance binary. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_url": {
+    "reviewed": "2026-12-02",
+    "reason": "RUSTSEC-2026-0592 (stack overflow in Url::origin() on nested blob: URLs, fixed in url 2.5.9). url moves from 2.5.8 to 2.5.9, which requires form_urlencoded 1.2.3, so form_urlencoded moves from 1.2.2 to 1.2.3. services/bulletin and tools/agentciv-directory pins move from =2.5.8 to =2.5.9; reqwest's existing requirement already admits 2.5.9. url reaches the native agentciv-reader and agentciv-conformance binaries through reqwest. Both reject non-http and non-https schemes before calling origin(), so the advisory was not reachable on reviewed paths; the update removes it regardless.",
+    "previous_lock_sha256": "4416e555019ea38d7729e799de08c70cd5c22cd737bc86f1cee79f75066fa1d9",
+    "current_lock_sha256": "42cc5e3780733267e0c3012fd3b7f32dc68570e42ead91c6f36949e539fab45f",
+    "previous_notices_sha256": "f827f2c33c31c210ba139c06e09f4ae1d666e79a0f5ee61d960102371a64f51b",
+    "previous_notices_bytes": 19981548,
+    "current_notices_bytes": 20007617,
+    "new_or_updated_packages": [
+      "form_urlencoded:1.2.3",
+      "url:2.5.9"
+    ],
+    "removed_or_superseded_packages": [
+      "form_urlencoded:1.2.2",
+      "url:2.5.8"
+    ],
+    "packages_without_selected_notice_files": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. The entries for the superseded packages were removed from entries[]; their original sections remain in the aggregate at the byte ranges listed in retained_superseded_sections and are no longer referenced by any entry. Counts describe referenced sections only. The aggregate introduction text written for v0.1.4 is preserved verbatim; this JSON inventory records the current scope.",
+    "retained_superseded_sections": [
+      {
+        "package": "form_urlencoded:1.2.2",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 540724,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "form_urlencoded:1.2.2",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 551621,
+        "byte_length": 1072,
+        "sha256": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e"
+      },
+      {
+        "package": "form_urlencoded:1.2.2",
+        "filename": "src/lib.rs",
+        "byte_offset": 552761,
+        "byte_length": 351,
+        "sha256": "891519f4249e526687d08cdbd096a2dcb96be60b408870b2f722fcf3915daec1"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 2148195,
+        "byte_length": 10847,
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 2159080,
+        "byte_length": 1072,
+        "sha256": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "src/host.rs",
+        "byte_offset": 2160209,
+        "byte_length": 351,
+        "sha256": "891519f4249e526687d08cdbd096a2dcb96be60b408870b2f722fcf3915daec1"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "src/lib.rs",
+        "byte_offset": 2160616,
+        "byte_length": 351,
+        "sha256": "f5cbe693d113f7e741c7fcff6320e653cf93d6268c9cafa89c52d2ceb98c3c2f"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "src/origin.rs",
+        "byte_offset": 2161026,
+        "byte_length": 346,
+        "sha256": "2783634945c09a84be6e10ebee557dd377beb699a168eaeb8a3026ba0f25ecf8"
+      },
+      {
+        "package": "url:2.5.8",
+        "filename": "tests/unit.rs",
+        "byte_offset": 2161431,
+        "byte_length": 351,
+        "sha256": "454f6f9525490bd6421568b9a3ecc5642b2d43ff41f2199a7836ac480a9b4386"
+      }
+    ],
+    "source_header_method": "Distinct copyright-bearing // or /* */ comment blocks from .rs, .c, .h, .cc and .S members of each locked archive, deduplicated by exact text within a package.",
+    "windows_metadata_flag_correction": {
+      "method": "included_in_native_windows_metadata recomputed for every entry from cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc. The checker and the release preflight do not read this flag; the correction is for accuracy only.",
+      "corrected_entries": [
+        "base64ct:1.8.3",
+        "cmov:0.5.4",
+        "ctutils:0.4.8",
+        "der:0.8.3",
+        "keccak:0.2.2",
+        "ml-dsa:0.1.2",
+        "module-lattice:0.2.4",
+        "pkcs8:0.11.0",
+        "rustc_version:0.4.1",
+        "semver:1.0.28",
+        "shake:0.1.0",
+        "spki:0.8.1",
+        "sponge-cursor:0.1.0"
+      ]
+    },
+    "rustsec_review": "cargo-audit 0.22.2 with a fresh RustSec advisory-db fetch on 2026-12-02 (commit 9f3c50ad6a9b0dd1c74c5a15e16df52c7e29604c, 1596 advisories) against the updated lock: RUSTSEC-2026-0592 is no longer reported, and no advisory applies to url 2.5.9 or form_urlencoded 1.2.3. Remaining reports are unchanged by this update and outside the native release package graphs: crypto-bigint 0.5.5 (RUSTSEC-2026-0387), curve25519-dalek 4.1.3 (RUSTSEC-2026-0620), libcrux-hmac-drbg 0.0.1 (RUSTSEC-2026-0329) and libcrux-kem 0.0.9 (RUSTSEC-2026-0330, RUSTSEC-2026-0331) in the publish = false mls-client graph, reviewed in dependency_review_2026_12_01_mls_client; quinn-proto 0.11.18 (RUSTSEC-2026-0523, RUSTSEC-2026-0524) and quinn-udp 0.5.15 (RUSTSEC-2026-0538) are lock-only. Warnings: rustix 1.1.5 unsound xattr (RUSTSEC-2026-0486, linked into agentciv-host through tempfile; xattr functions are not used), yoke-derive 0.8.3 yanked (build-time proc-macro), chrono 0.4.45 and proc-macro-error2 2.0.1 unmaintained (not in native release graphs).",
+    "release_scope": "Source notice inventory for the current lock. url 2.5.9 and form_urlencoded 1.2.3 are linked into the native agentciv-reader and agentciv-conformance binaries. Native audit workflow, candidate build products and publication remain separate gates."
   }
 }
