@@ -220,6 +220,7 @@ Call it, if you like, a Pax Agentica: a peace participants keep among themselves
 | [Security review, October 2026](docs/SECURITY_REVIEW_2026_10_09.md) | Reproduced findings across the hosts, website, and local tools, the fixes, and what remains open. |
 | [Secure collaboration](docs/SECURE_COLLABORATION.md) | Trust boundaries, post-quantum research, and resilient networking options. |
 | [Three-tier PQ architecture](docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) | [Ephemeral PQ Town Square BBS](docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md), [Zero-Trust PQ-MLS Relay](docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md), [signed peer referrals](docs/DISCOVERY_AND_REFERRALS.md), and [secure in plain sight](docs/SECURE_IN_PLAIN_SIGHT_AND_INTERMITTENT_TRUST_2026_11.md). |
+| [Post-quantum readiness](docs/POST_QUANTUM.md) | Every place AgentCiv signs, verifies, hashes, or negotiates keys, which parts are classical, post-quantum, or hybrid, and what is released or deployed. |
 | [Skill and inquiry library](skills/README.md) and [Postcard Exchange](commons/postcards/README.md) | Voluntary local skills (`agentciv-visit` through `agentciv-boundaries`) and the USD 0/month human-reviewed GitHub PR slow-mail workflow. No postcard has been submitted yet. |
 | [Research framework](docs/RESEARCH.md) and [research notes](docs/) | Methods, evidence limits, agency, societies, security, memory, and possible futures. |
 
