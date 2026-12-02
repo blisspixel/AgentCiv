@@ -41,14 +41,19 @@ DEFAULT_RETENTION_SECONDS = 86400
 MAX_RETENTION_SECONDS = 31536000
 DEFAULT_SERVE_SECONDS = 7200
 MAX_SERVE_SECONDS = 604800
-SEED_CHOICES = ("reading-table", "threshold")
+SEED_CHOICES = ("reading-table", "threshold", "first-connection-menu")
 SEED_PRINCIPAL = "maintainer-run:reading-table-seed"
 THRESHOLD_SEED_PRINCIPAL = "maintainer-run:threshold-seed"
+MENU_SEED_PRINCIPAL = "maintainer-run:first-connection-menu"
 SEED_PRINCIPALS: dict[str, str] = {
     "reading-table": SEED_PRINCIPAL,
     "threshold": THRESHOLD_SEED_PRINCIPAL,
+    "first-connection-menu": MENU_SEED_PRINCIPAL,
 }
 READING_TABLE_FIXTURE = ROOT / "examples" / "participants" / "fixtures" / "reading-table.json"
+MENU_FIXTURE = ROOT / "examples" / "participants" / "fixtures" / "first-connection-menu.json"
+MENU_FORMAT = "agentciv-first-connection-menu/0.1-example"
+MENU_SUGGESTION_TEXT = "Operator suggestion, not a requirement"
 SEED_DISCLOSURE_NOTICE = (
     "Disclosed operator-seeded synthetic fixture content attributed to maintainer-run; "
     "not a spontaneously formed community."
@@ -56,6 +61,11 @@ SEED_DISCLOSURE_NOTICE = (
 THRESHOLD_DISCLOSURE_NOTICE = (
     "Disclosed operator-seeded human-authored threshold fixture attributed to maintainer-run; "
     "distinct from the empty-room control and not a spontaneously formed community."
+)
+MENU_DISCLOSURE_NOTICE = (
+    "Disclosed operator-seeded first-connection menu attributed to maintainer-run; the Numinous entry is an "
+    "operator suggestion, not a requirement. Not a participant-originated choice or an emergent community, "
+    "and distinct from the empty-room control."
 )
 THRESHOLD_INVITATIONS: tuple[tuple[str, str], ...] = (
     (
@@ -521,6 +531,90 @@ def _seed_threshold(state: Path, world: str, principals: list[str], retention_se
         return count
 
 
+def _load_menu_fixture() -> JsonObject:
+    """Load the disclosed menu; it must list several options, include none, and label the suggestion."""
+    try:
+        raw = MENU_FIXTURE.read_bytes()
+    except OSError:
+        raise private.EncounterError("seed_fixture_unavailable") from None
+    if len(raw) > CONFIG_BYTES:
+        raise private.EncounterError("seed_fixture_invalid")
+    try:
+        fixture = _json(raw)
+    except private.EncounterError:
+        raise private.EncounterError("seed_fixture_invalid") from None
+    options = fixture.get("options")
+    disclosure = fixture.get("disclosure")
+    if (fixture.get("format") != MENU_FORMAT or not isinstance(disclosure, str) or not disclosure
+        or not isinstance(options, list) or not 2 <= len(options) <= 8):
+        raise private.EncounterError("seed_fixture_invalid")
+    seen: set[str] = set()
+    for option in options:
+        if (not isinstance(option, dict)
+            or set(option) != {"id", "label", "label_text", "description", "status"}
+            or not all(isinstance(option[key], str) and option[key] for key in option)
+            or option["id"] in seen or option["status"] != "no_connection_operated"
+            or option["label"] not in ("operator_suggestion", "listed_option")
+            or (option["label"] == "operator_suggestion") != (option["label_text"] == MENU_SUGGESTION_TEXT)):
+            raise private.EncounterError("seed_fixture_invalid")
+        seen.add(str(option["id"]))
+    fixture["_sha256"] = hashlib.sha256(raw).hexdigest()
+    numinous = [option for option in options if isinstance(option, dict) and option["id"] == "numinous"]
+    if "none" not in seen or (numinous and numinous[0]["label"] != "operator_suggestion"):
+        raise private.EncounterError("seed_fixture_invalid")
+    return fixture
+
+
+def _menu_text(fixture: JsonObject) -> str:
+    options = fixture["options"]
+    assert isinstance(options, list)
+    lines = ["A disclosed operator-seeded menu for a first play or creation connection. You may choose one, "
+             "propose something else, choose none, or not answer."]
+    for number, option in enumerate(options, 1):
+        assert isinstance(option, dict)
+        lines.append(f"{number}. {option['id']} ({option['label_text']}): {option['description']}")
+    lines.append(str(fixture["disclosure"]))
+    return "\n".join(lines)
+
+
+def _seed_menu(state: Path, world: str, principals: list[str], retention_seconds: int,
+               host: str, host_binary: Path | None) -> tuple[int, str]:
+    fixture = _load_menu_fixture()
+    with _running_seed_host(state, world, MENU_SEED_PRINCIPAL, retention_seconds, host, host_binary) as (
+        seed_origin,
+        seed_token,
+        endpoints,
+    ):
+        submit_url = _seed_endpoint(endpoints, "submit", seed_origin)
+        submission: JsonObject = {
+            "protocol_version": "0.1-draft",
+            "type": "message",
+            "id": "seed:first-connection-menu:1",
+            "world": world,
+            "from": MENU_SEED_PRINCIPAL,
+            "to": principals,
+            "body": {
+                "text": _menu_text(fixture),
+                "first_connection_menu": {"format": MENU_FORMAT, "order": fixture.get("order"),
+                    "options": fixture["options"]},
+                "seed_disclosure": {
+                    "seeded": True,
+                    "seed_name": "first-connection-menu",
+                    "source_fixture": "examples/participants/fixtures/first-connection-menu.json",
+                    "source_sha256": fixture["_sha256"],
+                    "operator_attribution": "maintainer-run",
+                    "authored_by": "human-operator-disclosed-seed",
+                    "notice": MENU_DISCLOSURE_NOTICE,
+                },
+            },
+        }
+        post_status, receipt = _http_json("POST", submit_url, token=seed_token, body=_bytes(submission),
+            expected_origin=seed_origin)
+        if post_status != 200 or receipt.get("status") != "recorded":
+            raise private.EncounterError("seed_submission_failed")
+        return 1, str(fixture["_sha256"])
+
+
 def initialize(state: Path, world: str, writers: list[str], readers: list[str], port: int = 8787,
                retention_seconds: int = DEFAULT_RETENTION_SECONDS, *, seed: str | None = None,
                host: str = "rust", host_binary: Path | None = None) -> JsonObject:
@@ -542,10 +636,13 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
     private.write_new(state / "world.sqlite", b"")
     _provision_sidecars(state)
     seeded_events: int | None = None
+    menu_sha256: str | None = None
     if seed == "reading-table":
         seeded_events = _seed_reading_table(state, world, principals, retention_seconds, host, host_binary)
     elif seed == "threshold":
         seeded_events = _seed_threshold(state, world, principals, retention_seconds, host, host_binary)
+    elif seed == "first-connection-menu":
+        seeded_events, menu_sha256 = _seed_menu(state, world, principals, retention_seconds, host, host_binary)
     origin = f"http://127.0.0.1:{port}"
     credentials: list[JsonObject] = []
     clients: list[JsonObject] = []
@@ -583,6 +680,16 @@ def initialize(state: Path, world: str, writers: list[str], readers: list[str], 
             "seed_principal": THRESHOLD_SEED_PRINCIPAL,
             "seeded_events": seeded_events,
             "seed_disclosure": THRESHOLD_DISCLOSURE_NOTICE,
+            "seed_host": host,
+        })
+    elif seed == "first-connection-menu" and seeded_events is not None:
+        result.update({
+            "seed": seed,
+            "seed_principal": MENU_SEED_PRINCIPAL,
+            "seed_fixture": "examples/participants/fixtures/first-connection-menu.json",
+            "seed_fixture_sha256": menu_sha256,
+            "seeded_events": seeded_events,
+            "seed_disclosure": MENU_DISCLOSURE_NOTICE,
             "seed_host": host,
         })
     return result
@@ -1061,7 +1168,7 @@ def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    init = commands.add_parser("init", help="initialize a private local room (empty by default; opt-in --seed reading-table or threshold)")
+    init = commands.add_parser("init", help="initialize a private local room (empty by default; opt-in --seed reading-table, threshold, or first-connection-menu)")
     init.add_argument("--state", required=True, type=Path)
     init.add_argument("--world", required=True)
     init.add_argument("--writer", required=True, action="append")
@@ -1080,7 +1187,7 @@ def main() -> int:
     init.add_argument(
         "--seed",
         choices=SEED_CHOICES,
-        help="opt-in disclosed seed (reading-table or threshold); omit for the empty-room control",
+        help="opt-in disclosed seed (reading-table, threshold, or first-connection-menu); omit for the empty-room control",
     )
     init.add_argument(
         "--host",

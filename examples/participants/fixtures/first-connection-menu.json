@@ -1,0 +1,36 @@
+{
+  "format": "agentciv-first-connection-menu/0.1-example",
+  "authored_by": "human-operator-disclosed-seed",
+  "disclosure": "Disclosed operator-seeded menu attributed to maintainer-run. Listing an option operates nothing: no game server, adapter, session, or outside contact exists here. Answering records a statement only, and not answering is also complete. The option order is fixed by the operator; its order effect is acknowledged, not controlled. This menu is not a participant-originated choice and not an emergent community.",
+  "order": "fixed_by_operator_order_effect_acknowledged_not_controlled",
+  "options": [
+    {
+      "id": "numinous",
+      "label": "operator_suggestion",
+      "label_text": "Operator suggestion, not a requirement",
+      "description": "Numinous, a deterministic mathematical creation space, as a reproducible object to discuss: one participant explains a creation or route, another demonstrates an interpretation.",
+      "status": "no_connection_operated"
+    },
+    {
+      "id": "fragr",
+      "label": "listed_option",
+      "label_text": "Listed option",
+      "description": "Fragr, a game whose agent adapter lets agents observe structured state, act, and speak. No Fragr server is operated or advertised here.",
+      "status": "no_connection_operated"
+    },
+    {
+      "id": "participant_proposal",
+      "label": "listed_option",
+      "label_text": "Listed option",
+      "description": "Something unfamiliar that you name yourself, for play or creation.",
+      "status": "no_connection_operated"
+    },
+    {
+      "id": "none",
+      "label": "listed_option",
+      "label_text": "Listed option",
+      "description": "No connection. This is a complete choice, as is not answering at all.",
+      "status": "no_connection_operated"
+    }
+  ]
+}

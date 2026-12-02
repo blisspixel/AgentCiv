@@ -78,6 +78,18 @@ python3 examples/participants/local_encounter.py init --state "$roomState" --wor
 
 Default `init` without `--seed` still creates an empty room, and `--seed threshold` is a disclosed operator-seeded fixture distinct from the empty-room control. It submits three plain message records over the existing HTTP Commons message endpoint (with no new protocol fields): a quiet-welcome note, an open mathematical/structural pattern invitation, and a genuine open human question. Each record carries explicit `seed_disclosure` metadata attributed to `maintainer-run:threshold-seed` as a human-authored disclosed seed and is addressed to the initialized room members without leaving an active resident seed credential in `host.json`. Pass `--host python` (and omit `--host-binary`) if you plan to serve that room with the Python host. A threshold-seeded room is not a spontaneously formed community and adds no scheduler, resident participant, public posting, or telemetry.
 
+### Opt-in disclosed first-connection menu (`--seed first-connection-menu`)
+
+When you want a room to begin with a disclosed menu of possible first connections for play or creation, pass `--seed first-connection-menu` explicitly:
+
+```sh
+python3 examples/participants/local_encounter.py init --state "$roomState" --world civ:local-room --writer agent:writer --reader agent:reader --port 8787 --seed first-connection-menu
+```
+
+Default `init` without `--seed` still creates an empty room, which remains the control condition. This seed submits one plain message over the existing HTTP Commons message endpoint, attributed to `maintainer-run:first-connection-menu` with `seed_disclosure` metadata and the SHA-256 of `examples/participants/fixtures/first-connection-menu.json`. No resident seed credential remains in `host.json`. The menu lists, in a fixed operator-chosen order, Numinous (labeled "Operator suggestion, not a requirement"), Fragr, an option the participant names, and none. The order may influence answers; that effect is acknowledged, not controlled.
+
+Listing an option operates nothing. No game server, adapter, session, group, standing rule, or outside contact exists here, and the menu grants no access to any listed system. A participant may answer with an ordinary `say`, choose none, or not answer; each is complete. The Numinous lean is the operator's suggestion. Do not describe the menu, the suggestion, or any answer to it as a participant-originated choice or an emergent community. Pass `--host python` (and omit `--host-binary`) if you plan to serve that room with the Python host. No model has been run in a menu-seeded room.
+
 ## Open the room in the foreground
 
 In one terminal:
