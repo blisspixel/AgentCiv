@@ -118,8 +118,13 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           set -euo pipefail
-          cargo test --locked --target "$TARGET" -p agentciv-archive -p agentciv-reader
-          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-archive -p agentciv-reader -p agentciv-host
+          # The archive ships with pq-seal. Build and test it in its own cargo
+          # invocation so feature unification leaves the reader's copy of the
+          # archive library at its default features.
+          cargo test --locked --target "$TARGET" -p agentciv-archive --features pq-seal
+          cargo test --locked --target "$TARGET" -p agentciv-reader
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-archive --features pq-seal
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader -p agentciv-host
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-conformance
           mkdir dist
           for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
@@ -130,6 +135,8 @@ jobs:
           done
           "target/$TARGET/native-release/agentciv-archive$SUFFIX" demo > demo.json
           grep -q 'source_authenticity' demo.json
+          "target/$TARGET/native-release/agentciv-archive$SUFFIX" inspect-seal conformance/fixtures/valid/archive-bundle.json conformance/fixtures/valid/archive-seal.json > seal.json
+          grep -q '"pq_seal_feature_enabled": true' seal.json
           cd dist
           # Hash executable bytes in binary mode on Windows too, while keeping
           # the strict two-space checksum manifest consumed by both installers.
@@ -236,6 +243,9 @@ jobs:
           else
             grep -Fq '(HTTP 404)' tag-error.txt
           fi
+          record="docs/NATIVE_RELEASE_V$(printf '%s' "${RELEASE_VERSION#v}" | tr . _).md"
           printf '%s\n' 'Native utilities; draft contracts. GNU Linux assets built on Ubuntu 24.04; macOS assets tested on macOS 26. Windows targets tested on the listed native release runners.' \
-            'Inspect installer scripts and provenance before use. No OS code-signing claim. Enable immutable releases before publishing this reviewed draft.' > release-notes.txt
+            'Inspect installer scripts and provenance before use. No OS code-signing claim.' \
+            '' \
+            "Release record and verification evidence (added after publication): https://github.com/$GH_REPO/blob/main/$record" > release-notes.txt
           gh release create "$RELEASE_VERSION" dist/* --draft --target "$GITHUB_SHA" --title "AgentCiv $RELEASE_VERSION" --notes-file release-notes.txt

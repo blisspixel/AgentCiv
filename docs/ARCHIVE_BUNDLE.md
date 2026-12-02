@@ -171,7 +171,7 @@ Earlier drafts of this document described an Ed25519-first concatenation signed 
 
 Ed25519 verification uses `ed25519-dalek` `verify_strict`: it is cofactorless, rejects small-order public keys and `R` values, and rejects non-canonical `S`. Other Ed25519 verifiers (for example WebCrypto or a Python client) can accept a slightly different set of edge-case signatures; the negative vectors below pin the set this tool rejects. ML-DSA signatures may be produced with either the hedged or deterministic FIPS 204 signing variant; verification is the same.
 
-The `pq-seal` feature is off by default and is not enabled in the native release binaries. A default build reports `ml-dsa-65` and `ed25519+ml-dsa-65` seals as `unsupported_algorithm` rather than failed or verified.
+The `pq-seal` feature is off by default for source builds. Published native binaries up to v0.1.4 do not enable it. The release and native audit workflows now build and test the `agentciv-archive` binary with `--features pq-seal` in a separate cargo invocation (so the reader's copy of the library keeps its default features) and assert that the built binary reports `pq_seal_feature_enabled: true`; the first release built this way will be the next one after v0.1.4, which is not yet released. A default build reports `ml-dsa-65` and `ed25519+ml-dsa-65` seals as `unsupported_algorithm` rather than failed or verified.
 
 ### Cryptographic test vectors
 

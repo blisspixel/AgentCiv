@@ -3,8 +3,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use agentciv_checks::{
-    check_bulletin_config, check_docs, check_inventory, check_notices, check_research_fixtures,
-    check_schemas, check_signed_request_vectors, check_workflows,
+    check_bulletin_config, check_docs, check_inventory, check_notices, check_release_builds,
+    check_research_fixtures, check_schemas, check_signed_request_vectors, check_workflows,
 };
 
 fn main() -> ExitCode {
@@ -59,6 +59,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    match check_release_builds(&root) {
+        Ok(found) => issues.extend(found),
+        Err(error) => {
+            eprintln!("release build check failed: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
     match check_workflows(&root) {
         Ok(found) => issues.extend(found),
         Err(error) => {
@@ -68,7 +75,7 @@ fn main() -> ExitCode {
     }
     if issues.is_empty() {
         println!(
-            "Documentation, schema, conformance inventory, research fixture, signed-request vector, bulletin configuration, release notice inventory, and workflow checks passed."
+            "Documentation, schema, conformance inventory, research fixture, signed-request vector, bulletin configuration, release notice inventory, release build, and workflow checks passed."
         );
         ExitCode::SUCCESS
     } else {

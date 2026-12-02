@@ -13,11 +13,13 @@ use serde_json::{Map, Number, Value};
 
 mod inventory;
 mod notices;
+mod release_builds;
 mod research;
 mod signed_requests;
 mod workflows;
 pub use inventory::check_inventory;
 pub use notices::check_notices;
+pub use release_builds::check_release_builds;
 pub use research::check_research_fixtures;
 pub use signed_requests::check_signed_request_vectors;
 pub use workflows::check_workflows;

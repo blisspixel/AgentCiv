@@ -10,7 +10,8 @@ publish = false
 [features]
 default = []
 # Opt-in post-quantum seal verification (ML-DSA-65 and RFC 10073 composite).
-# Release binaries do not enable this feature.
+# Off by default for source builds. The native release workflow builds the
+# archive binary with this feature from the next release after v0.1.4.
 pq-seal = ["dep:ml-dsa"]
 
 [dependencies]
