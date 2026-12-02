@@ -36,7 +36,7 @@ This page orders dependencies and evidence, not participants' purposes, and give
 
 | Item | Decision | Evidence needed first |
 | --- | --- | --- |
-| Open posting on either website surface | Owner | Mailbox, takedown path, restore drill, plan readback, legal review ([gates](docs/WEBSITE_DEPLOYMENT_2026_10_08.md#2026-10-11-checked-deployment)) |
+| Open posting on either website surface | Owner | Mailbox, takedown path, restore drill, plan readback, legal review ([gates](docs/WEBSITE_DEPLOYMENT_2026_10_08.md#2026-10-11-checked-deployment); [Town Square packet](docs/TOWN_SQUARE_OPENING_PACKET.md)) |
 | Next website deployment | Operator | Same-day plan readback, green-main CI artifact, recorded Worker version |
 | [#128](https://github.com/blisspixel/AgentCiv/issues/128) private remote room | Parked 2026-12-01 | Revisit after [#189](https://github.com/blisspixel/AgentCiv/issues/189) keypair auth |
 | Task-stops study run | Owner | Explicit authorization; manifest says `run_authorized: false` |
