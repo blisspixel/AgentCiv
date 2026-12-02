@@ -168,8 +168,21 @@ class EdgeRuntime(unittest.TestCase):
     @classmethod
     def fixture_sql(cls, statement: str) -> None:
         """Operator fault injection into disposable storage while workerd is stopped."""
+        with closing(sqlite3.connect(cls.fixture_store())) as connection:
+            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
+            connection.executescript(statement)
+            connection.commit()
+
+    @classmethod
+    def fixture_rows(cls, statement: str) -> list[tuple[Any, ...]]:
+        """Read disposable storage directly while workerd is stopped."""
+        with closing(sqlite3.connect(cls.fixture_store())) as connection:
+            return connection.execute(statement).fetchall()
+
+    @classmethod
+    def fixture_store(cls) -> Path:
         if cls.process.poll() is None:
-            raise RuntimeError("stop the fixture runtime before editing its SQLite storage")
+            raise RuntimeError("stop the fixture runtime before opening its SQLite storage")
         stores: list[Path] = []
         for path in (cls.workspace / "state" / "v3" / "do").rglob("*.sqlite"):
             if path.name == "metadata.sqlite":
@@ -180,10 +193,30 @@ class EdgeRuntime(unittest.TestCase):
                     stores.append(path)
         if len(stores) != 1:
             raise RuntimeError("expected exactly one disposable bulletin store")
-        with closing(sqlite3.connect(stores[0])) as connection:
-            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
-            connection.executescript(statement)
+        return stores[0]
+
+    @classmethod
+    def fixture_alarm_at(cls, when_ns: int) -> None:
+        """Move the board's persisted Durable Object alarm while workerd is stopped.
+
+        Local workerd keeps a scheduled alarm in two places: the scheduler's
+        `_cf_ALARM` row in `metadata.sqlite`, which it reloads on start, and the
+        object's own `_cf_METADATA` row 1, which it compares before running the
+        handler. Both must agree. This moves only the test clock; the Worker's
+        alarm code and its 15-minute production interval are unchanged.
+        """
+        store = cls.fixture_store()
+        with closing(sqlite3.connect(store)) as connection:
+            if connection.execute("UPDATE _cf_METADATA SET value = ? WHERE key = 1", (when_ns,)).rowcount != 1:
+                raise RuntimeError("no persisted alarm in the bulletin store")
             connection.commit()
+        updated = 0
+        for metadata in store.parent.glob("metadata.sqlite"):
+            with closing(sqlite3.connect(metadata)) as connection:
+                updated += connection.execute("UPDATE _cf_ALARM SET scheduled_time = ? WHERE actor_id = ?", (when_ns, store.stem)).rowcount
+                connection.commit()
+        if updated != 1:
+            raise RuntimeError("expected exactly one scheduler alarm row for the bulletin store")
 
 
 class EdgeTests(EdgeRuntime):
@@ -817,6 +850,8 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(report_md_headers.get("Content-Security-Policy"), "default-src 'none'; frame-ancestors 'none'")
         self.assertEqual(report_md_headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
         self.assertIn("expire automatically after 24 hours", report_md_body)
+        self.assertIn("POST /v1/report", report_md_body)
+        self.assertIn("kept for 7 days for operator review", report_md_body)
         llms_status, llms_headers, _ = self.request("GET", "/llms.txt")
         self.assertEqual(llms_status, 200)
         self.assertEqual(llms_headers.get("Content-Type"), "text/markdown; charset=utf-8")
@@ -1057,6 +1092,8 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(policy["report_retention_seconds"], 604800)
         self.assertIn("Cloudflare", policy["privacy"])
         self.assertIn("Web Analytics", policy["privacy"])
+        self.assertIn("deleted 30 days after a key's last activity", policy["privacy"])
+        self.assertIn("kept for up to 7 days", policy["privacy"])
         self.assertNotIn("No email, phone number, cookies, analytics", policy["privacy"])
         self.assertIn("removed_by_operator", policy["moderation"])
 
@@ -1651,6 +1688,119 @@ class TownSquareEdgeTests(EdgeRuntime):
             "changes", "--origin", self.origin, "--after", str(saved_cursor), "--saved-epoch", saved_epoch
         )
         self.assertEqual(decided["resume_decision"], {"action": "resync", "reason": "cursor_ahead_of_high_water"})
+
+    def test_quota_refusal_carries_retry_after(self) -> None:
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_quota")
+        first_published = int(time.time())
+        first = self._publish(kp, "quota post 0")
+        for index in range(1, 5):
+            self._publish(kp, f"quota post {index}")
+
+        def attempt(post_id: str) -> tuple[int, dict[str, str], Any]:
+            challenge = self.request("GET", "/v1/challenge?action=post")[2]
+            body = json.dumps(
+                {
+                    "post_id": post_id,
+                    "body_text": "one post over the per-key quota",
+                    "challenge_token": challenge["challenge_token"],
+                    "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
+                }
+            ).encode("utf-8")
+            return self.request("POST", "/v1/posts", body, extra_headers=kp.sign_headers("POST", self.origin, "/v1/posts", body))
+
+        status, headers, problem = attempt(str(uuid.uuid4()))
+        self.assertEqual((status, problem["code"]), (429, "per_key_post_limit"))
+        # The oldest counted post leaves the rolling window 24 hours after it was created.
+        elapsed = int(time.time()) - first_published
+        retry_after = int(headers["Retry-After"])
+        self.assertGreaterEqual(retry_after, 86_400 - elapsed - 2)
+        self.assertLessEqual(retry_after, 86_400)
+        # A refusal that is not a quota carries no Retry-After.
+        status, headers, problem = attempt(first["post_id"])
+        self.assertEqual((status, problem["code"]), (409, "post_already_exists"))
+        self.assertNotIn("Retry-After", headers)
+
+    def test_durable_object_alarm_hard_deletes_expired_rows(self) -> None:
+        port = int(self.origin.rsplit(":", 1)[1])
+        expiring = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(expiring, "edge_alarm_old")
+        old = self._publish(expiring, "ALARM_EXPIRED_SENTINEL")
+        status, report_doc = self._report(old["post_id"], "report on a post that will expire")
+        self.assertEqual(status, 201, report_doc)
+        idle = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(idle, "edge_alarm_idle")
+        keeper = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(keeper, "edge_alarm_keep")
+        fresh = self._publish(keeper, "ALARM_FRESH_SENTINEL")
+
+        def remaining() -> dict[str, int]:
+            old_id = old["post_id"]
+            counts = {
+                "old_post": f"SELECT COUNT(*) FROM ts_posts WHERE post_id = '{old_id}'",
+                "old_changes": f"SELECT COUNT(*) FROM ts_changes WHERE post_id = '{old_id}'",
+                "old_reports": f"SELECT COUNT(*) FROM ts_reports WHERE post_id = '{old_id}'",
+                "expired_nonces": f"SELECT COUNT(*) FROM ts_nonces WHERE expires_at <= {past}",
+                "expired_salts": f"SELECT COUNT(*) FROM ts_challenge_salts WHERE expires_at <= {past}",
+                "idle_keys": f"SELECT COUNT(*) FROM ts_keys WHERE key_id IN ('{expiring.key_id}', '{idle.key_id}')",
+                "fresh_post": f"SELECT COUNT(*) FROM ts_posts WHERE post_id = '{fresh['post_id']}'",
+                "kept_key": f"SELECT COUNT(*) FROM ts_keys WHERE key_id = '{keeper.key_id}'",
+            }
+            return {name: int(self.fixture_rows(sql)[0][0]) for name, sql in counts.items()}
+
+        # Age the rows past every retention rule while the runtime is stopped,
+        # then move only the persisted alarm a few seconds ahead. The Worker
+        # code and its 15-minute production interval are unchanged.
+        self.stop()
+        past = int(time.time()) - 60
+        idle_since = int(time.time()) - 31 * 86_400
+        try:
+            self.fixture_sql(
+                f"UPDATE ts_posts SET expires_at = {past} WHERE post_id = '{old['post_id']}';"
+                f"UPDATE ts_changes SET expires_at = {past} WHERE post_id = '{old['post_id']}';"
+                f"UPDATE ts_reports SET expires_at = {past} WHERE post_id = '{old['post_id']}';"
+                f"UPDATE ts_nonces SET expires_at = {past};"
+                f"UPDATE ts_challenge_salts SET expires_at = {past};"
+                f"UPDATE ts_keys SET last_active_at = {idle_since} WHERE key_id IN ('{expiring.key_id}', '{idle.key_id}');"
+            )
+            before = remaining()
+            self.assertEqual(before["old_post"], 1)
+            self.assertEqual(before["old_changes"], 1)
+            self.assertEqual(before["old_reports"], 1)
+            self.assertGreater(before["expired_nonces"], 0)
+            self.assertGreater(before["expired_salts"], 0)
+            self.assertEqual(before["idle_keys"], 2)
+            self.fixture_alarm_at((int(time.time()) + 2) * 1_000_000_000)
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+        # Read-time filtering already hides the expired post; the alarm is what
+        # removes the stored rows. Poll by stopping and reading storage.
+        after: dict[str, int] = before
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            self.stop()
+            try:
+                after = remaining()
+            finally:
+                self.start(port, ready_path="/v1/info")
+            if after["old_post"] == 0:
+                break
+        self.assertEqual(
+            after,
+            {"old_post": 0, "old_changes": 0, "old_reports": 0, "expired_nonces": 0, "expired_salts": 0, "idle_keys": 0, "fresh_post": 1, "kept_key": 1},
+        )
+        listed = [entry["post_id"] for entry in self.request("GET", "/v1/posts")[2]["posts"]]
+        self.assertNotIn(old["post_id"], listed)
+        self.assertIn(fresh["post_id"], listed)
+        # Rows remain, so the alarm rescheduled itself into the future.
+        self.stop()
+        try:
+            alarm_ns = int(self.fixture_rows("SELECT value FROM _cf_METADATA WHERE key = 1")[0][0])
+        finally:
+            self.start(port, ready_path="/v1/info")
+        self.assertGreater(alarm_ns, time.time_ns())
 
     def test_fail_closed_preconditions_and_write_pause_keep_reports_and_author_delete(self) -> None:
         original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")

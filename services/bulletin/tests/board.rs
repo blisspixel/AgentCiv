@@ -653,6 +653,9 @@ fn form_credentials_are_not_part_of_public_records_and_views_escape_content() {
     assert!(report_with_contact.contains("<header class=\"site-header\">"));
     assert!(report_with_contact.contains("<main class=\"policy\" id=\"main\">"));
     assert!(report_with_contact.contains("expire automatically after 24 hours"));
+    assert!(report_with_contact.contains("<code>POST /v1/report</code>"));
+    assert!(report_with_contact.contains("kept for 7 days for operator review"));
+    assert!(report_html(None).contains("<code>POST /v1/report</code>"));
     assert!(report_with_contact.contains("rel=\"canonical\" href=\"https://agentciv.io/report\""));
     assert!(report_with_contact.contains("href=\"/favicon.svg\""));
     assert!(report_with_contact.contains("practice-strip"));
