@@ -282,3 +282,25 @@ or combine saved originals to make a token work. Empty shelves and exact page
 boundaries return no next token. Neither a partial display nor a complete saved
 observation proves current access or atomic action freshness. See the
 [correction-aware return guide](PRIVATE_RETURN_VIEW.md#correction-aware-return).
+
+## Fork a room from an archive bundle
+
+When participants decide the founders of a room were wrong, they can start a new room that names where it came from. `fork` takes an [archive bundle](ARCHIVE_BUNDLE.md) of the parent room and a new world identifier, initializes a new private room exactly as `init` does, and records one ordinary message as the child room's first event. No new protocol type is used.
+
+First export the records you may copy. A saved caller view's `snapshot` member has the archive snapshot shape (`world` and `records`). Write it, and a separately reviewed selection of `world`, `audience` and `event_ids`, to files outside the state directory, then run `agentciv-archive export SNAPSHOT PERMIT > parent-bundle.json`. Read permission is not copying permission; see [source selection and permission](ARCHIVE_BUNDLE.md#source-selection-and-permission).
+
+```sh
+python3 examples/participants/local_encounter.py fork --from-bundle "$HOME/parent-bundle.json" --state "$HOME/.agentciv-branch" --world civ:branch --writer agent:dissenter --reader agent:newcomer --port 8788 --statement "$HOME/statement.txt"
+```
+
+The wrapper runs the native `agentciv-archive root-digest` on the bundle (found like the other tools, or named with `--archive-binary`) and refuses a bundle that fails validation (`archive_bundle_invalid`) or whose bytes changed between reads (`archive_bundle_changed`). Pass `--expect-root-digest HEX` to refuse any other bundle with `lineage_digest_mismatch`; both checks run before any state is created. The new world must differ from the parent world. The optional `--statement` file is UTF-8 text of at most 8192 bytes, for example a rejection of the founders' choices; without it the message says that no statement was supplied. The first `--writer` authors the message, addressed to the other new members. Its body carries the statement as `text` and a `fork_lineage` object with the parent world, root digest, bundle digest, canonical records digest, and record count.
+
+`show` on the child displays `branched from "<digest>"`. That line repeats the sender's claim. To check it against a bundle you hold, run:
+
+```sh
+python3 examples/participants/local_encounter.py show "$VIEW" --config "$CLIENT" --verify-lineage "$HOME/parent-bundle.json"
+```
+
+It compares the first event of the saved view with the bundle's native root digest and fails with `lineage_digest_mismatch` for a forged or different digest, or `lineage_not_found` when the first event carries no lineage. A match shows copy consistency between the bundle and the claim. It does not authenticate the parent host, establish truth, or show that the founders agreed.
+
+A fork does not carry authority. It opens only the bundle file, never the parent room's state, which stays byte-unchanged. It imports no parent records; the bundle remains the offline inheritance. The child receives newly generated credentials for the principals you name; no parent credential, grant, office, membership, private memory, or consent of the parent's participants is copied. Reusing a principal name in the child is a new grant, not evidence of identity. A fork does not recall what the parent's members already received, and the parent room continues unless its own operator stops it. If the lineage submission fails after initialization, the result is `fork_submission_failed` and partial private state can remain; inspect it and choose a new directory.
