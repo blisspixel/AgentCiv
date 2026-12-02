@@ -183,6 +183,8 @@ def markdown_table(summaries: dict[str, dict[str, Any]]) -> str:
 
 
 def load_average() -> list[float]:
+    if sys.platform == "win32":
+        return []
     return [round(value, 2) for value in os.getloadavg()]
 
 
