@@ -7,6 +7,10 @@
 //! (see `crate::seal_crypto::DefaultSealVerifier`).
 
 use crate::json;
+use crate::time_anchor::{
+    AnchorOutcome, TIME_ANCHOR_CRYPTOGRAPHIC_SCOPE, TimeAnchorTrust, TimeAttestation,
+    anchor_outcome,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -122,6 +126,25 @@ pub enum SealError {
     CryptographicVerificationFailed,
     MalformedPublicKey,
     InvalidContextLength,
+    TimeAnchorProofMalformed,
+    TimeAnchorAuthorityMismatch,
+    TimeAnchorAuthorityUntrusted,
+    TimeAnchorKindUnsupported,
+    TimeAnchorSignatureInvalid,
+    TimeAnchorLogUnauthenticated,
+    TimeAnchorInclusionInvalid,
+    TimeAnchorNonceMismatch,
+    TimeAnchorDelegationInvalid,
+    TimeAnchorNotTimestamped,
+    TimeAnchorTimeMismatch,
+    PolicyTooLarge,
+    InvalidPolicy,
+    InvalidTrustRoot,
+    InvalidEvaluationTime,
+    InvalidRenewalSchema,
+    RenewalPriorSealMismatch,
+    RenewalChainCycle,
+    RenewalChainTooLong,
 }
 
 impl SealError {
@@ -145,6 +168,25 @@ impl SealError {
             Self::CryptographicVerificationFailed => "cryptographic_verification_failed",
             Self::MalformedPublicKey => "malformed_public_key",
             Self::InvalidContextLength => "invalid_context_length",
+            Self::TimeAnchorProofMalformed => "time_anchor_proof_malformed",
+            Self::TimeAnchorAuthorityMismatch => "time_anchor_authority_mismatch",
+            Self::TimeAnchorAuthorityUntrusted => "time_anchor_authority_untrusted",
+            Self::TimeAnchorKindUnsupported => "time_anchor_kind_unsupported",
+            Self::TimeAnchorSignatureInvalid => "time_anchor_signature_invalid",
+            Self::TimeAnchorLogUnauthenticated => "time_anchor_log_unauthenticated",
+            Self::TimeAnchorInclusionInvalid => "time_anchor_inclusion_invalid",
+            Self::TimeAnchorNonceMismatch => "time_anchor_nonce_mismatch",
+            Self::TimeAnchorDelegationInvalid => "time_anchor_delegation_invalid",
+            Self::TimeAnchorNotTimestamped => "time_anchor_not_timestamped",
+            Self::TimeAnchorTimeMismatch => "time_anchor_time_mismatch",
+            Self::PolicyTooLarge => "policy_too_large",
+            Self::InvalidPolicy => "invalid_policy",
+            Self::InvalidTrustRoot => "invalid_trust_root",
+            Self::InvalidEvaluationTime => "invalid_evaluation_time",
+            Self::InvalidRenewalSchema => "invalid_renewal_schema",
+            Self::RenewalPriorSealMismatch => "renewal_prior_seal_mismatch",
+            Self::RenewalChainCycle => "renewal_chain_cycle",
+            Self::RenewalChainTooLong => "renewal_chain_too_long",
         }
     }
 }
@@ -238,7 +280,13 @@ pub struct SealInspectionReport {
     pub pq_seal_feature_enabled: bool,
     pub time_anchor_present: bool,
     pub time_anchor_verification_scope: Option<String>,
+    /// `not_present`, `not_attempted` (no trust roots supplied), `verified`, `failed`,
+    /// `authority_untrusted`, or `kind_unsupported`.
+    pub time_anchor_verification: String,
+    pub time_anchor_verification_error: Option<String>,
     pub time_anchor_cryptographically_verified: bool,
+    /// Signed statements that the anchored preimage digest existed no later than a time.
+    pub time_anchor_attestations: Vec<TimeAttestation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_anchor: Option<TimeAnchorSummary>,
     pub source_authenticity: String,
@@ -438,16 +486,16 @@ pub fn compute_seal_preimage_sha256(preimage: &str) -> String {
     sha256_hex(preimage.as_bytes())
 }
 
-struct VerifiedEnvelope {
-    seal: ArchiveSeal,
-    summary: RootDigestSummary,
-    pubkey: Vec<u8>,
-    signature: Vec<u8>,
-    preimage: String,
-    time_anchor: Option<TimeAnchorSummary>,
+pub(crate) struct VerifiedEnvelope {
+    pub seal: ArchiveSeal,
+    pub summary: RootDigestSummary,
+    pub pubkey: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub preimage: String,
+    pub time_anchor: Option<TimeAnchorSummary>,
 }
 
-fn validate_time_anchor(
+pub(crate) fn validate_time_anchor(
     anchor: &TimeAnchor,
     expected_preimage_sha256: &str,
 ) -> std::result::Result<TimeAnchorSummary, SealError> {
@@ -473,43 +521,79 @@ fn validate_time_anchor(
     })
 }
 
-fn check_envelope(
-    bundle_input: &str,
-    seal_input: &str,
-) -> std::result::Result<VerifiedEnvelope, SealError> {
+/// Signed fields shared by seals and renewal seals.
+pub(crate) struct SignedFields<'a> {
+    pub bundle_sha256: &'a str,
+    pub root_digest_sha256: &'a str,
+    pub alg: SealAlgorithm,
+    pub key_id: &'a str,
+    pub pubkey_b64: &'a str,
+    pub signature_b64: &'a str,
+    pub signer_note: Option<&'a str>,
+}
+
+/// Check digests, signer note bounds, canonical base64, key and signature lengths, and
+/// `key_id` binding. Returns the decoded public key and signature bytes.
+pub(crate) fn check_signed_fields(
+    summary: &RootDigestSummary,
+    fields: &SignedFields<'_>,
+) -> std::result::Result<(Vec<u8>, Vec<u8>), SealError> {
+    if fields
+        .signer_note
+        .is_some_and(|note| note.len() > MAX_SIGNER_NOTE_BYTES)
+    {
+        return Err(SealError::SignerNoteTooLarge);
+    }
+    if fields.bundle_sha256 != summary.bundle_sha256 {
+        return Err(SealError::BundleDigestMismatch);
+    }
+    if fields.root_digest_sha256 != summary.root_digest_sha256 {
+        return Err(SealError::RootDigestMismatch);
+    }
+    let pubkey = decode_base64_canonical(fields.pubkey_b64)?;
+    if pubkey.len() != fields.alg.pubkey_len() {
+        return Err(SealError::InvalidPubkeyLength);
+    }
+    let signature = decode_base64_canonical(fields.signature_b64)?;
+    if signature.len() != fields.alg.signature_len() {
+        return Err(SealError::InvalidSignatureLength);
+    }
+    if fields.key_id != compute_key_id(fields.alg, &pubkey) {
+        return Err(SealError::KeyIdMismatch);
+    }
+    Ok((pubkey, signature))
+}
+
+/// Parse a seal document (size bound, duplicate keys, schema) without checking a bundle.
+pub(crate) fn parse_seal_document(seal_input: &str) -> std::result::Result<ArchiveSeal, SealError> {
     if seal_input.len() > MAX_SEAL_BYTES {
         return Err(SealError::SealTooLarge);
     }
-    let summary = compute_root_digest(bundle_input)?;
     let value = json::parse(seal_input).map_err(|_| SealError::InvalidJson)?;
     if !seal_validator().is_valid(&value) {
         return Err(SealError::InvalidSealSchema);
     }
-    let seal: ArchiveSeal =
-        serde_json::from_value(value).map_err(|_| SealError::InvalidSealSchema)?;
-    if let Some(note) = &seal.signer_note
-        && note.len() > MAX_SIGNER_NOTE_BYTES
-    {
-        return Err(SealError::SignerNoteTooLarge);
-    }
-    if seal.bundle_sha256 != summary.bundle_sha256 {
-        return Err(SealError::BundleDigestMismatch);
-    }
-    if seal.root_digest_sha256 != summary.root_digest_sha256 {
-        return Err(SealError::RootDigestMismatch);
-    }
-    let pubkey = decode_base64_canonical(&seal.pubkey_b64)?;
-    if pubkey.len() != seal.alg.pubkey_len() {
-        return Err(SealError::InvalidPubkeyLength);
-    }
-    let signature = decode_base64_canonical(&seal.signature_b64)?;
-    if signature.len() != seal.alg.signature_len() {
-        return Err(SealError::InvalidSignatureLength);
-    }
-    let expected_key_id = compute_key_id(seal.alg, &pubkey);
-    if seal.key_id != expected_key_id {
-        return Err(SealError::KeyIdMismatch);
-    }
+    serde_json::from_value(value).map_err(|_| SealError::InvalidSealSchema)
+}
+
+/// Check a seal document against an already computed bundle summary.
+pub(crate) fn check_seal_against(
+    summary: RootDigestSummary,
+    seal_input: &str,
+) -> std::result::Result<VerifiedEnvelope, SealError> {
+    let seal = parse_seal_document(seal_input)?;
+    let (pubkey, signature) = check_signed_fields(
+        &summary,
+        &SignedFields {
+            bundle_sha256: &seal.bundle_sha256,
+            root_digest_sha256: &seal.root_digest_sha256,
+            alg: seal.alg,
+            key_id: &seal.key_id,
+            pubkey_b64: &seal.pubkey_b64,
+            signature_b64: &seal.signature_b64,
+            signer_note: seal.signer_note.as_deref(),
+        },
+    )?;
     let preimage = build_seal_preimage(
         &seal.bundle_sha256,
         &seal.root_digest_sha256,
@@ -532,13 +616,31 @@ fn check_envelope(
     })
 }
 
+fn check_envelope(
+    bundle_input: &str,
+    seal_input: &str,
+) -> std::result::Result<VerifiedEnvelope, SealError> {
+    if seal_input.len() > MAX_SEAL_BYTES {
+        return Err(SealError::SealTooLarge);
+    }
+    check_seal_against(compute_root_digest(bundle_input)?, seal_input)
+}
+
 fn build_report(
     checked: VerifiedEnvelope,
     crypto: Option<std::result::Result<(), SealError>>,
+    anchor: AnchorOutcome,
 ) -> SealInspectionReport {
     let time_anchor_present = checked.time_anchor.is_some();
-    let time_anchor_verification_scope =
-        time_anchor_present.then(|| TIME_ANCHOR_STRUCTURAL_SCOPE.to_owned());
+    let anchor_verified = anchor.is_verified();
+    let time_anchor_verification_scope = time_anchor_present.then(|| {
+        if anchor_verified {
+            TIME_ANCHOR_CRYPTOGRAPHIC_SCOPE
+        } else {
+            TIME_ANCHOR_STRUCTURAL_SCOPE
+        }
+        .to_owned()
+    });
     let (status, error) = match crypto {
         None => (CRYPTO_NOT_ATTEMPTED, None),
         Some(Ok(())) => (CRYPTO_VERIFIED, None),
@@ -573,7 +675,10 @@ fn build_report(
         pq_seal_feature_enabled: crate::seal_crypto::PQ_SEAL_ENABLED,
         time_anchor_present,
         time_anchor_verification_scope,
-        time_anchor_cryptographically_verified: false,
+        time_anchor_verification: anchor.status.to_owned(),
+        time_anchor_verification_error: anchor.error.map(|error| error.code().to_owned()),
+        time_anchor_cryptographically_verified: anchor_verified,
+        time_anchor_attestations: anchor.attestations,
         time_anchor: checked.time_anchor,
         source_authenticity: if verified {
             "key_possession_verified_only"
@@ -596,10 +701,9 @@ pub fn inspect_seal_envelope(
     bundle_input: &str,
     seal_input: &str,
 ) -> std::result::Result<SealInspectionReport, SealError> {
-    Ok(build_report(
-        check_envelope(bundle_input, seal_input)?,
-        None,
-    ))
+    let checked = check_envelope(bundle_input, seal_input)?;
+    let anchor = anchor_outcome(checked.seal.time_anchor.as_ref(), None);
+    Ok(build_report(checked, None, anchor))
 }
 
 /// Perform structural checks (which must pass) and then attempt cryptographic signature
@@ -614,6 +718,18 @@ pub fn inspect_seal_with_verifier<V: SealVerifier + ?Sized>(
     seal_input: &str,
     verifier: &V,
 ) -> std::result::Result<SealInspectionReport, SealError> {
+    inspect_seal_with_trust(bundle_input, seal_input, verifier, None)
+}
+
+/// Like [`inspect_seal_with_verifier`], and when `trust` is supplied also verifies a present
+/// `time_anchor` cryptographically, reporting the anchor outcome in its own fields. Neither a
+/// failed signature nor a failed anchor turns into an `Err` here.
+pub fn inspect_seal_with_trust<V: SealVerifier + ?Sized>(
+    bundle_input: &str,
+    seal_input: &str,
+    verifier: &V,
+    trust: Option<&TimeAnchorTrust>,
+) -> std::result::Result<SealInspectionReport, SealError> {
     let checked = check_envelope(bundle_input, seal_input)?;
     let outcome = verifier.verify(
         checked.seal.alg,
@@ -621,7 +737,8 @@ pub fn inspect_seal_with_verifier<V: SealVerifier + ?Sized>(
         checked.preimage.as_bytes(),
         &checked.signature,
     );
-    Ok(build_report(checked, Some(outcome)))
+    let anchor = anchor_outcome(checked.seal.time_anchor.as_ref(), trust);
+    Ok(build_report(checked, Some(outcome), anchor))
 }
 
 /// Perform structural/digest checks AND cryptographic signature verification via `verifier`.
@@ -629,12 +746,25 @@ pub fn inspect_seal_with_verifier<V: SealVerifier + ?Sized>(
 /// A passing cryptographic check proves only that the signature matches the supplied public key
 /// over the canonical preimage; it does not establish real-world identity, truth, time, or
 /// authority. If a `time_anchor` is present, its structure and digest binding are checked, while
-/// `time_anchor_cryptographically_verified` remains `false` until cryptographic receipt
-/// verification is supplied.
+/// `time_anchor_cryptographically_verified` remains `false` (no trust roots are supplied here;
+/// see [`verify_seal_envelope_with_trust`]).
 pub fn verify_seal_envelope<V: SealVerifier + ?Sized>(
     bundle_input: &str,
     seal_input: &str,
     verifier: &V,
+) -> std::result::Result<SealInspectionReport, SealError> {
+    verify_seal_envelope_with_trust(bundle_input, seal_input, verifier, None)
+}
+
+/// Like [`verify_seal_envelope`], and when `trust` is supplied also verifies a present
+/// `time_anchor`. An anchor whose authority is trusted but whose proof fails returns that
+/// `time_anchor_*` error. An anchor from an untrusted authority, or of kind `rfc3161_tsa`,
+/// is reported (`authority_untrusted` or `kind_unsupported`) and is not an error.
+pub fn verify_seal_envelope_with_trust<V: SealVerifier + ?Sized>(
+    bundle_input: &str,
+    seal_input: &str,
+    verifier: &V,
+    trust: Option<&TimeAnchorTrust>,
 ) -> std::result::Result<SealInspectionReport, SealError> {
     let checked = check_envelope(bundle_input, seal_input)?;
     verifier.verify(
@@ -643,5 +773,9 @@ pub fn verify_seal_envelope<V: SealVerifier + ?Sized>(
         checked.preimage.as_bytes(),
         &checked.signature,
     )?;
-    Ok(build_report(checked, Some(Ok(()))))
+    let anchor = anchor_outcome(checked.seal.time_anchor.as_ref(), trust);
+    if let Some(error) = anchor.failure() {
+        return Err(error);
+    }
+    Ok(build_report(checked, Some(Ok(())), anchor))
 }

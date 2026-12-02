@@ -2,8 +2,19 @@
 //! Nothing here authenticates a source, grants authority, fetches links, or executes records.
 
 mod json;
+pub mod renewal;
 pub mod seal;
 pub mod seal_crypto;
+pub mod time_anchor;
+pub mod timestamp;
+
+pub use renewal::{
+    ArchiveSealRenewal, ChainError, ChainLinkReport, MAX_RENEWALS, POLICY_VERSION,
+    RENEWAL_PREIMAGE_VERSION, RENEWAL_VERSION, SealChainReport, SealPolicy, build_renewal_preimage,
+    parse_seal_policy, seal_file_sha256, verify_seal_chain,
+};
+pub use seal::{inspect_seal_with_trust, verify_seal_envelope_with_trust};
+pub use time_anchor::{TimeAnchorTrust, TimeAttestation};
 
 pub use seal::{
     ArchiveSeal, MAX_SEAL_BYTES, MAX_SIGNER_NOTE_BYTES, MAX_TIME_ANCHOR_AUTHORITY_BYTES,

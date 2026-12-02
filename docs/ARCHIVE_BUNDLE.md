@@ -136,7 +136,7 @@ A signature alone shows which key signed a seal, not when it was signed: a signe
 
 `time_anchor` rejects unknown fields (`additionalProperties: false`). Binding `anchored_digest_sha256` to `SHA-256(seal_preimage)` ties the external timestamp to both the archive bundle bytes and root digest (`bundle_sha256`, `root_digest_sha256`) and the seal's algorithm, key identity, and claimed `sealed_at` value without modifying the signed preimage.
 
-Stage D1.5 validates `time_anchor` schema shape, authority bounds, canonical base64 proof bounds, and exact `anchored_digest_sha256` binding only. It does NOT verify the cryptographic TSA signature, Roughtime delegation chain, or transparency log inclusion proof. Cryptographic time-anchor verification is planned for a later Stage D2 slice; signature verification (below) does not change this.
+Structural inspection validates `time_anchor` schema shape, authority bounds, canonical base64 proof bounds, and exact `anchored_digest_sha256` binding. When the caller also supplies trust roots (a [seal policy](#seal-verification-policy)), `transparency_log_inclusion` and `roughtime` anchors are verified cryptographically as described in [Cryptographic time anchors](#cryptographic-time-anchors). `rfc3161_tsa` anchors are never verified cryptographically by this tool; they stay structural and digest binding only.
 
 Exact decoded key and signature byte lengths per algorithm:
 
@@ -197,10 +197,89 @@ The CLI uses `DefaultSealVerifier`. Reports always include:
 - `"cryptographic_signature_verified"`: `true` only when `cryptographic_verification` is `verified`
 - `"verification_scope"`: `"structural_digest_and_signature"` when verified, otherwise `"structural_and_digest_only"`
 - `"pq_seal_feature_enabled"`: whether this build includes the `pq-seal` verifiers
-- `"time_anchor_present"`, `"time_anchor_verification_scope"` (`null` or `"structural_and_digest_binding_only"`), and `"time_anchor_cryptographically_verified": false`
+- `"time_anchor_present"` and `"time_anchor_verification_scope"`: `null` without an anchor, `"cryptographic_against_caller_trust_roots"` when the anchor verified, otherwise `"structural_and_digest_binding_only"`
+- `"time_anchor_verification"`: `not_present`, `not_attempted` (no policy supplied), `verified`, `failed`, `authority_untrusted`, or `kind_unsupported` (`rfc3161_tsa`), with the specific code in `"time_anchor_verification_error"`
+- `"time_anchor_cryptographically_verified"`: `true` only when `time_anchor_verification` is `verified`
+- `"time_anchor_attestations"`: the verified time statements (`signer`, `algorithm`, `existed_no_later_than`, `unix_seconds`)
 - `"source_authenticity"`: `"key_possession_verified_only"` when verified, otherwise `"unverified"`
 - `"authority_transferred": false`
 
 `valid: true` in a report means the seal passed structural checks; read `cryptographic_verification` for the signature result.
 
-A verified signature proves only that the holder of the private key matching `key_id` signed those exact preimage bytes. It does not establish who that holder is in the world, that the archived records are true, when the seal was made (`sealed_at` is the signer's claim and can be backdated), copying permission, or authority. `time_anchor_cryptographically_verified` stays `false` until a cryptographic time-anchor verifier checks the receipt or inclusion proof against a caller-supplied trust root. Other `SealVerifier` implementations can be supplied through the library.
+A verified signature proves only that the holder of the private key matching `key_id` signed those exact preimage bytes. It does not establish who that holder is in the world, that the archived records are true, when the seal was made (`sealed_at` is the signer's claim and can be backdated), copying permission, or authority. `time_anchor_cryptographically_verified` is `true` only after a time anchor verified against caller-supplied trust roots. Other `SealVerifier` implementations can be supplied through the library.
+
+`inspect-seal` and `verify-seal` take an optional third argument, a seal policy file whose `time_anchor_trust` lists trusted keys. With it, `inspect-seal` reports the anchor outcome in its own fields and never fails because of the anchor. `verify-seal` fails with the specific `time_anchor_*` code when the anchor's authority is trusted and its proof fails; an anchor from an untrusted authority (`authority_untrusted`) or of kind `rfc3161_tsa` (`kind_unsupported`) is reported and is not an error. Without a policy, anchors are `not_attempted`.
+
+### Cryptographic time anchors
+
+A signature shows which key signed, not when. A time anchor adds independent evidence about when the anchored bytes existed. Both verified kinds bind the anchor to `anchored_digest_sha256`, the SHA-256 of the exact ASCII seal (or renewal) preimage, and are checked only against trust roots supplied by the caller. Nothing in a seal, bundle, or record can add a trusted key.
+
+| `kind` | Proof bytes (`proof_base64` decoded) | Verified by `agentciv-archive` |
+| --- | --- | --- |
+| `transparency_log_inclusion` | A [c2sp.org/tlog-proof@v1](https://c2sp.org/tlog-proof) text proof: the header line, an optional unauthenticated `extra` line (accepted and ignored), `index N`, the RFC 9162 inclusion proof hashes, a blank line, and the [c2sp.org/tlog-checkpoint](https://c2sp.org/tlog-checkpoint) signed note verbatim | Yes: inclusion proof, log signature, and timestamped cosignatures |
+| `roughtime` | An [RFC 10049](https://www.rfc-editor.org/rfc/rfc10049) Roughtime version 1 request packet immediately followed by the server's response packet (each starts with `ROUGHTIM` and its length) | Yes: delegation, signed response, Merkle path, and nonce |
+| `rfc3161_tsa` | An RFC 3161 timestamp token | No. It would need CMS, X.509 path building, and classical RSA or ECDSA verification, and a classical timestamp does not survive the adversary a post-quantum seal is meant to resist. Reported as `kind_unsupported` |
+
+**Transparency log inclusion.** The logged entry is the 32 raw bytes of `SHA-256(preimage)`; its leaf hash is `SHA-256(0x00 || entry)` and the inclusion proof must reach the checkpoint root (RFC 9162 Section 2.1.3.2). The checkpoint origin must equal `authority`, and a trusted key named after that origin must have signed it. Signature lines follow [c2sp.org/signed-note](https://c2sp.org/signed-note): each starts with U+2014 EM DASH and a space, lines from unknown keys are ignored, and a line from a trusted key that fails to verify rejects the whole note. Time comes only from timestamped checkpoint cosignatures by trusted keys ([c2sp.org/tlog-cosignature](https://c2sp.org/tlog-cosignature)): Ed25519 (`0x04`, signing `cosignature/v1`, `time <t>`, and the checkpoint text) in every build, and ML-DSA-44 (`0x06`, signing the `CosignedSubtree` structure with `start = 0`) with the opt-in `pq-seal` feature. Builds without `pq-seal` ignore trusted `0x06` lines because they cannot verify them. Ed25519 log signatures (`0x01`) authenticate the log but carry no time. A proof without any trusted timestamped cosignature fails with `time_anchor_not_timestamped`. `observed_at` must equal one of the verified cosignature times.
+
+**Roughtime.** The request `NONC` must be the 32 raw bytes of `SHA-256(preimage)`, and a request `SRV` tag, if present, must name the trusted long-term key. The verifier checks the RFC 10049 Section 5.4 properties: the `CERT` delegation signature by the trusted long-term key with context `Roughtime v1 delegation signature` and a zero byte, `MINT <= MIDP <= MAXT`, the `SREP` signature by the delegated key with context `Roughtime v1 response signature` and a zero byte, and the Merkle path from `SHA-512(0x00 || request packet)[:32]` to `ROOT`. `observed_at` must equal `MIDP`. The attested bound is `MIDP + RADI`, the end of the server's uncertainty interval. RFC 10049 Appendix B's example responses were signed with older capital-T `RoughTime` context strings; RFC Errata ID 9238 (Reported) records this, and this tool follows the normative Section 5 strings, so it rejects those examples and accepts the erratum's replacements.
+
+**What a verified anchor proves.** Given trust in the listed log, witness, or Roughtime keys, the anchored preimage digest existed no later than each attested time. It does not prove when the seal's signature bytes were produced (the preimage does not contain the signature), that a log or server reported time honestly beyond that trust, that the archived records are true, or anything about identity or authority. A dishonest trusted log, witness, or server, or the compromise of its key, can produce a false time. An anchor is itself a signature, so it weakens with its own algorithm.
+
+Anchor failures use these codes: `time_anchor_proof_malformed`, `time_anchor_authority_mismatch`, `time_anchor_authority_untrusted`, `time_anchor_kind_unsupported`, `time_anchor_signature_invalid`, `time_anchor_log_unauthenticated`, `time_anchor_inclusion_invalid`, `time_anchor_nonce_mismatch`, `time_anchor_delegation_invalid`, `time_anchor_not_timestamped`, and `time_anchor_time_mismatch`.
+
+### Renewal seals
+
+A renewal seal ([schemas/archive-seal-renewal.schema.json](../schemas/archive-seal-renewal.schema.json), `renewal_version`: `agentciv-archive-seal-renewal/0.1-draft`) re-seals the same bundle root under a possibly newer algorithm while keeping every earlier file unchanged. It signs its own preimage:
+
+```text
+agentciv-archive-renewal-v1
+<bundle_sha256>
+<root_digest_sha256>
+<prior_seal_sha256>
+<alg>
+<key_id>
+<sealed_at>
+```
+
+`prior_seal_sha256` is the lowercase hex SHA-256 of the exact bytes of the previous link file: the original seal, or the previous renewal. Because the previous file includes its signature and any time anchor, the renewal commits to them; reformatting a previous file (even whitespace) breaks the chain. Algorithms, key and signature encodings, `key_id`, `signer_note`, and `time_anchor` follow the seal rules above, and a renewal's `time_anchor.anchored_digest_sha256` is the SHA-256 of the renewal preimage. The positive fixture is [conformance/fixtures/valid/archive-seal-renewal.json](../conformance/fixtures/valid/archive-seal-renewal.json), with negative fixtures in [conformance/fixtures/invalid/archive-seal-renewal/](../conformance/fixtures/invalid/archive-seal-renewal/). `sealed_at` on a renewal is the renewer's claim and is never used as time evidence.
+
+### Seal verification policy
+
+The policy file ([schemas/archive-seal-policy.schema.json](../schemas/archive-seal-policy.schema.json), `policy_version`: `agentciv-archive-seal-policy/0.1-draft`, fixture [conformance/fixtures/valid/archive-seal-policy.json](../conformance/fixtures/valid/archive-seal-policy.json)) is local configuration chosen by whoever verifies. It is never read from a seal, bundle, or record, and the tool ships no built-in weak dates.
+
+| Field | Meaning |
+| --- | --- |
+| `evaluation_time` | Optional fixed time for reproducible checks. Without it the command-line tool uses the current system time. |
+| `weak_algorithms` | Up to 16 entries `{alg, weak_after, note?}`, each algorithm at most once. `alg` is a seal algorithm or `ml-dsa-44`. An algorithm counts as weak at and after `weak_after`, wherever it is used, including time-anchor signatures. Marking `ed25519` does not mark `ed25519+ml-dsa-65`; list the composite separately to treat it as weak. |
+| `time_anchor_trust.checkpoint_vkeys` | Up to 32 c2sp.org/signed-note verifier keys of type `0x01`, `0x04`, or `0x06`. A key named after a log origin authenticates that log. |
+| `time_anchor_trust.roughtime_servers` | Up to 32 `{name, public_key_b64}` Roughtime long-term Ed25519 keys. `name` must equal the anchor `authority`. |
+
+Malformed policies fail with `invalid_policy`, `invalid_trust_root`, `invalid_evaluation_time`, or `policy_too_large` (64 KiB).
+
+### Seal chain verification
+
+`agentciv-archive verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...]` (library: `verify_seal_chain`) takes the links in order. Every link must pass structural checks and signature verification, each renewal must name the exact SHA-256 of the previous file, and any time anchor from a trusted authority must verify. A chain holds the original seal and at most 16 renewals. These failures stop verification and report the code with the zero-based link index (0 is the original seal): for example `renewal_prior_seal_mismatch` (a renewal that does not commit to the exact previous bytes, a missing middle link, or links out of order), `renewal_chain_cycle` (the same file appears twice; with SHA-256 links this is the only way a chain can revisit a link), `renewal_chain_too_long`, `invalid_renewal_schema`, `bundle_digest_mismatch`, `root_digest_mismatch`, `cryptographic_verification_failed`, and any `time_anchor_*` code.
+
+A chain that verifies is then evaluated against the policy at the evaluation time `E`:
+
+1. A link whose signature algorithm is not weak at `E` passes (`algorithm_not_weak`).
+2. A link whose signature algorithm became weak at `D <= E` passes only if some later renewal `k` has a trustworthy time attestation `t < D` and `k`'s own signature algorithm was not weak at `t` (`protected_by_renewal`, with `protected_by_link`). The renewal commits to the earlier link's exact bytes, so the attestation shows those bytes, including the old signature, existed before `D`.
+3. A time attestation is trustworthy at `E` when its own algorithm was not weak at its attested time and either is not weak at `E` or is itself covered, by the same rule, by a later renewal attested before that algorithm's weak date.
+4. Otherwise the link is `unprotected`, with `policy_failure` set to `no_later_renewal`, `renewal_time_not_anchored` (renewals carry only signer-claimed time), `time_anchor_algorithm_weak`, `renewal_algorithm_weak_when_made`, or `renewal_after_weak_date`.
+
+The report lists each link's file digest, prior digest, algorithm, anchor outcome and attestations, `time_basis` (`verified_time_anchor` or `signer_claimed`), weak date, and policy result, plus `policy_satisfied` for the whole chain. The command prints the report and exits 0 only when `policy_satisfied` is `true`. A chain error prints `{"chain_verified": false, "error": ..., "error_link": ...}` and exits nonzero.
+
+An important consequence of rule 3: an anchor signed only with Ed25519 stops counting once the policy marks `ed25519` weak, unless a later renewal covers it. So an Ed25519 seal renewed under any algorithm with only Ed25519 time evidence (Ed25519 log signatures and cosignatures, or Roughtime) cannot satisfy a policy that marks `ed25519` weak; the verifier reports `time_anchor_algorithm_weak` rather than accepting a forgeable time. Carrying evidence across a break of Ed25519 needs a post-quantum time attestation made before the weak date, which today means an ML-DSA-44 checkpoint cosignature (`pq-seal` builds). The renewal vectors include that case: an Ed25519 seal renewed in 2027 under `ed25519+ml-dsa-65` with an ML-DSA-44 witness cosignature still passes with `ed25519` weak from 2030 and evaluation in 2031, and a renewal whose Ed25519 Roughtime anchor is later covered by an ML-DSA-44-anchored renewal also passes.
+
+### Renewal and time-anchor test vectors
+
+[conformance/vectors/archive-seal-renewal-vectors.json](../conformance/vectors/archive-seal-renewal-vectors.json) records exact seal and renewal files, policies, and expected outcomes from public test keys with fixed seeds (deterministic Ed25519, ML-DSA-44, and ML-DSA-65 signatures). Chain cases cover the acceptance case above, a renewal after the weak date, a weak renewal algorithm, signer-claimed time only, Ed25519-only anchors under an Ed25519 weak date, an untrusted anchor authority, an `rfc3161_tsa` anchor, a renewal that does not commit to the exact seal bytes, a missing middle link, links out of order, a repeated link, a renewal over another bundle, a wrong root digest, a flipped renewal signature, an anchor bound to the wrong preimage, a forged trusted cosignature, an altered inclusion proof, and an unknown renewal field. Anchor cases cover verified transparency log and Roughtime anchors, an ML-DSA-44 cosignature (`pq-seal`), and one negative per verification step. The file also carries the RFC 10049 Appendix B responses (expected to fail, with the IETF Trust notice) and the RFC Errata ID 9238 replacement responses (expected to verify). The 16-renewal bound is tested in [tools/agentciv-archive/tests/seal_renewal.rs](../tools/agentciv-archive/tests/seal_renewal.rs).
+
+```sh
+cargo run --locked -p agentciv-archive -- verify-seal-chain BUNDLE POLICY SEAL RENEWAL
+cargo run --locked -p agentciv-archive -- verify-seal BUNDLE SEAL POLICY
+cargo run --locked -p agentciv-archive --features pq-seal -- verify-seal-chain BUNDLE POLICY SEAL RENEWAL
+```
+
+Status: renewal seals, the policy, chain verification, and transparency log and Roughtime anchor verification are implemented and tested offline. Nothing issues seals, renewals, or anchors yet, no AgentCiv log or witness is deployed, and no real Roughtime server response or real transparency log checkpoint has been checked by this tool beyond the RFC 10049 erratum examples. RFC 3161 verification and SLH-DSA remain unimplemented.

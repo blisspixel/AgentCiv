@@ -1,0 +1,14 @@
+{
+  "renewal_version": "agentciv-archive-seal-renewal/0.1-draft",
+  "bundle_sha256": "50e2e1a91488ff72fcaf7886206f6c3799f2d5a97385f99a21de43df22f37075",
+  "root_digest_sha256": "bc224d697588335d506c348475b162b4e8a7100d4bd631e9a293510bcb289acc",
+  "preimage_version": "agentciv-archive-renewal-v1",
+  "prior_seal_sha256": "40446396d50125696454fddb6766588ef95dc76a80b3a569de39c4eb5e862047",
+  "alg": "ed25519",
+  "key_id": "c8be6070b1c7064d0b0fe8d02c87c45c8269a044ab85e4108d763721232f5712",
+  "pubkey_b64": "CEZBcSxAITQJhs+ropd5Z5vGWs8gzKlpQ8klrKvx9zs=",
+  "signature_b64": "/moHJiScjtW/WWQqogee0QqU2zhqnhP5eQ4AiwD5L/ndF0fNouQ+HP0PcpLfzCNLzYBM/1Lg9baX28MEsefPBA==",
+  "sealed_at": "2027-01-01T00:00:00Z",
+  "signer_note": "Public test key from archive-seal-renewal-vectors; never use it to seal real records.",
+  "renewal_reason": "unexpected"
+}
