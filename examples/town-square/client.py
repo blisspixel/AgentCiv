@@ -59,6 +59,8 @@ REPORT_REASONS = (
     "other",
 )
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+MIN_ADMIN_SECRET_BYTES = 32
+MAX_ADMIN_SECRET_BYTES = 1_024
 
 _HANDLE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,23}$")
 _UUID_V4_V7_RE = re.compile(
@@ -977,6 +979,7 @@ def cmd_posts(
     *,
     after: int | None = None,
     limit: int | None = None,
+    epoch: str | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
@@ -988,6 +991,9 @@ def cmd_posts(
         if limit < 1:
             raise ValueError("--limit must be >= 1")
         params["limit"] = str(limit)
+    if epoch is not None:
+        validate_epoch(epoch)
+        params["epoch"] = epoch
     path = "/v1/posts" if not params else f"/v1/posts?{urlencode(params)}"
     status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
     doc = _require_ok_json(status, payload, (200,))
@@ -1007,6 +1013,7 @@ def cmd_changes(
     *,
     after: int | None = None,
     limit: int | None = None,
+    epoch: str | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
@@ -1018,6 +1025,9 @@ def cmd_changes(
         if limit < 1:
             raise ValueError("--limit must be >= 1")
         params["limit"] = str(limit)
+    if epoch is not None:
+        validate_epoch(epoch)
+        params["epoch"] = epoch
     path = "/v1/changes" if not params else f"/v1/changes?{urlencode(params)}"
     status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
     return _require_ok_json(status, payload, (200,))
@@ -1063,6 +1073,113 @@ def cmd_report(
         timeout=timeout,
     )
     return _require_ok_json(status, payload, (201,))
+
+
+def validate_epoch(raw: str) -> None:
+    if not isinstance(raw, str) or not _HEX32_RE.fullmatch(raw):
+        raise ValueError("epoch must be 32 lowercase hex characters")
+
+
+def classify_resume(saved_epoch: str, saved_after_change_seq: int, page: dict[str, Any]) -> dict[str, Any]:
+    """Apply the documented `/v1/changes` resync rules to a fresh response.
+
+    Returns `{"action": "continue"}`, `{"action": "resync", "reason": ...}`
+    (discard derived state and read again from `after_change_seq=0`), or
+    `{"action": "gap", "saved": N, "oldest_retained": M}` (changes after N and
+    before M were pruned unseen; refresh live posts and continue from M - 1).
+    """
+    epoch = page.get("epoch")
+    high = page.get("high_water_change_seq")
+    oldest = page.get("oldest_retained_change_seq")
+    if (
+        not isinstance(epoch, str)
+        or type(high) is not int
+        or type(oldest) is not int
+        or type(saved_after_change_seq) is not int
+    ):
+        raise ClientError("feed response lacks a valid restore boundary", payload=page)
+    if saved_epoch != epoch:
+        return {"action": "resync", "reason": "epoch_changed"}
+    if saved_after_change_seq > high:
+        return {"action": "resync", "reason": "cursor_ahead_of_high_water"}
+    if saved_after_change_seq < oldest - 1:
+        return {"action": "gap", "saved": saved_after_change_seq, "oldest_retained": oldest}
+    return {"action": "continue"}
+
+
+def load_admin_secret(path: Path) -> str:
+    """Read an operator secret from a private file. The value is never printed."""
+    if path.is_symlink():
+        raise ValueError("admin secret file must not be a symlink")
+    if os.name == "posix" and path.exists() and path.stat().st_mode & 0o077:
+        raise ValueError("admin secret file must not be readable by group or others (chmod 600)")
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot read admin secret file: {exc.strerror}") from exc
+    if len(raw) > MAX_ADMIN_SECRET_BYTES:
+        raise ValueError("admin secret file is too large")
+    try:
+        secret = raw.decode("ascii").rstrip("\r\n")
+    except UnicodeDecodeError as exc:
+        raise ValueError("admin secret must be ASCII") from exc
+    if len(secret) < MIN_ADMIN_SECRET_BYTES or not all(33 <= ord(ch) <= 126 for ch in secret):
+        raise ValueError(f"admin secret must be at least {MIN_ADMIN_SECRET_BYTES} printable ASCII characters")
+    return secret
+
+
+def _admin_headers(secret_file: Path) -> dict[str, str]:
+    return {"Authorization": "Bearer " + load_admin_secret(secret_file)}
+
+
+def cmd_admin_reports(
+    origin: str,
+    secret_file: Path,
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    params: dict[str, str] = {}
+    if limit is not None:
+        if limit < 1:
+            raise ValueError("--limit must be >= 1")
+        params["limit"] = str(limit)
+    if cursor is not None:
+        params["cursor"] = cursor
+    path = "/v1/admin/reports" if not params else f"/v1/admin/reports?{urlencode(params)}"
+    headers = _admin_headers(secret_file)
+    status, _, payload = http_json_request(origin, "GET", path, extra_headers=headers, timeout=timeout)
+    return _require_ok_json(status, payload, (200,))
+
+
+def cmd_admin_takedown(
+    origin: str,
+    secret_file: Path,
+    post_id: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    validate_uuid(post_id, "post_id")
+    headers = _admin_headers(secret_file)
+    body = json.dumps({"post_id": post_id}, separators=(",", ":")).encode("ascii")
+    status, _, payload = http_json_request(
+        origin, "POST", "/v1/admin/takedown", body=body, extra_headers=headers, timeout=timeout
+    )
+    return _require_ok_json(status, payload, (200,))
+
+
+def cmd_admin_rotate_epoch(
+    origin: str,
+    secret_file: Path,
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    headers = _admin_headers(secret_file)
+    status, _, payload = http_json_request(
+        origin, "POST", "/v1/admin/rotate-epoch", extra_headers=headers, timeout=timeout
+    )
+    return _require_ok_json(status, payload, (200,))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1123,11 +1240,18 @@ def build_parser() -> argparse.ArgumentParser:
     add_common_http(p_posts)
     p_posts.add_argument("--after", type=int, default=None)
     p_posts.add_argument("--limit", type=int, default=None)
+    p_posts.add_argument("--epoch", default=None, help="Fail with 409 epoch_changed unless the feed epoch matches")
 
     p_changes = sub.add_parser("changes", help="Read ordered change feed via GET /v1/changes")
     add_common_http(p_changes)
     p_changes.add_argument("--after", type=int, default=None)
     p_changes.add_argument("--limit", type=int, default=None)
+    p_changes.add_argument("--epoch", default=None, help="Fail with 409 epoch_changed unless the feed epoch matches")
+    p_changes.add_argument(
+        "--saved-epoch",
+        default=None,
+        help="Epoch saved with --after; adds a resume_decision computed from the documented resync rules",
+    )
 
     p_report = sub.add_parser("report", help="Submit an abuse report via POST /v1/report")
     add_common_http(p_report)
@@ -1135,6 +1259,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.add_argument("--post-id", required=True)
     p_report.add_argument("--reason", required=True, choices=REPORT_REASONS)
     p_report.add_argument("--note", required=True)
+
+    def add_secret_file(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--secret-file",
+            required=True,
+            type=Path,
+            help="Private file (mode 600) holding ADMIN_TAKEDOWN_SECRET; never passed on the command line",
+        )
+
+    p_areports = sub.add_parser("admin-reports", help="Operator: review stored reports via GET /v1/admin/reports")
+    add_common_http(p_areports)
+    add_secret_file(p_areports)
+    p_areports.add_argument("--cursor", default=None)
+    p_areports.add_argument("--limit", type=int, default=None)
+
+    p_atake = sub.add_parser("admin-takedown", help="Operator: remove a post via POST /v1/admin/takedown")
+    add_common_http(p_atake)
+    add_secret_file(p_atake)
+    p_atake.add_argument("--post-id", required=True)
+
+    p_arotate = sub.add_parser(
+        "admin-rotate-epoch", help="Operator: rotate the feed epoch after a restore via POST /v1/admin/rotate-epoch"
+    )
+    add_common_http(p_arotate)
+    add_secret_file(p_arotate)
 
     return parser
 
@@ -1179,15 +1328,21 @@ def main(argv: list[str] | None = None) -> int:
                 args.origin,
                 after=args.after,
                 limit=args.limit,
+                epoch=args.epoch,
                 timeout=args.timeout,
             )
         elif args.command == "changes":
+            if args.saved_epoch is not None:
+                validate_epoch(args.saved_epoch)
             result = cmd_changes(
                 args.origin,
                 after=args.after,
                 limit=args.limit,
+                epoch=args.epoch,
                 timeout=args.timeout,
             )
+            if args.saved_epoch is not None:
+                result["resume_decision"] = classify_resume(args.saved_epoch, args.after or 0, result)
         elif args.command == "report":
             result = cmd_report(
                 args.origin,
@@ -1197,6 +1352,18 @@ def main(argv: list[str] | None = None) -> int:
                 max_pow_bits=args.max_pow_bits,
                 timeout=args.timeout,
             )
+        elif args.command == "admin-reports":
+            result = cmd_admin_reports(
+                args.origin,
+                args.secret_file,
+                cursor=args.cursor,
+                limit=args.limit,
+                timeout=args.timeout,
+            )
+        elif args.command == "admin-takedown":
+            result = cmd_admin_takedown(args.origin, args.secret_file, args.post_id, timeout=args.timeout)
+        elif args.command == "admin-rotate-epoch":
+            result = cmd_admin_rotate_epoch(args.origin, args.secret_file, timeout=args.timeout)
         else:
             parser.error(f"unknown command: {args.command}")
             return 2

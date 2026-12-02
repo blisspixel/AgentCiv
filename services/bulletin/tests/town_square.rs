@@ -2398,3 +2398,236 @@ fn operator_report_review_is_bounded_keyset_paginated_read_only_and_joins_post_s
             .is_empty()
     );
 }
+
+const EPOCH_A: &str = "0123456789abcdef0123456789abcdef";
+const EPOCH_B: &str = "fedcba9876543210fedcba9876543210";
+
+#[test]
+fn feed_epoch_is_set_once_kept_on_wake_and_replaced_only_by_rotation() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+
+    // Without an epoch the boundary cannot be served.
+    assert_eq!(
+        store.feed_boundary(now),
+        Err(TownSquareError::StorageFailed)
+    );
+    for bad in ["", "0123", &EPOCH_A.to_uppercase(), &format!("{EPOCH_A}0")] {
+        assert_eq!(
+            store.ensure_epoch(bad, now),
+            Err(TownSquareError::InvalidEpoch)
+        );
+        assert_eq!(
+            store.rotate_epoch(bad, now),
+            Err(TownSquareError::InvalidEpoch)
+        );
+    }
+
+    store.ensure_epoch(EPOCH_A, now).unwrap();
+    let first = store.feed_boundary(now).unwrap();
+    assert_eq!(
+        first,
+        FeedBoundary {
+            epoch: EPOCH_A.into(),
+            epoch_started_at: now,
+            oldest_retained_change_seq: 1,
+            high_water_change_seq: 0,
+        }
+    );
+
+    // A woken Durable Object proposes a fresh epoch; the stored one wins and
+    // nothing is written.
+    db.reset_writes();
+    store.ensure_epoch(EPOCH_B, now + 60).unwrap();
+    assert_eq!(db.write_count(), 0);
+    assert_eq!(store.feed_boundary(now + 60).unwrap().epoch, EPOCH_A);
+
+    let rotated = store.rotate_epoch(EPOCH_B, now + 120).unwrap();
+    assert_eq!(rotated.epoch, EPOCH_B);
+    assert_eq!(rotated.epoch_started_at, now + 120);
+    assert_eq!(store.feed_boundary(now + 121).unwrap(), rotated);
+
+    let mut value = json!({"changes": []});
+    rotated.annotate(&mut value);
+    assert_eq!(value["epoch"], EPOCH_B);
+    assert_eq!(value["epoch_started_at"], now + 120);
+    assert_eq!(value["oldest_retained_change_seq"], 1);
+    assert_eq!(value["high_water_change_seq"], 0);
+    assert_eq!(value["changes"], json!([]));
+}
+
+#[test]
+fn feed_boundary_reports_pruned_gaps_and_storage_rewinds() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    store.ensure_epoch(EPOCH_A, now).unwrap();
+    let key_id = register_test_key(&store, 51, now);
+    let first = publish_test_post(&store, &key_id, 1, "first", now);
+    publish_test_post(&store, &key_id, 2, "second", now + 100);
+    store
+        .remove_post_by_operator(&first.post_id, now + 200)
+        .unwrap();
+
+    db.reset_writes();
+    let live = store.feed_boundary(now + 300).unwrap();
+    assert_eq!(db.write_count(), 0, "boundary is read-only");
+    assert_eq!(live.oldest_retained_change_seq, 1);
+    assert_eq!(live.high_water_change_seq, 3);
+    assert_eq!(classify_resume(EPOCH_A, 0, &live), ResumeDecision::Continue);
+    assert_eq!(classify_resume(EPOCH_A, 3, &live), ResumeDecision::Continue);
+
+    // The first post and its two changes expire; the second post's change stays.
+    let after_first = first.expires_at;
+    store.prune_expired(after_first).unwrap();
+    let pruned = store.feed_boundary(after_first).unwrap();
+    assert_eq!(pruned.oldest_retained_change_seq, 2);
+    assert_eq!(pruned.high_water_change_seq, 3);
+    assert_eq!(
+        classify_resume(EPOCH_A, 0, &pruned),
+        ResumeDecision::Gap {
+            saved: 0,
+            oldest_retained: 2
+        }
+    );
+    assert_eq!(
+        classify_resume(EPOCH_A, 1, &pruned),
+        ResumeDecision::Continue
+    );
+    // Change 3 (the removal) inherited the first post's expiry, so it was
+    // pruned above the oldest retained change. The boundary cannot flag it,
+    // but it only concerns a post that has itself expired: the documented
+    // rule is to drop any post past its `expires_at` regardless of the feed.
+    let tail = store.list_changes(1, 100, after_first).unwrap();
+    assert_eq!(
+        tail.changes
+            .iter()
+            .map(|change| change.change_seq)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert!(
+        tail.changes
+            .iter()
+            .all(|change| change.expires_at > after_first)
+    );
+
+    // Everything expires: the high-water mark survives the empty table.
+    let all_gone = now + 100 + RETENTION_SECONDS;
+    store.prune_expired(all_gone).unwrap();
+    let empty = store.feed_boundary(all_gone).unwrap();
+    assert_eq!(empty.oldest_retained_change_seq, 4);
+    assert_eq!(empty.high_water_change_seq, 3);
+    assert_eq!(
+        classify_resume(EPOCH_A, 1, &empty),
+        ResumeDecision::Gap {
+            saved: 1,
+            oldest_retained: 4
+        }
+    );
+    assert_eq!(
+        classify_resume(EPOCH_A, 3, &empty),
+        ResumeDecision::Continue
+    );
+    assert_eq!(
+        classify_resume(EPOCH_B, 3, &empty),
+        ResumeDecision::Resync(ResyncReason::EpochChanged)
+    );
+
+    // Simulate a restore that rewound storage without rotating the epoch.
+    db.query("DELETE FROM ts_changes", vec![]).unwrap();
+    db.query(
+        "UPDATE sqlite_sequence SET seq = 1 WHERE name = 'ts_changes'",
+        vec![],
+    )
+    .unwrap();
+    let rewound = store.feed_boundary(all_gone).unwrap();
+    assert_eq!(rewound.high_water_change_seq, 1);
+    assert_eq!(rewound.epoch, EPOCH_A);
+    assert_eq!(
+        classify_resume(EPOCH_A, 3, &rewound),
+        ResumeDecision::Resync(ResyncReason::CursorAheadOfHighWater)
+    );
+    assert_eq!(
+        ResyncReason::CursorAheadOfHighWater.as_str(),
+        "cursor_ahead_of_high_water"
+    );
+    assert_eq!(ResyncReason::EpochChanged.as_str(), "epoch_changed");
+
+    // The operator rotation after a restore makes every reader resync.
+    let rotated = store.rotate_epoch(EPOCH_B, all_gone).unwrap();
+    assert_eq!(
+        classify_resume(EPOCH_A, 1, &rotated),
+        ResumeDecision::Resync(ResyncReason::EpochChanged)
+    );
+
+    // A missing sqlite_sequence row (no change ever issued) reads as zero.
+    db.query(
+        "DELETE FROM sqlite_sequence WHERE name = 'ts_changes'",
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        store.feed_boundary(all_gone).unwrap().high_water_change_seq,
+        0
+    );
+}
+
+#[test]
+fn feed_query_parser_accepts_an_epoch_guard_and_rejects_everything_else() {
+    let none: [(&str, &str); 0] = [];
+    assert_eq!(
+        parse_feed_query(none, "after_change_seq", 100, 100).unwrap(),
+        FeedQuery {
+            after: 0,
+            limit: 100,
+            epoch: None
+        }
+    );
+    assert_eq!(
+        parse_feed_query(
+            [("after_seq", "7"), ("limit", "50"), ("epoch", EPOCH_A)],
+            "after_seq",
+            50,
+            50
+        )
+        .unwrap(),
+        FeedQuery {
+            after: 7,
+            limit: 50,
+            epoch: Some(EPOCH_A.into())
+        }
+    );
+    for (pairs, expected) in [
+        (vec![("after_seq", "-1")], TownSquareError::InvalidPage),
+        (vec![("after_seq", "01")], TownSquareError::InvalidPage),
+        (
+            vec![("after_seq", "1"), ("after_seq", "2")],
+            TownSquareError::InvalidPage,
+        ),
+        (vec![("limit", "0")], TownSquareError::InvalidPage),
+        (vec![("limit", "51")], TownSquareError::InvalidPage),
+        (
+            vec![("after_change_seq", "1")],
+            TownSquareError::InvalidPage,
+        ),
+        (vec![("epoch", "ABC")], TownSquareError::InvalidEpoch),
+        (vec![("epoch", "")], TownSquareError::InvalidEpoch),
+        (
+            vec![("epoch", EPOCH_A), ("epoch", EPOCH_A)],
+            TownSquareError::InvalidPage,
+        ),
+    ] {
+        assert_eq!(
+            parse_feed_query(pairs.clone(), "after_seq", 50, 50),
+            Err(expected),
+            "{pairs:?}"
+        );
+    }
+    assert_eq!(validate_epoch(EPOCH_A), Ok(()));
+    let changed: Problem = TownSquareError::EpochChanged.into();
+    assert_eq!((changed.status, changed.code), (409, "epoch_changed"));
+    let invalid: Problem = TownSquareError::InvalidEpoch.into();
+    assert_eq!((invalid.status, invalid.code), (400, "invalid_epoch"));
+}

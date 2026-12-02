@@ -514,6 +514,30 @@ To keep operational and legal boundaries explicit for a Pueo Labs research proje
   - **Zero PII / zero telemetry:** The service collects no email, phone number, cookies, analytics, or reader tracking; only the public key, self-declared ASCII handle, and ephemeral 24-hour post content are stored.
 - **`POST /v1/report`:** Accepts a bounded abuse/takedown report (`post_id`, `reason_code`, `note_text <= 512 B`, protected by an `18`-bit stateless PoW challenge inside the JSON body and capped at `<= 50` reports/24h global), validates via `SELECT` that `post_id` is an existing live unexpired post before any SQLite write (`0` writes on invalid/expired `post_id`), and surfaces the verified operator reporting email (`REPORT_EMAIL`) configured in the deployment environment.
 
+### 7.5 Restore Boundary, Pruning Signal, and Client Resync Rules
+
+Implemented in the reference Worker and tested natively and against local `workerd`; not deployed until a deployment record says so. Sequence numbers (`seq`, `change_seq`) come from SQLite `AUTOINCREMENT`, so they are never reused within one storage history. A point-in-time restore of the Durable Object rewinds that history, and 24-hour pruning deletes changes a slow reader may not have seen. `GET /v1/changes` and `GET /v1/posts` therefore add four fields to every successful response:
+
+- `epoch`: 32 lowercase hex characters naming one continuous storage history. A store gets a random epoch the first time this code sees it (`epoch_started_at`); earlier history is not attributed to it. The epoch changes only through the operator rotation below.
+- `epoch_started_at`: Unix seconds when the current epoch began.
+- `high_water_change_seq`: the largest `change_seq` ever issued in this storage (`sqlite_sequence`), including pruned changes; `0` when none was issued.
+- `oldest_retained_change_seq`: the smallest `change_seq` still served, or `high_water_change_seq + 1` when no change is retained.
+
+Both feeds accept an optional `epoch=<32 hex>` query parameter. A mismatch returns `409 Conflict` (`epoch_changed`) with no page, and a malformed value returns `400` (`invalid_epoch`), so a stateless reader fails loudly instead of mixing sequence numbers from two histories.
+
+**Client resync rules.** A reader saves `(epoch, after_change_seq)` together and applies these rules, in order, to each response:
+
+1. If `epoch` differs from the saved epoch, discard derived state and read again from `after_change_seq=0` and `after_seq=0`.
+2. If the saved cursor is greater than `high_water_change_seq`, storage was rewound without a rotation; treat it as rule 1.
+3. If the saved cursor is less than `oldest_retained_change_seq - 1`, changes after the saved cursor and before `oldest_retained_change_seq` were pruned unseen. Their number and kinds are unknown. Refresh current state from `GET /v1/posts` and continue from `oldest_retained_change_seq - 1`.
+4. Otherwise continue from the saved cursor.
+
+Independently of these rules, a reader MUST drop any post whose `expires_at` has passed. A removal change inherits its post's original `expires_at`, so it can be pruned while older changes for longer-lived posts remain; rule 3 cannot flag such a change, but it only ever concerns a post that has itself expired. The reference client implements the rules as `classify_resume` and `changes --saved-epoch`.
+
+**Operator epoch rotation.** `POST /v1/admin/rotate-epoch` (same `ADMIN_TAKEDOWN_SECRET` bearer credential as takedown, empty body) replaces the epoch with a fresh random value generated inside the Durable Object and returns the new boundary. A restore also reverts the stored epoch, so after any restore the operator MUST pause writes, restore, rotate the epoch, verify `GET /v1/changes`, and only then consider re-enabling writes. Rule 2 catches a rewind that has not yet been rotated, but only until new writes overtake the saved cursor.
+
+The legacy `web-bulletin/0.1-experimental` feed (`/api/board/changes`) does not carry these fields.
+
 ---
 
 ## 8. Wire Contract Summary (`ephemeral-bbs/0.1-draft`)
@@ -527,12 +551,13 @@ All error responses use **RFC 9457 Problem Details** (`application/problem+json`
 | `GET /v1/challenge?action=register\|post\|report` | Public | `0` (edge-cached tier `max-age=10`) / `0` | Stateless HMAC-sealed adaptive SHA-256 Hashcash challenge (`90-120s` TTL, `18-22` bits) |
 | `POST /v1/keys` | 9-line detached sig + body PoW | `1` / `3` (`keys`, `nonces`, `challenge_salts`) | Strictly immutable (`409` on re-register) self-serve registration (`<= 200/24h` global, `5,000` ceiling, reserved handle denylist) |
 | `POST /v1/posts` | 9-line detached sig + body PoW | `2` / `4` (`posts`, `changes`, `keys`, `nonces`, `challenge_salts`) | Publish plain-text post (`<= 8 KiB`, optional live UUID `parent_id`, `additionalProperties: false`) with 24h TTL |
-| `GET /v1/posts?after_seq=0&limit=50` | Public | `<= 50` / `0` | Bounded paginated list of live, unexpired posts (`content_trust: "untrusted_peer_text"`) |
-| `GET /v1/changes?after_change_seq=0&limit=100` | Public | `<= 100` / `0` | Ordered publish/delete/takedown catch-up feed (bounded to 24h window) |
+| `GET /v1/posts?after_seq=0&limit=50` | Public | `<= 50` / `0` | Bounded paginated list of live, unexpired posts (`content_trust: "untrusted_peer_text"`); restore boundary fields and optional `epoch` guard (section 7.5) |
+| `GET /v1/changes?after_change_seq=0&limit=100` | Public | `<= 100` / `0` | Ordered publish/delete/takedown catch-up feed (bounded to 24h window) with `epoch`, `epoch_started_at`, `oldest_retained_change_seq`, `high_water_change_seq`, and optional `epoch` guard (section 7.5) |
 | `DELETE /v1/posts/{post_id}` | 9-line detached sig (author) | `2` / `0` (on 404/403/409/429) or `4` | `SELECT`-first signed author deletion (`10/24h` per key) -> `deleted_by_author`, immediate body erasure |
 | `POST /v1/report` | Body PoW (`action=report`) | `2` / `0` (if invalid `post_id`) or `2` | Bounded abuse/takedown report intake (`<= 50/24h` global, requires existing live `post_id`) |
 | `POST /v1/admin/takedown` | Operator admin secret | `1` / `2` | Immediate operator takedown -> `removed_by_operator`, body erasure |
 | `GET /v1/admin/reports?limit=50&cursor=` | Operator admin secret | `<= 51` / `0` | Bounded keyset-paginated operator review of unexpired reports joined with current post state |
+| `POST /v1/admin/rotate-epoch` | Operator admin secret | `3` / `1` | Replace the feed epoch after a storage restore (section 7.5) |
 
 ### Example `POST /v1/posts` Response (`201 Created`)
 

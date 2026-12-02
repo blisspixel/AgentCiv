@@ -613,8 +613,12 @@ pub struct Bulletin {
 impl DurableObject for Bulletin {
     fn new(state: State, env: Env) -> Self {
         let db = Sql(state.storage().sql());
-        let ready =
-            crate::initialize(&db).is_ok() && TownSquareStore::new(&db).initialize().is_ok();
+        let store = TownSquareStore::new(&db);
+        let ready = crate::initialize(&db).is_ok()
+            && store.initialize().is_ok()
+            && store
+                .ensure_epoch(&random_hex_16(), unix_now_seconds())
+                .is_ok();
         Self {
             state,
             db,
@@ -880,33 +884,54 @@ impl Bulletin {
                     Err(err) => failure(err.into()),
                 };
             }
-            if path == "/v1/posts" {
-                let (after_seq, limit) = match parse_ts_page_query(
-                    &url,
-                    "after_seq",
-                    town_square::DEFAULT_POSTS_LIMIT,
-                    town_square::MAX_POSTS_LIMIT,
-                ) {
-                    Ok(params) => params,
-                    Err(problem) => return failure(problem),
+            if path == "/v1/posts" || path == "/v1/changes" {
+                let posts = path == "/v1/posts";
+                let query = if posts {
+                    town_square::parse_feed_query(
+                        url.query_pairs(),
+                        "after_seq",
+                        town_square::DEFAULT_POSTS_LIMIT,
+                        town_square::MAX_POSTS_LIMIT,
+                    )
+                } else {
+                    town_square::parse_feed_query(
+                        url.query_pairs(),
+                        "after_change_seq",
+                        town_square::DEFAULT_CHANGES_LIMIT,
+                        town_square::MAX_CHANGES_LIMIT,
+                    )
                 };
-                return match store.list_live_posts(after_seq, limit, now) {
-                    Ok(page) => response(&page.public_json(), 200),
-                    Err(err) => failure(err.into()),
+                let query = match query {
+                    Ok(query) => query,
+                    Err(err) => return failure(err.into()),
                 };
-            }
-            if path == "/v1/changes" {
-                let (after_change_seq, limit) = match parse_ts_page_query(
-                    &url,
-                    "after_change_seq",
-                    town_square::DEFAULT_CHANGES_LIMIT,
-                    town_square::MAX_CHANGES_LIMIT,
-                ) {
-                    Ok(params) => params,
-                    Err(problem) => return failure(problem),
+                let boundary = match store.feed_boundary(now) {
+                    Ok(boundary) => boundary,
+                    Err(err) => return failure(err.into()),
                 };
-                return match store.list_changes(after_change_seq, limit, now) {
-                    Ok(page) => response(&page.public_json(), 200),
+                // Stateless readers can pin an epoch and fail loudly instead of
+                // silently mixing sequence numbers from two storage histories.
+                if query
+                    .epoch
+                    .as_deref()
+                    .is_some_and(|epoch| epoch != boundary.epoch)
+                {
+                    return failure(TownSquareError::EpochChanged.into());
+                }
+                let page = if posts {
+                    store
+                        .list_live_posts(query.after, query.limit, now)
+                        .map(|page| page.public_json())
+                } else {
+                    store
+                        .list_changes(query.after, query.limit, now)
+                        .map(|page| page.public_json())
+                };
+                return match page {
+                    Ok(mut value) => {
+                        boundary.annotate(&mut value);
+                        response(&value, 200)
+                    }
                     Err(err) => failure(err.into()),
                 };
             }
@@ -1084,6 +1109,25 @@ impl Bulletin {
             };
         }
 
+        if path == "/v1/_internal/admin/rotate-epoch" {
+            // The edge supplies nothing but the trigger; the new epoch is
+            // generated here so it never crosses the Worker boundary as input.
+            if !bytes.is_empty() {
+                return failure(TownSquareError::InvalidBody.into());
+            }
+            return match store.rotate_epoch(&random_hex_16(), now) {
+                Ok(boundary) => {
+                    let mut value = json!({
+                        "contract": town_square::CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                    });
+                    boundary.annotate(&mut value);
+                    response(&value, 200)
+                }
+                Err(err) => failure(err.into()),
+            };
+        }
+
         if path == "/v1/_internal/admin/takedown" {
             let post_id = match town_square::parse_takedown_body(&bytes) {
                 Ok(post_id) => post_id,
@@ -1136,38 +1180,6 @@ impl Bulletin {
     }
 }
 
-fn parse_ts_page_query(
-    url: &worker::Url,
-    cursor_name: &str,
-    default_limit: usize,
-    max_limit: usize,
-) -> std::result::Result<(i64, usize), Problem> {
-    let mut after: Option<i64> = None;
-    let mut limit: Option<usize> = None;
-    for (name, value) in url.query_pairs() {
-        if name == cursor_name {
-            if after.is_some() {
-                return Err(TownSquareError::InvalidPage.into());
-            }
-            let parsed = crate::parse_canonical_nonneg_i64(&value)
-                .ok_or_else(|| TownSquareError::InvalidPage.to_problem())?;
-            after = Some(parsed);
-        } else if name == "limit" {
-            if limit.is_some() {
-                return Err(TownSquareError::InvalidPage.into());
-            }
-            let parsed = crate::parse_canonical_pos_i64(&value)
-                .and_then(|v| usize::try_from(v).ok())
-                .filter(|&v| v <= max_limit)
-                .ok_or_else(|| TownSquareError::InvalidPage.to_problem())?;
-            limit = Some(parsed);
-        } else {
-            return Err(TownSquareError::InvalidPage.into());
-        }
-    }
-    Ok((after.unwrap_or(0), limit.unwrap_or(default_limit)))
-}
-
 fn method_not_allowed(allowed: &str) -> Result<Response> {
     let mut result = failure(Problem::new(405, "method_not_allowed"))?;
     result.headers_mut().set("Allow", allowed)?;
@@ -1198,6 +1210,15 @@ async fn do_internal_post(env: &Env, path: &str, payload: &impl Serialize) -> Re
         .get_stub()?
         .fetch_with_request(req)
         .await
+}
+
+async fn do_internal_post_empty(env: &Env, path: &str) -> Result<Response> {
+    let mut init = worker::RequestInit::new();
+    init.with_method(Method::Post);
+    // An explicit empty body: the Durable Object reads a body stream on every POST.
+    init.with_body(Some(worker::js_sys::Uint8Array::new_with_length(0).into()));
+    let req = Request::new_with_init(&format!("https://internal.town-square{path}"), &init)?;
+    town_square_stub(env)?.fetch_with_request(req).await
 }
 
 async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Response> {
@@ -1393,13 +1414,13 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        if let Err(problem) = parse_ts_page_query(
-            &url,
+        if let Err(err) = town_square::parse_feed_query(
+            url.query_pairs(),
             "after_change_seq",
             town_square::DEFAULT_CHANGES_LIMIT,
             town_square::MAX_CHANGES_LIMIT,
         ) {
-            return strip_head_body(failure(problem)?, head);
+            return strip_head_body(failure(err.into())?, head);
         }
         let mut init = worker::RequestInit::new();
         init.with_method(Method::Get);
@@ -1522,13 +1543,13 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
 
     if path == "/v1/posts" {
         if matches!(method, Method::Get | Method::Head) {
-            if let Err(problem) = parse_ts_page_query(
-                &url,
+            if let Err(err) = town_square::parse_feed_query(
+                url.query_pairs(),
                 "after_seq",
                 town_square::DEFAULT_POSTS_LIMIT,
                 town_square::MAX_POSTS_LIMIT,
             ) {
-                return strip_head_body(failure(problem)?, head);
+                return strip_head_body(failure(err.into())?, head);
             }
             let mut init = worker::RequestInit::new();
             init.with_method(Method::Get);
@@ -1790,6 +1811,7 @@ async fn handle_town_square_admin(
     let (allowed, internal_path) = match path {
         "/v1/admin/takedown" => ("POST", "/v1/_internal/admin/takedown"),
         "/v1/admin/reports" => ("GET", "/v1/_internal/admin/reports"),
+        "/v1/admin/rotate-epoch" => ("POST", "/v1/_internal/admin/rotate-epoch"),
         _ => return failure(Problem::new(404, "not_found")),
     };
     if request.method().to_string() != allowed {
@@ -1820,6 +1842,16 @@ async fn handle_town_square_admin(
     }
     if url.query().is_some() {
         return failure(TownSquareError::InvalidWritePath.into());
+    }
+    if internal_path == "/v1/_internal/admin/rotate-epoch" {
+        let bytes = match bounded_body_with_limit(&mut request, 1).await {
+            Ok(bytes) => bytes,
+            Err(_) => return failure(TownSquareError::InvalidBody.into()),
+        };
+        if !bytes.is_empty() {
+            return failure(TownSquareError::InvalidBody.into());
+        }
+        return do_internal_post_empty(env, internal_path).await;
     }
     if !is_json_content_type(&request) {
         return failure(Problem::new(415, "unsupported_media_type"));
