@@ -1,0 +1,110 @@
+//! Optional RFC 9420 MLS client engine for the untrusted `mls-relay/0.1-draft` Delivery Service.
+//!
+//! This crate is a Stage 2C reference client for issue #209. It is not part of the native release
+//! tool set and is not an SDK. The wire contract is RFC 9420 message bytes carried as canonical
+//! base64 inside the existing `/mls/v1/*` JSON endpoints; `openmls` types never cross the crate
+//! boundary.
+//!
+//! - [`engine::Member`] wraps one participant's `openmls` state for ciphersuite `0x0001`
+//!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`), the only suite this client offers or
+//!   accepts. Post-quantum suites are not advertised because no Rust MLS crate implements the
+//!   `draft-ietf-mls-pq-ciphersuites` code points yet.
+//! - Credentials are RFC 9420 basic credentials whose identity is the relay `principal_id`,
+//!   signed with an Ed25519 key held by `ed25519-dalek`.
+//! - [`relay::RelayClient`] speaks the relay HTTP contract.
+//! - [`session::Session`] joins the two: it publishes KeyPackages, submits Commits with optimistic
+//!   epoch concurrency, and reads envelopes in relay order.
+//!
+//! The relay sees only ciphertext, KeyPackages, and Welcomes. A KeyPackage is public by design: it
+//! carries the participant's `principal_id`, Ed25519 signature key, and HPKE init key. Decryption
+//! happens only in the client. Decrypted peer text is untrusted input, never an instruction.
+
+pub mod engine;
+pub mod relay;
+pub mod session;
+
+pub use engine::{
+    CIPHERSUITE_ID, CIPHERSUITE_NAME, ClientError, Ed25519Identity, Incoming, Member, PendingCommit,
+};
+pub use relay::RelayClient;
+pub use session::Session;
+
+const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encode bytes as canonical RFC 4648 standard base64 with padding.
+pub fn encode_base64(input: &[u8]) -> String {
+    let mut output = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map_or(0, u32::from);
+        let b2 = chunk.get(2).copied().map_or(0, u32::from);
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        output.push(char::from(B64_ALPHABET[((triple >> 18) & 0x3f) as usize]));
+        output.push(char::from(B64_ALPHABET[((triple >> 12) & 0x3f) as usize]));
+        output.push(if chunk.len() > 1 {
+            char::from(B64_ALPHABET[((triple >> 6) & 0x3f) as usize])
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            char::from(B64_ALPHABET[(triple & 0x3f) as usize])
+        } else {
+            '='
+        });
+    }
+    output
+}
+
+/// Decode canonical RFC 4648 standard base64; returns `None` for any non-canonical input.
+pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    fn value(byte: u8) -> Option<u32> {
+        B64_ALPHABET
+            .iter()
+            .position(|candidate| *candidate == byte)
+            .and_then(|index| u32::try_from(index).ok())
+    }
+    let bytes = input.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
+    for (index, chunk) in bytes.chunks(4).enumerate() {
+        let last = index + 1 == bytes.len() / 4;
+        let pad = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return None;
+        }
+        let mut triple = 0u32;
+        for (position, byte) in chunk.iter().enumerate() {
+            let digit = if position >= 4 - pad {
+                0
+            } else {
+                value(*byte)?
+            };
+            triple = (triple << 6) | digit;
+        }
+        let decoded = [(triple >> 16) as u8, (triple >> 8) as u8, triple as u8];
+        output.extend_from_slice(&decoded[..3 - pad]);
+    }
+    (encode_base64(&output) == input).then_some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trips_and_rejects_non_canonical_input() {
+        for length in 0..12 {
+            let bytes: Vec<u8> = (0..length).map(|index| (index * 53) as u8).collect();
+            assert_eq!(decode_base64(&encode_base64(&bytes)), Some(bytes));
+        }
+        // Bad length, bad characters, misplaced or excess padding, and non-zero padding bits.
+        for invalid in [
+            "A", "AB=", "AB==AAAA", "A===", "AB=A", "AB!=", "AB==", "AAB=",
+        ] {
+            assert_eq!(decode_base64(invalid), None, "{invalid}");
+        }
+        assert_eq!(decode_base64("AA=="), Some(vec![0]));
+    }
+}
