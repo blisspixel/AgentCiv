@@ -1193,3 +1193,70 @@ fn conditional_submit_skips_cleanly_when_capability_absent() {
     };
     assert!(report.passed());
 }
+
+/// Group ids in the order of a ClientHello `key_share` extension (RFC 8446 section 4.2.8).
+fn client_hello_key_share_groups(handshake: &[u8]) -> Vec<u16> {
+    let be16 = |at: usize| usize::from(u16::from_be_bytes([handshake[at], handshake[at + 1]]));
+    assert_eq!(handshake[0], 1, "not a ClientHello");
+    // Handshake type and length, legacy_version, random.
+    let mut at = 4 + 2 + 32;
+    at += 1 + usize::from(handshake[at]);
+    at += 2 + be16(at);
+    at += 1 + usize::from(handshake[at]);
+    let end = at + 2 + be16(at);
+    at += 2;
+    while at < end {
+        let (kind, length) = (be16(at), be16(at + 2));
+        if kind == 0x0033 {
+            let shares = &handshake[at + 6..at + 4 + length];
+            let mut groups = Vec::new();
+            let mut index = 0;
+            while index < shares.len() {
+                groups.push(u16::from_be_bytes([shares[index], shares[index + 1]]));
+                index +=
+                    4 + usize::from(u16::from_be_bytes([shares[index + 2], shares[index + 3]]));
+            }
+            return groups;
+        }
+        at += 4 + length;
+    }
+    panic!("ClientHello has no key_share extension");
+}
+
+#[test]
+fn https_client_sends_the_hybrid_key_share_first() {
+    // A bare TCP listener records the first TLS record and closes, so no certificate is needed.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut header = [0_u8; 5];
+        stream.read_exact(&mut header).unwrap();
+        let mut record = vec![0_u8; usize::from(u16::from_be_bytes([header[3], header[4]]))];
+        stream.read_exact(&mut record).unwrap();
+        (header[0], record)
+    });
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .no_proxy()
+        .build()
+        .unwrap();
+    assert!(
+        client
+            .get(format!("https://127.0.0.1:{port}/"))
+            .send()
+            .is_err()
+    );
+    let (content_type, record) = server.join().unwrap();
+    assert_eq!(content_type, 22, "first record is not a handshake");
+    let groups = client_hello_key_share_groups(&record);
+    // 0x11EC is X25519MLKEM768 (RFC 10024), then a separate X25519 (0x001D) share.
+    assert_eq!(groups, [0x11ec, 0x001d], "{groups:04x?}");
+    assert_eq!(
+        rustls::crypto::aws_lc_rs::default_provider().kx_groups[0].name(),
+        rustls::NamedGroup::X25519MLKEM768
+    );
+}
