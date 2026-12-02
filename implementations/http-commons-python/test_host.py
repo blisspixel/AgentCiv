@@ -1501,7 +1501,7 @@ class PublicRunnerTest(unittest.TestCase):
             "collaborate.hidden_withdrawal",
         }
         signature_ids = {case_id for case_id in ids if case_id.startswith("signature.")}
-        self.assertEqual(len(signature_ids), 13)
+        self.assertEqual(len(signature_ids), 14)
         for case in cases:
             if case["id"] in signature_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
