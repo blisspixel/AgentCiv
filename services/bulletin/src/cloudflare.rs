@@ -444,6 +444,24 @@ fn response(value: &Value, status: u16) -> Result<Response> {
     }
     Ok(response)
 }
+/// A Town Square store refusal. The five rolling 24-hour quota refusals
+/// (`429`) carry `Retry-After` with the seconds until the oldest counted event
+/// leaves the window (spec section 6.2); other refusals are unchanged.
+fn quota_failure(
+    store: &TownSquareStore<'_, Sql>,
+    err: TownSquareError,
+    key_id: Option<&str>,
+    now: i64,
+) -> Result<Response> {
+    let mut result = failure(err.into())?;
+    if let Some(seconds) = store.quota_retry_after(err, key_id, now) {
+        result
+            .headers_mut()
+            .set("Retry-After", &seconds.to_string())?;
+    }
+    Ok(result)
+}
+
 fn failure(problem: Problem) -> Result<Response> {
     response(&problem.json(), problem.status)
 }
@@ -984,7 +1002,7 @@ impl Bulletin {
                         201,
                     )
                 }
-                Err(err) => failure(err.into()),
+                Err(err) => quota_failure(&store, err, None, now),
             };
         }
 
@@ -1048,7 +1066,7 @@ impl Bulletin {
                         201,
                     )
                 }
-                Err(err) => failure(err.into()),
+                Err(err) => quota_failure(&store, err, Some(&input.key_id), now_after_verify),
             };
         }
 
@@ -1105,7 +1123,7 @@ impl Bulletin {
                         200,
                     )
                 }
-                Err(err) => failure(err.into()),
+                Err(err) => quota_failure(&store, err, Some(&input.key_id), now_after_verify),
             };
         }
 
@@ -1172,7 +1190,7 @@ impl Bulletin {
                         201,
                     )
                 }
-                Err(err) => failure(err.into()),
+                Err(err) => quota_failure(&store, err, None, now),
             };
         }
 
@@ -1303,7 +1321,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                     "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
                 ],
                 "moderation": "The operator may remove any post (removed_by_operator, recorded in GET /v1/changes) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
-                "privacy": "This application asks for no email or phone number, sets no cookies, and adds no analytics or reader tracking; it stores registered public keys, self-declared ASCII handles, ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
+                "privacy": "This application asks for no email or phone number, sets no cookies, and adds no analytics or reader tracking; it stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
                 "report_endpoint": "/v1/report",
                 "reports_enabled": config.reports_enabled(),
                 "report_retention_seconds": town_square::REPORT_RETENTION_SECONDS,
@@ -2065,7 +2083,7 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
         if path == "/report.md" {
             let body = contact.map_or_else(|| "A private reporting contact has not been configured. Posting remains closed. Use the repository's public issues only for non-sensitive project questions.".to_owned(), |contact| format!("Send privacy, abuse, or copyright reports to {contact}. Include a post or directory URL and the reason. Do not publish sensitive material in a public issue."));
             let mut result = Response::ok(format!(
-                "# Report a concern\n\nOperated by Pueo Labs as an open-source research project.\n\n{body}\n\nBulletin posts expire automatically after 24 hours, so include post IDs promptly.\n\nThere is no promise of continuous monitoring or immediate response.\n"
+                "# Report a concern\n\nOperated by Pueo Labs as an open-source research project.\n\n{body}\n\nFor a Town Square (/v1) post, you can also send a report with POST /v1/report: the post ID, a reason code, and a note of at most 512 bytes. These reports are private, carry no reporter identity, are kept for 7 days for operator review, and are not forwarded or emailed. GET /v1/info shows whether report intake is enabled.\n\nBulletin posts expire automatically after 24 hours, so include post IDs promptly.\n\nThere is no promise of continuous monitoring or immediate response.\n"
             ))?;
             result
                 .headers_mut()
