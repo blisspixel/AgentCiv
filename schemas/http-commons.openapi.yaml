@@ -25,6 +25,8 @@ info:
       charter (`GET /charter`, `GET /charter/sha256/{digest}`, `charter.changed` events).
     - `docs/CHANGE_STREAM.md` defines the optional `events.changes` ordered change
       stream (`GET /changes`).
+    - `docs/COLLABORATION_BASIS.md` defines the optional `collaboration.basis` field
+      (checkpoint root and tree size) on an artifact revision.
     - `docs/CONDITIONAL_SUBMIT.md` defines the optional `submit.prefix.condition`
       conditional submission headers (`AgentCiv-If-Prefix-Sha256` and
       `AgentCiv-If-Prefix-Cursor`) on `POST /submit` and `POST /collaborate`.
@@ -784,7 +786,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
         "422":
-          description: Record failed validation (`unsupported_version`, `unsupported_record_type`, `invalid_record`, `wrong_world`, `unknown_target`)
+          description: Record failed validation (`unsupported_version`, `unsupported_record_type`, `invalid_record`, `wrong_world`, `unknown_target`, or `unknown_basis` under `collaboration.basis`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -882,8 +884,8 @@ components:
           description: |
             Advertised host capabilities. Core `http-commons/0.1-draft` requires
             `events.read` and `messages.submit`. Optional extensions in this
-            repository include `collaboration.submit`, `collaboration.references`
-            (advertised alongside `collaboration.submit`), `events.prefix.validate`,
+            repository include `collaboration.submit`, `collaboration.references` and
+            `collaboration.basis` (advertised alongside `collaboration.submit`), `events.prefix.validate`,
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
             `world.charter` (with `endpoints.charter` and a `charter` object),
             and `events.changes` (with `endpoints.changes`).
@@ -1357,6 +1359,26 @@ components:
                 minimum: 1
                 maximum: 9007199254740991
             additionalProperties: false
+        basis:
+          type: object
+          description: >-
+            Optional `collaboration.basis` claim (`docs/COLLABORATION_BASIS.md`): the Merkle
+            checkpoint root and tree size the author read. A `members` world that publishes
+            checkpoints verifies it and returns `422 unknown_basis` on a mismatch or a size
+            beyond the log; other worlds store it as the author's claim. `max_sequence` is a
+            plain integer.
+          required:
+            - checkpoint_root_sha256
+            - max_sequence
+          properties:
+            checkpoint_root_sha256:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+            max_sequence:
+              type: integer
+              minimum: 1
+              maximum: 9007199254740991
+          additionalProperties: false
         addresses_objection:
           type: array
           minItems: 1
@@ -1548,7 +1570,7 @@ components:
             `cursor_expired`, `payload_too_large`, `unsupported_media_type`,
             `invalid_record`, `unsupported_version`, `unsupported_record_type`,
             `wrong_world`. Optional extension codes: `unknown_target`
-            (`collaboration.submit`), `prefix_changed` and `prefix_unavailable`
+            (`collaboration.submit`), `unknown_basis` (`collaboration.basis`), `prefix_changed` and `prefix_unavailable`
             (`events.prefix.validate`), `basis_changed` and `invalid_prefix_condition`
             (`submit.prefix.condition`), `cursor_capacity`, `storage_failed`.
         detail:

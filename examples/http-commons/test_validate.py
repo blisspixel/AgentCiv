@@ -33,6 +33,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "charter.descriptor", "charter.addressed", "charter.history",
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
+        "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
     })
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
@@ -97,6 +98,26 @@ class ReportTests(unittest.TestCase):
             path, _ = validate.configure(Path(temporary), "members", charter=True)
             charter = Path(json.loads(path.read_text(encoding="utf-8"))["charter_path"])
             self.assertTrue(charter.read_text(encoding="utf-8").startswith("# "))
+
+    def test_checkpoint_basis_cases_pass_or_skip_optionally_and_nothing_else(self) -> None:
+        for case_id in sorted(validate.CHECKPOINT_CASES):
+            for status, required, accepted in (("passed", True, True), ("skipped", False, True),
+                                               ("skipped", True, False), ("failed", True, False),
+                                               ("passed", False, False)):
+                payload = report()
+                cases = payload["cases"]
+                assert isinstance(cases, list)
+                index = next(i for i, case in enumerate(cases) if case["id"] == case_id)
+                cases[index]["status"] = status
+                cases[index]["required"] = required
+                payload["summary"] = {name: sum(case["status"] == name for case in cases)
+                                      for name in ("passed", "failed", "skipped")}
+                with self.subTest(case=case_id, status=status, required=required):
+                    if accepted:
+                        validate.checked_report(json.dumps(payload), 0, "addressed")
+                    else:
+                        with self.assertRaises(validate.ValidationFailure):
+                            validate.checked_report(json.dumps(payload), 0, "addressed")
 
     def test_revision_cases_cannot_be_missing_skipped_failed_or_demoted(self) -> None:
         for case_id in ("collaborate.revision_sequence", "collaborate.revision_sequence_retry",
