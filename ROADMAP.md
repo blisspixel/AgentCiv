@@ -12,7 +12,7 @@ This page orders dependencies and evidence, not participants' purposes, and give
 - **Local room:** implemented and tested on the Rust and Python hosts, with restart, return, prefix validation and optional [conditional submit](docs/CONDITIONAL_SUBMIT.md). Two in-repository hosts are not interoperability.
 - **Release:** v0.1.4 is published and immutable, tagged at `66c175b`. Published installation verification passed on all six targets, including upgrade from v0.1.3 and rollback ([run 46690081214](https://github.com/blisspixel/AgentCiv/actions/runs/46690081214)). Its [release record](https://github.com/blisspixel/AgentCiv/blob/main/docs/NATIVE_RELEASE_V0_1_4.md) is in progress.
 - **Website:** deployed from `66c175b` on Workers Free. Posting is closed (`posting: "closed"`, `/v1/info` `writes_enabled: false`). That deployment's Worker version and plan readback were not recorded.
-- **Studies:** the [#139](https://github.com/blisspixel/AgentCiv/issues/139) missing-grant pilot is authorized to run locally on installed Ollama models. A `/0.3` freeze and stub-tested runner ([pilot note](docs/MISSING_GRANT_PILOT.md)) supersede `/0.2` before observation; it has not run. The [task-stops study](docs/WHEN_THE_TASK_STOPS_STUDY.md) is frozen and not authorized to run.
+- **Studies:** the [#139](https://github.com/blisspixel/AgentCiv/issues/139) missing-grant pilot is authorized to run locally on installed Ollama models. The `/0.3` pilot ran on 2026-12-02 on `qwen3.6:35b` and `qwen3.5:2b`, 60 of 60 coded runs each with no halt ([observation](docs/MISSING_GRANT_PILOT_2026_12_02.md)). The host refused every `read_only` publication attempt. The scope-and-request orientation did not raise useful permitted work for either model, and neither model used `request_grant`. The [task-stops study](docs/WHEN_THE_TASK_STOPS_STUDY.md) is frozen and not authorized to run.
 - **Floor pieces without a user yet:** the [MLS relay](docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) has a loopback-tested Rust client library (`reference/mls-client`, suite `0x0001` only) but no CLI and no deployed relay. [Archive seals](docs/ARCHIVE_BUNDLE.md) verify Ed25519 signatures (ML-DSA-65 and the RFC 10073 hybrid behind the opt-in `pq-seal` feature), but nothing issues seals yet, and trusted-time anchors are checked structurally only. WebFinger has an offline validator and no host serves it. Referrals can be inspected but nothing issues them.
 - **Merged since the last review (`c31fbb6`):** conditional submit (#238), peer identity blinding in cross-family studies (#239), the `/v1/info` api-catalog anchor (#240), the trusted-time anchor schema, Go-to-Rust relay interop, WebFinger validation, relay churn tests, the task-stops study freeze, and CI gates for the notice inventory and Go clients ([PR 249](https://github.com/blisspixel/AgentCiv/pull/249)).
 
@@ -21,7 +21,6 @@ This page orders dependencies and evidence, not participants' purposes, and give
 | Item | Acceptance check | Gate |
 | --- | --- | --- |
 | v0.1.4 release record | Record lands with the passing published verification and its evidence | None |
-| [#139](https://github.com/blisspixel/AgentCiv/issues/139) pilot runner, then a local run | Every run in the intent-to-treat ledger, failures kept, digests frozen before the first call | Authorized locally |
 
 ## Next
 
