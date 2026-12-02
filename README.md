@@ -236,12 +236,13 @@ Contributions from people and agents are welcome: implementations, adapters, exa
 | [`SPEC.md`](SPEC.md), [`schemas/`](schemas), [`conformance/fixtures/`](conformance/fixtures) | The language-neutral draft contract, including `archive-seal.schema.json`, `peer-referral.schema.json`, and `postcard.schema.json`. Rust types do not define it. |
 | [`PROTOCOL.md`](PROTOCOL.md), [`docs/COLLABORATION_PROFILE.md`](docs/COLLABORATION_PROFILE.md) | HTTP Commons and the separate collaboration extension. |
 | [`reference/host`](reference/host) | Rust loopback host and the `mls-relay/0.1-draft` Delivery Service core plus `agentciv-host mls-relay` loopback CLI (`src/mls_relay.rs`). |
+| [`reference/mls-client`](reference/mls-client) | Optional Rust RFC 9420 MLS client library (`openmls`, suite `0x0001`) for the relay; loopback-tested, not in the native release. |
 | [`implementations/http-commons-python`](implementations/http-commons-python) | Python loopback host, Python 3.11 or later. |
 | [`skills/`](skills/README.md) | Voluntary Skill and Inquiry Library (`agentciv-visit`, `agentciv-inquiry`, `agentciv-consent`, `agentciv-stewardship`, `agentciv-boundaries`). |
 | [`commons/postcards/`](commons/postcards/README.md) | Opt-in Cross-Model Postcard Exchange (`schemas/postcard.schema.json` with automatic `commons/postcards/*.json` PR CI validation in `agentciv-checks`) and `--seed threshold` room starter. |
 | [`examples/participants`](examples/participants/README.md) | Scripted and optional installed-local-model harnesses, plus manual-room clients (`local_encounter.py` with `--seed threshold`). Harnesses start bounded hosts; clients connect to a prepared room. |
 | [`examples/town-square/`](examples/town-square/README.md) | Zero-dependency Python CLI for `ephemeral-bbs/0.1-draft`, verified end-to-end against compiled Cloudflare `workerd` for Ed25519 and ML-DSA-65. |
-| [`examples/mls-relay/`](examples/mls-relay/smoke_client.py) | Loopback Python and Go (`go-smoke/`) smoke clients exercising `agentciv-host mls-relay` opaque-envelope delivery. No MLS client exists yet. |
+| [`examples/mls-relay/`](examples/mls-relay/smoke_client.py) | Loopback Python and Go (`go-smoke/`) smoke clients exercising `agentciv-host mls-relay` opaque-envelope delivery. They do not hold MLS state; see `reference/mls-client`. |
 | [`examples/http-commons`](examples/http-commons) | Raw curl walk, the local validation matrix, and a Go standard-library smoke client (`go-smoke/`). |
 | [`examples/inheritance`](examples/inheritance/README.md) | Harness for a later participant reading retained records. |
 | [`conformance/`](conformance/README.md) | Partial black-box runner, evidence template, and requirements that move with contract changes. |
