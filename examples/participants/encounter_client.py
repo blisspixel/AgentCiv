@@ -48,6 +48,8 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "private_lock_unavailable": "Stop or wait for the other process holding the room lock; do not start a second host on the same state.",
     "room_exceeds_client_budget": "Inspect the named client budget limit, preserve the request journal, and stop for explicit review; do not issue a new say id.",
     "reader_failed": "Preserve the request journal and stop for explicit reconciliation; do not issue a new say id.",
+    "archive_binary_unavailable": "Build or install agentciv-archive and pass an explicit --archive-binary path if needed.",
+    "lineage_digest_mismatch": "The bundle does not match the expected or claimed root digest; do not treat the fork as branched from it.",
 }
 
 
@@ -412,6 +414,17 @@ def _parse_view_events(view: JsonObject, settings: JsonObject) -> tuple[list[tup
     return ordered, by_id
 
 
+def _lineage_lines(content: JsonObject) -> list[str]:
+    """Display a fork lineage claim; it is the sender's statement until checked with --verify-lineage."""
+    lineage = content.get("fork_lineage")
+    if not isinstance(lineage, dict) or "parent_root_digest_sha256" not in lineage:
+        return []
+    return [
+        f"  branched from {_quote(lineage['parent_root_digest_sha256'])} (parent world {_quote(lineage.get('parent_world'))})",
+        "  lineage: sender's claim; check it with show --verify-lineage BUNDLE; no parent authority or grant is carried",
+    ]
+
+
 def _digest_detail_lines(event: JsonObject) -> list[str]:
     details: list[str] = []
     body = _object(event.get("body"))
@@ -435,6 +448,7 @@ def _digest_detail_lines(event: JsonObject) -> list[str]:
             adoption = content.get("practice_adoption")
             if isinstance(adoption, dict) and "statement" in adoption:
                 details.append(f"  statement: {_quote(adoption['statement'])}")
+            details.extend(_lineage_lines(content))
             seed = content.get("seed_disclosure")
             if isinstance(seed, dict) and seed.get("seeded") is True:
                 details.append(f"  seeded_fixture: {_quote(seed.get('seed_name'))} ({_quote(seed.get('operator_attribution'))})")
@@ -607,6 +621,7 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
                     content = _object(record["body"])
                     if "text" in content:
                         lines.append(f"  text: {_quote(content['text'])}")
+                    lines.extend(_lineage_lines(content))
                     other = {key: value for key, value in content.items() if key != "text"}
                     if other:
                         lines.append(f"  data: {_quote(other)}")
