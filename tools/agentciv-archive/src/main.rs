@@ -1,3 +1,5 @@
+mod peer_list_cli;
+
 use agentciv_archive::renewal::MAX_POLICY_BYTES;
 use agentciv_archive::{
     DefaultSealVerifier, MAX_INPUT_BYTES, MAX_RENEWALS, MAX_SEAL_BYTES, Result, SealError,
@@ -10,7 +12,7 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | demo\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST] [--expect-origin ORIGIN] | demo\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -133,6 +135,7 @@ fn run(args: &[String]) -> Result<Outcome> {
         [command, rest @ ..] if command == "inspect-seal" => seal_report(rest, false),
         [command, rest @ ..] if command == "verify-seal" => seal_report(rest, true),
         [command, rest @ ..] if command == "verify-seal-chain" => chain_report(rest),
+        [command, rest @ ..] if command == "verify-peer-list" => peer_list_cli::run(rest),
         [command] if command == "demo" => {
             let mut report = inspect(include_str!(
                 "../../../conformance/fixtures/valid/archive-bundle.json"

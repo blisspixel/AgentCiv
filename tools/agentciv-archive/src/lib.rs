@@ -2,6 +2,7 @@
 //! Nothing here authenticates a source, grants authority, fetches links, or executes records.
 
 mod json;
+pub mod peer_list;
 pub mod renewal;
 pub mod seal;
 pub mod seal_crypto;
