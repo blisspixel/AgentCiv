@@ -182,6 +182,13 @@ def markdown_table(summaries: dict[str, dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def cache_label(cache_status: str | None) -> str:
+    """Label suffix for a read by its `Cache-Status` outcome."""
+    if cache_status is None:
+        return " (read cache off)"
+    return " (cache hit)" if cache_status.endswith("; hit") else " (cache miss)"
+
+
 def load_average() -> list[float]:
     if sys.platform == "win32":
         return []
@@ -232,7 +239,7 @@ class Round:
     def log_text(self) -> str:
         return (self.runtime_class.workspace / "runtime.log").read_text(encoding="utf-8", errors="replace")
 
-    def measure(self, label: str, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], Any]:
+    def measure(self, label: str, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None, by_cache: bool = False) -> tuple[int, dict[str, str], Any]:
         pids = self.workerd_pids()
         offset = len(self.log_text())
         before = cpu_ns(pids)
@@ -253,6 +260,8 @@ class Round:
         sample = dict(attributed)
         sample["cpu_us"] = (after - before) / 1000
         sample["cache_status"] = self.edge._header(response_headers, "Cache-Status")
+        if by_cache:
+            label += cache_label(sample["cache_status"])
         self.results.setdefault(label, []).append(sample)
         return status, response_headers, document
 
@@ -366,9 +375,16 @@ class Round:
         )
         if status != 429:
             raise RuntimeError(f"expected the per-key cap, got {status}")
-        for _ in range(n):
-            self.measure("GET /v1/posts?limit=50 (40 live posts)", "GET", "/v1/posts?limit=50")
-            self.measure("GET /v1/changes?limit=100 (40 changes)", "GET", "/v1/changes?limit=100")
+        epoch = self.client.request("GET", "/v1/changes?limit=1")[2]["epoch"]
+        for index in range(n):
+            # Limits 41 to 50 return the same 40 items under different cache
+            # keys, and a pinned epoch is another key, so the first read of
+            # each key misses. The reordered repeat is the same canonical key.
+            limit = 50 - index % 10
+            pin = f"&epoch={epoch}" if index // 10 % 2 else ""
+            for route, cursor, items in (("/v1/posts", "after_seq", "40 live posts"), ("/v1/changes", "after_change_seq", "40 changes")):
+                self.measure(f"GET {route} ({items})", "GET", f"{route}?limit={limit}{pin}", by_cache=True)
+                self.measure(f"GET {route} ({items})", "GET", f"{route}?{cursor}=0{pin}&limit={limit}", by_cache=True)
         for _ in range(n):
             body, headers = self._post_request(keys[1], bad_pow=True)
             self.measure("POST /v1/posts signed with an unsolved proof of work (rejected)", "POST", "/v1/posts", body, headers)
@@ -393,6 +409,10 @@ class Round:
             self.measure("DELETE /v1/posts/ID unknown post (404)", "DELETE", path, b"", keys[0].sign_headers("DELETE", self.origin, path, b""))
         for _, post_id in post_ids[1::5][:10]:
             self.admin("POST /v1/admin/takedown", "POST", "/v1/admin/takedown", json.dumps({"post_id": post_id}).encode())
+        for index in range(min(n, 10)):
+            # Only live posts are indexed for the feed, so tombstones do not
+            # add rows read. The writes above started a new cache generation.
+            self.measure("GET /v1/posts (24 live, 16 tombstoned)", "GET", f"/v1/posts?limit={50 - index}", by_cache=True)
         for _ in range(3):
             self.admin("POST /v1/admin/rotate-epoch", "POST", "/v1/admin/rotate-epoch", b"")
         self.extra["author_deletes"] = deleted

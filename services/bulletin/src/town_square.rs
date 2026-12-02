@@ -43,8 +43,15 @@ pub const MAX_REPORTS_GLOBAL_24H: i64 = 50;
 
 pub const DEFAULT_POSTS_LIMIT: usize = 50;
 pub const MAX_POSTS_LIMIT: usize = 50;
-pub const DEFAULT_CHANGES_LIMIT: usize = 100;
-pub const MAX_CHANGES_LIMIT: usize = 100;
+// The change feed page matches the post page. A full uncached page then reads
+// about 54 rows, so the 5,000,000 rows-read daily allowance outlasts the
+// 100,000 Durable Object requests a day that any uncached read also spends.
+pub const DEFAULT_CHANGES_LIMIT: usize = 50;
+pub const MAX_CHANGES_LIMIT: usize = 50;
+
+/// Seconds a successful public feed page may be served from the edge cache
+/// before the Worker asks the Durable Object again.
+pub const FEED_CACHE_TTL_SECONDS: u32 = 10;
 pub const DEFAULT_REPORTS_LIMIT: usize = 50;
 pub const MAX_REPORTS_LIMIT: usize = 50;
 
@@ -1841,6 +1848,22 @@ pub struct FeedQuery {
     pub epoch: Option<String>,
 }
 
+impl FeedQuery {
+    /// Canonical query for the edge cache key: every member in a fixed order
+    /// with defaults filled in, so equivalent requests share one entry and a
+    /// pinned `epoch` never shares an entry with another epoch or with an
+    /// unpinned read.
+    #[must_use]
+    pub fn cache_query(&self, cursor_name: &str) -> String {
+        let mut query = format!("{cursor_name}={}&limit={}", self.after, self.limit);
+        if let Some(epoch) = &self.epoch {
+            query.push_str("&epoch=");
+            query.push_str(epoch);
+        }
+        query
+    }
+}
+
 /// Parse a feed query: optional single `cursor_name` (canonical non-negative
 /// integer), `limit` (`1..=max_limit`), and `epoch` (32 lowercase hex).
 /// Unknown or repeated parameters are rejected with `invalid_page`, and a
@@ -1940,6 +1963,9 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_expires ON ts_posts(expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_created ON ts_posts(created_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_key_created ON ts_posts(key_id, created_at)",
+            // Live posts only: a feed read skips tombstones without reading
+            // them, so deleted or removed posts cannot inflate rows read.
+            "CREATE INDEX IF NOT EXISTS idx_ts_posts_live_seq ON ts_posts(seq) WHERE state = 'live'",
             "CREATE TABLE IF NOT EXISTS ts_changes (
                 change_seq      INTEGER PRIMARY KEY AUTOINCREMENT,
                 post_id         TEXT NOT NULL,
@@ -2583,7 +2609,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         }
         let fetch_limit = i64::try_from(limit + 1).map_err(|_| TownSquareError::InvalidPage)?;
         let rows = self.exec(
-            "SELECT * FROM ts_posts WHERE seq > ?1 AND state = 'live' AND expires_at > ?2 ORDER BY seq ASC LIMIT ?3",
+            "SELECT * FROM ts_posts INDEXED BY idx_ts_posts_live_seq WHERE seq > ?1 AND state = 'live' AND expires_at > ?2 ORDER BY seq ASC LIMIT ?3",
             vec![
                 Binding::Integer(after_seq),
                 Binding::Integer(now),

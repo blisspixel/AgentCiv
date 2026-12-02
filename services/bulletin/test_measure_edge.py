@@ -7,6 +7,7 @@ import unittest
 
 from services.bulletin.measure_edge import (
     attribute,
+    cache_label,
     cpu_ns,
     descendants,
     markdown_table,
@@ -119,6 +120,12 @@ class SummaryTests(unittest.TestCase):
         table = markdown_table({"GET /v1/posts": summary})
         self.assertIn("| GET /v1/posts | 2 | 200 | 0.50 | 1.50 | 1.50 | 1 | 3 to 5 | 0 | 0 |", table)
         self.assertTrue(table.startswith("| Endpoint |"))
+
+    def test_cache_label_follows_the_cache_status_outcome(self) -> None:
+        self.assertEqual(cache_label("agentciv-read; hit"), " (cache hit)")
+        self.assertEqual(cache_label("agentciv-read; fwd=miss; stored"), " (cache miss)")
+        self.assertEqual(cache_label("agentciv-read; fwd=miss"), " (cache miss)")
+        self.assertEqual(cache_label(None), " (read cache off)")
 
 
 if __name__ == "__main__":

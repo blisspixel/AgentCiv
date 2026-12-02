@@ -187,6 +187,163 @@ fn town_square_stub(env: &Env) -> Result<worker::Stub> {
         .get_stub()
 }
 
+const READ_CACHE_VAR: &str = "AGENTCIV_READ_CACHE";
+/// Lifetime of the per-colo generation marker. It only has to outlive every
+/// feed entry; a missing marker is replaced by a fresh random one, so an
+/// evicted marker can never revive older entries.
+const READ_CACHE_GENERATION_SECONDS: u32 = 86_400;
+
+/// Public read caching is on unless the variable is exactly `off`.
+fn read_cache_enabled(env: &Env) -> bool {
+    env.var(READ_CACHE_VAR)
+        .map(|value| value.to_string() != "off")
+        .unwrap_or(true)
+}
+
+fn read_cache_generation_key(origin: &str) -> String {
+    format!("{origin}/v1/_cache/generation")
+}
+
+/// Start a new cache generation in this colo. Every later read in the colo
+/// uses keys under the new generation, so pages cached before a write are
+/// not served after it here. Other colos keep their entries until they expire.
+async fn bump_read_cache_generation(cache: &worker::Cache, origin: &str) -> Option<String> {
+    let generation = random_hex_16();
+    let mut marker = Response::ok(generation.clone()).ok()?;
+    marker
+        .headers_mut()
+        .set(
+            "Cache-Control",
+            &format!("public, max-age={READ_CACHE_GENERATION_SECONDS}"),
+        )
+        .ok()?;
+    cache
+        .put(read_cache_generation_key(origin).as_str(), marker)
+        .await
+        .ok()?;
+    Some(generation)
+}
+
+async fn read_cache_generation(cache: &worker::Cache, origin: &str) -> Option<String> {
+    if let Ok(Some(mut marker)) = cache
+        .get(read_cache_generation_key(origin).as_str(), false)
+        .await
+        && let Ok(generation) = marker.text().await
+        && town_square::validate_epoch(&generation).is_ok()
+    {
+        return Some(generation);
+    }
+    bump_read_cache_generation(cache, origin).await
+}
+
+/// After a successful write through this Worker, start a new generation so
+/// this colo stops serving pages from before the write. Failures are ignored:
+/// entries then expire after `FEED_CACHE_TTL_SECONDS`.
+async fn invalidate_read_cache(env: &Env, origin: &str, method: &Method, status: u16) {
+    if matches!(method, Method::Get | Method::Head | Method::Options)
+        || !(200..300).contains(&status)
+        || !read_cache_enabled(env)
+    {
+        return;
+    }
+    let _ = bump_read_cache_generation(&worker::Cache::default(), origin).await;
+}
+
+async fn rebuild_response(mut result: Response) -> Result<Response> {
+    let bytes = result.bytes().await?;
+    Ok(Response::from_bytes(bytes)?
+        .with_status(result.status_code())
+        .with_headers(result.headers().clone()))
+}
+
+/// Serve a public Durable Object read through the Workers Cache API.
+///
+/// `key_path` is the path plus a canonical query. Only `200` responses are
+/// stored, for `FEED_CACHE_TTL_SECONDS`, so errors, `409 epoch_changed`, and
+/// storage failures always reach the Durable Object again. The response that
+/// leaves the Worker keeps its own headers (`Cache-Control: no-store`) and
+/// reports the outcome in `Cache-Status`. Any cache failure falls back to an
+/// uncached read; the cache never changes what a read is allowed to return.
+async fn cached_public_read(
+    env: &Env,
+    origin: &str,
+    key_path: &str,
+    forward: Request,
+) -> Result<Response> {
+    if !read_cache_enabled(env) {
+        return town_square_stub(env)?.fetch_with_request(forward).await;
+    }
+    let cache = worker::Cache::default();
+    let key = match read_cache_generation(&cache, origin).await {
+        Some(generation) => format!("{origin}/v1/_cache/{generation}{key_path}"),
+        None => {
+            let result = town_square_stub(env)?.fetch_with_request(forward).await?;
+            let mut result = rebuild_response(result).await?;
+            result.headers_mut().set(
+                "Cache-Status",
+                "agentciv-read; fwd=miss; detail=no-generation",
+            )?;
+            return Ok(result);
+        }
+    };
+    if let Ok(Some(hit)) = cache.get(key.as_str(), false).await {
+        let mut hit = rebuild_response(hit).await?;
+        hit.headers_mut().set("Cache-Control", "no-store")?;
+        hit.headers_mut()
+            .set("Cache-Status", "agentciv-read; hit")?;
+        return Ok(hit);
+    }
+    let result = town_square_stub(env)?.fetch_with_request(forward).await?;
+    let mut result = rebuild_response(result).await?;
+    if result.status_code() != 200 {
+        result
+            .headers_mut()
+            .set("Cache-Status", "agentciv-read; fwd=miss")?;
+        return Ok(result);
+    }
+    let mut stored = result.cloned()?;
+    stored.headers_mut().set(
+        "Cache-Control",
+        &format!("public, max-age={}", town_square::FEED_CACHE_TTL_SECONDS),
+    )?;
+    let outcome = if cache.put(key.as_str(), stored).await.is_ok() {
+        "agentciv-read; fwd=miss; stored"
+    } else {
+        "agentciv-read; fwd=miss"
+    };
+    result.headers_mut().set("Cache-Status", outcome)?;
+    Ok(result)
+}
+
+/// Validate a `/v1` feed query at the edge, then serve it through the read
+/// cache under its canonical form.
+async fn serve_feed(
+    env: &Env,
+    url: &worker::Url,
+    path: &str,
+    cursor_name: &str,
+    default_limit: usize,
+    max_limit: usize,
+    head: bool,
+) -> Result<Response> {
+    let query = match town_square::parse_feed_query(
+        url.query_pairs(),
+        cursor_name,
+        default_limit,
+        max_limit,
+    ) {
+        Ok(query) => query,
+        Err(err) => return strip_head_body(failure(err.into())?, head),
+    };
+    let mut init = worker::RequestInit::new();
+    init.with_method(Method::Get);
+    let forwarded = Request::new_with_init(url.as_str(), &init)?;
+    let origin = url.origin().ascii_serialization();
+    let key_path = format!("{path}?{}", query.cache_query(cursor_name));
+    let result = cached_public_read(env, &origin, &key_path, forwarded).await?;
+    strip_head_body(result, head)
+}
+
 /// Difficulty tier from the per-isolate 10-second cache, or one Durable Object
 /// read on a miss. Returns the tier and the cache outcome for `Cache-Status`.
 /// A failed read (including an exhausted Durable Object quota) is never
@@ -1549,24 +1706,16 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        if let Err(err) = town_square::parse_feed_query(
-            url.query_pairs(),
+        return serve_feed(
+            &env,
+            &url,
+            &path,
             "after_change_seq",
             town_square::DEFAULT_CHANGES_LIMIT,
             town_square::MAX_CHANGES_LIMIT,
-        ) {
-            return strip_head_body(failure(err.into())?, head);
-        }
-        let mut init = worker::RequestInit::new();
-        init.with_method(Method::Get);
-        let forwarded = Request::new_with_init(url.as_str(), &init)?;
-        let result = env
-            .durable_object("BOARD")?
-            .id_from_name("agentciv-public-board-v1")?
-            .get_stub()?
-            .fetch_with_request(forwarded)
-            .await?;
-        return strip_head_body(result, head);
+            head,
+        )
+        .await;
     }
 
     if path == "/v1/keys" {
@@ -1678,24 +1827,16 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
 
     if path == "/v1/posts" {
         if matches!(method, Method::Get | Method::Head) {
-            if let Err(err) = town_square::parse_feed_query(
-                url.query_pairs(),
+            return serve_feed(
+                &env,
+                &url,
+                &path,
                 "after_seq",
                 town_square::DEFAULT_POSTS_LIMIT,
                 town_square::MAX_POSTS_LIMIT,
-            ) {
-                return strip_head_body(failure(err.into())?, head);
-            }
-            let mut init = worker::RequestInit::new();
-            init.with_method(Method::Get);
-            let forwarded = Request::new_with_init(url.as_str(), &init)?;
-            let result = env
-                .durable_object("BOARD")?
-                .id_from_name("agentciv-public-board-v1")?
-                .get_stub()?
-                .fetch_with_request(forwarded)
-                .await?;
-            return strip_head_body(result, head);
+                head,
+            )
+            .await;
         }
         if method != Method::Post {
             return method_not_allowed("GET, HEAD, POST");
@@ -2008,8 +2149,15 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
     let path = request.path();
     if path.starts_with("/v1/") {
         let measure = storage_metrics_enabled(&env);
-        let method = request.method().to_string();
+        let request_method = request.method();
+        let method = request_method.to_string();
+        let origin = request.url()?.origin().ascii_serialization();
+        let cache_env = env.clone();
         let result = handle_town_square_edge(request, env).await;
+        if let Ok(response) = &result {
+            invalidate_read_cache(&cache_env, &origin, &request_method, response.status_code())
+                .await;
+        }
         if measure {
             // Marks the end of one edge request, so a reader of the local log
             // can attribute the Durable Object lines logged before it.
@@ -2173,7 +2321,7 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
                 Err(problem) => return failure(problem),
             };
             let mut init = worker::RequestInit::new();
-            init.with_method(method)
+            init.with_method(method.clone())
                 .with_headers(request.headers().clone());
             init.with_body(Some(
                 worker::js_sys::Uint8Array::from(body.as_slice()).into(),
@@ -2187,12 +2335,22 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
         } else {
             request
         };
-        let namespace = env.durable_object("BOARD")?;
-        let result = namespace
-            .id_from_name("agentciv-public-board-v1")?
-            .get_stub()?
-            .fetch_with_request(forwarded)
-            .await?;
+        // The JSON read API is the same for every reader, so it shares the
+        // public read cache. HTML pages carry a per-request form token and
+        // stay uncached.
+        let cacheable_read = matches!(method, Method::Get | Method::Head)
+            && (path == "/api/board/posts"
+                || path == "/api/board/changes"
+                || path.starts_with("/api/board/conversations/"));
+        let origin = url.origin().ascii_serialization();
+        let result = if cacheable_read {
+            cached_public_read(&env, &origin, &target, forwarded).await?
+        } else {
+            town_square_stub(&env)?
+                .fetch_with_request(forwarded)
+                .await?
+        };
+        invalidate_read_cache(&env, &origin, &method, result.status_code()).await;
         return appearance_response(result, selected, &target, head).await;
     }
     if path == "/report" || path == "/report.md" {

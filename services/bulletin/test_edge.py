@@ -1634,7 +1634,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         kp = _OpenSslKeypair(self.workspace, "ed25519")
         self._register(kp, "edge_epoch")
         self._publish(kp, "boundary post")
-        changes = self.request("GET", "/v1/changes?limit=100")[2]
+        changes = self.request("GET", "/v1/changes?limit=50")[2]
         epoch = changes["epoch"]
         self.assertRegex(epoch, r"^[0-9a-f]{32}$")
         self.assertIsInstance(changes["epoch_started_at"], int)
@@ -1683,6 +1683,7 @@ class TownSquareEdgeTests(EdgeRuntime):
 
         # Simulate a restore that rewound the change sequence without rotation.
         current = self.request("GET", "/v1/changes")[2]
+        read_at = time.monotonic()
         saved_epoch, saved_cursor = current["epoch"], current["high_water_change_seq"]
         port = int(self.origin.rsplit(":", 1)[1])
         self.stop()
@@ -1690,7 +1691,14 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.fixture_sql("DELETE FROM ts_changes; UPDATE sqlite_sequence SET seq = 0 WHERE name = 'ts_changes';")
         finally:
             self.start(port, ready_path="/v1/info")
-        rewound = self.request("GET", "/v1/changes")[2]
+        # A restore bypasses the Worker, so a page cached before it can be
+        # served unchanged for up to ten seconds (spec section 7.6).
+        status, headers, stale = self.request("GET", "/v1/changes")
+        if _header(headers, "Cache-Status") == "agentciv-read; hit":
+            self.assertEqual((status, stale), (200, current))
+        time.sleep(max(0.0, 10.5 - (time.monotonic() - read_at)))
+        _, headers, rewound = self.request("GET", "/v1/changes")
+        self.assertEqual(_header(headers, "Cache-Status"), "agentciv-read; fwd=miss; stored")
         self.assertEqual(rewound["epoch"], saved_epoch, "a restore can also revert the epoch")
         self.assertEqual(rewound["high_water_change_seq"], 0)
         self.assertEqual(rewound["oldest_retained_change_seq"], 1)
@@ -1742,7 +1750,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 self.assertEqual(self.request("GET", "/v1/posts")[0], 200)
                 time.sleep(0.5)
                 self.assertNotIn(b"agentciv-measure", log_path.read_bytes()[offset:], value)
-            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\n")
+            # The read cache is off so the feed read reaches the object.
+            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n")
             offset = len(log_path.read_bytes())
             self.assertEqual(self.request("GET", "/v1/posts")[0], 200)
             self.assertEqual(self.request("GET", "/v1/policy")[0], 200)
@@ -1764,6 +1773,102 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.assertGreater(objects[0]["rows_read"], 0)
             self.assertEqual(objects[0]["rows_written"], 0)
             self.assertNotIn("Bearer", text)
+        finally:
+            self._restart_with(original)
+
+    def _object_reads(self, offset: int, edges: int) -> list[dict[str, Any]]:
+        """Measurement records after `offset`, once `edges` edge markers exist."""
+        log_path = self.workspace / "runtime.log"
+        records: list[dict[str, Any]] = []
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
+            records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
+            # Readiness probes after a restart poll /v1/info; skip them.
+            records = [record for record in records if record["path"] != "/v1/info"]
+            if sum(record["scope"] == "edge" for record in records) >= edges:
+                break
+            time.sleep(0.1)
+        self.assertEqual(sum(record["scope"] == "edge" for record in records), edges, records)
+        return [record for record in records if record["scope"] == "durable_object"]
+
+    def test_public_reads_share_a_short_edge_cache_keyed_on_the_canonical_query(self) -> None:
+        log_path = self.workspace / "runtime.log"
+        original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        try:
+            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\n")
+            kp = _OpenSslKeypair(self.workspace, "ed25519")
+            self._register(kp, "edge_cache")
+            self._publish(kp, "cached feed post")
+
+            def read(path: str, method: str = "GET") -> tuple[int, str, Any, dict[str, str]]:
+                status, headers, document = self.request(method, path)
+                return status, _header(headers, "Cache-Status") or "", document, headers
+
+            # A write started a new generation, so the first read misses and
+            # is stored; equivalent spellings of the same page then hit.
+            offset = len(log_path.read_bytes())
+            status, outcome, first, headers = read("/v1/changes")
+            self.assertEqual((status, outcome), (200, "agentciv-read; fwd=miss; stored"))
+            self.assertEqual(_header(headers, "Cache-Control"), "no-store")
+            for path in ["/v1/changes", "/v1/changes?limit=50&after_change_seq=0", "/v1/changes?after_change_seq=0"]:
+                status, outcome, document, headers = read(path)
+                self.assertEqual((status, outcome), (200, "agentciv-read; hit"), path)
+                self.assertEqual(document, first)
+                self.assertEqual(_header(headers, "Cache-Control"), "no-store")
+            status, head_headers, raw = self.request("HEAD", "/v1/changes", raw_response=True)
+            self.assertEqual((status, _header(head_headers, "Cache-Status")), (200, "agentciv-read; hit"))
+            self.assertEqual(raw, b"")
+            # Five reads and one HEAD reached the object once.
+            objects = self._object_reads(offset, 5)
+            self.assertEqual([record["path"] for record in objects], ["/v1/changes"], objects)
+
+            # A pinned epoch is its own entry; a wrong epoch is never cached.
+            epoch = first["epoch"]
+            self.assertEqual(read(f"/v1/changes?epoch={epoch}")[1], "agentciv-read; fwd=miss; stored")
+            self.assertEqual(read(f"/v1/changes?epoch={epoch}")[1], "agentciv-read; hit")
+            other = "0" * 32 if epoch != "0" * 32 else "1" * 32
+            for _ in range(2):
+                status, outcome, document, _ = read(f"/v1/changes?epoch={other}")
+                self.assertEqual((status, outcome), (409, "agentciv-read; fwd=miss"), document)
+            # A malformed query is refused before the cache.
+            status, outcome, _, _ = read("/v1/changes?limit=51")
+            self.assertEqual((status, outcome), (400, ""))
+            # Posts use their own keys.
+            self.assertEqual(read("/v1/posts")[1], "agentciv-read; fwd=miss; stored")
+            self.assertEqual(read("/v1/posts?after_seq=0&limit=50")[1], "agentciv-read; hit")
+
+            # A successful write through this Worker invalidates this colo.
+            post = self._publish(kp, "second cached feed post")
+            status, outcome, document, _ = read("/v1/posts")
+            self.assertEqual(outcome, "agentciv-read; fwd=miss; stored")
+            self.assertIn(post["post_id"], [entry["post_id"] for entry in document["posts"]])
+            # An operator epoch rotation also invalidates, so a pinned read of
+            # the old epoch fails instead of being served from the cache.
+            self.assertEqual(self._admin("POST", "/v1/admin/rotate-epoch")[0], 200)
+            status, outcome, _, _ = read(f"/v1/changes?epoch={epoch}")
+            self.assertEqual((status, outcome), (409, "agentciv-read; fwd=miss"))
+            status, outcome, rotated, _ = read("/v1/changes")
+            self.assertEqual(outcome, "agentciv-read; fwd=miss; stored")
+            self.assertNotEqual(rotated["epoch"], epoch)
+
+            # The legacy JSON read API shares the cache; its HTML pages do not.
+            self.assertEqual(read("/api/board/changes")[1], "agentciv-read; fwd=miss; stored")
+            self.assertEqual(read("/api/board/changes")[1], "agentciv-read; hit")
+            board_headers = self.request("GET", "/board", accept="text/html")[1]
+            self.assertIsNone(_header(board_headers, "Cache-Status"))
+
+            # Entries expire after the stated ten seconds.
+            time.sleep(10.5)
+            self.assertEqual(read("/v1/posts")[1], "agentciv-read; fwd=miss; stored")
+
+            # The operator switch turns the cache off: every read reaches the object.
+            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n")
+            offset = len(log_path.read_bytes())
+            for _ in range(2):
+                status, outcome, _, _ = read("/v1/posts")
+                self.assertEqual((status, outcome), (200, ""))
+            self.assertEqual(len(self._object_reads(offset, 2)), 2)
         finally:
             self._restart_with(original)
 

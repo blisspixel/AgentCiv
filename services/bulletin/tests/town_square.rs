@@ -2253,7 +2253,7 @@ fn operator_takedown_leaves_a_removal_record_and_fails_closed_with_zero_writes()
     assert_eq!(removed.public_json()["body_text"], Value::Null);
     assert_eq!(db.write_count(), 2);
 
-    let changes = store.list_changes(0, 100, now + 5).unwrap();
+    let changes = store.list_changes(0, 50, now + 5).unwrap();
     let kinds: Vec<_> = changes
         .changes
         .iter()
@@ -2499,7 +2499,7 @@ fn feed_boundary_reports_pruned_gaps_and_storage_rewinds() {
     // pruned above the oldest retained change. The boundary cannot flag it,
     // but it only concerns a post that has itself expired: the documented
     // rule is to drop any post past its `expires_at` regardless of the feed.
-    let tail = store.list_changes(1, 100, after_first).unwrap();
+    let tail = store.list_changes(1, 50, after_first).unwrap();
     assert_eq!(
         tail.changes
             .iter()
@@ -2578,10 +2578,16 @@ fn feed_boundary_reports_pruned_gaps_and_storage_rewinds() {
 fn feed_query_parser_accepts_an_epoch_guard_and_rejects_everything_else() {
     let none: [(&str, &str); 0] = [];
     assert_eq!(
-        parse_feed_query(none, "after_change_seq", 100, 100).unwrap(),
+        parse_feed_query(
+            none,
+            "after_change_seq",
+            DEFAULT_CHANGES_LIMIT,
+            MAX_CHANGES_LIMIT
+        )
+        .unwrap(),
         FeedQuery {
             after: 0,
-            limit: 100,
+            limit: 50,
             epoch: None
         }
     );
@@ -2756,4 +2762,71 @@ fn quota_refusals_report_retry_after_from_the_oldest_counted_event_without_write
         Some(85_800)
     );
     assert_eq!(db.write_count(), 0, "computing Retry-After never writes");
+}
+
+#[test]
+fn feed_cache_query_is_canonical_and_keeps_epochs_apart() {
+    assert_eq!(DEFAULT_CHANGES_LIMIT, 50);
+    assert_eq!(MAX_CHANGES_LIMIT, 50);
+    assert_eq!(FEED_CACHE_TTL_SECONDS, 10);
+    let parse = |pairs: Vec<(&str, &str)>| {
+        parse_feed_query(
+            pairs,
+            "after_change_seq",
+            DEFAULT_CHANGES_LIMIT,
+            MAX_CHANGES_LIMIT,
+        )
+        .unwrap()
+        .cache_query("after_change_seq")
+    };
+    // Defaults and member order do not change the key.
+    let unpinned = parse(vec![]);
+    assert_eq!(unpinned, "after_change_seq=0&limit=50");
+    assert_eq!(
+        parse(vec![("limit", "50"), ("after_change_seq", "0")]),
+        unpinned
+    );
+    // A pinned epoch gets its own entry, and two epochs never share one.
+    let pinned_a = parse(vec![("epoch", EPOCH_A), ("after_change_seq", "0")]);
+    let pinned_b = parse(vec![("epoch", EPOCH_B)]);
+    assert_eq!(
+        pinned_a,
+        format!("after_change_seq=0&limit=50&epoch={EPOCH_A}")
+    );
+    assert_ne!(pinned_a, unpinned);
+    assert_ne!(pinned_a, pinned_b);
+    // Different cursors and page sizes are different pages.
+    assert_ne!(parse(vec![("after_change_seq", "1")]), unpinned);
+    assert_ne!(parse(vec![("limit", "49")]), unpinned);
+    assert_ne!(
+        parse_feed_query(
+            Vec::<(&str, &str)>::new(),
+            "after_seq",
+            DEFAULT_POSTS_LIMIT,
+            MAX_POSTS_LIMIT
+        )
+        .unwrap()
+        .cache_query("after_seq"),
+        unpinned
+    );
+}
+
+#[test]
+fn live_post_feed_reads_through_the_partial_live_index() {
+    let db = setup_store();
+    let plan: Vec<String> = db
+        .conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT * FROM ts_posts INDEXED BY idx_ts_posts_live_seq WHERE seq > ?1 AND state = 'live' AND expires_at > ?2 ORDER BY seq ASC LIMIT ?3",
+        )
+        .unwrap()
+        .query_map(rusqlite::params![0, 0, 51], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("USING INDEX idx_ts_posts_live_seq")),
+        "{plan:?}"
+    );
 }
