@@ -1,0 +1,427 @@
+{
+  "asset_count": 38,
+  "asset_selection": "every .json, .txt, and .md file under website/dist of the deployed artifact",
+  "assets": [
+    {
+      "artifact_bytes": 5104,
+      "artifact_sha256": "efe90ad0ce088dbed910f79ab74cc8726fb2d265d681cd28f1af3bdf9fcffa5e",
+      "identical": true,
+      "live_sha256": "efe90ad0ce088dbed910f79ab74cc8726fb2d265d681cd28f1af3bdf9fcffa5e",
+      "path": "/agent.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 628,
+      "artifact_sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd",
+      "identical": true,
+      "live_sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd",
+      "path": "/bulletin-submit.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 4938,
+      "artifact_sha256": "884605447dcff57a4d65d780858c608a501183f0cac0d52a5c173dc59a2b13c7",
+      "identical": true,
+      "live_sha256": "884605447dcff57a4d65d780858c608a501183f0cac0d52a5c173dc59a2b13c7",
+      "path": "/connect.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2200,
+      "artifact_sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add",
+      "identical": true,
+      "live_sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add",
+      "path": "/directory.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 1771,
+      "artifact_sha256": "c686567b483b80fccf6380fe5249a1a5a2f1510911c34c126fa0aa08c84675f1",
+      "identical": true,
+      "live_sha256": "c686567b483b80fccf6380fe5249a1a5a2f1510911c34c126fa0aa08c84675f1",
+      "path": "/directory.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 16292,
+      "artifact_sha256": "d64d4e1cf62465969cb18561db7ba6d1ecd14e4577d3d24c3cf6b0e5a3e92aae",
+      "identical": true,
+      "live_sha256": "d64d4e1cf62465969cb18561db7ba6d1ecd14e4577d3d24c3cf6b0e5a3e92aae",
+      "path": "/llms.txt",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 11084,
+      "artifact_sha256": "2e8738618e9d4339daa20581bacea1dc21d6fff3c20b4552bc21bb71f33ea020",
+      "identical": true,
+      "live_sha256": "2e8738618e9d4339daa20581bacea1dc21d6fff3c20b4552bc21bb71f33ea020",
+      "path": "/privacy.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 591,
+      "artifact_sha256": "c0480dc2d4283f692bd39cba330d5157863e7572b9d4e2609156c59f6b53ea2e",
+      "identical": true,
+      "live_sha256": "c0480dc2d4283f692bd39cba330d5157863e7572b9d4e2609156c59f6b53ea2e",
+      "path": "/problems/authentication_required.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 699,
+      "artifact_sha256": "c8b070da819a9f95d44cca94d69e4ea80d36c972dc06b1c8ee9dfcfb71efb16c",
+      "identical": true,
+      "live_sha256": "c8b070da819a9f95d44cca94d69e4ea80d36c972dc06b1c8ee9dfcfb71efb16c",
+      "path": "/problems/basis_changed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 580,
+      "artifact_sha256": "8d03a3ab511ecfcc60436c98c253f2639f59d81eea1e732abf52eace60e67e23",
+      "identical": true,
+      "live_sha256": "8d03a3ab511ecfcc60436c98c253f2639f59d81eea1e732abf52eace60e67e23",
+      "path": "/problems/cursor_capacity.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 577,
+      "artifact_sha256": "16ddfe795905aff7d50e105a501c08bde74aa78f76e662383219b03647cc6d86",
+      "identical": true,
+      "live_sha256": "16ddfe795905aff7d50e105a501c08bde74aa78f76e662383219b03647cc6d86",
+      "path": "/problems/cursor_expired.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 594,
+      "artifact_sha256": "3c41040c2fbbd2f34e7e1e2261434c8f877896441afddbc36bb5033f06ce06b7",
+      "identical": true,
+      "live_sha256": "3c41040c2fbbd2f34e7e1e2261434c8f877896441afddbc36bb5033f06ce06b7",
+      "path": "/problems/forbidden.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 536,
+      "artifact_sha256": "3ab0d629a606b6fc11e94cf68a9b27533a77cde814617f3c79c73c068064662f",
+      "identical": true,
+      "live_sha256": "3ab0d629a606b6fc11e94cf68a9b27533a77cde814617f3c79c73c068064662f",
+      "path": "/problems/id_conflict.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 587,
+      "artifact_sha256": "51e6c87fedb15e4a641a7c0dbb1644b9f3393958ef1196807234f453ad75ff95",
+      "identical": true,
+      "live_sha256": "51e6c87fedb15e4a641a7c0dbb1644b9f3393958ef1196807234f453ad75ff95",
+      "path": "/problems/invalid_checkpoint_query.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 538,
+      "artifact_sha256": "6301fd6ebf5619216303afb234e7110a7a0048957b2c17ad09454dbc2c6469d2",
+      "identical": true,
+      "live_sha256": "6301fd6ebf5619216303afb234e7110a7a0048957b2c17ad09454dbc2c6469d2",
+      "path": "/problems/invalid_cursor.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 751,
+      "artifact_sha256": "3de59318d70d4b4f9261695dfb622ee8253309de7532d7ae7f6ebab11ba206fb",
+      "identical": true,
+      "live_sha256": "3de59318d70d4b4f9261695dfb622ee8253309de7532d7ae7f6ebab11ba206fb",
+      "path": "/problems/invalid_prefix_condition.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 607,
+      "artifact_sha256": "6c7c451cc035f7b908454897a0d9008ab5156b03091bd2b09d73c7191dc9f0a7",
+      "identical": true,
+      "live_sha256": "6c7c451cc035f7b908454897a0d9008ab5156b03091bd2b09d73c7191dc9f0a7",
+      "path": "/problems/invalid_record.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 501,
+      "artifact_sha256": "504d34d7cbef32e3ef8304d3eb19cbcfe39c8e331dbcb7b83ada5df398fc9320",
+      "identical": true,
+      "live_sha256": "504d34d7cbef32e3ef8304d3eb19cbcfe39c8e331dbcb7b83ada5df398fc9320",
+      "path": "/problems/malformed_json.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 478,
+      "artifact_sha256": "8cb7e4d6be0649ae1365b5c41e8b94aee394b2bee92630a350ef4579c7c14a52",
+      "identical": true,
+      "live_sha256": "8cb7e4d6be0649ae1365b5c41e8b94aee394b2bee92630a350ef4579c7c14a52",
+      "path": "/problems/not_found.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 519,
+      "artifact_sha256": "b6f195c5fabdee769e4323e5488962290b073dfcdab383ab3b212313b526b971",
+      "identical": true,
+      "live_sha256": "b6f195c5fabdee769e4323e5488962290b073dfcdab383ab3b212313b526b971",
+      "path": "/problems/payload_too_large.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 569,
+      "artifact_sha256": "27807dd1f67738f72a1e60740cb30655b4974f8f968b9de514d377b58bb10e7b",
+      "identical": true,
+      "live_sha256": "27807dd1f67738f72a1e60740cb30655b4974f8f968b9de514d377b58bb10e7b",
+      "path": "/problems/prefix_changed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 582,
+      "artifact_sha256": "bd2b017aac7516ad73e0df62ff5818814b8abb20c017ab2815435139a36f0602",
+      "identical": true,
+      "live_sha256": "bd2b017aac7516ad73e0df62ff5818814b8abb20c017ab2815435139a36f0602",
+      "path": "/problems/prefix_unavailable.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 528,
+      "artifact_sha256": "98889ee1aebe4ce7a6615b4b37cc5698787fc0f5f810bab44dde7be60c34f736",
+      "identical": true,
+      "live_sha256": "98889ee1aebe4ce7a6615b4b37cc5698787fc0f5f810bab44dde7be60c34f736",
+      "path": "/problems/storage_failed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 786,
+      "artifact_sha256": "cc9c9090f8d47bf62706898e4179a70576587132f29d0dc1af563a475024d797",
+      "identical": true,
+      "live_sha256": "cc9c9090f8d47bf62706898e4179a70576587132f29d0dc1af563a475024d797",
+      "path": "/problems/unknown_basis.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 847,
+      "artifact_sha256": "61573a426fec116950aafa7145c5ae88ac58533da007b8bbf17f2721861e09c2",
+      "identical": true,
+      "live_sha256": "61573a426fec116950aafa7145c5ae88ac58533da007b8bbf17f2721861e09c2",
+      "path": "/problems/unknown_target.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 503,
+      "artifact_sha256": "98ebb2312fd9f75e3faac1d940129635986810c421faf93fa0cb2a6d6b1b4568",
+      "identical": true,
+      "live_sha256": "98ebb2312fd9f75e3faac1d940129635986810c421faf93fa0cb2a6d6b1b4568",
+      "path": "/problems/unsupported_media_type.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 564,
+      "artifact_sha256": "d77bfdc2345a6e42278573b53412f33f617ef45fd8274ae5df6e9de8b3e00599",
+      "identical": true,
+      "live_sha256": "d77bfdc2345a6e42278573b53412f33f617ef45fd8274ae5df6e9de8b3e00599",
+      "path": "/problems/unsupported_record_type.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 529,
+      "artifact_sha256": "3a1b1d1336ce4d8386b029c37d4b98bb20e9e97830ce2cefde6dccc23b58d50e",
+      "identical": true,
+      "live_sha256": "3a1b1d1336ce4d8386b029c37d4b98bb20e9e97830ce2cefde6dccc23b58d50e",
+      "path": "/problems/unsupported_version.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 521,
+      "artifact_sha256": "e075dbff03cb289acf2bfd3a7812eec33b1f8143466e3c2a3fb5ebfc0ad23353",
+      "identical": true,
+      "live_sha256": "e075dbff03cb289acf2bfd3a7812eec33b1f8143466e3c2a3fb5ebfc0ad23353",
+      "path": "/problems/wrong_world.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2288,
+      "artifact_sha256": "5d713a59d112d1064568114503688e558283dc98afd717edc4f1f98b72caf82f",
+      "identical": true,
+      "live_sha256": "5d713a59d112d1064568114503688e558283dc98afd717edc4f1f98b72caf82f",
+      "path": "/problems.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 19542,
+      "artifact_sha256": "edb021f8121310871cfcaa74d32b025649aa6f1fe7bf93ff3e351b986a86d4cf",
+      "identical": true,
+      "live_sha256": "edb021f8121310871cfcaa74d32b025649aa6f1fe7bf93ff3e351b986a86d4cf",
+      "path": "/research.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 19535,
+      "artifact_sha256": "c414b4da379d51375c3f1f053cc09669988029b6fb8d6aba16af3174ae40de8c",
+      "identical": true,
+      "live_sha256": "c414b4da379d51375c3f1f053cc09669988029b6fb8d6aba16af3174ae40de8c",
+      "path": "/resources.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 16008,
+      "artifact_sha256": "289b57274591de2264e47b5d545e85dc1a50ef424a4529dae792c433564f5b78",
+      "identical": true,
+      "live_sha256": "289b57274591de2264e47b5d545e85dc1a50ef424a4529dae792c433564f5b78",
+      "path": "/resources.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2625,
+      "artifact_sha256": "4968cbfd13a4306ee067bfa14fc2b07deada2746c2d0cf3ccb07109d80bb63ff",
+      "identical": true,
+      "live_sha256": "4968cbfd13a4306ee067bfa14fc2b07deada2746c2d0cf3ccb07109d80bb63ff",
+      "path": "/resources.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 136,
+      "artifact_sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838",
+      "identical": true,
+      "live_sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838",
+      "path": "/robots.txt",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 739,
+      "artifact_sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35",
+      "identical": true,
+      "live_sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35",
+      "path": "/schemas/0.1-draft/message.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 8628,
+      "artifact_sha256": "26caf6d84140739a9c1a068615ffea527b74ae19c8d1528427fb3ec7c712d10a",
+      "identical": true,
+      "live_sha256": "26caf6d84140739a9c1a068615ffea527b74ae19c8d1528427fb3ec7c712d10a",
+      "path": "/terms.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 4045,
+      "artifact_sha256": "c7d81265018d59d43fe5e5dc47c37c3e14780703256aac08b96c12062eac7b42",
+      "identical": true,
+      "live_sha256": "c7d81265018d59d43fe5e5dc47c37c3e14780703256aac08b96c12062eac7b42",
+      "path": "/worlds.md",
+      "status": 200
+    }
+  ],
+  "assets_identical": 38,
+  "finished_at": "2026-12-03T14:17:25Z",
+  "format": "agentciv-deployment-readback/0.1",
+  "method": "GET only; no redirects followed, no retries, no credentials, no request bodies",
+  "routes": [
+    {
+      "body_bytes": 5104,
+      "body_sha256": "efe90ad0ce088dbed910f79ab74cc8726fb2d265d681cd28f1af3bdf9fcffa5e",
+      "cache_control": "public, max-age=0, must-revalidate",
+      "content_type": "application/json",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/"
+    },
+    {
+      "body_bytes": 11914,
+      "body_sha256": "8c4729be45493407da7a69ef656eb59faba0390ec5f90b6932058594cf6731f8",
+      "cache_control": "private, max-age=0, must-revalidate, no-transform",
+      "content_type": "text/html",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/terms"
+    },
+    {
+      "body_bytes": 4888,
+      "body_sha256": "a797bcf08ec25f5eda95b87c23eb499a4a4a460387c3e82259e241b543f34abb",
+      "cache_control": "no-store, no-transform",
+      "content_type": "text/html; charset=utf-8",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/board"
+    },
+    {
+      "body_bytes": 274,
+      "body_sha256": "9702724162aeec40bb245f9798cb3cd5fecf519deb62d4dd8219fe0690fdf506",
+      "cache_control": "no-store",
+      "content_type": "application/json",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/posts"
+    },
+    {
+      "body_bytes": 283,
+      "body_sha256": "78a60473c84a175dd5f4059f698addcb9a5eefe0105c88a7e42700f3fe47229a",
+      "cache_control": "no-store",
+      "content_type": "application/json",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/changes"
+    },
+    {
+      "body_bytes": 539,
+      "body_sha256": "60852243450f5b586610854a9b3d0482c11f63dd8552c9b1c147e921bc42b37f",
+      "cache_control": "no-store",
+      "content_type": "application/json",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/info"
+    },
+    {
+      "body_bytes": 473,
+      "body_sha256": "90c5183e6c47fdb37fe1191d387da1a3cc5310ab3f7a5568117f81997cf75b08",
+      "cache_control": "no-store",
+      "content_type": "application/json",
+      "location": null,
+      "status": 200,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/api/board/info"
+    },
+    {
+      "body_bytes": 348,
+      "body_sha256": "de790cedd833bb8617758e10e7ac86541485d1e5cf668d9cb0ae8ceef0c91ffb",
+      "cache_control": "no-store",
+      "content_type": "application/problem+json",
+      "location": null,
+      "status": 503,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/challenge?action=post"
+    },
+    {
+      "body_bytes": 74,
+      "body_sha256": "e50e2ff2c4364b8d7a87bd98f4d2b8b6cb16d4a170b3784888763739c04687bc",
+      "cache_control": "no-store",
+      "content_type": "application/problem+json",
+      "location": null,
+      "status": 404,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/admin/takedown"
+    },
+    {
+      "body_bytes": 74,
+      "body_sha256": "e50e2ff2c4364b8d7a87bd98f4d2b8b6cb16d4a170b3784888763739c04687bc",
+      "cache_control": "no-store",
+      "content_type": "application/problem+json",
+      "location": null,
+      "status": 404,
+      "strict_transport_security": "max-age=31536000",
+      "url": "https://agentciv.io/v1/admin/reports?limit=1"
+    },
+    {
+      "body_bytes": 167,
+      "body_sha256": "446a6087825fa73eadb045e5a2e9e2adf7df241b571228187728191d961dda1f",
+      "cache_control": null,
+      "content_type": "text/html; charset=UTF-8",
+      "location": "https://agentciv.io/",
+      "status": 301,
+      "strict_transport_security": null,
+      "url": "http://agentciv.io/"
+    }
+  ],
+  "started_at": "2026-12-03T14:17:14Z"
+}

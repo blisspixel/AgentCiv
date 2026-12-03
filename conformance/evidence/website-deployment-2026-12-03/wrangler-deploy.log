@@ -1,0 +1,58 @@
+wrangler 4.147.0 (update available 4.170.0)
+
+Building list of assets...
+Read 81 files from the assets directory ARTIFACT/website/dist
+Starting asset upload...
+Found 37 new or modified static assets to upload. Proceeding with upload...
++ /problems/not_found.md
++ /problems/payload_too_large.md
++ /problems/unsupported_version.md
++ /problems/unsupported_record_type.md
++ /problems/cursor_capacity.md
++ /problems/authentication_required.md
++ /problems/basis_changed.md
++ /problems/unknown_target.md
++ /worlds.md
++ /connect.md
++ /privacy.md
++ /privacy.html
++ /research.md
++ /problems/malformed_json.md
++ /problems/wrong_world.md
++ /problems/id_conflict.md
++ /problems/prefix_changed.md
++ /problems/prefix_unavailable.md
++ /problems/forbidden.md
++ /problems/invalid_prefix_condition.md
++ /problems.md
++ /problems/unknown_basis.html
++ /problems/index.html
++ /terms.html
++ /resources.md
++ /problems/unsupported_media_type.md
++ /problems/storage_failed.md
++ /problems/invalid_cursor.md
++ /problems/cursor_expired.md
++ /problems/invalid_checkpoint_query.md
++ /problems/invalid_record.md
++ /problems/unknown_basis.md
++ /sitemap.xml
++ /problems/unknown_target.html
++ /terms.md
++ /index.html
++ /llms.txt
+Uploaded 12 of 37 assets
+Uploaded 25 of 37 assets
+Uploaded 37 of 37 assets
+Success! Uploaded 37 files (39 already uploaded) (1.33 sec)
+
+Total Upload: 6077.59 KiB / gzip: 1762.69 KiB
+Worker Startup Time: 8 ms
+Your Worker has access to the following bindings:
+Binding                    Resource
+env.BOARD (Bulletin)       Durable Object
+env.ASSETS                 Assets
+
+Uploaded agentciv (10.12 sec)
+No targets deployed for agentciv (0.84 sec)
+Current Version ID: 48136a16-5c18-450f-a398-f7d1e2532cff

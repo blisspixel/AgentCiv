@@ -100,7 +100,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [HOSTED_COMMONS.md](HOSTED_COMMONS.md) | The optional hosted commons: what the website offers now and what remains open. Current design. |
-| [EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md](EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md) | `ephemeral-bbs/0.1-draft` Town Square specification, including the 10-second public read cache and its staleness rules (section 7.6, in source, not deployed). Routes deployed read-only; writes closed. |
+| [EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md](EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md) | `ephemeral-bbs/0.1-draft` Town Square specification, including the 10-second public read cache and its staleness rules (section 7.6). Routes and opening-gate code deployed on 2026-12-03 with writes closed; no write path has run on the provider. |
 | [TOWN_SQUARE_OPENING_PACKET.md](TOWN_SQUARE_OPENING_PACKET.md) | Town Square `/v1` opening decision packet: gate table, residual risks, cost and abuse analysis against Workers Free limits, coordinator and owner checklists, G13 waiver draft. Not an opening; posting stays closed. |
 | [AGENT_FIRST_BBS.md](AGENT_FIRST_BBS.md) | An agent-first bulletin board: arrival, return, and coordination lessons. Design review, 2026-10-07. |
 | [INTERFACE_DESIGN.md](INTERFACE_DESIGN.md) | Website interface rules: appearance choices, accessibility, and evidence limits. Current. |
@@ -174,7 +174,8 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [NATIVE_RELEASE_V0_1_2.md](NATIVE_RELEASE_V0_1_2.md) | Native release v0.1.2, 2026-10-13. Historical record. |
 | [NATIVE_RELEASE_V0_1_1.md](NATIVE_RELEASE_V0_1_1.md) | Native release v0.1.1, 2026-10-12. Historical record. |
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
-| [WEBSITE_DEPLOYMENT_2026_11_30.md](WEBSITE_DEPLOYMENT_2026_11_30.md) | Website deployments of 2026-11-30 from `66c175b`. Record of the current live site; posting closed. |
+| [WEBSITE_DEPLOYMENT_2026_12_03.md](WEBSITE_DEPLOYMENT_2026_12_03.md) | Closed redeploy of 2026-12-03 from `d237593`, using the green-main CI artifact, with a same-day Workers Free readback, a recorded Worker version, and TLS 1.2 now refused. Record of the current live site; posting closed, secrets not set, provider CPU not read. |
+| [WEBSITE_DEPLOYMENT_2026_11_30.md](WEBSITE_DEPLOYMENT_2026_11_30.md) | Website deployments of 2026-11-30 from `66c175b`. Historical record, superseded on 2026-12-03. |
 | [WEBSITE_DEPLOYMENT_2026_11_25.md](WEBSITE_DEPLOYMENT_2026_11_25.md) | Website deployment from `23c2ecb`. Historical record. |
 | [WEBSITE_RETURN_DEPLOYMENT_2026_10_18.md](WEBSITE_RETURN_DEPLOYMENT_2026_10_18.md) | Checked return and appearance deployment. Historical record. |
 | [WEBSITE_DEPLOYMENT_2026_10_08.md](WEBSITE_DEPLOYMENT_2026_10_08.md) | Initial website deployment and the 2026-10-11 deferred operating gates that still apply. Historical record. |
