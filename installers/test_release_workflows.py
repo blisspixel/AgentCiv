@@ -1,4 +1,4 @@
-"""Exercise the public verifier's guards without network or native binaries."""
+"""Exercise the public verifier's guards and the toolchain installer without network or native binaries."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ import tempfile
 import unittest
 
 
-WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/native-published.yml"
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = ROOT / ".github/workflows/native-published.yml"
+TOOLCHAIN_INSTALLER = ROOT / ".github/scripts/install-rust-toolchain.sh"
 TOOLS = ["agentciv-archive", "agentciv-reader", "agentciv-host", "agentciv-conformance"]
 
 
@@ -119,13 +121,146 @@ class ReleaseSealJob(unittest.TestCase):
             self.assertNotIn("keys", pattern)
 
     def test_seal_steps_run_only_when_required_and_no_failure_is_ignored(self) -> None:
-        self.assertEqual(self.job.count("if: env.SEAL_REQUIRED == 'true'"), 2)
+        self.assertEqual(self.job.count("if: env.SEAL_REQUIRED == 'true'"), 4)
         self.assertIn("'not sealed: no release key set at this commit'", self.job)
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("|| true", self.job)
         self.assertEqual(self.job.count("set -euo pipefail"), 3)
         decided = self.job.index("evidence/source-built-verdict.json\n")
         self.assertLess(decided, self.job.index("published-binary-verdict.json"))
+
+    def test_toolchain_installer_comes_from_the_workflow_and_pins_from_the_source_commit(self) -> None:
+        self.assertEqual(self.job.count("ref: "), 1)
+        self.assertIn("path: tooling\n          sparse-checkout: .github/scripts\n", self.job)
+        install = "working-directory: source\n        run: bash ../tooling/.github/scripts/install-rust-toolchain.sh\n"
+        self.assertEqual(self.job.count(install), 1)
+        self.assertLess(self.job.index(install), self.job.index("run: cargo build --locked --release"))
+
+
+FAKE_RUSTUP = r"""#!/bin/sh
+printf 'rustup %s\n' "$*" >> "$FAKE_STATE/calls"
+case "$1 $2" in
+  "--version ") echo 'rustup 1.29.3 (fake)' ;;
+  "show home") echo "$FAKE_STATE/home" ;;
+  "toolchain list") echo 'fake toolchain list' ;;
+  "component list") echo 'fake components' ;;
+  "toolchain uninstall") rm -f "$FAKE_STATE/installed" ;;
+  "toolchain install")
+    count=$(($(cat "$FAKE_STATE/installs" 2>/dev/null || echo 0) + 1))
+    echo "$count" > "$FAKE_STATE/installs"
+    if [ "$count" -le "${FAKE_CONFLICTS:-0}" ]; then
+      mkdir -p "$FAKE_STATE/home/toolchains/1.100.0-fake-triple/bin"
+      echo "error: failed to install component: 'clippy-preview-fake-triple', detected conflict: 'bin/cargo-clippy'" >&2
+      exit 1
+    fi
+    echo "$count" > "$FAKE_STATE/installed" ;;
+  *) echo "unexpected rustup call: $*" >&2; exit 64 ;;
+esac
+"""
+
+FAKE_PROXY = r"""#!/bin/sh
+name=$(basename "$0")
+printf '%s %s\n' "$name" "$*" >> "$FAKE_STATE/calls"
+[ -f "$FAKE_STATE/installed" ] || { echo "error: toolchain is not installed" >&2; exit 1; }
+if [ "$name $1" = "cargo clippy" ] && [ "$(cat "$FAKE_STATE/installed")" -le "${FAKE_BROKEN_CLIPPY:-0}" ]; then
+  echo 'cargo-clippy: error while loading shared libraries' >&2
+  exit 127
+fi
+echo "$name fake version"
+"""
+
+
+@unittest.skipIf(os.name == "nt", "the fake rustup is a POSIX shell script")
+class ToolchainInstaller(unittest.TestCase):
+    """The installer retries a failed install only after removing the toolchain."""
+
+    def run_installer(self, root: Path, toolchain: str | None = 'channel = "1.100.0"', **env: str) -> subprocess.CompletedProcess[str]:
+        state, tools, work = root / "state", root / "tools", root / "work"
+        for directory in [state / "home" / "toolchains" / "1.100.1-fake-triple", tools, work]:
+            directory.mkdir(parents=True, exist_ok=True)
+        for name, body in [("rustup", FAKE_RUSTUP), ("rustc", FAKE_PROXY), ("cargo", FAKE_PROXY)]:
+            tools.joinpath(name).write_text(body, encoding="utf-8")
+            tools.joinpath(name).chmod(0o755)
+        if toolchain is not None:
+            work.joinpath("rust-toolchain.toml").write_text("[toolchain]\n" + toolchain + '\ncomponents = ["clippy"]\n', encoding="utf-8")
+        return subprocess.run(
+            ["bash", str(TOOLCHAIN_INSTALLER)], cwd=work, capture_output=True, text=True, check=False, timeout=30,
+            env={"PATH": str(tools) + os.pathsep + "/usr/bin" + os.pathsep + "/bin", "FAKE_STATE": str(state),
+                 "AGENTCIV_TOOLCHAIN_RETRY_SECONDS": "0", **env},
+        )
+
+    def calls(self, root: Path, prefix: str) -> list[str]:
+        log = root / "state" / "calls"
+        return [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)] if log.exists() else []
+
+    def test_first_attempt_installs_and_reports_versions_without_removal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            result = self.run_installer(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls(root, "rustup toolchain"), ["rustup toolchain install --no-self-update"])
+            self.assertEqual(self.calls(root, "rustc") + self.calls(root, "cargo"), ["rustc -V", "cargo -V", "cargo clippy -V", "cargo fmt --version"])
+            self.assertIn("rustc fake version\n", result.stdout)
+            self.assertIn("toolchain 1.100.0 is ready", result.stdout)
+
+    def test_conflict_removes_the_partial_toolchain_before_each_retry(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            result = self.run_installer(root, FAKE_CONFLICTS="2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("detected conflict: 'bin/cargo-clippy'", result.stderr)
+            install, remove = "rustup toolchain install --no-self-update", "rustup toolchain uninstall 1.100.0"
+            steps = [call for call in self.calls(root, "rustup toolchain") if "list" not in call]
+            self.assertEqual(steps, [install, remove, install, remove, install])
+            toolchains = root / "state" / "home" / "toolchains"
+            self.assertEqual([path.name for path in toolchains.iterdir()], ["1.100.1-fake-triple"])
+            self.assertIn("attempt 3 of 3", result.stdout)
+
+    def test_an_install_that_reports_success_but_cannot_run_clippy_is_retried(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            result = self.run_installer(root, FAKE_BROKEN_CLIPPY="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls(root, "rustup toolchain uninstall"), ["rustup toolchain uninstall 1.100.0"])
+            self.assertEqual(self.calls(root, "cargo clippy"), ["cargo clippy -V", "cargo clippy -V"])
+
+    def test_attempts_are_bounded_and_the_last_failure_fails_the_step(self) -> None:
+        for attempts, installs in [("", 3), ("1", 1), ("2", 2)]:
+            with self.subTest(attempts=attempts), tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+                root = Path(temporary)
+                env = {"AGENTCIV_TOOLCHAIN_ATTEMPTS": attempts} if attempts else {}
+                result = self.run_installer(root, FAKE_CONFLICTS="99", **env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"toolchain 1.100.0 did not install after {installs} attempts", result.stderr)
+                self.assertEqual(len(self.calls(root, "rustup toolchain install")), installs)
+                self.assertEqual(len(self.calls(root, "rustup toolchain uninstall")), installs - 1)
+                self.assertNotIn("is ready", result.stdout)
+
+    def test_invalid_inputs_fail_before_any_rustup_call(self) -> None:
+        cases: list[tuple[str | None, dict[str, str], str]] = [
+            (None, {}, "rust-toolchain.toml not found"),
+            ('profile = "minimal"', {}, "must pin a channel"),
+            ('channel = "../../outside"', {}, "must pin a channel"),
+            ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_ATTEMPTS": "0"}, "must be a positive integer"),
+            ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_ATTEMPTS": "many"}, "must be a positive integer"),
+            ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_RETRY_SECONDS": "-1"}, "must be a non-negative integer"),
+        ]
+        for toolchain, env, message in cases:
+            with self.subTest(toolchain=toolchain, env=env), tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+                root = Path(temporary)
+                result = self.run_installer(root, toolchain, **env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.calls(root, ""), [])
+
+    def test_the_repository_pin_is_a_channel_the_installer_accepts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            root.joinpath("work").mkdir()
+            root.joinpath("work", "rust-toolchain.toml").write_bytes(ROOT.joinpath("rust-toolchain.toml").read_bytes())
+            result = self.run_installer(root, None, FAKE_CONFLICTS="1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(self.calls(root, "rustup toolchain uninstall")[0], r"^rustup toolchain uninstall \d+\.\d+\.\d+$")
 
 
 if __name__ == "__main__":
