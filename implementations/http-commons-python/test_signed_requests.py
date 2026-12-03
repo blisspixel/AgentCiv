@@ -26,7 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import host  # noqa: E402
-from test_host import at, config, expect_dict, expect_list, json_body, message, request  # noqa: E402
+from test_host import REQUEST_TIMEOUT_SECONDS, at, config, expect_dict, expect_list, json_body, message, request  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "conformance" / "vectors" / "signed-request-vectors.json"
@@ -571,7 +571,7 @@ class NonceStoreTests(unittest.TestCase):
 def raw_request(server: host.CommonsServer, method: str, target: str, headers: list[tuple[str, str]], body: bytes) -> tuple[int, dict[str, str], bytes]:
     """Send a request whose target is exactly `target`, with no client rewriting."""
     address = host.listen_pair(server.server_address)
-    connection = http.client.HTTPConnection(address[0], address[1], timeout=5)
+    connection = http.client.HTTPConnection(address[0], address[1], timeout=REQUEST_TIMEOUT_SECONDS)
     try:
         connection.putrequest(method, target, skip_accept_encoding=True)
         for name, value in headers:

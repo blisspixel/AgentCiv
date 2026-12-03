@@ -24,7 +24,8 @@ from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,6 +65,54 @@ def config(
         charter_path=charter_path,
         charter_media_type=charter_media_type,
     )
+
+
+# Bounds one loopback exchange, or one wait for a peer thread, in these tests. It is a
+# hang guard and not a latency claim: the host promises no response time. Each accepted
+# record is committed with a full disk sync, and a shared CI runner can hold one sync
+# for many seconds (seen right after a large build wrote its output) without anything
+# being wrong. A five-second bound turned that stall into a client timeout, and the
+# host then reported a broken pipe or WinError 10053 when it wrote the receipt to the
+# socket the test had already closed. Tests that assert a refusal or a deadline do not
+# depend on this value expiring.
+REQUEST_TIMEOUT_SECONDS = 60
+
+
+def stop_server(server: host.CommonsServer) -> None:
+    """Stop accepting, wait for every handler to release storage, and join the accept thread."""
+    server.shutdown()
+    server.server_close()
+    server.serve_thread.join(REQUEST_TIMEOUT_SECONDS)
+
+
+class HostDirectoryCase(unittest.TestCase):
+    """Stops each host it started before the directory holding that host's database goes away.
+
+    A cleanup registered with `addCleanup` runs after the test method returns, which is
+    after a `with tempfile.TemporaryDirectory()` block inside that method has removed
+    the directory. A handler still finishing a request then keeps the database open,
+    and Windows refuses to delete an open file, so one late response became a second,
+    unrelated `PermissionError` in the report. `storage` stops the hosts first.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.started: list[host.CommonsServer] = []
+
+    def track(self, server: host.CommonsServer) -> host.CommonsServer:
+        self.started.append(server)
+        # For a host started outside `storage`; stopping twice is harmless.
+        self.addCleanup(stop_server, server)
+        return server
+
+    @contextmanager
+    def storage(self) -> Iterator[str]:
+        with tempfile.TemporaryDirectory() as temporary:
+            try:
+                yield temporary
+            finally:
+                while self.started:
+                    stop_server(self.started.pop())
 
 
 def frozen_clock(moment: int) -> Callable[[], int]:
@@ -113,7 +162,7 @@ def request(
         for name, value in extra_headers:
             req.add_header(name, value)
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             status = response.status
             headers = {key.lower(): value for key, value in response.headers.items()}
             payload = response.read()
@@ -488,7 +537,7 @@ class StoreTests(unittest.TestCase):
         for worker in workers:
             worker.start()
         for worker in workers:
-            worker.join(timeout=10)
+            worker.join(timeout=REQUEST_TIMEOUT_SECONDS)
             self.assertFalse(worker.is_alive())
         self.assertEqual(sorted(outcomes), [False, False, False, True])
 
@@ -732,7 +781,7 @@ class HttpTests(unittest.TestCase):
             connection = server.store._connect()
             try:
                 active.set()
-                if not release.wait(10):
+                if not release.wait(REQUEST_TIMEOUT_SECONDS):
                     raise AssertionError("storage request was not released")
                 return {"events": []}
             finally:
@@ -748,19 +797,19 @@ class HttpTests(unittest.TestCase):
         with mock.patch.object(server.store, "read_page", side_effect=held_read), \
                 mock.patch.object(server, "handle_error"):
             try:
-                with socket.create_connection(host.listen_pair(server.server_address), timeout=5) as peer:
+                with socket.create_connection(host.listen_pair(server.server_address), timeout=REQUEST_TIMEOUT_SECONDS) as peer:
                     peer.sendall(b"GET /events HTTP/1.1\r\nHost: localhost\r\n"
                                  b"Authorization: Bearer reader-token-value\r\nConnection: close\r\n\r\n")
-                    self.assertTrue(active.wait(5))
+                    self.assertTrue(active.wait(REQUEST_TIMEOUT_SECONDS))
                 server.shutdown()
                 closer.start()
-                self.assertTrue(close_started.wait(5))
+                self.assertTrue(close_started.wait(REQUEST_TIMEOUT_SECONDS))
                 self.assertFalse(closed.wait(0.1), "close returned with storage still open")
             finally:
                 release.set()
-                self.assertTrue(storage_closed.wait(5))
+                self.assertTrue(storage_closed.wait(REQUEST_TIMEOUT_SECONDS))
                 if closer.ident is not None:
-                    closer.join(5)
+                    closer.join(REQUEST_TIMEOUT_SECONDS)
                 server.server_close()
         self.assertFalse(closer.is_alive())
         self.assertTrue(closed.is_set())
@@ -1572,7 +1621,7 @@ def raw_exchange(server: host.CommonsServer, data: bytes) -> bytes:
     address = server.server_address
     family = socket.AF_INET6 if ":" in str(address[0]) else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as connection:
-        connection.settimeout(5)
+        connection.settimeout(REQUEST_TIMEOUT_SECONDS)
         connection.connect((str(address[0]), int(address[1])))
         connection.sendall(data)
         connection.shutdown(socket.SHUT_WR)  # A truncated body ends here instead of waiting for a timeout.
@@ -1967,7 +2016,7 @@ class IntegralCitationTests(unittest.TestCase):
                 # RFC 9110 trailing OWS (SP/HTAB) on conditional headers is trimmed like Rust hyper
                 # (must pass syntax validation and reach basis_changed, not 400 invalid_prefix_condition).
                 parts = urllib.parse.urlsplit(server.origin)
-                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=5)
+                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=REQUEST_TIMEOUT_SECONDS)
                 try:
                     conn.putrequest("POST", "/submit")
                     conn.putheader("Authorization", "Bearer writer-token-value")
@@ -1984,7 +2033,7 @@ class IntegralCitationTests(unittest.TestCase):
                     conn.close()
 
                 parts = urllib.parse.urlsplit(server.origin)
-                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=5)
+                conn = http.client.HTTPConnection(parts.hostname or "127.0.0.1", parts.port or 80, timeout=REQUEST_TIMEOUT_SECONDS)
                 try:
                     conn.putrequest("POST", "/submit")
                     conn.putheader("Authorization", "Bearer writer-token-value")
@@ -2116,15 +2165,14 @@ def substitute_event_ids(value: object, receipts: list[dict[str, object] | None]
     return value
 
 
-class CollaborationReferenceTests(unittest.TestCase):
+class CollaborationReferenceTests(HostDirectoryCase):
     """`collaboration.references` against the shared scenario and schema fixtures."""
 
     def start(self, directory: Path, world_id: str, visibility: str,
               credentials: tuple[host.Credential, ...] | None = None) -> host.CommonsServer:
         server = host.start_server(config(directory, world_id=world_id, visibility=visibility,
                                           max_payload_bytes=8192, credentials=credentials))
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.track(server)
         return server
 
     @staticmethod
@@ -2172,7 +2220,7 @@ class CollaborationReferenceTests(unittest.TestCase):
             fixture = expect_dict(json.loads(path.read_text(encoding="utf-8")))
             self.assertEqual(fixture["capability"], "collaboration.references")
             for visibility in expect_list(fixture["visibility"]):
-                with tempfile.TemporaryDirectory() as temporary:
+                with self.storage() as temporary:
                     server = self.start(Path(temporary), expect_str(fixture["world"]), expect_str(visibility),
                                         credentials)
                     status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
@@ -2186,7 +2234,7 @@ class CollaborationReferenceTests(unittest.TestCase):
 
     def test_malformed_reference_fixtures_are_invalid_records_and_not_stored(self) -> None:
         credentials = tuple(host.Credential(name, token, True, True) for name, token in REFERENCE_PRINCIPALS)
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary), "civ:references", "members", credentials)
             seed: dict[str, object] = {
                 "protocol_version": "0.1-draft", "type": "artifact_revision", "id": "submission:seed",
@@ -2220,7 +2268,7 @@ class CollaborationReferenceTests(unittest.TestCase):
             self.assertEqual(after[:-1], before)
 
     def test_reference_targets_follow_the_read_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary), "civ:local", "members")
             source = artifact_revision("submission:source", "agent:abc123", ["agent:reader"])
             receipt = self.post(server, "writer-token-value", json.dumps(source).encode())[1]
@@ -2260,7 +2308,7 @@ class CollaborationReferenceTests(unittest.TestCase):
         self.assertIsNone(host.exact_supersedes_revisions(b'{"supersedes": [1]}'))
         self.assertIsNone(host.exact_supersedes_revisions(b"not json"))
         self.assertEqual(host.exact_supersedes_revisions(b'{"supersedes": [{"revision": 2e0}]}'), [2])
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             store = host.Store(config(Path(temporary)))
             inexact = json.dumps(dict(base, supersedes=[dict(item, revision=1.5)])).encode()
             with self.assertRaises(host.StorageFailure):
@@ -2272,7 +2320,7 @@ class CollaborationReferenceTests(unittest.TestCase):
                     store.collaborate("agent:abc123", record)
 
 
-class CharterTests(unittest.TestCase):
+class CharterTests(HostDirectoryCase):
     """`world.charter`: content-addressed bytes and a `charter.changed` event every reader sees."""
 
     @staticmethod
@@ -2285,8 +2333,7 @@ class CharterTests(unittest.TestCase):
 
     def serve(self, settings: host.HostConfig) -> host.CommonsServer:
         server = host.start_server(settings)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.track(server)
         return server
 
     @staticmethod
@@ -2304,7 +2351,7 @@ class CharterTests(unittest.TestCase):
         second = b"# Room charter\n\nSpeak for yourself. Leave when you choose.\n"
         first_sha = hashlib.sha256(first).hexdigest()
         second_sha = hashlib.sha256(second).hexdigest()
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             directory = Path(temporary)
             server = self.serve(self.settings(directory, first))
             status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
@@ -2370,7 +2417,7 @@ class CharterTests(unittest.TestCase):
             self.assertEqual(len(self.charter_events(server, "reader-token-value")), 4)
 
     def test_a_world_without_a_charter_does_not_advertise_one(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.serve(self.settings(Path(temporary), None))
             descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
             self.assertNotIn("world.charter", expect_list(descriptor["capabilities"]))
@@ -2380,7 +2427,7 @@ class CharterTests(unittest.TestCase):
             self.assertEqual(self.charter_events(server, "reader-token-value"), [])
 
     def test_charter_configuration_is_checked_before_serving(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             directory = Path(temporary)
             for media_type in ("", "markdown", "text/", "text/mark down", "text/markdown; charset=utf-8"):
                 with self.assertRaises(host.ConfigError, msg=media_type):
@@ -2406,13 +2453,12 @@ class CharterTests(unittest.TestCase):
                     host.load_config(path)
 
 
-class ChangeStreamTests(unittest.TestCase):
+class ChangeStreamTests(HostDirectoryCase):
     """`events.changes`: an ordered change stream with its own principal-bound cursors."""
 
     def start(self, directory: Path, visibility: str = "members") -> host.CommonsServer:
         server = host.start_server(config(directory, visibility=visibility, max_payload_bytes=8192))
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.track(server)
         return server
 
     def page(self, server: host.CommonsServer, path: str, token: str) -> dict[str, object]:
@@ -2438,7 +2484,7 @@ class ChangeStreamTests(unittest.TestCase):
                 "from": "agent:abc123", "artifact_id": "artifact:plan", "target_from": "agent:abc123", "revision": 1}
 
     def test_withdrawal_after_a_cursor_is_seen_by_changes_and_not_by_events(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary), "addressed")
             status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
             descriptor = json_body(payload)
@@ -2474,7 +2520,7 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual(again["next_cursor"], after["next_cursor"])
 
     def test_hidden_changes_leave_no_entry_and_no_token_change(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary), "addressed")
             start = self.page(server, "/changes", "second-writer-token")
             cursor = expect_str(start["next_cursor"])
@@ -2485,7 +2531,7 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual(len(expect_list(self.page(server, "/changes", "reader-token-value")["changes"])), 2)
 
     def test_change_cursors_fail_like_event_cursors_and_never_cross_feeds(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary))
             self.assertEqual(self.problem(server, "/changes", None), (401, "authentication_required"))
             self.assertEqual(self.problem(server, "/changes", "writer-only-token"), (403, "forbidden"))
@@ -2504,7 +2550,7 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual((status, json_body(payload)["code"]), (410, "cursor_expired"))
 
     def test_pagination_is_bounded_and_complete(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = self.start(Path(temporary))
             for index in range(105):
                 status, _, _ = request("POST", f"{server.origin}/submit", "writer-token-value",
@@ -2518,7 +2564,7 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual(sequences, list(range(1, 106)))
 
     def test_policy_change_expires_and_legacy_history_is_backfilled(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             directory = Path(temporary)
             store = host.Store(config(directory))
             store.collaborate("agent:abc123", json.dumps(artifact_revision("submission:one", "agent:abc123", ["agent:reader"])).encode())
@@ -2542,14 +2588,13 @@ class ChangeStreamTests(unittest.TestCase):
             self.assertEqual(len(expect_list(again.read_changes("agent:abc123", None, True)["changes"])), 3)
 
 
-class BasisTests(unittest.TestCase):
+class BasisTests(HostDirectoryCase):
     """`collaboration.basis`: this host publishes no checkpoints, so a basis is a checked-shape claim."""
 
     def test_basis_is_stored_as_a_claim_and_its_shape_is_checked(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with self.storage() as temporary:
             server = host.start_server(config(Path(temporary), max_payload_bytes=8192))
-            self.addCleanup(server.server_close)
-            self.addCleanup(server.shutdown)
+            self.track(server)
             descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
             self.assertIn("collaboration.basis", expect_list(descriptor["capabilities"]))
             self.assertNotIn("checkpoints", descriptor)

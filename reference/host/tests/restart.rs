@@ -5,6 +5,10 @@ use std::time::Duration;
 use reqwest::blocking::Client;
 use serde_json::json;
 
+/// Bounds one loopback request. It is a hang guard, not a latency claim: an accepted
+/// record waits for a durable commit, which a loaded runner can hold for many seconds.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 struct HostProcess(Child);
 
 impl Drop for HostProcess {
@@ -42,7 +46,7 @@ fn process_restart_keeps_a_permitted_event() {
     let (discovery, first) = spawn(binary, &config_path);
     let base = discovery.trim_end_matches("/.well-known/agentciv");
     let http = Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .expect("client");
     let recorded = http
@@ -120,7 +124,7 @@ fn later_reader_sees_both_messages_after_restart() {
     let (discovery, first) = spawn(binary, &config_path);
     let base = discovery.trim_end_matches("/.well-known/agentciv");
     let http = Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .expect("client");
     let first_id = submit(

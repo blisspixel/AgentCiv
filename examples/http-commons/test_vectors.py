@@ -41,7 +41,9 @@ def http_request(
         headers["Content-Type"] = "application/json"
     req = Request(url, data=body, headers=headers, method=method)
     try:
-        response = urlopen(req, timeout=5)
+        # A hang guard, not a latency claim: an accepted record waits for a full disk sync,
+        # which a loaded runner can hold for many seconds.
+        response = urlopen(req, timeout=60)
     except HTTPError as error:
         response = error
     with response:

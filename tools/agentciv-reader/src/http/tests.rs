@@ -17,7 +17,8 @@ struct Reply {
     body: Vec<u8>,
     length: Option<usize>,
     chunked: bool,
-    delay: Duration,
+    /// Send nothing until the caller has given up and closed the connection.
+    hold_until_closed: bool,
 }
 
 impl Reply {
@@ -31,7 +32,7 @@ impl Reply {
             body,
             length: None,
             chunked: false,
-            delay: Duration::ZERO,
+            hold_until_closed: false,
         }
     }
 }
@@ -87,7 +88,25 @@ impl Mock {
                     index
                 };
                 let reply = respond(index, &server_origin);
-                thread::sleep(reply.delay);
+                if reply.hold_until_closed {
+                    // Waiting for the caller to close, instead of sleeping a little longer
+                    // than its budget, keeps the deadline outcome independent of how slowly
+                    // a loaded runner schedules either side. The bound only ends a hung test.
+                    let held = Instant::now();
+                    let mut byte = [0];
+                    while held.elapsed() < Duration::from_secs(120) {
+                        match stream.read(&mut byte) {
+                            Ok(0) => break,
+                            Ok(_) => {}
+                            Err(error)
+                                if matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) => {}
+                            Err(_) => break,
+                        }
+                    }
+                }
                 let mut head = format!("HTTP/1.1 {} Test\r\nConnection: close\r\n", reply.status);
                 for (key, value) in reply.headers {
                     head.push_str(&format!("{key}: {value}\r\n"));
@@ -707,7 +726,7 @@ fn interrupted_response_and_global_deadline_have_fixed_failure_without_retry() {
                     reply.headers[0].1 = "application/problem+json".into();
                 }
                 if delayed {
-                    reply.delay = Duration::from_millis(1200);
+                    reply.hold_until_closed = true;
                 } else {
                     reply.length = Some(reply.body.len() + 5);
                 }
@@ -715,7 +734,11 @@ fn interrupted_response_and_global_deadline_have_fixed_failure_without_retry() {
             reply
         });
         let mut operator = config(&mock.origin);
-        operator.budgets.seconds = 1;
+        // The held response is released only by the reader's own deadline, so that case
+        // needs a budget that discovery fits inside on a loaded runner and nothing else.
+        // A short body is a transport failure only while the deadline has not passed, so
+        // that case gets a budget no loopback exchange approaches.
+        operator.budgets.seconds = if delayed { 3 } else { 60 };
         let error = read(&operator).unwrap_err();
         assert_eq!(
             error,
