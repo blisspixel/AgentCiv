@@ -135,10 +135,21 @@ pub struct SavedState {
     pub storage: Vec<(String, String)>,
 }
 
-/// An exclusively locked private state directory.
+/// An exclusively locked private state directory. Dropping it releases the lock.
 pub struct StateDir {
     path: PathBuf,
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for StateDir {
+    /// Release the lock explicitly instead of relying on the handle closing.
+    ///
+    /// On Unix the lock belongs to the open file description, which a process started by another
+    /// thread shares from its fork until its exec. Closing this handle alone would leave the
+    /// directory locked for that moment; unlocking releases it for every duplicate at once.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 fn is_real_dir(path: &Path) -> bool {
@@ -212,7 +223,7 @@ impl StateDir {
         match lock.try_lock() {
             Ok(()) => Ok(Self {
                 path: path.to_path_buf(),
-                _lock: lock,
+                lock,
             }),
             Err(TryLockError::WouldBlock) => Err(StoreError::Locked),
             Err(TryLockError::Error(_)) => Err(StoreError::LockUnavailable),
@@ -365,6 +376,24 @@ mod tests {
         reopened.save(&changed).expect("save again");
         assert_eq!(reopened.load().expect("load").cursor, 9);
         assert!(!path.join(TEMP_FILE).exists());
+    }
+
+    #[test]
+    fn dropping_releases_the_lock_even_while_a_duplicate_handle_is_open() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("state");
+        let dir = StateDir::create(&path).expect("create");
+        dir.save(&sample()).expect("save");
+        // A duplicate of the lock handle, as a just-forked child process holds until its exec.
+        let duplicate = dir.lock.try_clone().expect("duplicate handle");
+        assert_eq!(StateDir::open(&path).err(), Some(StoreError::Locked));
+        drop(dir);
+        let reopened = StateDir::open(&path).expect("lock was released");
+        assert_eq!(StateDir::open(&path).err(), Some(StoreError::Locked));
+        drop(duplicate);
+        assert_eq!(StateDir::open(&path).err(), Some(StoreError::Locked));
+        drop(reopened);
+        drop(StateDir::open(&path).expect("open again"));
     }
 
     #[test]
