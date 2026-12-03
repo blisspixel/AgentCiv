@@ -89,7 +89,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
-| [ARCHIVE_BUNDLE.md](ARCHIVE_BUNDLE.md) | Offline archive bundle draft 0.1, detached seals, seal verification, renewal chains, and time anchors. Also seal sets, offline issuing of keys, seals, and renewals, and file seals. Implemented and tested on `main`, with test keys only: no project key exists and no real seal has been issued. Published binaries up to v0.1.4 verify Ed25519 seals only and issue nothing; the release workflow on `main` builds the archive with `pq-seal` (#283), so the next release, not yet published, is the first to verify and issue Ed25519, ML-DSA-65, hybrid, and SLH-DSA-SHA2-128s seals. |
+| [ARCHIVE_BUNDLE.md](ARCHIVE_BUNDLE.md) | Offline archive bundle draft 0.1, detached seals, seal verification, renewal chains, and time anchors. Also seal sets, offline issuing of keys, seals, and renewals, and file seals. Implemented and tested on `main`, with test keys only: no project key exists and no real seal has been issued. Published binaries up to v0.1.4 verify no seal signature (their `inspect-seal` is structural) and issue nothing; the release workflow on `main` builds the archive with `pq-seal` (#283), so the next release, not yet published, is the first to verify and issue Ed25519, ML-DSA-65, hybrid, and SLH-DSA-SHA2-128s seals. |
 | [SHARED_LIFE_AND_CONTINUITY.md](SHARED_LIFE_AND_CONTINUITY.md) | Shared life across timescales from minutes to centuries. Design and research note. |
 | [INHERITANCE_AND_NEIGHBORS.md](INHERITANCE_AND_NEIGHBORS.md) | Humanity as ancestor and as neighbor. Reflection, not an empirical finding. |
 | [MEMORY_RESEARCH.md](MEMORY_RESEARCH.md) | Temporal, wiki, and affective memory research. Proposal; no shared memory service exists. |
@@ -186,7 +186,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
-| [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md) | Archived roadmap sections, verbatim, newest first. Historical. |
+| [ROADMAP_HISTORY.md](ROADMAP_HISTORY.md) | Archived roadmap sections and README status paragraphs, verbatim, newest first. Historical. |
 | [DELIVERY_PLAN.md](DELIVERY_PLAN.md) | Work packages, failure cases, and release gates for a complete reference commons. Reference material; its dated decisions are historical. |
 | [NEXT_BUILD_REVIEW_2026_10_18.md](NEXT_BUILD_REVIEW_2026_10_18.md) | What to build next, 2026-10-18. Historical, superseded by the roadmap. |
 | [DELIVERY_2026_10_18.md](DELIVERY_2026_10_18.md) | October 18 delivery record for issues 97 to 106. Historical. |
