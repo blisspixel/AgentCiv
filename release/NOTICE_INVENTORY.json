@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "9ccedb1b2c4906f1866ba275a5331811cfb24094184cc913530c584d78163f28",
+  "source_lock_sha256": "8bded7328430d1101f175311671beecf9c8705f07d4b8d2b62e4aa64157e0c87",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
-  "notices_sha256": "50ea547b61e9e2c195a39456ddcb1dcce4d6e7c5d8bfb182466468350c9bb863",
+  "notices_sha256": "27e6136f91375a3e9485d1b3f7a39cfc025fc8de1bb44746ca35fe1936a8a7bd",
   "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -10086,28 +10086,28 @@
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+      "registry_archive_sha256": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
       "source_available": true,
       "license": "Apache-2.0 OR MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "473f9cfe9738986d0d1c46e306bd11ad3e36bca8f1eab5bbe9f7297313fb33f4"
+        "sha256": "4ff65ab59960d6ea3eb6d051649ef7a2461d9a528dd6445f1ab555adaa61ae1c"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
-          "byte_offset": 1285118,
+          "byte_offset": 20058272,
           "byte_length": 10174,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-          "byte_offset": 1295344,
+          "byte_offset": 20068498,
           "byte_length": 1023,
           "kind": "license_text"
         }
@@ -16202,21 +16202,21 @@
     },
     {
       "name": "yoke-derive",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "33811428bee40dbceb6d545e95754741d17a6aef9a4849f0fd62e2ba4f412a78",
+      "registry_archive_sha256": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71",
       "source_available": true,
       "license": "Unicode-3.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "29c42935f83db7a96f15850514e67263760d55e22af368ce5c8fc7366edd21c2"
+        "sha256": "dd192215953d1b2e6ece053276be2e292bb7a3aebf6b331c57d5153facce681d"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2",
-          "byte_offset": 2595691,
+          "byte_offset": 20069563,
           "byte_length": 2195,
           "kind": "license_text"
         }
@@ -17480,5 +17480,63 @@
     },
     "rustsec_review": "cargo-audit 0.23.0 with a fresh RustSec advisory-db fetch on 2026-12-02 (commit 9f3c50ad6a9b0dd1c74c5a15e16df52c7e29604c, 1596 advisories) against the updated lock: no advisory applies to fips205 0.5.0, sha2 0.10.9, sha3 0.10.9, or keccak 0.1.6, and cargo deny check advisories with deny.toml passes. Every other report is unchanged by this update and already reviewed in deny.toml and dependency_review_2026_12_02_url.",
     "release_scope": "fips205 0.5.0, sha2 0.10.9, sha3 0.10.9, and keccak 0.1.6 are built only when the agentciv-archive pq-seal feature is enabled. Since #283 the native release workflow builds the archive binary with pq-seal, so they will be linked into the agentciv-archive binary of the next release after v0.1.4. included_in_native_windows_metadata stays false because the default-feature metadata used for that flag does not include them. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_rustls_prefer_post_quantum": {
+    "reviewed": "2026-12-02",
+    "reason": "conformance/runner (agentciv-conformance) and reference/mls-client (agentciv-mls-client) now depend directly on the already locked rustls 0.23.46 with only the prefer-post-quantum feature, so the HTTPS client that reqwest builds from rustls::crypto::aws_lc_rs::default_provider() offers the X25519MLKEM768 hybrid key share first. That feature only enables aws_lc_rs, which reqwest's rustls feature already enables. Only the two packages' dependency lists in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged by this step.",
+    "previous_lock_sha256": "9ccedb1b2c4906f1866ba275a5331811cfb24094184cc913530c584d78163f28",
+    "current_lock_sha256": "04271ee2c23360790e8e5b37a831cb100a24bf0c5ca5d77b98d1eaae4d39d437",
+    "previous_notices_sha256": "50ea547b61e9e2c195a39456ddcb1dcce4d6e7c5d8bfb182466468350c9bb863",
+    "previous_notices_bytes": 20058218,
+    "current_notices_bytes": 20058218,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. rustls 0.23.46 is at or above the patched version of RUSTSEC-2026-0349 (unauthenticated ServerHello downgrade of cached key exchange groups); cargo deny check advisories is the CI gate.",
+    "release_scope": "agentciv-conformance is a native release tool and already contained rustls 0.23.46 through reqwest; its default key exchange group order changes, not its package set. agentciv-mls-client is publish = false and not in any release asset. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_yanked_proc_macro_bumps": {
+    "reviewed": "2026-12-02",
+    "reason": "Lock-only version bumps of two yanked packages so cargo deny check advisories passes without exceptions. pin-project-lite moves from 0.2.17 to 0.2.19: on 2026-12-02 the maintainer yanked every release before 0.2.19, which fixes the pin_project! macro accepting some invalid declarations (a PinnedDrop with project_replace, a cfg-disabled PinnedDrop beside a handwritten Drop, PinnedDrop for a different type). yoke-derive moves from 0.8.3, yanked without a published message, to 0.8.4. Both are reached only through existing semver requirements (pin-project-lite through tokio, hyper, hyper-util, http-body-util, futures-util, reqwest, axum, and axum-core; yoke-derive through yoke in the icu, idna, and url graph), so no Cargo.toml changes. Neither bump adds, removes, or changes any other package or dependency edge.",
+    "previous_lock_sha256": "04271ee2c23360790e8e5b37a831cb100a24bf0c5ca5d77b98d1eaae4d39d437",
+    "current_lock_sha256": "8bded7328430d1101f175311671beecf9c8705f07d4b8d2b62e4aa64157e0c87",
+    "previous_notices_sha256": "50ea547b61e9e2c195a39456ddcb1dcce4d6e7c5d8bfb182466468350c9bb863",
+    "previous_notices_bytes": 20058218,
+    "current_notices_bytes": 20071759,
+    "new_or_updated_packages": [
+      "pin-project-lite:0.2.19",
+      "yoke-derive:0.8.4"
+    ],
+    "removed_or_superseded_packages": [
+      "pin-project-lite:0.2.17",
+      "yoke-derive:0.8.3"
+    ],
+    "packages_without_selected_notice_files": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Notice files were read from the locked crate archives (each matched its Cargo.lock SHA-256) without extraction. Each new archive carries the same notice files with the same bytes as the version it replaces, and the same license expression (pin-project-lite Apache-2.0 OR MIT, yoke-derive Unicode-3.0). Neither archive has a copyright-bearing source comment block, so no source headers were added. The superseded entries were updated in place to the new versions; their original sections remain in the aggregate at the byte ranges listed in retained_superseded_sections and are no longer referenced by any entry. The aggregate introduction text is preserved verbatim.",
+    "retained_superseded_sections": [
+      {
+        "package": "pin-project-lite:0.2.17",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 1285118,
+        "byte_length": 10174,
+        "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+      },
+      {
+        "package": "pin-project-lite:0.2.17",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 1295344,
+        "byte_length": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      {
+        "package": "yoke-derive:0.8.3",
+        "filename": "LICENSE",
+        "byte_offset": 2595691,
+        "byte_length": 2195,
+        "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+      }
+    ],
+    "rustsec_review": "cargo deny check advisories with deny.toml passes with the pin-project-lite and yoke-derive yanked-crate exceptions removed. No RustSec advisory names either package.",
+    "release_scope": "pin-project-lite is compiled into every native release binary that uses tokio or reqwest; yoke-derive is a build-time proc macro. included_in_native_windows_metadata is unchanged for both entries. Native audit, candidate build products and publication remain separate gates."
   }
 }
