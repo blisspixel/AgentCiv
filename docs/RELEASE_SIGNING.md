@@ -2,7 +2,7 @@
 
 This page describes offline, post-quantum seals over a native release's `SHA256SUMS` manifest, and the steps the owner follows to create the keys, seal a release, rotate a key, and recover from loss or compromise.
 
-**Status on this page's date (2026-12-02).** The file seal format, the release key set format, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.4` and earlier never will be**, because a published release is immutable. Nothing here is released: the commands are on `main` and are not in a published binary. The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
+**Status (page written 2026-12-02, release statements updated 2026-12-03).** The file seal format, the release key set format, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.5` and earlier never will be**, because a published release is immutable. The commands (`seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`) are in the published `v0.1.5` archive binary; `v0.1.5` itself was published without a seal, and its `release-seal` verification job reported `not sealed: no release key set at this commit` ([release record](NATIVE_RELEASE_V0_1_5.md)). The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
 
 ## 1. What a release seal is, and what it is not
 
@@ -32,7 +32,7 @@ Everything in this procedure is free: `agentciv-archive`, [`age`](https://age-en
 
 Do this on a machine you trust, with full-disk encryption, ideally disconnected from the network for the duration.
 
-**2.1 Build the tool from source at a reviewed commit.** Published binaries up to `v0.1.4` do not contain these commands.
+**2.1 Build the tool from source at a reviewed commit.** Published binaries up to `v0.1.4` do not contain these commands; the `v0.1.5` archive binary does, but building from a reviewed commit remains the instruction for making keys.
 
 ```sh
 git clone https://github.com/blisspixel/AgentCiv && cd AgentCiv
@@ -150,7 +150,7 @@ The seals must be attached while the release is still a draft. After publication
 3. Download, check, seal, verify, and upload. The helper does all of it and refuses on any mismatch. Run it first with `--dry-run`, which does everything except the upload.
 
    ```sh
-   V=v0.1.5
+   V=v0.1.6
    python3 release/seal_release.py "$V" --workdir "$K/$V" \
      --key "$K/release-hybrid.key.json" --key "$K/release-slh-dsa.key.json" --dry-run
    rm -rf "$K/$V"
@@ -163,7 +163,7 @@ The seals must be attached while the release is still a draft. After publication
    The same steps by hand:
 
    ```sh
-   V=v0.1.5; R=blisspixel/AgentCiv; W="$K/$V"; mkdir "$W"
+   V=v0.1.6; R=blisspixel/AgentCiv; W="$K/$V"; mkdir "$W"
    gh release download "$V" --repo "$R" --dir "$W"
    (cd "$W" && sha256sum --check --strict SHA256SUMS)
    test "$(cat "$W/VERSION")" = "$V"
@@ -191,7 +191,7 @@ The seals must be attached while the release is still a draft. After publication
 ## 5. Verify a sealed release (anyone)
 
 ```sh
-V=v0.1.5; R=blisspixel/AgentCiv
+V=v0.1.6; R=blisspixel/AgentCiv
 gh release download "$V" --repo "$R" --pattern SHA256SUMS --pattern 'SHA256SUMS.*.seal.json' --pattern SOURCE_COMMIT
 git -C AgentCiv show "$(cat SOURCE_COMMIT)":release/keys/keyset.json > keyset.json
 agentciv-archive verify-file-seal-set SHA256SUMS --keys keyset.json \

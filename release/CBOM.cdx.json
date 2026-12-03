@@ -17,7 +17,7 @@
       },
       {
         "name": "agentciv:latest-release",
-        "value": "v0.1.4"
+        "value": "v0.1.5"
       }
     ]
   },
@@ -351,6 +351,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -390,6 +394,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -427,6 +435,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -465,6 +477,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -504,6 +520,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -541,6 +561,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -579,6 +603,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -618,6 +646,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -656,6 +688,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -695,6 +731,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -732,6 +772,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -771,6 +815,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -809,6 +857,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -848,6 +900,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -885,6 +941,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -924,6 +984,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -961,6 +1025,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1000,6 +1068,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1039,6 +1111,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1079,6 +1155,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1117,6 +1197,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1157,6 +1241,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1195,6 +1283,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1234,6 +1326,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1398,6 +1494,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1437,6 +1537,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1474,6 +1578,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2213,7 +2321,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:rust-tls-x25519mlkem768",
       "name": "X25519MLKEM768",
-      "description": "RFC 10024 hybrid group, sent first on main with the rustls prefer-post-quantum feature; v0.1.4 offers it last.",
+      "description": "RFC 10024 hybrid group, sent first by the v0.1.5 runner with the rustls prefer-post-quantum feature; the v0.1.4 runner offers it last.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2253,7 +2361,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:rust-tls-x25519",
       "name": "x25519",
-      "description": "Classical fallback on main; sent first by the v0.1.4 runner.",
+      "description": "Classical fallback in the v0.1.5 runner; sent first by the v0.1.4 runner.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2613,6 +2721,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2653,6 +2765,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2692,6 +2808,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2732,6 +2852,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },

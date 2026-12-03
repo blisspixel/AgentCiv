@@ -1,0 +1,140 @@
+== sha256sum -c SHA256SUMS
+exit=0
+== gh release verify v0.1.5 --format json
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-aarch64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-aarch64-apple-darwin
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-aarch64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-aarch64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-x86_64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-x86_64-apple-darwin
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-x86_64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-x86_64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-archive-v0.1.5-x86_64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-archive-v0.1.5-x86_64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-aarch64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-aarch64-apple-darwin
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-aarch64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-aarch64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-x86_64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-x86_64-apple-darwin
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-x86_64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-x86_64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-conformance-v0.1.5-x86_64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-conformance-v0.1.5-x86_64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-aarch64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-aarch64-apple-darwin
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-aarch64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-aarch64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-aarch64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-aarch64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-x86_64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-x86_64-apple-darwin
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-x86_64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-x86_64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-host-v0.1.5-x86_64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-host-v0.1.5-x86_64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-aarch64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-aarch64-apple-darwin
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-aarch64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-aarch64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-x86_64-apple-darwin --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-x86_64-apple-darwin
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-x86_64-pc-windows-msvc.exe --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-x86_64-pc-windows-msvc.exe
+exit=0
+== gh attestation verify agentciv-reader-v0.1.5-x86_64-unknown-linux-gnu --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 agentciv-reader-v0.1.5-x86_64-unknown-linux-gnu
+exit=0
+== gh attestation verify install.ps1 --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 install.ps1
+exit=0
+== gh attestation verify install.sh --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 install.sh
+exit=0
+== gh attestation verify LICENSE --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 LICENSE
+exit=0
+== gh attestation verify NOTICE_INVENTORY.json --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 NOTICE_INVENTORY.json
+exit=0
+== gh attestation verify SHA256SUMS --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 SHA256SUMS
+exit=0
+== gh attestation verify SOURCE_COMMIT --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 SOURCE_COMMIT
+exit=0
+== gh attestation verify THIRD_PARTY_NOTICES.txt --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 THIRD_PARTY_NOTICES.txt
+exit=0
+== gh attestation verify VERSION --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 VERSION
+exit=0
+== gh attestation verify vs2026-enterprise-license.docx --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 vs2026-enterprise-license.docx
+exit=0
+== gh attestation verify vs2026-runtime-license.docx --signer-workflow blisspixel/AgentCiv/.github/workflows/release.yml --source-digest d237593cf35c39fbcf70c7b53d12692b0e2fc116 --source-ref refs/heads/main --deny-self-hosted-runners
+exit=0
+== gh release verify-asset v0.1.5 vs2026-runtime-license.docx
+exit=0

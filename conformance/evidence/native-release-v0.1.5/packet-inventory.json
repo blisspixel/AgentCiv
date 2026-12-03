@@ -1,0 +1,1554 @@
+{
+  "assembled_at": "2026-12-03T23:17:59.467808+00:00",
+  "source_commit": "d237593cf35c39fbcf70c7b53d12692b0e2fc116",
+  "version": "v0.1.5",
+  "previous_version": "v0.1.4",
+  "main_ci_run": 47113748741,
+  "candidate_run": 47122702569,
+  "published_run": 47223178486,
+  "tag_audit_run": 47223183052,
+  "files": [
+    {
+      "path": ".gitattributes",
+      "bytes": 61,
+      "sha256": "22106984a6c1274ead5c283789ca11d75b303658949aaa627698747e7b2d6160",
+      "representation": "packet byte preservation configuration"
+    },
+    {
+      "path": "README.md",
+      "bytes": 8219,
+      "sha256": "5f19f1ad66d2338b3f1b59c4ff7ea50a91350be3b053be2aa585db6396a30fb4",
+      "representation": "packet description"
+    },
+    {
+      "path": "SHA256SUMS",
+      "bytes": 3500,
+      "sha256": "8a9e5ed4396b15f44081c01fab4b44b27aaef4d10eb570ec1d76ba56ac75b89e",
+      "representation": "original published release asset"
+    },
+    {
+      "path": "SOURCE_COMMIT",
+      "bytes": 41,
+      "sha256": "a4891c1aa5e1397f2b6bc7ed38917d4662e41513d1e42b1b22de4a32e5d46f9d",
+      "representation": "original published release asset"
+    },
+    {
+      "path": "VERSION",
+      "bytes": 7,
+      "sha256": "a4a9b871f9553af1e23a9e10f181ad553b893d89d9eba81d4cf55b39d012fd4a",
+      "representation": "original published release asset"
+    },
+    {
+      "path": "candidate-artifacts.json",
+      "bytes": 4919,
+      "sha256": "7f23fa373ea1dffaf838b457cee1a9c4d132bcbaafa6ea006bf35889120541da",
+      "representation": "original authenticated artifact API listing"
+    },
+    {
+      "path": "candidate-run.json",
+      "bytes": 16267,
+      "sha256": "37829cd9c3a0107a39327075b885c6f9b16f34c486f41c1554ff24668e8c3ac2",
+      "representation": "original gh run view JSON for the release candidate run"
+    },
+    {
+      "path": "coverage-summary.json",
+      "bytes": 1072,
+      "sha256": "73e823fd75f29fad63dad9e089e44661b9481e76df30139a2b36ae2c45518d21",
+      "representation": "derived totals from original job log"
+    },
+    {
+      "path": "glibc-requirements.json",
+      "bytes": 2175,
+      "sha256": "3c35fce923f77a924f05de6d26068f4e232605193d9040487a4bbd0a939f122c",
+      "representation": "derived static glibc symbol version reading"
+    },
+    {
+      "path": "latest-downloads.json",
+      "bytes": 745,
+      "sha256": "ecda7456ad5fd866642dc25df4985f2407a99d2aa4211efd6fd506e626798473",
+      "representation": "derived latest pointer download comparison"
+    },
+    {
+      "path": "latest-release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original latest release API response"
+    },
+    {
+      "path": "main-ci-run.json",
+      "bytes": 73677,
+      "sha256": "29acd977a1105836926eddb7deaad81aa1d21419093b3c13fdd360395e782711",
+      "representation": "original gh run view JSON for exact-source main CI"
+    },
+    {
+      "path": "provenance/LICENSE.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/NOTICE_INVENTORY.json.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/SHA256SUMS.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/SOURCE_COMMIT.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/THIRD_PARTY_NOTICES.txt.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/VERSION.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-archive-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-conformance-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-host-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/agentciv-reader-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/install.ps1.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/install.sh.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/vs2026-enterprise-license.docx.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "provenance/vs2026-runtime-license.docx.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original gh attestation verify JSON output"
+    },
+    {
+      "path": "published-downloads.json",
+      "bytes": 10420,
+      "sha256": "ab1ed5ce81f65a46f38f4b1c7d2d525bd1a8332d5a691fd43a317eee3975760f",
+      "representation": "derived download and API digest comparison"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/archive-help.txt",
+      "bytes": 1278,
+      "sha256": "bff768779068b4c4c6e3cd5f001250924270cf53c92e4355c9db9c5d9438d0f2",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/conformance-help.txt",
+      "bytes": 1009,
+      "sha256": "15303a0e6af2e14c8d8dacf5c12fd448091677f5f0698936a2861190b319a0c9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/cross-version.txt",
+      "bytes": 37,
+      "sha256": "1b9afdf272ba8bf9ea1972fc80424edd8f1d3dd47dbf57e0cb3ad2add9d0c1ff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/demo.json",
+      "bytes": 666,
+      "sha256": "c0e4454eaf964116ba292190520297c9f8581e83dab8bb54069c34ac4fee3203",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/host-help.txt",
+      "bytes": 294,
+      "sha256": "f2ab25f9228546b3905c468ba1c6a396e9384ff00f0a63ba9a57b80a27d63bff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/install.ps1-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/install.sh-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/installed-generation.json",
+      "bytes": 1389,
+      "sha256": "367842ba90a735d24ce2217750eb51bc25b62e15ea71bc65a2729cb8e3884a58",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/installed-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous/install.ps1-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous/install.sh-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous-generation.json",
+      "bytes": 1389,
+      "sha256": "3499f32fa9a41bc4dbd1dfce5e38e8908b39de38a635d24ea7a557029dff3156",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/previous-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/reader-help.txt",
+      "bytes": 1322,
+      "sha256": "f52998066f6f23b7d3add9e6e999c2ffb70607ad917f0c209ff313ba232d7ae3",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/reinstalled-generation.json",
+      "bytes": 1389,
+      "sha256": "367842ba90a735d24ce2217750eb51bc25b62e15ea71bc65a2729cb8e3884a58",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/reinstalled-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/result.txt",
+      "bytes": 103,
+      "sha256": "78442bdafb889ba9e97b29c0288fe14a5d7e8fb2cd9c93d015462301fffa76c4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/rolled-back-generation.json",
+      "bytes": 1389,
+      "sha256": "3499f32fa9a41bc4dbd1dfce5e38e8908b39de38a635d24ea7a557029dff3156",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/rolled-back-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/upgraded-again-generation.json",
+      "bytes": 1389,
+      "sha256": "367842ba90a735d24ce2217750eb51bc25b62e15ea71bc65a2729cb8e3884a58",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/upgraded-again-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/upgraded-generation.json",
+      "bytes": 1389,
+      "sha256": "367842ba90a735d24ce2217750eb51bc25b62e15ea71bc65a2729cb8e3884a58",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-apple-darwin/upgraded-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/archive-help.txt",
+      "bytes": 1283,
+      "sha256": "6e900d39fbf4e44918883c53b96182eff257a8a5f328349bf237fb84b21190fe",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/conformance-help.txt",
+      "bytes": 1013,
+      "sha256": "bcdc5d3004e8fa2d68dd536e176525f3709f2b19a29c429ae76489f009f3ea13",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/cross-version.txt",
+      "bytes": 38,
+      "sha256": "f9d3570506acefb372b6a287631bdccff8c8f691534de665e1ecc4c271df1e3c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/demo.json",
+      "bytes": 694,
+      "sha256": "fca87482408e84b50dea4d35f6cf0fa7c18651e2223323ed2cac24e9edd5f99c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/host-help.txt",
+      "bytes": 299,
+      "sha256": "528cc4b12a0d06109ba5333ebd52aa9415ee9bb0d0c90309a6307e380fb7cbf5",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/install.ps1-provenance.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/install.sh-provenance.json",
+      "bytes": 24273,
+      "sha256": "93fa0c9e51d5b485396bb57439cdbcb466e8a2328e834ca10118fcbdaa573b91",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/installed-generation.json",
+      "bytes": 1477,
+      "sha256": "74fa3ef48c01bd5b2f488e068431fec4b449585ecb620517a6ea90e04916dfb8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/installed-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous/install.ps1-provenance.json",
+      "bytes": 24434,
+      "sha256": "dd79e7932e75ea5ccea30d1f608356f3b53779d49ea19a1050086e7fb70aeca5",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous/install.sh-provenance.json",
+      "bytes": 24434,
+      "sha256": "dd79e7932e75ea5ccea30d1f608356f3b53779d49ea19a1050086e7fb70aeca5",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous-generation.json",
+      "bytes": 1477,
+      "sha256": "e21ca8596ba72d7fa5a542a12ba9e4f444a0ae6a8361ae795f87b19d447b9c39",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/previous-versions.txt",
+      "bytes": 96,
+      "sha256": "c781dd561b84dc507110e5a01517daf1c54db12c2b627ceed5ce3dad21e40b35",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/reader-help.txt",
+      "bytes": 1349,
+      "sha256": "64a59f31f34ddf4df9da7763691058f7c0df86a9138b2f3e6a9e2f2401651fa9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/reinstalled-generation.json",
+      "bytes": 1477,
+      "sha256": "74fa3ef48c01bd5b2f488e068431fec4b449585ecb620517a6ea90e04916dfb8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/reinstalled-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/result.txt",
+      "bytes": 104,
+      "sha256": "9ff86cce7dc4992cb74fba8d3028efea582bcdbdc7d1bf2cec8bcb45ab0ddaee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/rolled-back-generation.json",
+      "bytes": 1477,
+      "sha256": "e21ca8596ba72d7fa5a542a12ba9e4f444a0ae6a8361ae795f87b19d447b9c39",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/rolled-back-versions.txt",
+      "bytes": 96,
+      "sha256": "c781dd561b84dc507110e5a01517daf1c54db12c2b627ceed5ce3dad21e40b35",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/upgraded-again-generation.json",
+      "bytes": 1477,
+      "sha256": "74fa3ef48c01bd5b2f488e068431fec4b449585ecb620517a6ea90e04916dfb8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/upgraded-again-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/upgraded-generation.json",
+      "bytes": 1477,
+      "sha256": "74fa3ef48c01bd5b2f488e068431fec4b449585ecb620517a6ea90e04916dfb8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-pc-windows-msvc/upgraded-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/archive-help.txt",
+      "bytes": 1278,
+      "sha256": "bff768779068b4c4c6e3cd5f001250924270cf53c92e4355c9db9c5d9438d0f2",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/conformance-help.txt",
+      "bytes": 1009,
+      "sha256": "15303a0e6af2e14c8d8dacf5c12fd448091677f5f0698936a2861190b319a0c9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/cross-version.txt",
+      "bytes": 37,
+      "sha256": "1b9afdf272ba8bf9ea1972fc80424edd8f1d3dd47dbf57e0cb3ad2add9d0c1ff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/demo.json",
+      "bytes": 666,
+      "sha256": "c0e4454eaf964116ba292190520297c9f8581e83dab8bb54069c34ac4fee3203",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/host-help.txt",
+      "bytes": 294,
+      "sha256": "f2ab25f9228546b3905c468ba1c6a396e9384ff00f0a63ba9a57b80a27d63bff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/install.ps1-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/install.sh-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/installed-generation.json",
+      "bytes": 1414,
+      "sha256": "7236526d328681b4317566b8155d6969530c6460e1534df8b3830d89dbe4a78d",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/installed-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous/install.ps1-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous/install.sh-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous-generation.json",
+      "bytes": 1414,
+      "sha256": "dacddea13b1fbce4828d503f93912c1216f72bf0554cc4e8d656bc55ee72cf7e",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/previous-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/reader-help.txt",
+      "bytes": 1322,
+      "sha256": "f52998066f6f23b7d3add9e6e999c2ffb70607ad917f0c209ff313ba232d7ae3",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/reinstalled-generation.json",
+      "bytes": 1414,
+      "sha256": "7236526d328681b4317566b8155d6969530c6460e1534df8b3830d89dbe4a78d",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/reinstalled-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/result.txt",
+      "bytes": 103,
+      "sha256": "78442bdafb889ba9e97b29c0288fe14a5d7e8fb2cd9c93d015462301fffa76c4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/rolled-back-generation.json",
+      "bytes": 1414,
+      "sha256": "dacddea13b1fbce4828d503f93912c1216f72bf0554cc4e8d656bc55ee72cf7e",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/rolled-back-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/upgraded-again-generation.json",
+      "bytes": 1414,
+      "sha256": "7236526d328681b4317566b8155d6969530c6460e1534df8b3830d89dbe4a78d",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/upgraded-again-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/upgraded-generation.json",
+      "bytes": 1414,
+      "sha256": "7236526d328681b4317566b8155d6969530c6460e1534df8b3830d89dbe4a78d",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-aarch64-unknown-linux-gnu/upgraded-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-release-seal/keyset.json",
+      "bytes": 101,
+      "sha256": "0e1de154af671a6471abd09623a134e057b1beaf48ded617e31f0e8f8fa03091",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-release-seal/manifest-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-release-seal/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-release-seal/result.txt",
+      "bytes": 46,
+      "sha256": "09d9d0e518d104e01ef071e75f5526ff649aaedd3b4c84d94898736ea27e4049",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/archive-help.txt",
+      "bytes": 1278,
+      "sha256": "bff768779068b4c4c6e3cd5f001250924270cf53c92e4355c9db9c5d9438d0f2",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/conformance-help.txt",
+      "bytes": 1009,
+      "sha256": "15303a0e6af2e14c8d8dacf5c12fd448091677f5f0698936a2861190b319a0c9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/cross-version.txt",
+      "bytes": 37,
+      "sha256": "1b9afdf272ba8bf9ea1972fc80424edd8f1d3dd47dbf57e0cb3ad2add9d0c1ff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/demo.json",
+      "bytes": 666,
+      "sha256": "c0e4454eaf964116ba292190520297c9f8581e83dab8bb54069c34ac4fee3203",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/host-help.txt",
+      "bytes": 294,
+      "sha256": "f2ab25f9228546b3905c468ba1c6a396e9384ff00f0a63ba9a57b80a27d63bff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/install.ps1-provenance.json",
+      "bytes": 24241,
+      "sha256": "20440ac3b3a3bd76822183b53d464f9e2966a0a9fbd594db0d20dfd1baa46c60",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/install.sh-provenance.json",
+      "bytes": 24241,
+      "sha256": "20440ac3b3a3bd76822183b53d464f9e2966a0a9fbd594db0d20dfd1baa46c60",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/installed-generation.json",
+      "bytes": 1384,
+      "sha256": "a0215c0e148e551eb75dafc73453717499c8f5ab2b39ce1cfbe7e362c6d52180",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/installed-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous/install.ps1-provenance.json",
+      "bytes": 24402,
+      "sha256": "e2e158f6d2935aabc5d965fdb94c3d9e4c2678397f5dd9c5e2ba4abdc6069384",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous/install.sh-provenance.json",
+      "bytes": 24402,
+      "sha256": "e2e158f6d2935aabc5d965fdb94c3d9e4c2678397f5dd9c5e2ba4abdc6069384",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous-generation.json",
+      "bytes": 1384,
+      "sha256": "732dea833dfe21dc74d235fc6cc8e9ae41f301eb56ae15209dd894a4c63fe1a0",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/previous-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/reader-help.txt",
+      "bytes": 1322,
+      "sha256": "f52998066f6f23b7d3add9e6e999c2ffb70607ad917f0c209ff313ba232d7ae3",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/reinstalled-generation.json",
+      "bytes": 1384,
+      "sha256": "a0215c0e148e551eb75dafc73453717499c8f5ab2b39ce1cfbe7e362c6d52180",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/reinstalled-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/result.txt",
+      "bytes": 103,
+      "sha256": "78442bdafb889ba9e97b29c0288fe14a5d7e8fb2cd9c93d015462301fffa76c4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/rolled-back-generation.json",
+      "bytes": 1384,
+      "sha256": "732dea833dfe21dc74d235fc6cc8e9ae41f301eb56ae15209dd894a4c63fe1a0",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/rolled-back-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/upgraded-again-generation.json",
+      "bytes": 1384,
+      "sha256": "a0215c0e148e551eb75dafc73453717499c8f5ab2b39ce1cfbe7e362c6d52180",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/upgraded-again-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/upgraded-generation.json",
+      "bytes": 1384,
+      "sha256": "a0215c0e148e551eb75dafc73453717499c8f5ab2b39ce1cfbe7e362c6d52180",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-apple-darwin/upgraded-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/archive-help.txt",
+      "bytes": 1283,
+      "sha256": "6e900d39fbf4e44918883c53b96182eff257a8a5f328349bf237fb84b21190fe",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/conformance-help.txt",
+      "bytes": 1013,
+      "sha256": "bcdc5d3004e8fa2d68dd536e176525f3709f2b19a29c429ae76489f009f3ea13",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/cross-version.txt",
+      "bytes": 38,
+      "sha256": "f9d3570506acefb372b6a287631bdccff8c8f691534de665e1ecc4c271df1e3c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/demo.json",
+      "bytes": 694,
+      "sha256": "fca87482408e84b50dea4d35f6cf0fa7c18651e2223323ed2cac24e9edd5f99c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/host-help.txt",
+      "bytes": 299,
+      "sha256": "528cc4b12a0d06109ba5333ebd52aa9415ee9bb0d0c90309a6307e380fb7cbf5",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/install.ps1-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/install.sh-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/installed-generation.json",
+      "bytes": 1472,
+      "sha256": "10cb0b069a76f037318ae4125b4bf34a0fe365b3e75952b7f900c6a09de6a635",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/installed-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous/install.ps1-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous/install.sh-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous-generation.json",
+      "bytes": 1472,
+      "sha256": "18b2a7a34929f60987a80fe3edaffed4066ee1e9042849e31feea036640f2351",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/previous-versions.txt",
+      "bytes": 96,
+      "sha256": "c781dd561b84dc507110e5a01517daf1c54db12c2b627ceed5ce3dad21e40b35",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/reader-help.txt",
+      "bytes": 1349,
+      "sha256": "64a59f31f34ddf4df9da7763691058f7c0df86a9138b2f3e6a9e2f2401651fa9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/reinstalled-generation.json",
+      "bytes": 1472,
+      "sha256": "10cb0b069a76f037318ae4125b4bf34a0fe365b3e75952b7f900c6a09de6a635",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/reinstalled-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/result.txt",
+      "bytes": 104,
+      "sha256": "9ff86cce7dc4992cb74fba8d3028efea582bcdbdc7d1bf2cec8bcb45ab0ddaee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/rolled-back-generation.json",
+      "bytes": 1472,
+      "sha256": "18b2a7a34929f60987a80fe3edaffed4066ee1e9042849e31feea036640f2351",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/rolled-back-versions.txt",
+      "bytes": 96,
+      "sha256": "c781dd561b84dc507110e5a01517daf1c54db12c2b627ceed5ce3dad21e40b35",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/upgraded-again-generation.json",
+      "bytes": 1472,
+      "sha256": "10cb0b069a76f037318ae4125b4bf34a0fe365b3e75952b7f900c6a09de6a635",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/upgraded-again-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/upgraded-generation.json",
+      "bytes": 1472,
+      "sha256": "10cb0b069a76f037318ae4125b4bf34a0fe365b3e75952b7f900c6a09de6a635",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-pc-windows-msvc/upgraded-versions.txt",
+      "bytes": 96,
+      "sha256": "6ba8bce822533a6ed123bad9cd89acaf67caeb62d38d4e1e192a95706268ba1c",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/archive-help.txt",
+      "bytes": 1278,
+      "sha256": "bff768779068b4c4c6e3cd5f001250924270cf53c92e4355c9db9c5d9438d0f2",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/conformance-help.txt",
+      "bytes": 1009,
+      "sha256": "15303a0e6af2e14c8d8dacf5c12fd448091677f5f0698936a2861190b319a0c9",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/cross-version.txt",
+      "bytes": 37,
+      "sha256": "1b9afdf272ba8bf9ea1972fc80424edd8f1d3dd47dbf57e0cb3ad2add9d0c1ff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/demo.json",
+      "bytes": 666,
+      "sha256": "c0e4454eaf964116ba292190520297c9f8581e83dab8bb54069c34ac4fee3203",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/host-help.txt",
+      "bytes": 294,
+      "sha256": "f2ab25f9228546b3905c468ba1c6a396e9384ff00f0a63ba9a57b80a27d63bff",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/install.ps1-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/install.sh-provenance.json",
+      "bytes": 24268,
+      "sha256": "95958693fbd3f8a9b17c71513a5f7e4481d46899a1f272e7609838b2f0ebd9e4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/installed-generation.json",
+      "bytes": 1409,
+      "sha256": "9cc9faa06b5de598bf4aec4cd5593cd42e9881aa66c98deaea88927ec68e29c8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/installed-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous/install.ps1-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous/install.sh-provenance.json",
+      "bytes": 24429,
+      "sha256": "106b6286282ccd26bbae55ff2b5697d1b25cf6e747e9c2b89e93127f40716c80",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "1b1dae4376f178badefea130c88a6fd1e8f73a67c9aec67949f34ea03e9f333b",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous/release.json",
+      "bytes": 59627,
+      "sha256": "ed7988ba3567062266b80dce390e05a3697b8ea44ea2213ff1db0f3accae21ee",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous-generation.json",
+      "bytes": 1409,
+      "sha256": "2ad17e243f95503bb9380cc9e759778b8590af06440cca2f64f46f46b5147bab",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/previous-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/reader-help.txt",
+      "bytes": 1322,
+      "sha256": "f52998066f6f23b7d3add9e6e999c2ffb70607ad917f0c209ff313ba232d7ae3",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/reinstalled-generation.json",
+      "bytes": 1409,
+      "sha256": "9cc9faa06b5de598bf4aec4cd5593cd42e9881aa66c98deaea88927ec68e29c8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/reinstalled-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/result.txt",
+      "bytes": 103,
+      "sha256": "78442bdafb889ba9e97b29c0288fe14a5d7e8fb2cd9c93d015462301fffa76c4",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/rolled-back-generation.json",
+      "bytes": 1409,
+      "sha256": "2ad17e243f95503bb9380cc9e759778b8590af06440cca2f64f46f46b5147bab",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/rolled-back-versions.txt",
+      "bytes": 92,
+      "sha256": "ca7f34e07e2c844cfbc4e4af541fbd9ef49b755c26995fbc37a394e26881c433",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/upgraded-again-generation.json",
+      "bytes": 1409,
+      "sha256": "9cc9faa06b5de598bf4aec4cd5593cd42e9881aa66c98deaea88927ec68e29c8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/upgraded-again-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/upgraded-generation.json",
+      "bytes": 1409,
+      "sha256": "9cc9faa06b5de598bf4aec4cd5593cd42e9881aa66c98deaea88927ec68e29c8",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation/published-x86_64-unknown-linux-gnu/upgraded-versions.txt",
+      "bytes": 92,
+      "sha256": "daaf903d47f30a4b11b4680ba07e346629eac8f07fcb67f0b3bf9812ca57be29",
+      "representation": "original workflow artifact file"
+    },
+    {
+      "path": "published-installation-archive-verification.json",
+      "bytes": 3763,
+      "sha256": "22737f2042fe6a772155fa06b861f948223d43bce205a824b7cafcf816c4fb27",
+      "representation": "derived artifact ZIP and member binding"
+    },
+    {
+      "path": "published-installation-artifacts.json",
+      "bytes": 4908,
+      "sha256": "97e2cc3a94c68f44a0c4f36f1827a378a959bb646550515fdbc7d4b19553435f",
+      "representation": "original authenticated artifact API listing"
+    },
+    {
+      "path": "published-installation-run.json",
+      "bytes": 13564,
+      "sha256": "b58718543f307159dc5c6b95d78341b3a4b99a394452d3cd754712e4e504832d",
+      "representation": "original gh run view JSON for the published installation run"
+    },
+    {
+      "path": "release-assets/LICENSE.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/NOTICE_INVENTORY.json.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/SHA256SUMS.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/SOURCE_COMMIT.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/THIRD_PARTY_NOTICES.txt.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/VERSION.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-archive-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-conformance-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-host-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-aarch64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-aarch64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-x86_64-apple-darwin.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-x86_64-pc-windows-msvc.exe.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/agentciv-reader-v0.1.5-x86_64-unknown-linux-gnu.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/install.ps1.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/install.sh.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/vs2026-enterprise-license.docx.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-assets/vs2026-runtime-license.docx.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify-asset JSON output"
+    },
+    {
+      "path": "release-attestation.json",
+      "bytes": 14731,
+      "sha256": "fa8232bce6fa18ac725d7f49839f9044bd190b534c73ec0363019cf52472cffb",
+      "representation": "original gh release verify JSON output"
+    },
+    {
+      "path": "release-view.json",
+      "bytes": 302,
+      "sha256": "4f56fea9d18c3dce78f09f28586fdd579ca53879d86924e317615c0f588261b3",
+      "representation": "original gh release view JSON"
+    },
+    {
+      "path": "release.json",
+      "bytes": 72226,
+      "sha256": "826c348fae9a4f110bda103b83f43bbc1b766c86783f5b5822597ea56be518f7",
+      "representation": "original release API response after publication"
+    },
+    {
+      "path": "sha256sums-check.txt",
+      "bytes": 1454,
+      "sha256": "6ca399b2dd13ff92c80e145ffb6a822efb9fe562728452ca6975ee3224955ce9",
+      "representation": "original sha256sum -c output"
+    },
+    {
+      "path": "tag-audit-run.json",
+      "bytes": 16671,
+      "sha256": "512ecc836688edc8ff98ce7360a214d61ee48c536b4d034f5c32c167b2899f87",
+      "representation": "original gh run view JSON for the native audit run on the release tag"
+    },
+    {
+      "path": "tag-ref.json",
+      "bytes": 339,
+      "sha256": "73cd6c09ab93b162dcd5bee693b3176ae088ac2fb0c425ac1480aba05cbde993",
+      "representation": "original tag ref API response"
+    },
+    {
+      "path": "verification-commands.log",
+      "bytes": 11385,
+      "sha256": "08e1c2e1a8803d478c8f2ae8a8d5288da1afc9ae1318bde9b5fae2ec17a3dd44",
+      "representation": "verification command list with exit status and stderr"
+    }
+  ]
+}

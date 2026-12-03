@@ -1,0 +1,41 @@
+{
+  "version": "v0.1.5",
+  "target": "aarch64-unknown-linux-gnu",
+  "checked": [
+    {
+      "installed": "agentciv-archive",
+      "asset": "agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu",
+      "sha256": "b5181d21850501a4a9784b231a3a3474e9a2b9ac6a11e8a13caf929d84e6fab0"
+    },
+    {
+      "installed": "agentciv-reader",
+      "asset": "agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu",
+      "sha256": "9c50381d46d1579314c410d7c761630db156e283e70883e24d4c803744ea35ce"
+    },
+    {
+      "installed": "agentciv-host",
+      "asset": "agentciv-host-v0.1.5-aarch64-unknown-linux-gnu",
+      "sha256": "d3f36cf22689f1c6afd24ec3c5ead5a0cd1b10a77c1bf6f33ff3f75e0fcce4e6"
+    },
+    {
+      "installed": "agentciv-conformance",
+      "asset": "agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu",
+      "sha256": "8c23caf2431829933d02fc60203e00a20b2714310759ff88e1ca61d9a12f76b0"
+    },
+    {
+      "installed": "LICENSE",
+      "asset": "LICENSE",
+      "sha256": "63ae6284a7496c7d2bc2a49a947d8afafa42d16a6485d36255637facbababd2d"
+    },
+    {
+      "installed": "THIRD_PARTY_NOTICES.txt",
+      "asset": "THIRD_PARTY_NOTICES.txt",
+      "sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace"
+    },
+    {
+      "installed": "NOTICE_INVENTORY.json",
+      "asset": "NOTICE_INVENTORY.json",
+      "sha256": "11f9094f10ed25398aac23d1c71e3ba302f8b0092018b2215c07b67348f3640b"
+    }
+  ]
+}

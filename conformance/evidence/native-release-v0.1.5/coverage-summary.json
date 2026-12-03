@@ -1,0 +1,25 @@
+{
+  "representation": "Derived totals from the original successful exact-source Linux docs-and-tests job log",
+  "source_commit": "d237593cf35c39fbcf70c7b53d12692b0e2fc116",
+  "ci_run": 47113748741,
+  "job_id": 144279070900,
+  "url": "https://github.com/blisspixel/AgentCiv/actions/runs/47113748741/job/144279070900",
+  "raw_job_log_bytes": 437538,
+  "raw_job_log_sha256": "7ae35de62e01b5053ada429120f95719f7cc2e414521e4ec1cc0486169bf90ad",
+  "python": {
+    "statements": 15154,
+    "missed": 2055,
+    "percent": 86.44
+  },
+  "rust": {
+    "lines": 33739,
+    "missed": 2752,
+    "percent": 91.84
+  },
+  "rust_archive_all_features": {
+    "lines": 4182,
+    "missed": 104,
+    "percent": 97.51
+  },
+  "scope": "One successful combined job. `rust` is the workspace `cargo llvm-cov --workspace --all-targets` total; `rust_archive_all_features` is the separate `cargo llvm-cov -p agentciv-archive --all-targets --all-features` total in the same job. Full exact-source 26-job main CI, native execution and publication are checked separately. The raw log is not retained."
+}

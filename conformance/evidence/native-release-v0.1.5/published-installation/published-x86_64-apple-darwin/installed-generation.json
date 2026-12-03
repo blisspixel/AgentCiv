@@ -1,0 +1,41 @@
+{
+  "version": "v0.1.5",
+  "target": "x86_64-apple-darwin",
+  "checked": [
+    {
+      "installed": "agentciv-archive",
+      "asset": "agentciv-archive-v0.1.5-x86_64-apple-darwin",
+      "sha256": "132008a07e46f88d411828dcd1bd1f7054e785ace602fabf5ceecb6fb9e9c199"
+    },
+    {
+      "installed": "agentciv-reader",
+      "asset": "agentciv-reader-v0.1.5-x86_64-apple-darwin",
+      "sha256": "7607b05589761bc41a9156df4a980db77c5a18e224955b99153baff43d91d98d"
+    },
+    {
+      "installed": "agentciv-host",
+      "asset": "agentciv-host-v0.1.5-x86_64-apple-darwin",
+      "sha256": "bdd77fefff5306948dd04378ec80729a120802294dbcf2d4d173edbf5b9c18f5"
+    },
+    {
+      "installed": "agentciv-conformance",
+      "asset": "agentciv-conformance-v0.1.5-x86_64-apple-darwin",
+      "sha256": "46c561a0c379c4b0cc4d404cd098dfea487485e99d55b4b62e0bf9e8d48c1848"
+    },
+    {
+      "installed": "LICENSE",
+      "asset": "LICENSE",
+      "sha256": "63ae6284a7496c7d2bc2a49a947d8afafa42d16a6485d36255637facbababd2d"
+    },
+    {
+      "installed": "THIRD_PARTY_NOTICES.txt",
+      "asset": "THIRD_PARTY_NOTICES.txt",
+      "sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace"
+    },
+    {
+      "installed": "NOTICE_INVENTORY.json",
+      "asset": "NOTICE_INVENTORY.json",
+      "sha256": "11f9094f10ed25398aac23d1c71e3ba302f8b0092018b2215c07b67348f3640b"
+    }
+  ]
+}

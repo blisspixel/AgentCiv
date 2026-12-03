@@ -1,5 +1,7 @@
 # Native utility release v0.1.4
 
+Historical record. The latest release is [v0.1.5](NATIVE_RELEASE_V0_1_5.md), published 2026-12-03; the text below is the v0.1.4 record as written and is not updated for later releases.
+
 Published 2026-12-01T16:20:41Z: [AgentCiv v0.1.4](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.4). The stable release and all 34 assets are immutable. The [retained packet](../conformance/evidence/native-release-v0.1.4/README.md) records exact source, run identities, checksums, release metadata, provenance and release attestation verification outputs, and actual two-version installation results. Earlier [v0.1.3](NATIVE_RELEASE_V0_1_3.md), [v0.1.2](NATIVE_RELEASE_V0_1_2.md), [v0.1.1](NATIVE_RELEASE_V0_1_1.md) and [v0.1.0](NATIVE_RELEASE_2026_10_11.md) remain separate historical releases.
 
 ## What changed in the native tools
