@@ -1,7 +1,7 @@
-//! Peer list verification: the recorded vectors, the schema fixtures, and every refusal code.
+//! Peer list verification through the host's call site of the shared verifier: the recorded
+//! vectors, the schema fixtures, and every refusal code, with the host's own signature backend.
 
-use std::collections::BTreeSet;
-
+use agentciv_archive::peer_list::{PeerList, build_peer_list_preimage, peer_list_content_sha256};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -84,6 +84,21 @@ pub(crate) fn unsigned(world: &str, origin: &str) -> Value {
     })
 }
 
+/// The exact bytes one signature covers, from the shared verifier's own preimage builder.
+/// `list` may be a draft without its `signatures` member.
+fn typed(list: &Value) -> PeerList {
+    let mut list = list.clone();
+    if list.get("signatures").is_none() {
+        list["signatures"] = json!([]);
+    }
+    serde_json::from_value(list).expect("a list of the contract's shape")
+}
+
+fn preimage(list: &Value, alg: &str, key_id: &str) -> String {
+    let alg = serde_json::from_value(json!(alg)).expect("a seal algorithm tag");
+    build_peer_list_preimage(&typed(list), alg, key_id)
+}
+
 /// Sign `list` with each Ed25519 key, in order. Test-only: the host never signs.
 pub(crate) fn sign(mut list: Value, keys: &[&SigningKey]) -> Value {
     let signatures: Vec<Value> = keys
@@ -104,7 +119,7 @@ pub(crate) fn sign(mut list: Value, keys: &[&SigningKey]) -> Value {
     list
 }
 
-fn check(list: &Value, expected: &Expectation<'_>) -> Result<Verified, Refusal> {
+fn check(list: &Value, expected: &Expectation<'_>) -> Result<Verified, PeerListError> {
     verify(list.to_string().as_bytes(), expected)
 }
 
@@ -168,11 +183,15 @@ fn every_recorded_vector_gives_its_expected_result() {
                 assert_eq!(verified.content_sha256, expected["content_sha256"], "{id}");
                 assert_eq!(verified.sequence, expected["sequence"], "{id}");
                 let list: Value = serde_json::from_str(list_json).expect("list");
-                assert_eq!(verified.not_after, seconds(text(&list, "not_after")));
+                assert_eq!(
+                    verified.not_after,
+                    seconds(list["not_after"].as_str().expect("not_after"))
+                );
                 for signed in expected["signed_preimages"].as_array().expect("preimages") {
+                    let member = |name: &str| signed[name].as_str().expect("member");
                     assert_eq!(
-                        preimage(&list, text(signed, "alg"), text(signed, "key_id")),
-                        text(signed, "preimage_utf8"),
+                        preimage(&list, member("alg"), member("key_id")),
+                        member("preimage_utf8"),
                         "{id}"
                     );
                 }
@@ -191,7 +210,7 @@ fn every_invalid_schema_fixture_is_refused() {
         let bytes = std::fs::read(&path).expect("fixture");
         assert_eq!(
             verify(&bytes, &at(NOW)),
-            Err(Refusal::InvalidSchema),
+            Err(PeerListError::InvalidSchema),
             "{}",
             path.display()
         );
@@ -217,7 +236,7 @@ fn a_locally_signed_list_passes_and_binds_world_origin_and_room_key() {
     assert_eq!(verified.not_after, seconds(NOT_AFTER));
     assert_eq!(
         verified.content_sha256,
-        hex(&Sha256::digest(content(&list).as_bytes()))
+        peer_list_content_sha256(&typed(&list))
     );
 
     let refused = |expected: Expectation<'_>| check(&list, &expected).expect_err("refused");
@@ -226,14 +245,14 @@ fn a_locally_signed_list_passes_and_binds_world_origin_and_room_key() {
             world_id: Some("civ:other"),
             ..expected
         }),
-        Refusal::PublisherWorldMismatch
+        PeerListError::PublisherWorldMismatch
     );
     assert_eq!(
         refused(Expectation {
             origin: Some("http://127.0.0.1:8788"),
             ..expected
         }),
-        Refusal::PublisherMismatch
+        PeerListError::PublisherMismatch
     );
     let other = [room_key(&test_key("another room")).key_id()];
     assert_eq!(
@@ -241,21 +260,21 @@ fn a_locally_signed_list_passes_and_binds_world_origin_and_room_key() {
             trusted_key_ids: &other,
             ..expected
         }),
-        Refusal::UntrustedSigner
+        PeerListError::UntrustedSigner
     );
     assert_eq!(
         refused(Expectation {
             unavailable: &[SignatureAlg::Ed25519],
             ..expected
         }),
-        Refusal::UnsupportedAlgorithm
+        PeerListError::Signature(SealError::UnsupportedAlgorithm)
     );
     // Freshness is checked last, and `not_after` is the last valid second.
     for (now, outcome) in [
         (seconds(ISSUED_AT) - 300, None),
-        (seconds(ISSUED_AT) - 301, Some(Refusal::NotYetValid)),
+        (seconds(ISSUED_AT) - 301, Some(PeerListError::NotYetValid)),
         (seconds(NOT_AFTER), None),
-        (seconds(NOT_AFTER) + 1, Some(Refusal::Expired)),
+        (seconds(NOT_AFTER) + 1, Some(PeerListError::Expired)),
     ] {
         assert_eq!(
             check(&list, &Expectation { now, ..expected }).err(),
@@ -269,7 +288,12 @@ fn a_locally_signed_list_passes_and_binds_world_origin_and_room_key() {
     assert!(check(&both, &expected).is_ok());
     let mut broken = both.clone();
     broken["signatures"][1]["signature_b64"] = both["signatures"][0]["signature_b64"].clone();
-    assert_eq!(check(&broken, &expected), Err(Refusal::VerificationFailed));
+    assert_eq!(
+        check(&broken, &expected),
+        Err(PeerListError::Signature(
+            SealError::CryptographicVerificationFailed
+        ))
+    );
 }
 
 #[test]
@@ -361,12 +385,12 @@ fn structural_refusals_have_the_contract_codes() {
     );
     assert_eq!(
         verify(oversize.as_bytes(), &at(NOW)),
-        Err(Refusal::TooLarge)
+        Err(PeerListError::TooLarge)
     );
     for input in [&b"{"[..], b"\xff", br#"{"sequence":1,"sequence":1}"#] {
-        assert_eq!(verify(input, &at(NOW)), Err(Refusal::InvalidJson));
+        assert_eq!(verify(input, &at(NOW)), Err(PeerListError::InvalidJson));
     }
-    assert_eq!(verify(b"[]", &at(NOW)), Err(Refusal::InvalidSchema));
+    assert_eq!(verify(b"[]", &at(NOW)), Err(PeerListError::InvalidSchema));
 }
 
 #[test]
@@ -414,39 +438,34 @@ fn signature_refusals_have_the_contract_codes() {
 }
 
 #[test]
-fn refusal_codes_are_distinct() {
-    let all = [
-        Refusal::TooLarge,
-        Refusal::InvalidJson,
-        Refusal::InvalidSchema,
-        Refusal::InvalidTimestamp,
-        Refusal::InvalidValidityWindow,
-        Refusal::ValidityWindowTooLong,
-        Refusal::NonCanonicalOrigin,
-        Refusal::ConsentAfterIssue,
-        Refusal::DiscoveryUrlOriginMismatch,
-        Refusal::SelfListed,
-        Refusal::DuplicatePeer,
-        Refusal::DuplicateSigner,
-        Refusal::PublisherMismatch,
-        Refusal::PublisherWorldMismatch,
-        Refusal::InvalidBase64,
-        Refusal::InvalidPubkeyLength,
-        Refusal::InvalidSignatureLength,
-        Refusal::KeyIdMismatch,
-        Refusal::UnsupportedAlgorithm,
-        Refusal::MalformedPublicKey,
-        Refusal::VerificationFailed,
-        Refusal::UntrustedSigner,
-        Refusal::NotYetValid,
-        Refusal::Expired,
-    ];
-    let codes: BTreeSet<&str> = all.iter().map(|refusal| refusal.code()).collect();
-    assert_eq!(codes.len(), all.len());
-    assert!(codes.iter().all(|code| {
-        code.bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-    }));
+fn an_algorithm_the_host_cannot_use_is_unsupported_not_failed() {
+    // A composite list while the composite failed its self-test, and while ML-DSA-65 alone did.
+    let list = vector_list("valid-composite");
+    let now = seconds(NOW);
+    for (unavailable, outcome) in [
+        (
+            &[SignatureAlg::Ed25519MlDsa65][..],
+            Err(PeerListError::Signature(SealError::UnsupportedAlgorithm)),
+        ),
+        (&[SignatureAlg::MlDsa65][..], Ok(7)),
+        (&[][..], Ok(7)),
+    ] {
+        let result = verify(
+            list.as_bytes(),
+            &Expectation {
+                now,
+                unavailable,
+                ..Expectation::default()
+            },
+        );
+        assert_eq!(result.map(|verified| verified.sequence), outcome);
+    }
+    // The backend refuses an algorithm tag the list contract does not carry.
+    let backend = HostVerifier { unavailable: &[] };
+    assert_eq!(
+        backend.verify(SealAlgorithm::SlhDsaSha2_128s, &[0; 32], b"m", &[0; 64]),
+        Err(SealError::UnsupportedAlgorithm)
+    );
 }
 
 #[test]

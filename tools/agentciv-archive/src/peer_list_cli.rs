@@ -5,14 +5,15 @@
 //! It adds one signature from a local key file, checks the result with the same verifier, and
 //! writes a new file. It prints public values only and never contacts a network.
 
+use agentciv_archive::Result;
 use agentciv_archive::issue::files::{ensure_absent, read_key_file, write_new};
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use agentciv_archive::peer_list::{
-    MAX_PEER_LIST_BYTES, MAX_TRUSTED_KEY_IDS, PeerListError, PeerListOptions, verify_peer_list,
+    MAX_PEER_LIST_BYTES, MAX_TRUSTED_KEY_IDS, PeerListError, PeerListOptions,
+    verify_peer_list_with_default_verifier,
 };
 use agentciv_archive::peer_list_issue::{SignPeerListOptions, sign_peer_list};
 use agentciv_archive::timestamp::parse_utc_seconds;
-use agentciv_archive::{DefaultSealVerifier, Result};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -99,8 +100,9 @@ pub fn run(args: &[String]) -> Result<(Value, bool)> {
         trusted_key_ids: &parsed.trusted_key_ids,
         previous: previous.as_deref(),
         expect_origin: parsed.expect_origin,
+        expect_world_id: None,
     };
-    match verify_peer_list(&list, &options, &DefaultSealVerifier) {
+    match verify_peer_list_with_default_verifier(&list, &options) {
         Ok(report) => Ok((
             serde_json::to_value(report).map_err(|_| "serialization_failed")?,
             true,

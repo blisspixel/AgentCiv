@@ -446,3 +446,166 @@ fn configuration_file_reads_the_discovery_settings() {
     file["room_keys"] = json!([entry, entry]);
     assert_eq!(detail(&file), "a room key may be configured only once");
 }
+
+/// A loopback address whose port was free a moment ago. A served list names its own origin,
+/// so the port has to be known before the list is signed.
+fn reserved_listen() -> std::net::SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+}
+
+fn system_now() -> i64 {
+    crate::peers::system_clock()()
+}
+
+/// A host on its own loopback origin serving a list signed a minute ago that stays valid for
+/// `lifetime` more seconds on the system clock, with a signing key registered to the writer.
+fn loopback_settings(directory: &Path, lifetime: i64) -> HostConfig {
+    let listen = reserved_listen();
+    let stamp = |seconds: i64| {
+        agentciv_archive::timestamp::format_utc_seconds(seconds).expect("a four-digit year")
+    };
+    let now = system_now();
+    let key = test_key("room");
+    let mut list = unsigned("civ:local", &format!("http://{listen}"));
+    list["issued_at"] = json!(stamp(now - 60));
+    list["not_after"] = json!(stamp(now + lifetime));
+    list["entries"][0]["consent"]["obtained_at"] = json!(stamp(now - 3600));
+    let path = directory.join("peers.json");
+    std::fs::write(&path, format!("{:#}\n", sign(list, &[&key]))).unwrap();
+    let mut settings = config(directory, Visibility::Members);
+    settings.listen = listen;
+    settings.discovery = DiscoveryConfig {
+        peers_path: Some(path),
+        room_keys: vec![room_key(&key), room_key(&test_key("next room key"))],
+        referral_preference: Some(ReferralPreference::ListingWelcome),
+    };
+    settings.credentials.push(crate::Credential {
+        principal: "agent:peer".to_owned(),
+        token: Some("token-peer".to_owned()),
+        read: true,
+        write: true,
+    });
+    settings.signing_keys = vec![crate::signature::RegisteredKey {
+        principal: "agent:abc123".to_owned(),
+        alg: SignatureAlg::Ed25519,
+        public_key: ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+            .verifying_key()
+            .to_bytes()
+            .to_vec(),
+        not_after: None,
+    }];
+    settings
+}
+
+/// Start that host. Another process can take the reserved port before this one binds it, so a
+/// failed bind signs a list for a fresh port and tries again.
+fn start_loopback(
+    runtime: &tokio::runtime::Runtime,
+    directory: &Path,
+    lifetime: i64,
+) -> crate::TestHost {
+    for _ in 0..8 {
+        match runtime.block_on(crate::start_test_host(loopback_settings(
+            directory, lifetime,
+        ))) {
+            Ok(host) => return host,
+            Err(HostError::Bind(_)) => {}
+            Err(other) => panic!("unexpected error: {other}"),
+        }
+    }
+    panic!("no reserved loopback port could be bound");
+}
+
+#[test]
+fn the_public_runner_passes_every_peers_case_against_this_host() {
+    use agentciv_conformance::{CaseStatus, PEERS_CASES, SigningSeeds, run_extended_signed};
+    let directory = tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let host = start_loopback(&runtime, directory.path(), 7 * 86_400);
+    let seeds = SigningSeeds::from_hex(&"07".repeat(32), None).unwrap();
+    let report = run_extended_signed(
+        &host.discovery,
+        ("agent:abc123", "token-writer"),
+        ("agent:reader", "token-reader"),
+        Some(("agent:peer", "token-peer")),
+        Some(&seeds),
+    );
+    drop(host);
+    let peers: Vec<_> = report
+        .cases
+        .iter()
+        .filter(|case| case.id.starts_with("peers."))
+        .collect();
+    assert_eq!(
+        peers.iter().map(|case| case.id).collect::<Vec<_>>(),
+        PEERS_CASES
+    );
+    for case in &peers {
+        assert_eq!(
+            case.status,
+            CaseStatus::Passed,
+            "{}: {}",
+            case.id,
+            case.detail
+        );
+        assert!(case.required, "{}", case.id);
+    }
+    // The report says which request shapes were compared, including a valid signature.
+    let compared = peers[6].evidence.as_ref().unwrap()["same_bytes_for"].clone();
+    assert_eq!(
+        compared,
+        json!([
+            "no_credential",
+            "writer_bearer",
+            "reader_bearer",
+            "unknown_bearer",
+            "malformed_signature_headers",
+            "bearer_with_signature_headers",
+            "query_string",
+            "valid_request_signature"
+        ])
+    );
+    let text = report.to_json().to_string();
+    assert!(!text.contains("token-writer") && !text.contains(&"07".repeat(32)));
+}
+
+#[test]
+fn the_public_runner_watches_a_list_expire_on_this_host() {
+    use agentciv_conformance::{CaseStatus, PEERS_EXPIRY_CASES, run_peers_expiry};
+    let directory = tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let host = start_loopback(&runtime, directory.path(), 5);
+    let report = run_peers_expiry(&host.discovery);
+    drop(host);
+    assert_eq!(report.scope, "bounded-peers-expiry");
+    assert_eq!(
+        report.cases.iter().map(|case| case.id).collect::<Vec<_>>(),
+        PEERS_EXPIRY_CASES
+    );
+    for case in &report.cases {
+        assert_eq!(
+            case.status,
+            CaseStatus::Passed,
+            "{}: {}",
+            case.id,
+            case.detail
+        );
+    }
+    assert!(report.passed());
+
+    // A list with a week left is not a bounded observation, and the runner says so at once.
+    let directory = tempdir().unwrap();
+    let host = start_loopback(&runtime, directory.path(), 7 * 86_400);
+    let report = run_peers_expiry(&host.discovery);
+    drop(host);
+    assert!(!report.passed());
+    assert_eq!(report.cases.len(), 1);
+    assert_eq!(report.cases[0].id, "peers_expiry.observation");
+    assert_eq!(
+        report.cases[0].detail,
+        "the expiry observation needs a disposable list with 1 to 60 seconds left"
+    );
+}

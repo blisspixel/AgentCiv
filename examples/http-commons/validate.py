@@ -1,7 +1,7 @@
 """Exercise public reports against both local hosts under every visibility policy.
 
-This operator adapter creates disposable worlds. Assertions remain in the Rust
-black-box runner. It is evidence about these two hosts, not interoperability.
+This operator adapter creates disposable worlds, each serving a peer list signed
+offline for that run. Assertions remain in the Rust black-box runner. It is evidence about these two hosts, not interoperability.
 """
 
 from __future__ import annotations
@@ -10,11 +10,12 @@ import argparse
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import walk
@@ -49,6 +50,17 @@ SIGNATURE_CASES = {
     "signature.refusal_spends_nonce", "signature.key_expired",
     "signature.hybrid_valid", "signature.hybrid_component_invalid",
 }
+# Peer list cases (docs/PEER_LIST.md). Each world serves a list signed offline for that run by
+# `agentciv-archive sign-peer-list` with a fresh `ed25519+ml-dsa-65` room key, so both hosts
+# must pass them. The Python host verifies the list only with `cryptography` installed.
+PEERS_CASES = {
+    "peers.discovery", "peers.fetch", "peers.entries", "peers.binding", "peers.signature",
+    "peers.freshness", "peers.credential_independent", "peers.methods",
+}
+PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
+# Seconds the expiry observation's list stays valid after it is signed. The host must start
+# and the runner must fetch the list inside this time; the runner then waits it out.
+PEERS_EXPIRY_LIFETIME_SECONDS = 30
 LIFECYCLE_CASES = {
     "prepare": {"lifecycle.world", "lifecycle.collaboration", "lifecycle.fresh", "lifecycle.seed", "lifecycle.checkpoint"},
     "verify": {"lifecycle.world", "lifecycle.collaboration", "restart.history", "restart.cursor", "restart.retry", "restart.no_duplicate", "restart.revision_sequence", "restart.concurrent_revisions"},
@@ -124,7 +136,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
-    } | CHECKPOINT_CASES | SIGNATURE_CASES
+    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -212,8 +224,71 @@ def signing_keys(runner: Path, environment: dict[str, str]) -> list[object]:
     return keys
 
 
+def utc(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def free_loopback_port() -> int:
+    """A loopback port that was free a moment ago. A signed list names its publisher origin,
+    so the port has to be chosen before the host binds it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+        return port
+
+
+def signed_peer_list(directory: Path, archive: Path, origin: str, lifetime_seconds: int) -> dict[str, object]:
+    """Sign a one-entry list for `origin` as an operator would, offline, and return the room's
+    public key in the host configuration form. The key is made for this run and discarded with
+    the directory; the entry is synthetic and names no real room."""
+    key_path = directory / "room.key.json"
+    made = subprocess.run(
+        [str(archive), "keygen", "--out", str(key_path)],
+        cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+    )
+    if made.returncode != 0:
+        raise ValidationFailure("the archive tool could not generate a room key")
+    try:
+        key = object_of(json.loads(made.stdout))
+    except json.JSONDecodeError as error:
+        raise ValidationFailure("room key generation did not report JSON") from error
+    alg, public_key = key.get("alg"), key.get("pubkey_b64")
+    if alg != "ed25519+ml-dsa-65" or not isinstance(public_key, str):
+        raise ValidationFailure("expected an ed25519+ml-dsa-65 room key")
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    draft = {
+        "list_version": "agentciv-peer-list/0.1-draft",
+        "content_trust": "untrusted_peer_list",
+        "outside_systems": "not_granted",
+        "publisher_world_id": "civ:validation",
+        "publisher_origin": origin,
+        "sequence": 1,
+        "issued_at": utc(now),
+        "not_after": utc(now + timedelta(seconds=lifetime_seconds)),
+        "entries": [{
+            "peer_origin": "https://garden.example.net",
+            "discovery_url": "https://garden.example.net/.well-known/agentciv",
+            "consent": {
+                "method": "same_operator",
+                "obtained_at": utc(now),
+                "statement": "Synthetic validation entry. It names no real room and records no real consent.",
+            },
+        }],
+    }
+    draft_path = directory / "peers.draft.json"
+    draft_path.write_text(json.dumps(draft), encoding="utf-8")
+    signed = subprocess.run(
+        [str(archive), "sign-peer-list", str(draft_path), str(key_path), "--out", str(directory / "peers.json")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+    )
+    if signed.returncode != 0:
+        raise ValidationFailure("the archive tool could not sign the peer list")
+    return {"alg": alg, "public_key_b64": public_key}
+
+
 def configure(
     directory: Path, policy: str, charter: bool = False, runner: Path | None = None,
+    archive: Path | None = None, peers_lifetime_seconds: int = 86400,
 ) -> tuple[Path, dict[str, str]]:
     if policy not in POLICIES:
         raise ValidationFailure("unknown visibility policy")
@@ -246,16 +321,22 @@ def configure(
         charter_path = directory / "charter.md"
         charter_path.write_text("# Disposable validation charter\n\nRecords are public to members.\n", encoding="utf-8")
         config["charter_path"] = str(charter_path)
+    if archive is not None:
+        # The peer list cases need a list bound to this world's origin, so the port is fixed here.
+        port = free_loopback_port()
+        config["listen"] = f"127.0.0.1:{port}"
+        config["room_keys"] = [signed_peer_list(directory, archive, f"http://127.0.0.1:{port}", peers_lifetime_seconds)]
+        config["peers_path"] = str(directory / "peers.json")
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return path, environment
 
 
 def run_one(
-    label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str,
+    label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str, archive: Path,
 ) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="agentciv-validation-") as temporary:
-        config, environment = configure(Path(temporary), policy, charter=True, runner=runner)
+        config, environment = configure(Path(temporary), policy, charter=True, runner=runner, archive=archive)
         host = walk.start_host(argv_for(config))
         try:
             discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"
@@ -270,12 +351,15 @@ def run_one(
             walk.stop_host(host)
 
 
-def binaries() -> tuple[Path, Path]:
+def binaries() -> tuple[Path, Path, Path]:
+    """The host, the runner, and the offline signing tool. The signing tool is built on its
+    own with `pq-seal`, so the host and runner under test stay default builds."""
     try:
         built = walk.build_rust_binaries("agentciv-host", "agentciv-conformance")
+        archive = walk.build_rust_binaries("agentciv-archive", features=("pq-seal",))
     except walk.WalkFailure as error:
         raise ValidationFailure("building the local validation binaries failed") from error
-    return built["agentciv-host"], built["agentciv-conformance"]
+    return built["agentciv-host"], built["agentciv-conformance"], archive["agentciv-archive"]
 
 
 def run_lifecycle(
@@ -356,6 +440,29 @@ def run_retention(label: str, argv_for: Callable[[Path], list[str]], runner: Pat
             walk.stop_host(host)
 
 
+def run_peers_expiry(
+    label: str, argv_for: Callable[[Path], list[str]], runner: Path, archive: Path,
+) -> dict[str, object]:
+    """Serve a list that expires in seconds and let the runner watch it stop being served."""
+    with tempfile.TemporaryDirectory(prefix="agentciv-peers-expiry-") as temporary:
+        config, environment = configure(
+            Path(temporary), "members", archive=archive, peers_lifetime_seconds=PEERS_EXPIRY_LIFETIME_SECONDS,
+        )
+        host = walk.start_host(argv_for(config))
+        try:
+            discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"
+            result = subprocess.run(
+                [str(runner), "--discovery", discovery, "--peers-expiry-test"],
+                cwd=ROOT, env=environment, capture_output=True, text=True, timeout=120, check=False,
+            )
+            report = checked_bounded(result.stdout, result.returncode, "bounded-peers-expiry", PEERS_EXPIRY_CASES)
+            return {"implementation": label,
+                    "operator_actions": ["fresh_disposable_world", f"peer_list_valid_{PEERS_EXPIRY_LIFETIME_SECONDS}_seconds", "steady_local_clock"],
+                    "report": report}
+        finally:
+            walk.stop_host(host)
+
+
 def run_interruption(label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str, family: str) -> dict[str, object]:
     if family not in ("race", "crash"):
         raise ValidationFailure("unknown interruption condition")
@@ -386,7 +493,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         source = source_identity()
-        host_path, runner = binaries()
+        host_path, runner, archive = binaries()
         targets: list[tuple[str, Callable[[Path], list[str]]]] = [
             ("python", walk.python_argv),
             ("rust", lambda config: [str(host_path), "--config", str(config)]),
@@ -396,9 +503,10 @@ def main() -> int:
         retention: list[dict[str, object]] = []
         races: list[dict[str, object]] = []
         crashes: list[dict[str, object]] = []
+        peers_expiry: list[dict[str, object]] = []
         for label, argv_for in targets:
             for policy in POLICIES:
-                reports.append(run_one(label, argv_for, runner, policy))
+                reports.append(run_one(label, argv_for, runner, policy, archive))
                 print(f"passed {label} {policy}", file=sys.stderr)
                 races.append(run_interruption(label, argv_for, runner, policy, "race"))
                 print(f"passed {label} {policy} race recovery", file=sys.stderr)
@@ -408,6 +516,8 @@ def main() -> int:
             print(f"passed {label} lifecycle", file=sys.stderr)
             retention.append(run_retention(label, argv_for, runner))
             print(f"passed {label} bounded retention", file=sys.stderr)
+            peers_expiry.append(run_peers_expiry(label, argv_for, runner, archive))
+            print(f"passed {label} bounded peer list expiry", file=sys.stderr)
         payload = json.dumps({"scope": "local-visibility-and-lifecycle-matrix",
                               **source,
                               "source_changed_during_run": source != source_identity(),
@@ -416,7 +526,7 @@ def main() -> int:
                                                                check=True, capture_output=True,
                                                                text=True).stdout.strip(),
                               "recorded_at": datetime.now(timezone.utc).isoformat(),
-                              "results": reports, "lifecycle": lifecycle, "retention": retention, "race_recovery": races, "crash_recovery": crashes}, indent=2)
+                              "results": reports, "lifecycle": lifecycle, "retention": retention, "race_recovery": races, "crash_recovery": crashes, "peers_expiry": peers_expiry}, indent=2)
         if args.output is not None:
             with args.output.open("x", encoding="utf-8") as output:
                 output.write(payload + "\n")

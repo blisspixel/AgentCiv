@@ -658,6 +658,39 @@ fn signed_headers(origin: &str, draft: &Draft<'_>, nonce: String) -> Result<Head
     ]))
 }
 
+/// Headers of one validly signed `GET` of `url` by the writer's first registered key, for a
+/// case outside this module that must show a signed request changes nothing.
+pub(super) fn signed_get(
+    seeds: &SigningSeeds,
+    world: &Value,
+    url: &Url,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let origin = world["authentication"]["signature"]["canonical_origin"]
+        .as_str()
+        .ok_or("signature canonical_origin is missing")?;
+    let key = seeds.keys()[0];
+    let mut entropy = seeds.ed25519.to_vec();
+    entropy.extend_from_slice(&std::process::id().to_be_bytes());
+    entropy.extend_from_slice(
+        &SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0)
+            .to_be_bytes(),
+    );
+    let draft = Draft {
+        key,
+        alg: key.alg.tag(),
+        method: "GET",
+        world: world["id"].as_str().unwrap_or_default(),
+        target: target_of(url),
+        body: b"",
+        ts: now_unix(),
+    };
+    let nonce = hex(&Sha256::digest(&entropy)[..16]);
+    Ok(signed_headers(origin, &draft, nonce)?.0)
+}
+
 fn labelled<T>(label: &str, result: Result<T, String>) -> Result<T, String> {
     result.map_err(|detail| format!("{label}: {detail}"))
 }

@@ -1707,6 +1707,234 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-serve-python-ed25519",
+      "name": "Ed25519",
+      "description": "Startup verification of the operator's signed list through the optional cryptography package; the host holds no private key.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list serving (Python host)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-serve-python-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Startup verification of the operator's signed list through the optional cryptography package; the host holds no private key.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list serving (Python host)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-serve-python-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Startup verification of a list signed by the recommended room key, through the optional cryptography package.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list serving (Python host)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-runner-ed25519",
+      "name": "Ed25519",
+      "description": "Verification of the list a host serves against the room keys in its descriptor.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list checks (conformance runner)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-runner-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Verification of the list a host serves against the room keys in its descriptor.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list checks (conformance runner)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:peer-list-runner-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Verification of a served list signed by the recommended room key.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed peer list checks (conformance runner)"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:merkle-sha-256",
       "name": "SHA-256",
       "description": "RFC 9162 Merkle tree hashing; checkpoints are unsigned.",
@@ -2628,6 +2856,8 @@
         "crypto:peer-list-issue-composite",
         "crypto:peer-list-serve-ed25519",
         "crypto:peer-list-serve-composite",
+        "crypto:peer-list-runner-ed25519",
+        "crypto:peer-list-runner-composite",
         "crypto:mls-ed25519",
         "crypto:release-seal-composite",
         "crypto:release-seal-ed25519"
@@ -2655,6 +2885,8 @@
         "crypto:peer-list-issue-composite",
         "crypto:peer-list-serve-ml-dsa-65",
         "crypto:peer-list-serve-composite",
+        "crypto:peer-list-runner-ml-dsa-65",
+        "crypto:peer-list-runner-composite",
         "crypto:release-seal-composite",
         "crypto:release-seal-ml-dsa-65"
       ]

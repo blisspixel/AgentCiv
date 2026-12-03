@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,7 +35,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
-    } | validate.SIGNATURE_CASES)
+    } | validate.SIGNATURE_CASES | validate.PEERS_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
          "required": not (policy == "members" and case_id in validate.HIDDEN_CASES)}
@@ -142,8 +143,8 @@ class ReportTests(unittest.TestCase):
                 with self.subTest(case=case_id, change=change), self.assertRaises(validate.ValidationFailure):
                     validate.checked_report(json.dumps(payload), 0, "addressed")
 
-    def test_signature_cases_must_all_pass_on_every_host(self) -> None:
-        for case_id in sorted(validate.SIGNATURE_CASES):
+    def test_signature_and_peer_list_cases_must_all_pass_on_every_host(self) -> None:
+        for case_id in sorted(validate.SIGNATURE_CASES | validate.PEERS_CASES):
             for change in ("missing", "not_tested", "failed"):
                 payload = report("members")
                 cases = payload["cases"]
@@ -194,6 +195,47 @@ class ReportTests(unittest.TestCase):
                     self.assertRaises(validate.ValidationFailure):
                 validate.configure(Path(temporary), "addressed", runner=Path("runner"))
 
+    def test_peer_list_is_signed_offline_for_a_fixed_loopback_origin(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            if argv[1] == "keygen":
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"}), "")
+            self.assertEqual(argv[1], "sign-peer-list")
+            return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run", fake):
+            directory = Path(temporary)
+            path, _ = validate.configure(directory, "members", archive=Path("archive"), peers_lifetime_seconds=30)
+            settings = json.loads(path.read_text(encoding="utf-8"))
+            host_name, _, port = settings["listen"].rpartition(":")
+            self.assertEqual(host_name, "127.0.0.1")
+            self.assertGreater(int(port), 0)
+            self.assertEqual(settings["room_keys"], [{"alg": "ed25519+ml-dsa-65", "public_key_b64": "cHVibGlj"}])
+            self.assertEqual(settings["peers_path"], str(directory / "peers.json"))
+            draft = json.loads((directory / "peers.draft.json").read_text(encoding="utf-8"))
+            self.assertEqual(draft["publisher_origin"], f"http://127.0.0.1:{port}")
+            self.assertEqual(draft["publisher_world_id"], settings["world_id"])
+            self.assertNotIn("signatures", draft)
+            issued = datetime.strptime(draft["issued_at"], "%Y-%m-%dT%H:%M:%SZ")
+            expires = datetime.strptime(draft["not_after"], "%Y-%m-%dT%H:%M:%SZ")
+            self.assertEqual((expires - issued).total_seconds(), 30)
+            self.assertEqual([call[1] for call in calls], ["keygen", "sign-peer-list"])
+            self.assertEqual(calls[1][2:], [str(directory / "peers.draft.json"), str(directory / "room.key.json"),
+                                            "--out", str(directory / "peers.json")])
+        good = json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"})
+        outcomes = (
+            [(1, good)], [(0, "not JSON")], [(0, "[]")], [(0, json.dumps({"alg": "ed25519", "pubkey_b64": "a"}))],
+            [(0, json.dumps({"alg": "ed25519+ml-dsa-65"}))], [(0, good), (1, "")],
+        )
+        for outcome in outcomes:
+            results = [subprocess.CompletedProcess(["archive"], code, stdout, "") for code, stdout in outcome]
+            with tempfile.TemporaryDirectory() as temporary, \
+                    patch.object(subprocess, "run", side_effect=results), \
+                    self.assertRaises(validate.ValidationFailure):
+                validate.configure(Path(temporary), "members", archive=Path("archive"))
+
     def test_build_failure_is_reported(self) -> None:
         with patch("validate.subprocess.run") as command:
             command.return_value.returncode = 1
@@ -204,7 +246,7 @@ class ReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary) / "external-build" / "custom-target" / "debug"
             folder.mkdir(parents=True)
-            paths = {name: folder / name for name in ("agentciv-host", "agentciv-conformance")}
+            paths = {name: folder / name for name in ("agentciv-host", "agentciv-conformance", "agentciv-archive")}
             for path in paths.values():
                 path.touch()
             messages: list[dict[str, object]] = [
@@ -217,8 +259,16 @@ class ReportTests(unittest.TestCase):
                                  "executable": str(path)})
             completed = subprocess.CompletedProcess(["cargo"], 0, "\n".join(json.dumps(m) for m in messages), "")
             with patch("walk.subprocess.run", return_value=completed) as command:
-                self.assertEqual(validate.binaries(), (paths["agentciv-host"], paths["agentciv-conformance"]))
+                self.assertEqual(
+                    validate.binaries(),
+                    (paths["agentciv-host"], paths["agentciv-conformance"], paths["agentciv-archive"]),
+                )
                 self.assertIn("--message-format=json", command.call_args.args[0])
+                # The signing tool is built alone with pq-seal; the host and runner are not.
+                first, second = (call.args[0] for call in command.call_args_list)
+                self.assertNotIn("--features", first)
+                self.assertNotIn("agentciv-archive", first)
+                self.assertEqual(second[-4:], ["-p", "agentciv-archive", "--features", "pq-seal"])
                 self.assertEqual(walk.rust_binary(), paths["agentciv-host"])
 
     def test_build_rejects_missing_ambiguous_or_malformed_artifact_reports(self) -> None:
@@ -270,7 +320,7 @@ class ReportTests(unittest.TestCase):
             validate.checked_lifecycle("not JSON", 0, "verify")
 
     def test_bounded_observations_reject_forged_success(self) -> None:
-        inventories = {"bounded-retention": validate.RETENTION_CASES, **{phase.replace("race-", "race-recovery-").replace("crash-", "crash-recovery-"): cases for phase, cases in validate.INTERRUPTION_CASES.items()}}
+        inventories = {"bounded-retention": validate.RETENTION_CASES, "bounded-peers-expiry": validate.PEERS_EXPIRY_CASES, **{phase.replace("race-", "race-recovery-").replace("crash-", "crash-recovery-"): cases for phase, cases in validate.INTERRUPTION_CASES.items()}}
         for scope, expected in inventories.items():
             payload: dict[str, object] = {"profile": "http-commons/0.1-draft", "runner_scope": scope, "cases": [{"id": case_id, "status": "passed", "required": True} for case_id in sorted(expected)], "summary": {"passed": len(expected), "failed": 0, "skipped": 0}}
             self.assertEqual(validate.checked_bounded(json.dumps(payload), 0, scope, expected), payload)

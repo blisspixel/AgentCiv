@@ -60,10 +60,16 @@ def curl_binary() -> str:
     raise WalkFailure("curl is not on PATH")
 
 
-def build_rust_binaries(*names: str) -> dict[str, Path]:
-    """Use Cargo's actual artifacts, including a configured external build directory."""
+def build_rust_binaries(*names: str, features: tuple[str, ...] = ()) -> dict[str, Path]:
+    """Use Cargo's actual artifacts, including a configured external build directory.
+
+    `features` are Cargo features of the named packages. A feature changes what every package
+    in the same build links, so ask for one in its own call.
+    """
     owners = dict.fromkeys("agentciv-host" if name == "agentciv-runtime" else name for name in names)
     packages = [argument for name in owners for argument in ("-p", name)]
+    if features:
+        packages += ["--features", ",".join(features)]
     build = subprocess.run(
         ["cargo", "build", "--locked", "--message-format=json", *packages],
         cwd=ROOT, capture_output=True, text=True, check=False,
