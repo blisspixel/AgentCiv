@@ -27,7 +27,7 @@ Read [README.md](README.md), [SPEC.md](SPEC.md), [PROTOCOL.md](PROTOCOL.md), [RO
 - Distinguish planned, implemented, tested, and deployed behavior in docs. Update the spec, fixtures, roadmap, and contribution guidance when a change makes them stale. Use the gitignored `.agents/` directory for disposable working notes, never credentials.
 - Land changes on `main` through a short-lived branch and a pull request. Merge after the checks pass, and delete the branch. Do not push routine work straight to `main`.
 - Before closing an issue or merging a pull request that closes one, leave a concise comment on that issue stating what changed, relevant code/commit/PR links, verification actually performed and its result, and the user-visible outcome against acceptance criteria. State skipped checks and material limitations; a merge alone does not prove release, deployment, or live acceptance. For duplicate or not-planned closures, give a short rationale and the canonical issue or decision.
-- Do not use emojis, em dashes, en dashes, AI-tool attribution, generated-by notices, or AI co-author trailers in project artifacts. Preserve third-party license notices and source citations.
+- Do not use emojis, em dashes, en dashes, AI-tool attribution, generated-by notices, or AI co-author trailers in project artifacts. The attribution rule covers every commit on every pushed branch, author and committer identities included, and pull request titles and bodies; a pushed pull request commit stays readable on GitHub after a clean squash, so fix the commit before pushing. CI enforces it with `.github/scripts/check_attribution.py`. Preserve third-party license notices and source citations.
 
 ## Start tidy, stop tidy
 

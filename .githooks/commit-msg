@@ -1,0 +1,12 @@
+#!/bin/sh
+# Opt-in commit-msg hook. It refuses a commit whose message, author, or
+# committer names an AI coding tool, using the same check that CI runs on
+# every pull request commit. Enable it for this clone with:
+#   git config core.hooksPath .githooks
+set -eu
+
+script="$(dirname "$0")/../.github/scripts/check_attribution.py"
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 "$script" message --identity "$1"
+fi
+exec python "$script" message --identity "$1"

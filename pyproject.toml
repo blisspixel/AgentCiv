@@ -20,6 +20,8 @@ files = [
     "services/bulletin/measure_edge.py",
     "services/bulletin/test_measure_edge.py",
     "installers/test_release_workflows.py",
+    ".github/scripts/check_attribution.py",
+    ".github/scripts/test_check_attribution.py",
     "release/seal_release.py",
     "release/test_seal_release.py",
     "conformance/vectors",
