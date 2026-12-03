@@ -1475,13 +1475,13 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        # No signing keys are registered here, so the 14 signed-request cases are
+        # No signing keys are registered here, so the 16 signed-request cases are
         # optional skips that say the extension was not tested; validate.py runs them.
-        self.assertEqual(summary["skipped"], 25)
+        self.assertEqual(summary["skipped"], 27)
         self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 117)
+        self.assertEqual(len(ids), 119)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1501,7 +1501,7 @@ class PublicRunnerTest(unittest.TestCase):
             "collaborate.hidden_withdrawal",
         }
         signature_ids = {case_id for case_id in ids if case_id.startswith("signature.")}
-        self.assertEqual(len(signature_ids), 14)
+        self.assertEqual(len(signature_ids), 16)
         for case in cases:
             if case["id"] in signature_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))

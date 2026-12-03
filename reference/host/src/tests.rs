@@ -594,7 +594,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
     .expect("runner");
     // Without signing keys the signed-request cases are optional skips; the
     // signature HTTP tests run them against keys registered to the writer.
-    assert_eq!(report.cases.len(), 117, "{report:?}");
+    assert_eq!(report.cases.len(), 119, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",

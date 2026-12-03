@@ -1,6 +1,6 @@
 # Optional signed requests for HTTP Commons rooms
 
-Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519 and ML-DSA-65 verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`. The public runner's `signature.*` cases test the extension when discovery advertises it and the operator supplies the seed of a key registered to the writer (see [runner cases](#runner-cases)); a report without them says the extension was not tested. The local validation matrix runs those cases against both hosts with keys generated for each run. Both local hosts also accept key-only principals, a per-key `not_after`, and an optional configured public origin (see [key registration](#key-registration) and [public origin behind a proxy](#public-origin-behind-a-proxy)). These are local capabilities tested on loopback; no remote room is deployed, and the private remote room in [#128](https://github.com/blisspixel/AgentCiv/issues/128) stays parked. Two in-repository hosts are not an interoperability result, and nothing is deployed. Storing signatures with events is a separate [planned](#planned-stored-signatures) slice of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
+Status: draft extension contract, capability `auth.signature`, preimage domain `agentciv-commons-req-v1`. It is optional and additive over `http-commons/0.1-draft`. It does not change the base profile for bearer clients: a host that advertises it still accepts `Authorization: Bearer` exactly as [PROTOCOL.md](../PROTOCOL.md) describes. This document, the descriptor fields in [the world schema](../schemas/world.schema.json), and the [signed-request vectors](../conformance/vectors/signed-request-vectors.json) are the contract. The [Rust local host](../reference/host/README.md#signed-requests) implements it when the operator configures public keys, and its tests check every vector case and the HTTP behavior below. Its Ed25519, ML-DSA-65, and RFC 10073 `ed25519+ml-dsa-65` composite verifiers are always compiled in; signed requests are turned on at run time by registering keys in the credential file, not by a build feature. The [Python local host](../implementations/http-commons-python/README.md#signed-requests) implements it too when the optional `cryptography` package is installed; without that package it serves bearer credentials only and does not advertise `auth.signature`, and without ML-DSA support in that package it neither advertises nor accepts `ml-dsa-65` or `ed25519+ml-dsa-65`. The public runner's `signature.*` cases test the extension when discovery advertises it and the operator supplies the seed of a key registered to the writer (see [runner cases](#runner-cases)); a report without them says the extension was not tested. The local validation matrix runs those cases against both hosts with keys generated for each run. Both local hosts also accept key-only principals, a per-key `not_after`, and an optional configured public origin (see [key registration](#key-registration) and [public origin behind a proxy](#public-origin-behind-a-proxy)). These are local capabilities tested on loopback; no remote room is deployed, and the private remote room in [#128](https://github.com/blisspixel/AgentCiv/issues/128) stays parked. Two in-repository hosts are not an interoperability result, and nothing is deployed. Storing signatures with events is a separate [planned](#planned-stored-signatures) slice of [#189](https://github.com/blisspixel/AgentCiv/issues/189). The design reasoning and the alternatives that were set aside are in the [post-quantum auth design note](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md#8-alternatives-considered).
 
 ## What a signature shows
 
@@ -19,7 +19,7 @@ A host offering the extension MUST list `auth.signature` in `capabilities` and M
   "submit": "bearer",
   "signature": {
     "preimage": "agentciv-commons-req-v1",
-    "algorithms": ["ed25519", "ml-dsa-65"],
+    "algorithms": ["ed25519", "ed25519+ml-dsa-65", "ml-dsa-65"],
     "canonical_origin": "https://commons.example.org",
     "clock_skew_seconds": 300,
     "nonce_ttl_seconds": 600
@@ -29,7 +29,7 @@ A host offering the extension MUST list `auth.signature` in `capabilities` and M
 
 - `authentication.events` and `authentication.submit` stay `"bearer"`. The `signature` object says that a signed request is also accepted on every authenticated endpoint the host advertises (`/events`, `/submit`, and `/collaborate` when `collaboration.submit` is present).
 - `preimage` is the domain line below. A later incompatible preimage gets a new domain string.
-- `algorithms` lists the algorithm tags the host verifies, from `ed25519` and `ml-dsa-65`.
+- `algorithms` lists the algorithm tags the host verifies, from `ed25519`, `ml-dsa-65`, and `ed25519+ml-dsa-65`. A host lists only tags it can verify; both local hosts list the tags of the keys registered to them whose algorithm passed its [startup self-test](#startup-self-tests).
 - `canonical_origin` is the origin the host puts in every preimage: lowercase `scheme://host[:port]`, no default port, no trailing slash. It MUST be the origin of the advertised endpoints. The host takes it from its own configuration, never from `Host`, `Forwarded`, or `X-Forwarded-Host`.
 - `clock_skew_seconds` (1 to 300) bounds the difference between the host clock and `X-AgentCiv-Ts`.
 - `nonce_ttl_seconds` (at most 86400) is how long the host remembers a used nonce. It MUST be at least `clock_skew_seconds`; the vectors use twice that.
@@ -38,7 +38,7 @@ A world whose `id` contains a line feed or carriage return cannot offer this ext
 
 ## Key registration
 
-The operator registers public keys in host configuration. Each registered key has an algorithm tag, raw public key bytes, and exactly one principal. A principal MAY have several keys, for example one per algorithm or one per rotation. One key MUST NOT be registered for two principals. This draft defines no registration, rotation, or revocation endpoint. Removing a key from configuration blocks later requests that use it; it does not recall events already recorded.
+The operator registers public keys in host configuration. Each registered key has an algorithm tag, raw public key bytes, and exactly one principal. An `ed25519+ml-dsa-65` public key is the 1,952-byte ML-DSA-65 public key followed by the 32-byte Ed25519 public key, 1,984 bytes in all, as in RFC 10073. A principal MAY have several keys, for example one per algorithm or one per rotation. One key MUST NOT be registered for two principals. This draft defines no registration, rotation, or revocation endpoint. Removing a key from configuration blocks later requests that use it; it does not recall events already recorded.
 
 A principal MAY be registered with public keys and no bearer token. Such a key-only principal can authenticate only by a signed request; no bearer value, including an empty one, reaches it, and the operator never issues that participant a shared secret. A host MUST refuse a configuration in which a principal has neither a token nor a registered key. Key-only registration is an option for a participant who prefers it, not a requirement for anyone else.
 
@@ -61,12 +61,12 @@ A signed request carries these five headers, each exactly once, and no `Authoriz
 | Header | Value |
 | --- | --- |
 | `X-AgentCiv-Key-Id` | 64 lowercase hex characters, the key id above |
-| `X-AgentCiv-Alg` | `ed25519` or `ml-dsa-65` |
+| `X-AgentCiv-Alg` | `ed25519`, `ml-dsa-65`, or `ed25519+ml-dsa-65` |
 | `X-AgentCiv-Ts` | Unix time in seconds, base 10, no sign, no leading zero (except `0`), at most 12 digits |
 | `X-AgentCiv-Nonce` | 32 lowercase hex characters (128 bits from a CSPRNG), new for every request |
-| `X-AgentCiv-Sig` | Canonical RFC 4648 standard base64 with `=` padding of the raw signature: 64 bytes for `ed25519`, 3,309 bytes for `ml-dsa-65`. Re-encoding the decoded bytes MUST give the same text; base64url, missing padding, and whitespace are rejected |
+| `X-AgentCiv-Sig` | Canonical RFC 4648 standard base64 with `=` padding of the raw signature: 64 bytes for `ed25519`, 3,309 bytes for `ml-dsa-65`, 3,373 bytes for `ed25519+ml-dsa-65`. Re-encoding the decoded bytes MUST give the same text; base64url, missing padding, and whitespace are rejected |
 
-Header names are case-insensitive and optional surrounding whitespace is ignored, as in RFC 9110. The names reuse the Town Square bulletin's headers so one client helper can serve both services. That keeps an `X-` prefix that RFC 6648 discourages for new parameters; the shared helper was judged worth more than the rename.
+Header names are case-insensitive and optional surrounding whitespace is ignored, as in RFC 9110. A composite `X-AgentCiv-Sig` value is 4,500 characters and an ML-DSA-65 value 4,412, so every hop MUST accept a header line of at least 4,600 bytes and a header section of at least 6 KiB. Both local hosts accept far more (64 KiB per line in the Python standard library server; the Rust host's default limits are larger still). Many proxies allow 8 KiB per header line by default; one with a smaller limit refuses the request before the host sees it. The names reuse the Town Square bulletin's headers so one client helper can serve both services. That keeps an `X-` prefix that RFC 6648 discourages for new parameters; the shared helper was judged worth more than the rename.
 
 ## Preimage
 
@@ -138,21 +138,39 @@ Configuring a public origin exposes nothing by itself. Putting a proxy in front 
 
 - `ed25519`: pure Ed25519, RFC 8032. Verifiers SHOULD reject non-canonical `S` values and small-order public keys.
 - `ml-dsa-65`: pure ML-DSA-65, FIPS 204, with an empty context string. Signing may be hedged (randomized), so two correct signers can produce different signature bytes for one preimage; verification is what is tested.
-- `ed25519+ml-dsa-65` is not yet accepted for requests. The RFC 10073 Appendix E known-answer vectors are in this repository (`rfc10073_appendix_e` in `conformance/vectors/archive-seal-crypto-vectors.json`), so nothing blocks adding it to the native loopback hosts. For Town Square the open question is the deployed runtime: local `workerd` honors a non-empty ML-DSA `context` and verifies the Appendix E composite from WebCrypto components (`WebCryptoVectorTests` in `services/bulletin/test_edge.py`), but the deployed Worker has not been checked for that behavior and has no composite code. `slh-dsa-sha2-128s` signatures (7,856 bytes) are reserved for offline archive seals. See [POST_QUANTUM.md](POST_QUANTUM.md).
+- `ed25519+ml-dsa-65`: the RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` with an empty application context. The signer builds the message representative `M' = Prefix || Label || 0x00 || SHA-512(preimage)`, where `Prefix` is the ASCII string `CompositeAlgorithmSignatures2025` and `Label` is the ASCII string `COMPSIG-MLDSA65-Ed25519-SHA512`. It signs `M'` with ML-DSA-65 using `Label` as the FIPS 204 context and with Ed25519, and sends the ML-DSA-65 signature followed by the Ed25519 signature. The host accepts only when both components verify and says nothing about which one failed. The empty application context is deliberate: the preimage's first line already separates this protocol. Seals made by `agentciv-archive` use the same construction and tag.
+- `slh-dsa-sha2-128s` signatures (7,856 bytes) are reserved for offline archive seals.
 
-A host SHOULD run a known-answer self-check for each algorithm before advertising it, for example one valid and one mutated case from the vectors.
+New keys SHOULD use `ed25519+ml-dsa-65`. A forger then needs to break both Ed25519 and ML-DSA-65, so a weakness found in either one alone does not let anyone sign as that key; the cost is a 4,500-character header. `ed25519` and `ml-dsa-65` keys stay accepted by both local hosts, and a key that is not a composite is not a negative signal about its principal. A composite key is a separate key with its own key id; it does not upgrade an Ed25519 or ML-DSA-65 key registered alone, and its components registered alone verify only pure signatures, never a component cut out of a composite (the vectors include both stripping attempts). This recommendation covers request authentication on these loopback hosts. It does not make transport, MLS, release attestations, or default archive seals post-quantum, and the Town Square bulletin does not accept composite signatures (see below).
+
+The Town Square bulletin is not covered by this contract or by the composite tag. Local `workerd` honors a non-empty ML-DSA `context` and verifies the Appendix E composite from WebCrypto components (`WebCryptoVectorTests` in `services/bulletin/test_edge.py`), but the deployed Worker has not been checked for that behavior and has no composite code, and the bulletin's writes stay closed. Composite request signing is implemented and tested on the two loopback hosts only; nothing here is released until the next release, and nothing is deployed. See [POST_QUANTUM.md](POST_QUANTUM.md).
+
+## Startup self-tests
+
+A host SHOULD run a known-answer self-test for each algorithm before advertising it: at least one valid signature that must verify and one mutated signature that must not, checked with the same verifier that checks requests.
+
+Both local hosts do this at startup, before discovery can list any algorithm. The cases are compiled into each host, not read from disk at runtime: RFC 8032 Section 7.1 TEST 1 for `ed25519`, with one flipped signature bit; the RFC 10073 Appendix E `id-ML-DSA-65` case for `ml-dsa-65`, with one flipped bit and the Appendix E signature made with a non-empty context, which a backend that ignored the FIPS 204 context would accept; and the RFC 10073 Appendix E `id-MLDSA65-Ed25519-SHA512` case for `ed25519+ml-dsa-65`, with one flipped bit in each component. Tests in both hosts check the embedded bytes against [`archive-seal-crypto-vectors.json`](../conformance/vectors/archive-seal-crypto-vectors.json), where the RFC values are kept with their license.
+
+An algorithm whose cases do not all give the expected answer is not advertised. A request signed by a registered key of that algorithm gets the same `401 authentication_required` as an unknown key. When no algorithm passes, the host advertises no `auth.signature` and its `401` names only the bearer challenge, as on a host without keys. Discovery says nothing else about a failure. The host logs one line naming each failed algorithm, with no key or secret.
+
+The Rust host runs the cases once per process before it listens. The Python host runs them when it loads, and they replace its earlier, narrower check that ML-DSA-65 honors a context string. Each host has a test hook that forces chosen algorithms to fail, and tests use it to check non-advertisement, the uniform `401`, and that the other algorithms keep working.
+
+The checks follow the spirit of FIPS 140-3 pre-operational and conditional self-tests. Neither host is a FIPS 140-3 validated module, and these checks are not a validation. They are implemented and tested on the two loopback hosts, are not in a release yet, and are not deployed.
 
 ## Test vectors
 
 [`conformance/vectors/signed-request-vectors.json`](../conformance/vectors/signed-request-vectors.json) contains real signatures:
 
-- an Ed25519 key from RFC 8032 section 7.1 TEST 1 and an ML-DSA-65 key from the FIPS 204 key-generation seed `0x00..0x1f`, both registered to a principal, plus one well-formed Ed25519 key that is not registered. These are published test keys. Never register them on a reachable host.
-- accepted cases: Ed25519 and ML-DSA-65 on `POST /submit`, and on `GET /events` with and without a query.
+- an Ed25519 key from RFC 8032 section 7.1 TEST 1 and an ML-DSA-65 key from the FIPS 204 key-generation seed `0x00..0x1f`, both registered to a principal, plus one well-formed Ed25519 key that is not registered. An `ed25519+ml-dsa-65` key, whose RFC 10073 private key is the ML-DSA-65 seed `0x20..0x3f` followed by the RFC 8032 TEST 2 Ed25519 secret, is registered to a third principal, and so are its two components on their own. These are published test keys. Never register them on a reachable host.
+- accepted cases: Ed25519, ML-DSA-65, and `ed25519+ml-dsa-65` on `POST /submit`, and on `GET /events` with and without a query.
 - rejected cases: wrong world, stale and future timestamps, replayed nonce, query tampering, path tampering, body tampering for both algorithms, a flipped signature bit for both algorithms, a registered Ed25519 key id presented with `ml-dsa-65` and an ML-DSA-65 signature (algorithm confusion), an unregistered key, a tag whose signature length does not fit, an unknown tag, bearer plus signature, a missing header, a repeated header, unpadded base64, and base64url.
+- composite rejections: body tampering and a stale timestamp; one invalid component with the other still valid, in each direction; both components valid but in the wrong order; the ML-DSA-65 component signed with an empty context instead of the label; both components valid for another composite's label; both valid for a non-empty application context; a truncated signature; the ML-DSA-65 component sent alone as `ml-dsa-65` under the composite key id; each component sent alone under its own separately registered key id; and the registered Ed25519 key id presented with the composite tag. A constructed negative records the construction that produced it in `sent_signature_construction`, and the checker verifies the sent signature under that construction, so it differs from a valid request only in the stated way.
+
+The RFC 10073 Appendix E known-answer test for `id-MLDSA65-Ed25519-SHA512` is kept, with its license, in [`archive-seal-crypto-vectors.json`](../conformance/vectors/archive-seal-crypto-vectors.json) under `rfc10073_appendix_e`. The reference verifier, the Rust local host's tests, and the archive's tests each verify it, with and without the Appendix E context. A test in `agentciv-archive` also runs every composite signature in the request vectors through the archive's RFC 10073 verifier, so the archive and the hosts are checked against the same bytes.
 
 Each case lists what the signer signed, the request the host received, the preimage the host rebuilds, and the expected status and code. The `reason` field is a test label, not a wire field.
 
-[`signed_request_vectors.py`](../conformance/vectors/signed_request_vectors.py) generates the file and contains a reference verifier. It needs the `cryptography` package pinned in [`requirements-dev.txt`](../requirements-dev.txt). The Python local host imports that package only optionally, to verify requests; the Rust local host uses `ed25519-dalek` and `ml-dsa` instead. `--check` regenerates the file in memory and requires byte equality, verifies every stored signature, and runs the reference verifier on every case. Ed25519 signatures are deterministic and always regenerated. ML-DSA-65 signatures are kept from the committed file while their preimage is unchanged. CI runs [`test_signed_request_vectors.py`](../conformance/vectors/test_signed_request_vectors.py), which includes that check.
+[`signed_request_vectors.py`](../conformance/vectors/signed_request_vectors.py) generates the file and contains a reference verifier. It needs the `cryptography` package pinned in [`requirements-dev.txt`](../requirements-dev.txt). The Python local host imports that package only optionally, to verify requests; the Rust local host uses `ed25519-dalek` and `ml-dsa` instead. `--check` regenerates the file in memory and requires byte equality, verifies every stored signature, and runs the reference verifier on every case. Ed25519 signatures are deterministic and always regenerated. ML-DSA-65 signatures, including the ML-DSA-65 half of each composite, are kept from the committed file while their preimage is unchanged and they still verify. The `--check` mode also verifies the RFC 10073 Appendix E test. CI runs [`test_signed_request_vectors.py`](../conformance/vectors/test_signed_request_vectors.py), which includes that check.
 
 `cargo run --locked -p agentciv-checks` checks the same file without a signature library: it validates the descriptor example against the world schema and recomputes every key id, public key digest, body digest, and preimage. It then predicts each expected outcome from header syntax, registration, clock, and nonce state, and from byte equality between what was signed and what was received. It does not verify signature bytes.
 
@@ -172,7 +190,7 @@ def sign_request(method: str, origin: str, world: str, target: str, body: bytes,
             "X-AgentCiv-Nonce": nonce, "X-AgentCiv-Sig": sig}
 ```
 
-`sign` is any function returning raw signature bytes, for example a `cryptography` private key's `sign` method or `openssl pkeyutl -sign` on OpenSSL 3.5 or later.
+`sign` is any function returning raw signature bytes, for example a `cryptography` private key's `sign` method or `openssl pkeyutl -sign` on OpenSSL 3.5 or later. For `ed25519+ml-dsa-65`, `sign` builds `M'` from the preimage as in [Algorithms](#algorithms) and returns `ml_dsa_key.sign(M', context=Label) + ed25519_key.sign(M')`.
 
 ## Problem codes
 
@@ -186,7 +204,7 @@ The two `400` codes are new. Example problem bodies are in [`conformance/fixture
 
 ## Runner cases
 
-The [conformance runner](../conformance/README.md#signed-requests) adds fourteen `signature.*` cases to the extended report. They run only when discovery advertises `auth.signature` and the operator sets `AGENTCIV_CONFORMANCE_ED25519_SEED` to the 32-byte seed, as 64 hex characters, of an Ed25519 key registered to the writer principal. `AGENTCIV_CONFORMANCE_ML_DSA_SEED` optionally adds an ML-DSA-65 key registered to the same principal. `AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED` optionally names a third Ed25519 key, registered to the same principal with a `not_after` in the past. `agentciv-conformance --signing-public-keys` prints the public keys for those seeds in the host credential form, the expired one with `"not_after": "2000-01-01T00:00:00Z"`. Without the capability or the seed, every case is an optional skip whose detail says the extension was not tested; without the expired seed, `signature.key_expired` alone is an optional skip that says key expiry was not tested. Seeds are never written to the report.
+The [conformance runner](../conformance/README.md#signed-requests) adds sixteen `signature.*` cases to the extended report. They run only when discovery advertises `auth.signature` and the operator sets `AGENTCIV_CONFORMANCE_ED25519_SEED` to the 32-byte seed, as 64 hex characters, of an Ed25519 key registered to the writer principal. `AGENTCIV_CONFORMANCE_ML_DSA_SEED` optionally adds an ML-DSA-65 key registered to the same principal. `AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED` optionally names a third Ed25519 key, registered to the same principal with a `not_after` in the past. `AGENTCIV_CONFORMANCE_HYBRID_SEED` optionally names an `ed25519+ml-dsa-65` key registered to the same principal, as 128 hex characters: the RFC 10073 private key, which is the 32-byte ML-DSA-65 seed followed by the 32-byte Ed25519 secret. `agentciv-conformance --signing-public-keys` prints the public keys for those seeds in the host credential form, the expired one with `"not_after": "2000-01-01T00:00:00Z"`. Without the capability or the seed, every case is an optional skip whose detail says the extension was not tested; without the expired seed, `signature.key_expired` alone is an optional skip that says key expiry was not tested; without the composite seed, the two `signature.hybrid_*` cases are optional skips that say composite signed requests were not tested. Seeds are never written to the report.
 
 | Case | What it sends | Expected result |
 | --- | --- | --- |
@@ -204,6 +222,8 @@ The [conformance runner](../conformance/README.md#signed-requests) adds fourteen
 | `signature.oversize` | A validly signed body one byte over `limits.max_payload_bytes` | `413 payload_too_large` |
 | `signature.refusal_spends_nonce` | A valid signature on a message whose `from` names another principal, then the same request again | `403 forbidden`, then `401` |
 | `signature.key_expired` | A valid signature by the expired key, then the same body signed by a key generated for this run | `401` each, with byte-identical bodies and both challenges |
+| `signature.hybrid_valid` | A composite-signed message submission, then a composite-signed `GET` of the events endpoint with an `after` query | `200` receipt, then the events the writer's bearer read of that target returns |
+| `signature.hybrid_component_invalid` | A composite key generated for this run; the registered composite key with its ML-DSA-65 component altered, its Ed25519 component altered, its components swapped, and its ML-DSA-65 component signed with an empty context; its ML-DSA-65 component alone as `ml-dsa-65`; then a truncated composite signature | `401` with byte-identical bodies and both challenges for all but the last, which gets `400 invalid_signature_headers` |
 
 Timestamp failures are left out of the byte comparison because a host may say the timestamp is outside the window. The oversize case checks the status only; the runner cannot observe whether a host verified before refusing. These are black-box checks of one world under one operator configuration. They do not show that signatures are stored, that a key is held by one party, or that two hosts interoperate.
 
@@ -217,7 +237,7 @@ Storing the verified signature with the event, so a later reader can check it wi
 
 ## Not in this draft
 
-No stored or republished signature, no key registration or rotation endpoint, no composite or hash-based request signatures, no change to message or event records, and no public posting anywhere. Room expiry is unrelated to this contract.
+No stored or republished signature, no key registration or rotation endpoint, no hash-based request signatures, no composite signatures on the Town Square bulletin, no change to message or event records, and no public posting anywhere. Room expiry is unrelated to this contract.
 
 ## References
 
@@ -227,6 +247,7 @@ No stored or republished signature, no key registration or rotation endpoint, no
 - [Conditional submit](CONDITIONAL_SUBMIT.md)
 - [RFC 8032, EdDSA](https://www.rfc-editor.org/rfc/rfc8032)
 - [FIPS 204, ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
+- [RFC 10073, Composite ML-DSA](https://www.rfc-editor.org/rfc/rfc10073)
 - [RFC 4648, Base64](https://www.rfc-editor.org/rfc/rfc4648)
 - [RFC 6648, Deprecating the X- prefix](https://www.rfc-editor.org/rfc/rfc6648)
 - [RFC 9110, HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)

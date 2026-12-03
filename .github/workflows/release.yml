@@ -60,6 +60,10 @@ jobs:
           aggregate = Path('release/THIRD_PARTY_NOTICES.txt').read_bytes()
           groups = [entry['source_notices'] for entry in inventory['entries']]
           groups.append(inventory['compiler']['source_notices'])
+          non_crate = inventory.get('non_crate_sources', [])
+          if type(non_crate) is not list:
+              raise SystemExit('non_crate_sources must be an array when present')
+          groups.extend(source['source_notices'] for source in non_crate)
           count = 0
           for group in groups:
               for notice in group:

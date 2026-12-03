@@ -388026,3 +388026,23 @@ DEALINGS IN THE SOFTWARE.
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
+
+===== IETF Trust / RFC 8032 and RFC 10073 code components (Revised BSD License) =====
+RFC 8032 Section 7.1 TEST 1 (Ed25519) and the RFC 10073 Appendix E test cases
+id-ML-DSA-65 and id-MLDSA65-Ed25519-SHA512 are embedded as startup known-answer
+self-test values in these repository files:
+  reference/host/src/signature/self_test.rs (built into agentciv-host)
+  implementations/http-commons-python/host.py (Python source; not a release binary)
+Sources: https://www.rfc-editor.org/rfc/rfc8032.txt and
+https://www.rfc-editor.org/rfc/rfc10073.txt. They are code components of those
+RFCs, licensed under the Revised BSD License described in Section 4.e of the
+IETF Trust Legal Provisions Relating to IETF Documents.
+
+RFC 8032:
+Copyright (c) 2017 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+RFC 10073:
+Copyright (c) 2026 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: (1) Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer. (2) Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution. (3) Neither the name of Internet Society, IETF or IETF Trust, nor the names of specific contributors, may be used to endorse or promote products derived from this software without specific prior written permission. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+

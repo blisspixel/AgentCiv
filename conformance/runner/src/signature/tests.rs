@@ -10,6 +10,8 @@ use crate::tests::read_raw;
 const VECTORS: &str = include_str!("../../../vectors/signed-request-vectors.json");
 const ED_SEED: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const ML_SEED: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+/// The composite vector key: ML-DSA-65 seed 0x20..0x3f, then RFC 8032 TEST 2's Ed25519 secret.
+const HYBRID_SEED: &str = "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
 
 fn vectors() -> Value {
     serde_json::from_str(VECTORS).unwrap()
@@ -33,7 +35,7 @@ fn world(origin: &str) -> Value {
             "submit": "bearer",
             "signature": {
                 "preimage": DOMAIN,
-                "algorithms": ["ed25519", "ml-dsa-65"],
+                "algorithms": ["ed25519", "ed25519+ml-dsa-65", "ml-dsa-65"],
                 "canonical_origin": origin,
                 "clock_skew_seconds": 300,
                 "nonce_ttl_seconds": 600
@@ -334,10 +336,8 @@ fn lax_run<'a>(client: &'a Client, world: &'a Value, events: &'a Url, submit: &'
             token: "reader-token",
         },
         keys: seeds().keys(),
-        expired: Some(Key {
-            alg: Alg::Ed25519,
-            seed: [5; 32],
-        }),
+        expired: Some(Key::single(Alg::Ed25519, [5; 32])),
+        hybrid: seeds().with_hybrid(HYBRID_SEED).unwrap().hybrid(),
         entropy: [1; 32],
         counter: Cell::new(0),
         world,
@@ -419,9 +419,18 @@ fn a_host_that_refuses_every_signature_fails_the_positive_cases() {
     assert_eq!(status("signature.malformed"), Some(CaseStatus::Failed));
     assert_eq!(status("signature.uniform_401"), Some(CaseStatus::Failed));
     assert_eq!(status("signature.key_expired"), Some(CaseStatus::Passed));
+    assert_eq!(status("signature.hybrid_valid"), Some(CaseStatus::Failed));
+    // Every composite defect gets the shared 401, but the truncated signature needs a 400.
+    let detail = cases
+        .iter()
+        .find(|case| case.id == "signature.hybrid_component_invalid")
+        .unwrap();
+    assert_eq!(detail.status, CaseStatus::Failed);
+    assert!(detail.detail.contains("truncated"), "{}", detail.detail);
 
     let mut run = lax_run(&client, &world, &events, &submit);
     run.expired = None;
+    run.hybrid = None;
     let mut cases = Vec::new();
     run.cases(&mut cases);
     let skipped = cases
@@ -430,6 +439,94 @@ fn a_host_that_refuses_every_signature_fails_the_positive_cases() {
         .unwrap();
     assert_eq!(skipped.status, CaseStatus::Skipped);
     assert!(!skipped.required && skipped.detail.contains("not tested"));
+    for id in HYBRID_CASES {
+        let skipped = cases.iter().find(|case| case.id == id).unwrap();
+        assert_eq!(skipped.status, CaseStatus::Skipped);
+        assert!(!skipped.required && skipped.detail == NO_HYBRID_SEED);
+    }
+}
+
+#[test]
+fn hybrid_seed_parses_strictly_and_never_prints() {
+    let seeds = seeds();
+    for bad in [
+        "",
+        &HYBRID_SEED[..64],
+        &format!("{HYBRID_SEED}00"),
+        &"g".repeat(128),
+        &format!("{ED_SEED}{}", &HYBRID_SEED[64..]),
+        &format!("{}{ML_SEED}", &HYBRID_SEED[..64]),
+        &format!("{}{}", &HYBRID_SEED[..64], &HYBRID_SEED[..64]),
+    ] {
+        assert!(seeds.clone().with_hybrid(bad).is_err(), "{bad}");
+    }
+    let hybrid = seeds.with_hybrid(HYBRID_SEED).unwrap();
+    let printed = format!("{hybrid:?}");
+    assert!(
+        !printed.contains(&HYBRID_SEED[..64]) && !printed.contains(&HYBRID_SEED[64..]),
+        "{printed}"
+    );
+    let secrets = hybrid.secrets();
+    for form in [HYBRID_SEED, &HYBRID_SEED[..64], &HYBRID_SEED[64..]] {
+        assert!(secrets.contains(&form.to_owned()), "{form}");
+        assert!(secrets.contains(&form.to_ascii_uppercase()), "{form}");
+    }
+    assert!(
+        hybrid
+            .clone()
+            .with_expired_ed25519(&HYBRID_SEED[64..])
+            .is_err()
+    );
+    assert_eq!(
+        hybrid.keys().len(),
+        2,
+        "the composite key has its own cases"
+    );
+    let keys = hybrid.public_keys();
+    assert_eq!(keys[2]["alg"], "ed25519+ml-dsa-65");
+}
+
+#[test]
+fn composite_key_matches_the_published_vector_and_its_ed25519_half_is_exact() {
+    let document = vectors();
+    let key = seeds().with_hybrid(HYBRID_SEED).unwrap().hybrid().unwrap();
+    let published = document["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["alg"] == "ed25519+ml-dsa-65")
+        .unwrap();
+    assert_eq!(published["seed_hex"], HYBRID_SEED);
+    assert_eq!(b64(&key.public_key()), published["public_key_b64"]);
+    assert_eq!(key.key_id(), published["key_id"].as_str().unwrap());
+    let case = document["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "ed25519+ml-dsa-65.submit.valid")
+        .unwrap();
+    let preimage = case["signer"]["signed_preimage_utf8"].as_str().unwrap();
+    let ours = key.sign(preimage.as_bytes()).unwrap();
+    let theirs = b64_decode(case["signer"]["signature_b64"].as_str().unwrap()).unwrap();
+    assert_eq!(ours.len(), 3373);
+    // ML-DSA-65 in the vectors was hedged; Ed25519 is deterministic, so that half matches exactly.
+    assert_eq!(
+        ours[MLDSA65_SIGNATURE_LEN..],
+        theirs[MLDSA65_SIGNATURE_LEN..]
+    );
+    assert_ne!(
+        key.sign_with(
+            preimage.as_bytes(),
+            Construction {
+                ml_dsa_context: b""
+            }
+        )
+        .unwrap()[..MLDSA65_SIGNATURE_LEN],
+        ours[..MLDSA65_SIGNATURE_LEN]
+    );
+    assert_eq!(b64_decode("Zg=="), Some(b"f".to_vec()));
+    assert_eq!(b64_decode("Zg="), None);
+    assert_eq!(b64_decode("Z!=="), None);
 }
 
 #[test]
