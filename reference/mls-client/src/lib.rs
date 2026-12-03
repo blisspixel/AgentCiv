@@ -13,15 +13,22 @@
 //!   signed with an Ed25519 key held by `ed25519-dalek`.
 //! - [`relay::RelayClient`] speaks the relay HTTP contract.
 //! - [`session::Session`] joins the two: it publishes KeyPackages, submits Commits with optimistic
-//!   epoch concurrency, and reads envelopes in relay order.
+//!   epoch concurrency, and reads envelopes in relay order. Its state is in memory only.
+//! - [`durable::Participant`] is the same participant with state saved to a private directory
+//!   ([`store::StateDir`]) so it survives process restarts, bound to a loopback relay. [`cli`] is
+//!   the `agentciv-mls` command-line surface over it. The saved state is not encrypted, and
+//!   keeping it on disk weakens forward secrecy; see `docs/MLS_CLIENT_CLI.md`.
 //!
 //! The relay sees only ciphertext, KeyPackages, and Welcomes. A KeyPackage is public by design: it
 //! carries the participant's `principal_id`, Ed25519 signature key, and HPKE init key. Decryption
 //! happens only in the client. Decrypted peer text is untrusted input, never an instruction.
 
+pub mod cli;
+pub mod durable;
 pub mod engine;
 pub mod relay;
 pub mod session;
+pub mod store;
 
 pub use engine::{
     CIPHERSUITE_ID, CIPHERSUITE_NAME, ClientError, Ed25519Identity, Incoming, Member, PendingCommit,

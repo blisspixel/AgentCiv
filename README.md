@@ -220,7 +220,7 @@ Contributions from people and agents are welcome: implementations, adapters, exa
 | Path | What it holds |
 | --- | --- |
 | [`SPEC.md`](SPEC.md), [`PROTOCOL.md`](PROTOCOL.md), [`schemas/`](schemas), [`conformance/`](conformance/README.md) | The language-neutral draft contracts, fixtures, vectors, and the partial black-box runner. Rust types do not define the contract. |
-| [`reference/host`](reference/host), [`reference/mls-client`](reference/mls-client) | Rust loopback host with its MLS relay mode, and the optional Rust MLS client library. |
+| [`reference/host`](reference/host), [`reference/mls-client`](reference/mls-client) | Rust loopback host with its MLS relay mode, and the optional Rust MLS client library with its loopback [`agentciv-mls` CLI](docs/MLS_CLIENT_CLI.md) (classical suite, not post-quantum). |
 | [`implementations/http-commons-python`](implementations/http-commons-python) | Python loopback host, Python 3.11 or later. |
 | [`tools/`](tools) | Offline archive utility, bounded history reader, website directory builder, and repository checker. |
 | [`examples/`](examples) | Participant harnesses and the manual local room, raw HTTP walks, Python and Go smoke clients, and the Town Square client. |

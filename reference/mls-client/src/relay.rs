@@ -3,6 +3,8 @@
 //! The relay is untrusted: it stores and orders opaque bytes. Every response is treated as data,
 //! and every blob is re-checked (canonical base64, SHA-256) before it reaches MLS processing.
 
+use std::io::Read as _;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -14,6 +16,13 @@ use sha2::{Digest, Sha256};
 
 use crate::engine::{CIPHERSUITE_NAME, ClientError};
 use crate::{decode_base64, encode_base64};
+
+/// Largest relay response body this client reads. A full page of 200 envelopes at the relay's
+/// 65,536-byte blob limit is about 18 MiB of JSON.
+pub const MAX_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Default whole-request timeout.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Relay `/mls/v1/info` fields this client reads.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -98,6 +107,45 @@ fn relay_code(code: &str) -> ClientError {
     }
 }
 
+/// Check and canonicalize a loopback-only relay origin.
+///
+/// Accepts `http://` with a loopback IP literal (`127.0.0.0/8` or `[::1]`) or the name
+/// `localhost`, which is rewritten to `127.0.0.1` and never resolved. Refuses any other scheme or
+/// host, userinfo, a path, a query, and a fragment.
+pub fn loopback_origin(input: &str) -> Result<String, ClientError> {
+    let invalid = || relay_code("invalid_relay_origin");
+    if input.len() > 256 || input.bytes().any(|byte| byte <= b' ' || byte >= 0x7f) {
+        return Err(invalid());
+    }
+    let url = reqwest::Url::parse(input).map_err(|_| invalid())?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || !matches!(url.path(), "" | "/")
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || input.contains(['?', '#'])
+    {
+        return Err(invalid());
+    }
+    let host = url.host_str().ok_or_else(invalid)?;
+    let address = if host.eq_ignore_ascii_case("localhost") {
+        IpAddr::from([127, 0, 0, 1])
+    } else {
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<IpAddr>()
+            .map_err(|_| relay_code("relay_origin_not_loopback"))?
+    };
+    if url.scheme() != "http" || !address.is_loopback() {
+        return Err(relay_code("relay_origin_not_loopback"));
+    }
+    let port = url.port().unwrap_or(80);
+    Ok(match address {
+        IpAddr::V4(address) => format!("http://{address}:{port}"),
+        IpAddr::V6(address) => format!("http://[{address}]:{port}"),
+    })
+}
+
 /// Minimal blocking client for one relay base URL.
 pub struct RelayClient {
     base_url: String,
@@ -108,7 +156,7 @@ impl RelayClient {
     /// Create a client for `base_url` (for example `http://127.0.0.1:8787`).
     pub fn new(base_url: &str) -> Result<Self, ClientError> {
         let http = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(DEFAULT_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| relay_code("client_build_failed"))?;
@@ -118,6 +166,40 @@ impl RelayClient {
         })
     }
 
+    /// Create a client that only talks to a loopback relay.
+    ///
+    /// `origin` must pass [`loopback_origin`]. Environment proxies are ignored, so a loopback
+    /// request is never handed to a proxy, and redirects are refused.
+    pub fn loopback(origin: &str, timeout: Duration) -> Result<Self, ClientError> {
+        let base_url = loopback_origin(origin)?;
+        let http = Client::builder()
+            .timeout(timeout)
+            .connect_timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+            .map_err(|_| relay_code("client_build_failed"))?;
+        Ok(Self { base_url, http })
+    }
+
+    /// The base URL requests are sent to.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Read at most [`MAX_RESPONSE_BYTES`] of a response body as UTF-8.
+    fn bounded_text(response: Response) -> Result<String, ClientError> {
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_RESPONSE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| relay_code("relay_unreachable"))?;
+        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+            return Err(relay_code("relay_response_too_large"));
+        }
+        String::from_utf8(bytes).map_err(|_| relay_code("invalid_relay_response"))
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
     }
@@ -125,16 +207,13 @@ impl RelayClient {
     fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ClientError> {
         let status = response.status();
         if status.is_success() {
-            let text = response
-                .text()
-                .map_err(|_| relay_code("relay_unreachable"))?;
+            let text = Self::bounded_text(response)?;
             return serde_json::from_str(&text).map_err(|_| ClientError::Relay {
                 status: Some(status.as_u16()),
                 code: "invalid_relay_response".to_owned(),
             });
         }
-        let code = response
-            .text()
+        let code = Self::bounded_text(response)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|body| body.get("code").and_then(Value::as_str).map(str::to_owned))
@@ -267,6 +346,19 @@ impl RelayClient {
     pub fn welcomes(&self, principal: &str, after_seq: u64) -> Result<Vec<Envelope>, ClientError> {
         let page: WelcomePage = self.get(&format!(
             "/mls/v1/welcomes/{principal}?after_seq={after_seq}"
+        ))?;
+        Ok(page.welcomes)
+    }
+
+    /// Fetch at most `limit` Welcomes addressed to `principal` with `seq > after_seq`.
+    pub fn welcomes_page(
+        &self,
+        principal: &str,
+        after_seq: u64,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, ClientError> {
+        let page: WelcomePage = self.get(&format!(
+            "/mls/v1/welcomes/{principal}?after_seq={after_seq}&limit={limit}"
         ))?;
         Ok(page.welcomes)
     }
