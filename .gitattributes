@@ -21,3 +21,8 @@ docs/ACTIVITY_AUTHORING.md -text
 # Final release evidence retains original runner byte representations.
 # CRLF is a valid line ending here; keep the other default whitespace checks.
 conformance/evidence/native-release-2026-10-11/** -text whitespace=trailing-space,space-before-tab,cr-at-eol
+
+# The release and native audit workflows run inspect-seal on this bundle from the
+# checkout. The fixture seal binds the SHA-256 of its exact LF bytes, so a CRLF
+# checkout on Windows runners would report bundle_digest_mismatch.
+conformance/fixtures/valid/archive-bundle.json text eol=lf
