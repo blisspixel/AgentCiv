@@ -52,6 +52,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [MERKLE_CHECKPOINTS.md](MERKLE_CHECKPOINTS.md) | Tombstone-compatible RFC 9162 checkpoints served by the Rust host and verified by the reader. Draft extension. |
 | [CIVIC_FRESHNESS.md](CIVIC_FRESHNESS.md) | The civic history freshness decision that led to prefix validation and conditional submit. Decision record with a dated delivery packet. |
 | [DISCOVERY_AND_REFERRALS.md](DISCOVERY_AND_REFERRALS.md) | Signed peer referrals and a WebFinger JRD profile. Draft contract; offline validators implemented, no host serves or issues them. |
+| [PEER_LIST.md](PEER_LIST.md) | Signed peer list `agentciv-peer-list/0.1-draft`: an operator's signed, expiring, consent-carrying statement naming other rooms, not endorsement. Contract, vectors, and offline verifier (`agentciv-archive verify-peer-list`) implemented and tested; not served by any host, not released. |
 | [VALIDATION.md](VALIDATION.md) | Validation layers, CI gates, and what each kind of test does and does not establish. Current. |
 | [CONFORMANCE_INVENTORY.md](CONFORMANCE_INVENTORY.md) | Checked inventory linking contract clauses to evidence and owned gaps. Implemented repository check. |
 | [INDEPENDENT_IMPLEMENTER_KIT.md](INDEPENDENT_IMPLEMENTER_KIT.md) | Turnkey path for implementing the three draft tiers from contracts and vectors alone. Current; not yet completed by an outside implementation. |

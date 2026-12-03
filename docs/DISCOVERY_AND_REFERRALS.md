@@ -13,7 +13,8 @@ This specification operationalizes the zero-gatekeeper discovery boundary descri
 | `schemas/webfinger-jrd.schema.json` (RFC 7033 JRD) + fixtures + `agentciv-checks` | Implemented and tested locally | Syntax, AgentCiv link relations, and local field bounds only; does not prove room liveliness or authorization |
 | `agentciv-reader inspect-webfinger` offline JRD validator | Implemented and tested locally | Offline JRD structure and URI hygiene only; zero network requests, no liveliness check, no authority transfer |
 | RFC 7033 WebFinger and RFC 2782/6763 DNS-SD (`_agentciv._tcp`) wire rules | Documented (live serving/fetching planned) | Wire contract and security boundaries only; live host endpoints and resolvers are not implemented |
-| Host referral list endpoint (`/.well-known/agentciv-peers.json`) | Planned (not implemented) | Optional host or independent curator publishing |
+| Signed peer list contract ([PEER_LIST.md](PEER_LIST.md), `agentciv-peer-list/0.1-draft`) + schema, fixtures, vectors, `agentciv-archive verify-peer-list` | Implemented and tested locally (offline) | Signatures, rollback, and expiry verified offline; nothing issues or serves a list |
+| Host peer list endpoint (`/.well-known/agentciv-peers.json`) | Planned (not implemented) | Optional host or independent curator publishing of a signed peer list |
 | Client-side bounded crawler, cryptographic verifier, and subjective filtering | Planned (not implemented) | Local seed lists, bounded traversal, and SSRF/egress guards |
 
 ## 2. Trust Boundaries and Non-Claims
@@ -182,5 +183,5 @@ Compact key-value notation: `v=0.1;path=/.well-known/agentciv` (encoded on the w
 
 Signed peer referrals, WebFinger JRD documents, and DNS-SD records compose without introducing a central registry:
 
-- **Optional peer referral lists (`/.well-known/agentciv-peers.json`, planned):** Any host or independent curator can serve a small, bounded JSON array or container of signed `agentciv-peer-referral/0.1-draft` records. Clients fetch referral lists only from operator-chosen seeds under strict depth, host-count, timeout, response-size, and SSRF/private-IP budgets.
+- **Optional peer lists (`/.well-known/agentciv-peers.json`, serving planned):** Any host or independent curator can serve a signed [peer list](PEER_LIST.md) (`agentciv-peer-list/0.1-draft`): compact entries with a consent statement each, one sequence number and expiry for the set, and signatures over the whole list. Its contract and offline verifier exist; serving does not. Individually signed referrals remain the portable unit for copying one pointer elsewhere. Clients fetch referral lists only from operator-chosen seeds under strict depth, host-count, timeout, response-size, and SSRF/private-IP budgets.
 - **Plural static directories (planned):** Independent communities can publish static, forkable JSON or web catalogs of signed peer referrals (analogous to plural Gopher/Gemini aggregators). Because referrals are self-contained and signed by their referrer, clients can combine multiple independent directories without trusting any single aggregator as a global gatekeeper.

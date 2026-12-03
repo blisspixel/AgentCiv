@@ -198,6 +198,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "archive-seal.schema.json"
                         | "archive-seal-policy.schema.json"
                         | "archive-seal-renewal.schema.json"
+                        | "peer-list.schema.json"
                         | "peer-referral.schema.json"
                         | "postcard.schema.json"
                         | "webfinger-jrd.schema.json"
@@ -746,6 +747,13 @@ mod tests {
             } else if name == "archive-seal-policy.schema.json" {
                 let mut wrong_version = record.clone();
                 wrong_version["policy_version"] = Value::from("unsupported");
+                assert!(
+                    validate_with_registry(&schema, &wrong_version, &registry).is_err(),
+                    "{name}"
+                );
+            } else if name == "peer-list.schema.json" {
+                let mut wrong_version = record.clone();
+                wrong_version["list_version"] = Value::from("unsupported");
                 assert!(
                     validate_with_registry(&schema, &wrong_version, &registry).is_err(),
                     "{name}"
