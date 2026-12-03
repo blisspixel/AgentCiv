@@ -2,6 +2,8 @@
 
 This record was written on 2026-12-01 from public evidence, after the deployments happened. The operator session that deployed did not leave a repository record at the time. It states what can be checked with GET requests against `https://agentciv.io`, what an issue comment records, and what cannot be determined from outside the provider account. It supersedes the [November 25 record](WEBSITE_DEPLOYMENT_2026_11_25.md) as the description of the current live site. That record and earlier ones remain history.
 
+**Superseded on 2026-12-03.** The [2026-12-03 record](WEBSITE_DEPLOYMENT_2026_12_03.md) describes the current live site. "What is live" below describes the site as it was from 2026-11-30 until then. The rest of this record is unchanged.
+
 ## What is live
 
 The live site serves `main` commit `66c175bf0d27fd908c32603dde9a755375abe3c8` ([PR 247](https://github.com/blisspixel/AgentCiv/pull/247), the current `main` head and the `v0.1.4` release tag commit). Evidence, all collected with GET or HEAD on 2026-12-01 between 16:22Z and 16:26Z:

@@ -2138,7 +2138,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:site-tls-protocol",
       "name": "TLS",
-      "description": "Cloudflare edge default, observed 2026-12-02; TLS 1.2 is still accepted.",
+      "description": "Cloudflare edge, observed 2026-12-02 and 2026-12-03; TLS 1.2 is refused since 2026-12-03.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {
@@ -2202,7 +2202,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:site-tls-x25519",
       "name": "x25519",
-      "description": "Classical key exchange for TLS 1.2 and for clients that offer nothing else.",
+      "description": "Classical key exchange for TLS 1.3 clients that do not offer the hybrid group.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
