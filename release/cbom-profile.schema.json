@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/release/cbom-profile.schema.json",
+  "title": "AgentCiv CBOM profile: the subset of CycloneDX 1.7 used by release/CBOM.cdx.json",
+  "description": "A narrow local profile, not the CycloneDX schema. Every document that passes it is meant to also pass the official CycloneDX 1.7 schema; the reverse does not hold. agentciv-checks validates release/CBOM.cdx.json against this file and then checks it against docs/POST_QUANTUM.md, the seal schemas, and Cargo.lock.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bomFormat", "specVersion", "serialNumber", "version", "metadata", "components", "dependencies"],
+  "properties": {
+    "bomFormat": {"const": "CycloneDX"},
+    "specVersion": {"const": "1.7"},
+    "serialNumber": {"type": "string", "pattern": "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "version": {"type": "integer", "minimum": 1},
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timestamp", "component", "properties"],
+      "properties": {
+        "timestamp": {"type": "string", "format": "date-time"},
+        "component": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "bom-ref", "name"],
+          "properties": {
+            "type": {"const": "application"},
+            "bom-ref": {"$ref": "#/$defs/ref"},
+            "name": {"const": "AgentCiv"}
+          }
+        },
+        "properties": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "oneOf": [
+              {"$ref": "#/$defs/property", "properties": {"name": {"const": "agentciv:inventory"}, "value": {"const": "docs/POST_QUANTUM.md"}}},
+              {"$ref": "#/$defs/property", "properties": {"name": {"const": "agentciv:latest-release"}, "value": {"pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"}}}
+            ]
+          }
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"oneOf": [{"$ref": "#/$defs/cryptoAsset"}, {"$ref": "#/$defs/cargoLibrary"}]}
+    },
+    "dependencies": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "provides"],
+        "properties": {
+          "ref": {"$ref": "#/$defs/ref"},
+          "provides": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/ref"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ref": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9:@._/+-]+$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 512},
+    "property": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": {"type": "string"},
+        "value": {"type": "string", "minLength": 1, "maxLength": 256}
+      }
+    },
+    "assetProperty": {
+      "oneOf": [
+        {"$ref": "#/$defs/property", "properties": {"name": {"const": "agentciv:surface"}}},
+        {"$ref": "#/$defs/property", "properties": {"name": {"const": "agentciv:class"}, "value": {"enum": ["classical", "pq", "hybrid", "hash", "symmetric"]}}},
+        {"$ref": "#/$defs/property", "properties": {"name": {"const": "agentciv:status"}, "value": {"enum": ["designed", "implemented", "tested", "released", "deployed"]}}}
+      ]
+    },
+    "oid": {"type": "string", "pattern": "^[0-2](\\.(0|[1-9][0-9]*))+$"},
+    "cryptoAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "bom-ref", "name", "description", "cryptoProperties", "properties"],
+      "properties": {
+        "type": {"const": "cryptographic-asset"},
+        "bom-ref": {"$ref": "#/$defs/ref", "pattern": "^crypto:[a-z0-9-]+$"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "description": {"$ref": "#/$defs/text"},
+        "cryptoProperties": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["assetType", "algorithmProperties"],
+              "properties": {
+                "assetType": {"const": "algorithm"},
+                "oid": {"$ref": "#/$defs/oid"},
+                "algorithmProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["primitive", "executionEnvironment", "implementationPlatform", "cryptoFunctions"],
+                  "properties": {
+                    "primitive": {"enum": ["signature", "hash", "mac", "key-agree", "kem", "ae", "combiner"]},
+                    "algorithmFamily": {"enum": ["EdDSA", "ECDSA", "ECDH", "ML-DSA", "Composite-ML-DSA", "SLH-DSA", "ML-KEM", "SHA-2", "HMAC", "AES"]},
+                    "parameterSetIdentifier": {"type": "string", "minLength": 1, "maxLength": 16},
+                    "executionEnvironment": {"enum": ["software-plain-ram", "other", "unknown"]},
+                    "implementationPlatform": {"const": "generic"},
+                    "cryptoFunctions": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {"enum": ["keygen", "sign", "verify", "digest", "tag", "encrypt", "decrypt", "encapsulate", "decapsulate", "other"]}
+                    },
+                    "nistQuantumSecurityLevel": {"type": "integer", "minimum": 0, "maximum": 6}
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["assetType", "protocolProperties"],
+              "properties": {
+                "assetType": {"const": "protocol"},
+                "protocolProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type", "version", "cryptoRefArray"],
+                  "properties": {
+                    "type": {"enum": ["tls", "other"]},
+                    "version": {"type": "string", "minLength": 1, "maxLength": 32},
+                    "cryptoRefArray": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/ref"}}
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["assetType", "relatedCryptoMaterialProperties"],
+              "properties": {
+                "assetType": {"const": "related-crypto-material"},
+                "relatedCryptoMaterialProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["type"],
+                  "properties": {
+                    "type": {"enum": ["token", "public-key", "secret-key"]}
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "properties": {"type": "array", "minItems": 3, "maxItems": 8, "items": {"$ref": "#/$defs/assetProperty"}}
+      }
+    },
+    "cargoLibrary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "bom-ref", "name", "version", "purl"],
+      "properties": {
+        "type": {"const": "library"},
+        "bom-ref": {"$ref": "#/$defs/ref", "pattern": "^pkg:cargo/"},
+        "name": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"},
+        "purl": {"type": "string", "pattern": "^pkg:cargo/[a-z0-9_-]{1,64}@[0-9A-Za-z.+-]+$"}
+      }
+    }
+  }
+}
