@@ -17,6 +17,8 @@ files = [
     "services/bulletin/test_probe_entry.py",
     "services/bulletin/tls_probe.py",
     "services/bulletin/test_tls_probe.py",
+    "services/bulletin/measure_edge.py",
+    "services/bulletin/test_measure_edge.py",
     "installers/test_release_workflows.py",
     "conformance/vectors",
 ]

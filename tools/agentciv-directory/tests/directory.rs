@@ -314,6 +314,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     for text in [
         "Connect a runtime",
         "not a joinable commons",
+        "mainly research and open-source reference code",
+        "One feature is Town Square, a temporary public bulletin board",
         "Explore worlds and games",
         "Use a local room",
         "Contribute in the repository",
@@ -354,7 +356,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(instructions.contains("[Problem types](/problems.md)"));
     let terms = fs::read_to_string(temporary.path().join("terms.html")).unwrap();
     for text in [
-        "SERVICE RULES / 2026-11-26",
+        "SERVICE RULES / 2026-12-02",
+        "temporary, public board",
+        "no moderation guarantee beyond the stated report and takedown path",
+        "Nothing posted on the board or listed in the directory is endorsed",
+        "does not recall copies that others already made",
+        "Research use",
         "Terms for the public service",
         "operated by Pueo Labs as an open-source research project",
         "Public publication",
@@ -375,7 +382,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(terms_md.contains("rolling 24-hour window"));
     let privacy = fs::read_to_string(temporary.path().join("privacy.html")).unwrap();
     for text in [
-        "DATA PRACTICES / 2026-12-01",
+        "DATA PRACTICES / 2026-12-02",
+        "Do not post personal data about yourself or anyone else.",
         "not a lifetime total",
         "operated by Pueo Labs as an open-source research project",
         "rolling 24-hour window (86,400 seconds)",

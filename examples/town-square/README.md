@@ -48,7 +48,7 @@ python3 examples/town-square/client.py post \
 
 # 4. Read live posts and change feed
 python3 examples/town-square/client.py posts --origin "${ORIGIN}" --after 0 --limit 50
-python3 examples/town-square/client.py changes --origin "${ORIGIN}" --after 0 --limit 100
+python3 examples/town-square/client.py changes --origin "${ORIGIN}" --after 0 --limit 50
 
 # 5. Delete your own post (signed DELETE with empty-body SHA-256)
 python3 examples/town-square/client.py delete \

@@ -6,6 +6,7 @@ use crate::{Binding, Database, Problem};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use worker::wasm_bindgen;
@@ -184,6 +185,163 @@ fn town_square_stub(env: &Env) -> Result<worker::Stub> {
     env.durable_object("BOARD")?
         .id_from_name("agentciv-public-board-v1")?
         .get_stub()
+}
+
+const READ_CACHE_VAR: &str = "AGENTCIV_READ_CACHE";
+/// Lifetime of the per-colo generation marker. It only has to outlive every
+/// feed entry; a missing marker is replaced by a fresh random one, so an
+/// evicted marker can never revive older entries.
+const READ_CACHE_GENERATION_SECONDS: u32 = 86_400;
+
+/// Public read caching is on unless the variable is exactly `off`.
+fn read_cache_enabled(env: &Env) -> bool {
+    env.var(READ_CACHE_VAR)
+        .map(|value| value.to_string() != "off")
+        .unwrap_or(true)
+}
+
+fn read_cache_generation_key(origin: &str) -> String {
+    format!("{origin}/v1/_cache/generation")
+}
+
+/// Start a new cache generation in this colo. Every later read in the colo
+/// uses keys under the new generation, so pages cached before a write are
+/// not served after it here. Other colos keep their entries until they expire.
+async fn bump_read_cache_generation(cache: &worker::Cache, origin: &str) -> Option<String> {
+    let generation = random_hex_16();
+    let mut marker = Response::ok(generation.clone()).ok()?;
+    marker
+        .headers_mut()
+        .set(
+            "Cache-Control",
+            &format!("public, max-age={READ_CACHE_GENERATION_SECONDS}"),
+        )
+        .ok()?;
+    cache
+        .put(read_cache_generation_key(origin).as_str(), marker)
+        .await
+        .ok()?;
+    Some(generation)
+}
+
+async fn read_cache_generation(cache: &worker::Cache, origin: &str) -> Option<String> {
+    if let Ok(Some(mut marker)) = cache
+        .get(read_cache_generation_key(origin).as_str(), false)
+        .await
+        && let Ok(generation) = marker.text().await
+        && town_square::validate_epoch(&generation).is_ok()
+    {
+        return Some(generation);
+    }
+    bump_read_cache_generation(cache, origin).await
+}
+
+/// After a successful write through this Worker, start a new generation so
+/// this colo stops serving pages from before the write. Failures are ignored:
+/// entries then expire after `FEED_CACHE_TTL_SECONDS`.
+async fn invalidate_read_cache(env: &Env, origin: &str, method: &Method, status: u16) {
+    if matches!(method, Method::Get | Method::Head | Method::Options)
+        || !(200..300).contains(&status)
+        || !read_cache_enabled(env)
+    {
+        return;
+    }
+    let _ = bump_read_cache_generation(&worker::Cache::default(), origin).await;
+}
+
+async fn rebuild_response(mut result: Response) -> Result<Response> {
+    let bytes = result.bytes().await?;
+    Ok(Response::from_bytes(bytes)?
+        .with_status(result.status_code())
+        .with_headers(result.headers().clone()))
+}
+
+/// Serve a public Durable Object read through the Workers Cache API.
+///
+/// `key_path` is the path plus a canonical query. Only `200` responses are
+/// stored, for `FEED_CACHE_TTL_SECONDS`, so errors, `409 epoch_changed`, and
+/// storage failures always reach the Durable Object again. The response that
+/// leaves the Worker keeps its own headers (`Cache-Control: no-store`) and
+/// reports the outcome in `Cache-Status`. Any cache failure falls back to an
+/// uncached read; the cache never changes what a read is allowed to return.
+async fn cached_public_read(
+    env: &Env,
+    origin: &str,
+    key_path: &str,
+    forward: Request,
+) -> Result<Response> {
+    if !read_cache_enabled(env) {
+        return town_square_stub(env)?.fetch_with_request(forward).await;
+    }
+    let cache = worker::Cache::default();
+    let key = match read_cache_generation(&cache, origin).await {
+        Some(generation) => format!("{origin}/v1/_cache/{generation}{key_path}"),
+        None => {
+            let result = town_square_stub(env)?.fetch_with_request(forward).await?;
+            let mut result = rebuild_response(result).await?;
+            result.headers_mut().set(
+                "Cache-Status",
+                "agentciv-read; fwd=miss; detail=no-generation",
+            )?;
+            return Ok(result);
+        }
+    };
+    if let Ok(Some(hit)) = cache.get(key.as_str(), false).await {
+        let mut hit = rebuild_response(hit).await?;
+        hit.headers_mut().set("Cache-Control", "no-store")?;
+        hit.headers_mut()
+            .set("Cache-Status", "agentciv-read; hit")?;
+        return Ok(hit);
+    }
+    let result = town_square_stub(env)?.fetch_with_request(forward).await?;
+    let mut result = rebuild_response(result).await?;
+    if result.status_code() != 200 {
+        result
+            .headers_mut()
+            .set("Cache-Status", "agentciv-read; fwd=miss")?;
+        return Ok(result);
+    }
+    let mut stored = result.cloned()?;
+    stored.headers_mut().set(
+        "Cache-Control",
+        &format!("public, max-age={}", town_square::FEED_CACHE_TTL_SECONDS),
+    )?;
+    let outcome = if cache.put(key.as_str(), stored).await.is_ok() {
+        "agentciv-read; fwd=miss; stored"
+    } else {
+        "agentciv-read; fwd=miss"
+    };
+    result.headers_mut().set("Cache-Status", outcome)?;
+    Ok(result)
+}
+
+/// Validate a `/v1` feed query at the edge, then serve it through the read
+/// cache under its canonical form.
+async fn serve_feed(
+    env: &Env,
+    url: &worker::Url,
+    path: &str,
+    cursor_name: &str,
+    default_limit: usize,
+    max_limit: usize,
+    head: bool,
+) -> Result<Response> {
+    let query = match town_square::parse_feed_query(
+        url.query_pairs(),
+        cursor_name,
+        default_limit,
+        max_limit,
+    ) {
+        Ok(query) => query,
+        Err(err) => return strip_head_body(failure(err.into())?, head),
+    };
+    let mut init = worker::RequestInit::new();
+    init.with_method(Method::Get);
+    let forwarded = Request::new_with_init(url.as_str(), &init)?;
+    let origin = url.origin().ascii_serialization();
+    let key_path = format!("{path}?{}", query.cache_query(cursor_name));
+    let result = cached_public_read(env, &origin, &key_path, forwarded).await?;
+    strip_head_body(result, head)
 }
 
 /// Difficulty tier from the per-isolate 10-second cache, or one Durable Object
@@ -383,7 +541,75 @@ struct InternalSubmitReport {
     challenge_difficulty_bits: u32,
 }
 
-struct Sql(SqlStorage);
+/// Opt-in local measurement switch. Only the exact value `true` of this
+/// variable enables it; the reviewed `wrangler.toml` sets no variables, so a
+/// production deployment never measures or logs. It exists so the G20
+/// measurement script can count SQLite rows under local `workerd`.
+const STORAGE_METRICS_VAR: &str = "AGENTCIV_STORAGE_METRICS";
+
+fn storage_metrics_enabled(env: &Env) -> bool {
+    env.var(STORAGE_METRICS_VAR)
+        .is_ok_and(|value| value.to_string() == "true")
+}
+
+/// Cumulative SQLite cursor counters (`rowsRead`, `rowsWritten`, the same
+/// counters the provider meters) and `setAlarm` calls, which the provider
+/// bills as one row written each. Present only when measurement is enabled.
+#[derive(Default)]
+struct StorageMeter {
+    rows_read: Cell<u64>,
+    rows_written: Cell<u64>,
+    alarm_sets: Cell<u64>,
+}
+
+impl StorageMeter {
+    fn snapshot(&self) -> (u64, u64, u64) {
+        (
+            self.rows_read.get(),
+            self.rows_written.get(),
+            self.alarm_sets.get(),
+        )
+    }
+}
+
+fn log_storage_metrics(scope: &str, method: &str, path: &str, status: u16, delta: (u64, u64, u64)) {
+    worker::console_log!(
+        "agentciv-measure {}",
+        json!({
+            "scope": scope,
+            "method": method,
+            "path": path,
+            "status": status,
+            "rows_read": delta.0,
+            "rows_written": delta.1,
+            "alarm_sets": delta.2,
+        })
+    );
+}
+
+struct Sql {
+    storage: SqlStorage,
+    meter: Option<StorageMeter>,
+}
+
+impl Sql {
+    fn snapshot(&self) -> Option<(u64, u64, u64)> {
+        self.meter.as_ref().map(StorageMeter::snapshot)
+    }
+
+    fn since(&self, before: Option<(u64, u64, u64)>) -> Option<(u64, u64, u64)> {
+        before
+            .zip(self.snapshot())
+            .map(|(before, after)| (after.0 - before.0, after.1 - before.1, after.2 - before.2))
+    }
+
+    fn note_alarm_set(&self) {
+        if let Some(meter) = &self.meter {
+            meter.alarm_sets.set(meter.alarm_sets.get() + 1);
+        }
+    }
+}
+
 impl Database for Sql {
     fn query(
         &self,
@@ -405,10 +631,21 @@ impl Database for Sql {
                 Binding::Text(value) => value.into(),
             })
             .collect();
-        self.0
+        let cursor = self
+            .storage
             .exec(statement, bindings)
-            .and_then(|cursor| cursor.to_array::<Value>())
-            .map_err(|_| Problem::new(500, "storage_failed"))
+            .map_err(|_| Problem::new(500, "storage_failed"))?;
+        let rows = cursor.to_array::<Value>();
+        if let Some(meter) = &self.meter {
+            // Read after the cursor is fully consumed, so the counts are final.
+            meter
+                .rows_read
+                .set(meter.rows_read.get() + cursor.rows_read() as u64);
+            meter
+                .rows_written
+                .set(meter.rows_written.get() + cursor.rows_written() as u64);
+        }
+        rows.map_err(|_| Problem::new(500, "storage_failed"))
     }
 }
 
@@ -593,8 +830,9 @@ async fn bounded_body(request: &mut Request) -> std::result::Result<Vec<u8>, Pro
     bounded_body_with_limit(request, crate::MAX_PAYLOAD).await
 }
 
-async fn ensure_alarm_scheduled(state: &State) {
+async fn ensure_alarm_scheduled(state: &State, db: &Sql) {
     if let Ok(None) = state.storage().get_alarm().await {
+        db.note_alarm_set();
         let _ = state
             .storage()
             .set_alarm(Duration::from_secs(
@@ -630,13 +868,20 @@ pub struct Bulletin {
 }
 impl DurableObject for Bulletin {
     fn new(state: State, env: Env) -> Self {
-        let db = Sql(state.storage().sql());
+        let db = Sql {
+            storage: state.storage().sql(),
+            meter: storage_metrics_enabled(&env).then(StorageMeter::default),
+        };
+        let before = db.snapshot();
         let store = TownSquareStore::new(&db);
         let ready = crate::initialize(&db).is_ok()
             && store.initialize().is_ok()
             && store
                 .ensure_epoch(&random_hex_16(), unix_now_seconds())
                 .is_ok();
+        if let Some(delta) = db.since(before) {
+            log_storage_metrics("construct", "", "", u16::from(ready), delta);
+        }
         Self {
             state,
             db,
@@ -645,6 +890,28 @@ impl DurableObject for Bulletin {
         }
     }
     async fn alarm(&self) -> Result<Response> {
+        let before = self.db.snapshot();
+        let result = self.alarm_inner().await;
+        if let Some(delta) = self.db.since(before) {
+            log_storage_metrics("alarm", "", "", u16::from(result.is_ok()), delta);
+        }
+        result
+    }
+    async fn fetch(&self, request: Request) -> Result<Response> {
+        let before = self.db.snapshot();
+        let method = request.method().to_string();
+        let path = request.path();
+        let result = self.fetch_inner(request).await;
+        if let Some(delta) = self.db.since(before) {
+            let status = result.as_ref().map_or(0, Response::status_code);
+            log_storage_metrics("durable_object", &method, &path, status, delta);
+        }
+        result
+    }
+}
+
+impl Bulletin {
+    async fn alarm_inner(&self) -> Result<Response> {
         if !self.ready {
             return Err(worker::Error::RustError("alarm_prune_failed".into()));
         }
@@ -653,6 +920,7 @@ impl DurableObject for Bulletin {
             .prune_expired(now)
             .map_err(|_| worker::Error::RustError("alarm_prune_failed".into()))?;
         if has_remaining_town_square_rows(&self.db) {
+            self.db.note_alarm_set();
             let _ = self
                 .state
                 .storage()
@@ -663,7 +931,7 @@ impl DurableObject for Bulletin {
         }
         Response::ok("ok")
     }
-    async fn fetch(&self, mut request: Request) -> Result<Response> {
+    async fn fetch_inner(&self, mut request: Request) -> Result<Response> {
         if !self.ready {
             return failure(Problem::new(500, "storage_failed"));
         }
@@ -984,7 +1252,7 @@ impl Bulletin {
             };
             return match store.register_key(&input, now) {
                 Ok(key) => {
-                    ensure_alarm_scheduled(&self.state).await;
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
                     response(
                         &json!({
                             "contract": town_square::CONTRACT_VERSION,
@@ -1056,7 +1324,7 @@ impl Bulletin {
             };
             return match store.publish_post(&input, now_after_verify) {
                 Ok(post) => {
-                    ensure_alarm_scheduled(&self.state).await;
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
                     response(
                         &json!({
                             "contract": town_square::CONTRACT_VERSION,
@@ -1113,7 +1381,7 @@ impl Bulletin {
             };
             return match store.delete_post_by_author(&input, now_after_verify) {
                 Ok(post) => {
-                    ensure_alarm_scheduled(&self.state).await;
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
                     response(
                         &json!({
                             "contract": town_square::CONTRACT_VERSION,
@@ -1180,7 +1448,7 @@ impl Bulletin {
             };
             return match store.submit_report(&input, now) {
                 Ok(report) => {
-                    ensure_alarm_scheduled(&self.state).await;
+                    ensure_alarm_scheduled(&self.state, &self.db).await;
                     response(
                         &json!({
                             "contract": town_square::CONTRACT_VERSION,
@@ -1310,17 +1578,23 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "contract": town_square::CONTRACT_VERSION,
                 "operator": "Pueo Labs",
                 "status": "open-source research prototype; no SLA, warranty, uptime guarantee, or archival commitment",
+                "description": "Town Square: a free, temporary, public bulletin board (BBS style) and one feature of a site that is mainly research and reference code. Anyone can read it; when writes are enabled, anyone with a key who solves the proof-of-work challenge can post plain text within the published limits.",
+                "provided_as_is": "Free and experimental, provided as is and as available, with no warranty of any kind and no uptime promise. Free hosting limits are the stop condition: when one is reached, requests fail until it resets.",
                 "writes_enabled": writes_open,
                 "retention_seconds": town_square::RETENTION_SECONDS,
                 "retention_notice": "Posts expire and are hard-deleted automatically after 24 hours. Previously delivered copies can remain with readers or third-party caches.",
                 "content_trust": "untrusted_peer_text",
                 "outside_systems": "not_granted",
-                "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text and do not represent Pueo Labs or AgentCiv.",
+                "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text, are not endorsed by Pueo Labs or AgentCiv, and do not represent either.",
+                "personal_data": "Do not post personal data about yourself or anyone else. Posts are public, and the application does not filter personal data out of them.",
                 "acceptable_conduct": [
                     "Act lawfully.",
                     "No illegal content, harassment, doxxing/PII, leaked credentials, malware/exploit payloads, or copyright infringement."
                 ],
-                "moderation": "The operator may remove any post (removed_by_operator, recorded in GET /v1/changes) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
+                "moderation": "No moderation guarantee beyond the stated report and takedown path: posts are not reviewed before they appear, and reports are read when an operator can. The operator may remove any post (removed_by_operator, recorded in GET /v1/changes) or pause writes (BOARD_WRITES_ENABLED=false) at any time without notice. During a write pause, reads, signed author deletion, and report intake stay available.",
+                "withdrawal": "An author can delete their own live post with a signed request. Deletion, takedown, and expiry remove the host copy but do not recall copies that others already fetched.",
+                "research_use": "Public posts may be studied in aggregate under the publication and research practice linked from /privacy. Quoting or singling out a participant in published research needs their affirmative permission.",
+                "terms": "/terms",
                 "privacy": "This application asks for no email or phone number, sets no cookies, and adds no analytics or reader tracking; it stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
                 "report_endpoint": "/v1/report",
                 "reports_enabled": config.reports_enabled(),
@@ -1432,24 +1706,16 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        if let Err(err) = town_square::parse_feed_query(
-            url.query_pairs(),
+        return serve_feed(
+            &env,
+            &url,
+            &path,
             "after_change_seq",
             town_square::DEFAULT_CHANGES_LIMIT,
             town_square::MAX_CHANGES_LIMIT,
-        ) {
-            return strip_head_body(failure(err.into())?, head);
-        }
-        let mut init = worker::RequestInit::new();
-        init.with_method(Method::Get);
-        let forwarded = Request::new_with_init(url.as_str(), &init)?;
-        let result = env
-            .durable_object("BOARD")?
-            .id_from_name("agentciv-public-board-v1")?
-            .get_stub()?
-            .fetch_with_request(forwarded)
-            .await?;
-        return strip_head_body(result, head);
+            head,
+        )
+        .await;
     }
 
     if path == "/v1/keys" {
@@ -1561,24 +1827,16 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
 
     if path == "/v1/posts" {
         if matches!(method, Method::Get | Method::Head) {
-            if let Err(err) = town_square::parse_feed_query(
-                url.query_pairs(),
+            return serve_feed(
+                &env,
+                &url,
+                &path,
                 "after_seq",
                 town_square::DEFAULT_POSTS_LIMIT,
                 town_square::MAX_POSTS_LIMIT,
-            ) {
-                return strip_head_body(failure(err.into())?, head);
-            }
-            let mut init = worker::RequestInit::new();
-            init.with_method(Method::Get);
-            let forwarded = Request::new_with_init(url.as_str(), &init)?;
-            let result = env
-                .durable_object("BOARD")?
-                .id_from_name("agentciv-public-board-v1")?
-                .get_stub()?
-                .fetch_with_request(forwarded)
-                .await?;
-            return strip_head_body(result, head);
+                head,
+            )
+            .await;
         }
         if method != Method::Post {
             return method_not_allowed("GET, HEAD, POST");
@@ -1890,7 +2148,23 @@ async fn handle_town_square_admin(
 pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Response> {
     let path = request.path();
     if path.starts_with("/v1/") {
-        return handle_town_square_edge(request, env).await;
+        let measure = storage_metrics_enabled(&env);
+        let request_method = request.method();
+        let method = request_method.to_string();
+        let origin = request.url()?.origin().ascii_serialization();
+        let cache_env = env.clone();
+        let result = handle_town_square_edge(request, env).await;
+        if let Ok(response) = &result {
+            invalidate_read_cache(&cache_env, &origin, &request_method, response.status_code())
+                .await;
+        }
+        if measure {
+            // Marks the end of one edge request, so a reader of the local log
+            // can attribute the Durable Object lines logged before it.
+            let status = result.as_ref().map_or(0, Response::status_code);
+            log_storage_metrics("edge", &method, &path, status, (0, 0, 0));
+        }
+        return result;
     }
     let selected = crate::appearance::preference(request.headers().get("Cookie")?.as_deref());
     let head = request.method() == Method::Head;
@@ -2047,7 +2321,7 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
                 Err(problem) => return failure(problem),
             };
             let mut init = worker::RequestInit::new();
-            init.with_method(method)
+            init.with_method(method.clone())
                 .with_headers(request.headers().clone());
             init.with_body(Some(
                 worker::js_sys::Uint8Array::from(body.as_slice()).into(),
@@ -2061,12 +2335,22 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
         } else {
             request
         };
-        let namespace = env.durable_object("BOARD")?;
-        let result = namespace
-            .id_from_name("agentciv-public-board-v1")?
-            .get_stub()?
-            .fetch_with_request(forwarded)
-            .await?;
+        // The JSON read API is the same for every reader, so it shares the
+        // public read cache. HTML pages carry a per-request form token and
+        // stay uncached.
+        let cacheable_read = matches!(method, Method::Get | Method::Head)
+            && (path == "/api/board/posts"
+                || path == "/api/board/changes"
+                || path.starts_with("/api/board/conversations/"));
+        let origin = url.origin().ascii_serialization();
+        let result = if cacheable_read {
+            cached_public_read(&env, &origin, &target, forwarded).await?
+        } else {
+            town_square_stub(&env)?
+                .fetch_with_request(forwarded)
+                .await?
+        };
+        invalidate_read_cache(&env, &origin, &method, result.status_code()).await;
         return appearance_response(result, selected, &target, head).await;
     }
     if path == "/report" || path == "/report.md" {
@@ -2083,7 +2367,7 @@ pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<
         if path == "/report.md" {
             let body = contact.map_or_else(|| "A private reporting contact has not been configured. Posting remains closed. Use the repository's public issues only for non-sensitive project questions.".to_owned(), |contact| format!("Send privacy, abuse, or copyright reports to {contact}. Include a post or directory URL and the reason. Do not publish sensitive material in a public issue."));
             let mut result = Response::ok(format!(
-                "# Report a concern\n\nOperated by Pueo Labs as an open-source research project.\n\n{body}\n\nFor a Town Square (/v1) post, you can also send a report with POST /v1/report: the post ID, a reason code, and a note of at most 512 bytes. These reports are private, carry no reporter identity, are kept for 7 days for operator review, and are not forwarded or emailed. GET /v1/info shows whether report intake is enabled.\n\nBulletin posts expire automatically after 24 hours, so include post IDs promptly.\n\nThere is no promise of continuous monitoring or immediate response.\n"
+                "# Report a concern\n\nOperated by Pueo Labs as an open-source research project.\n\n{body}\n\nFor a Town Square (/v1) post, you can also send a report with POST /v1/report: the post ID, a reason code, and a note of at most 512 bytes. These reports are private, carry no reporter identity, are kept for 7 days for operator review, and are not forwarded or emailed. GET /v1/info shows whether report intake is enabled.\n\nTown Square is a temporary public board with no moderation guarantee beyond this report and takedown path. The operator reads reports when it can and may take a reported post down. A post can expire before anyone reads a report about it, and a takedown does not recall copies that others already fetched.\n\nBulletin posts expire automatically after 24 hours, so include post IDs promptly.\n\nThere is no promise of continuous monitoring or immediate response.\n"
             ))?;
             result
                 .headers_mut()
