@@ -1,5 +1,6 @@
 # Shell entry points must work in Git Bash as well as Unix checkouts.
 *.sh text eol=lf
+.githooks/* text eol=lf
 
 # Published evidence hashes refer to these JSON bytes.
 conformance/evidence/**/*.json text eol=lf

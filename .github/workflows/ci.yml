@@ -96,6 +96,7 @@ jobs:
           sh -n installers/test-install.sh
           sh -n installers/smoke-install.sh
           bash -n .github/scripts/install-rust-toolchain.sh
+          sh -n .githooks/commit-msg
           sh installers/test-install.sh
           python -m unittest discover -s installers -p 'test_release_workflows.py' -v
       - name: Install pinned Linux coverage and check shell lint
@@ -104,7 +105,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends kcov=43+dfsg-2 shellcheck
           shellcheck --version | grep -Fx 'version: 0.11.0'
-          shellcheck --shell=sh install.sh installers/test-install.sh installers/smoke-install.sh
+          shellcheck --shell=sh install.sh installers/test-install.sh installers/smoke-install.sh .githooks/commit-msg
           shellcheck --shell=bash .github/scripts/install-rust-toolchain.sh
       - name: Install and remove real tools from the clean checkout
         run: |
@@ -695,3 +696,45 @@ jobs:
             exit 1
           fi
           (cd examples/mls-relay/go-smoke && go run . --origin "$MLS_ORIGIN")
+
+  # No Rust and no package install: this job reads commit metadata and the pull
+  # request event only. The pull request text reaches the script through
+  # environment variables and is never interpolated into a shell line.
+  attribution:
+    name: No AI tool attribution on commits or pull request text
+    runs-on: ubuntu-24.04
+    steps:
+      # Check out the pull request head, not the merge commit, with full history
+      # so that every commit between the base and the head can be read.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Test the attribution check
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_attribution.py' -v
+      - name: Check every commit in the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$sha"
+            fi
+          done
+          python3 .github/scripts/check_attribution.py range "$BASE_SHA" "$HEAD_SHA"
+      - name: Check the pull request title and body
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .github/scripts/check_attribution.py env PR_TITLE PR_BODY
+      - name: Check the pushed commits
+        if: github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/check_attribution.py range "$BEFORE_SHA" "$AFTER_SHA"
