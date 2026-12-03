@@ -272,6 +272,20 @@ jobs:
           else
             printf 'SEAL_REQUIRED=true\n' >> "$GITHUB_ENV"
           fi
+      # The release commit can predate the installer script, so it comes from this workflow's
+      # revision. It installs the toolchain pinned by the release commit's rust-toolchain.toml.
+      - name: Check out the toolchain installer from this workflow's revision
+        if: env.SEAL_REQUIRED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: tooling
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Install the Rust toolchain pinned at the release commit
+        if: env.SEAL_REQUIRED == 'true'
+        shell: bash
+        working-directory: source
+        run: bash ../tooling/.github/scripts/install-rust-toolchain.sh
       - name: Build the verifier from source at the release commit
         if: env.SEAL_REQUIRED == 'true'
         shell: bash

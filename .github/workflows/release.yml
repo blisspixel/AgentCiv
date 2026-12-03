@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
       - name: Require an exact version and successful CI for this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,6 +117,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
       - name: Build and test native utilities
         shell: bash
         env:

@@ -212,7 +212,95 @@ fn check_workflow_file(path: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
-/// Check GitHub Actions workflows for the never-cancel concurrency policy.
+const TOOLCHAIN_INSTALLER: &str = ".github/scripts/install-rust-toolchain.sh";
+
+struct ToolchainJob<'a> {
+    name: &'a str,
+    installer_line: Option<usize>,
+    first_rust_line: Option<usize>,
+    first_proxy_line: Option<usize>,
+}
+
+/// Check that a job which uses Rust runs the pinned toolchain installer first.
+///
+/// The first command that reaches a rustup proxy in a checkout holding
+/// `rust-toolchain.toml` starts an implicit toolchain install. pip is one such
+/// command: it runs `rustc --version` under a 0.5 second timeout, and a killed
+/// install leaves a toolchain that the next install rejects with
+/// `detected conflict`. So the installer must come before the first `cargo`,
+/// `rustc`, `pip`, `rustup target`, `rustup component`, or source install line.
+fn check_toolchain_install(path: &Path, content: &str) -> CheckResult<Vec<String>> {
+    let job_header = Regex::new(r"^  ([A-Za-z0-9_-]+):\s*$")?;
+    let rust_use = Regex::new(
+        r"(^|[^A-Za-z0-9_./-])(cargo|rustc)([^A-Za-z0-9_-]|$)|--from-source|rustup (target|component) ",
+    )?;
+    let pip_use = Regex::new(r"(^|[^A-Za-z0-9_./-])pip3?([^A-Za-z0-9_-]|$)")?;
+    let installer = TOOLCHAIN_INSTALLER.rsplit('/').next().unwrap_or_default();
+
+    let mut jobs: Vec<ToolchainJob<'_>> = Vec::new();
+    let mut in_jobs = false;
+    for (index, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) {
+            in_jobs = strip_yaml_comment(line) == "jobs:";
+            continue;
+        }
+        if !in_jobs {
+            continue;
+        }
+        if let Some(found) = job_header.captures(line) {
+            jobs.push(ToolchainJob {
+                name: found.get(1).map_or("", |name| name.as_str()),
+                installer_line: None,
+                first_rust_line: None,
+                first_proxy_line: None,
+            });
+            continue;
+        }
+        let Some(job) = jobs.last_mut() else {
+            continue;
+        };
+        let line_number = index + 1;
+        if line.contains(installer) {
+            job.installer_line.get_or_insert(line_number);
+            continue;
+        }
+        let uses_rust = rust_use.is_match(line);
+        if uses_rust {
+            job.first_rust_line.get_or_insert(line_number);
+        }
+        if uses_rust || pip_use.is_match(line) {
+            job.first_proxy_line.get_or_insert(line_number);
+        }
+    }
+
+    let mut issues = Vec::new();
+    for job in jobs {
+        let Some(rust_line) = job.first_rust_line else {
+            continue;
+        };
+        match (job.installer_line, job.first_proxy_line) {
+            (None, _) => issues.push(format!(
+                "{}:{rust_line}: job `{}` uses Rust without running `{TOOLCHAIN_INSTALLER}` first",
+                path.display(),
+                job.name
+            )),
+            (Some(installed), Some(proxy)) if proxy < installed => issues.push(format!(
+                "{}:{proxy}: job `{}` must run `{TOOLCHAIN_INSTALLER}` before its first cargo, rustc, or pip command",
+                path.display(),
+                job.name
+            )),
+            _ => {}
+        }
+    }
+    Ok(issues)
+}
+
+/// Check GitHub Actions workflows for the never-cancel concurrency policy and
+/// for an explicit pinned toolchain install in every job that uses Rust.
 pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     let files = workflow_files(root)?;
     if files.is_empty() {
@@ -222,8 +310,19 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
         )]);
     }
     let mut issues = Vec::new();
+    let mut needs_installer = false;
     for path in files {
         issues.extend(check_workflow_file(&path)?);
+        let content = fs::read_to_string(&path)?;
+        needs_installer |= content.contains(TOOLCHAIN_INSTALLER);
+        issues.extend(check_toolchain_install(&path, &content)?);
+    }
+    let installer = root.join(TOOLCHAIN_INSTALLER);
+    if needs_installer && !installer.is_file() {
+        issues.push(format!(
+            "{}: workflows run this script but it is missing",
+            installer.display()
+        ));
     }
     Ok(issues)
 }
@@ -408,6 +507,110 @@ mod tests {
                 .iter()
                 .any(|issue| issue.contains("inline-bad.yml") && issue.contains("queue: max"))
         );
+    }
+
+    fn write_installer(root: &Path) {
+        let dir = root.join(".github/scripts");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("install-rust-toolchain.sh"),
+            "#!/usr/bin/env bash\n",
+        )
+        .unwrap();
+    }
+
+    const INSTALL_STEP: &str = "      - name: Install the pinned Rust toolchain\n        shell: bash\n        run: bash .github/scripts/install-rust-toolchain.sh\n";
+
+    fn toolchain_workflow(steps: &str) -> String {
+        format!(
+            "name: CI\non: push\njobs:\n  build:\n    runs-on: macos-latest\n    steps:\n      - uses: actions/checkout@v7\n{steps}"
+        )
+    }
+
+    #[test]
+    fn rust_job_with_the_installer_first_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        write_installer(dir.path());
+        write_workflow(
+            dir.path(),
+            "ci.yml",
+            &toolchain_workflow(&format!(
+                "{INSTALL_STEP}      - run: python -m pip install --disable-pip-version-check -r requirements-dev.txt\n      - run: cargo build --locked\n"
+            )),
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn jobs_without_rust_need_no_installer() {
+        let dir = tempfile::tempdir().unwrap();
+        write_workflow(
+            dir.path(),
+            "ci.yml",
+            "name: CI\nenv:\n  CARGO_INCREMENTAL: '0'\non: push\njobs:\n  lint:\n    runs-on: ubuntu-24.04\n    steps:\n      # cargo is not used here\n      - name: Report on the cargo-free job\n        run: python -m pip install --disable-pip-version-check mypy\n",
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn rust_job_without_the_installer_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        write_installer(dir.path());
+        for (name, step) in [
+            ("cargo.yml", "      - run: cargo build --locked\n"),
+            (
+                "rustc.yml",
+                "      - run: |\n          rustc -vV > rustc.txt\n",
+            ),
+            ("source.yml", "      - run: sh install.sh --from-source\n"),
+            (
+                "target.yml",
+                "      - run: rustup target add wasm32-unknown-unknown\n",
+            ),
+        ] {
+            write_workflow(dir.path(), name, &toolchain_workflow(step));
+        }
+        let issues = check_workflows(dir.path()).unwrap();
+        assert_eq!(issues.len(), 4, "{issues:?}");
+        assert!(issues.iter().all(|issue| {
+            issue.contains("job `build` uses Rust without running")
+                && issue.contains("install-rust-toolchain.sh")
+        }));
+        assert!(issues.iter().any(|issue| issue.contains("cargo.yml:8:")));
+    }
+
+    #[test]
+    fn installer_after_pip_or_cargo_fails_per_job() {
+        let dir = tempfile::tempdir().unwrap();
+        write_installer(dir.path());
+        let mut body = toolchain_workflow(&format!(
+            "      - run: python -m pip install -r requirements-dev.txt\n{INSTALL_STEP}      - run: cargo build --locked\n"
+        ));
+        body.push_str(&format!(
+            "  later:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: cargo fmt --all -- --check\n{INSTALL_STEP}  fine:\n    runs-on: ubuntu-24.04\n    steps:\n{INSTALL_STEP}      - run: cargo test --locked\n"
+        ));
+        write_workflow(dir.path(), "ci.yml", &body);
+        let issues = check_workflows(dir.path()).unwrap();
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(issues[0].contains("ci.yml:8:") && issues[0].contains("job `build` must run"));
+        assert!(issues[1].contains("job `later` must run"));
+    }
+
+    #[test]
+    fn missing_installer_script_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        write_workflow(
+            dir.path(),
+            "ci.yml",
+            &toolchain_workflow(&format!(
+                "{INSTALL_STEP}      - run: cargo build --locked\n"
+            )),
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("workflows run this script but it is missing"));
     }
 
     fn write_advisory_fixture(root: &Path, deny: &str, ci: &str) {
