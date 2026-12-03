@@ -7,10 +7,11 @@ use openmls::prelude::tls_codec::Deserialize as _;
 use openmls::prelude::{
     BasicCredential, Ciphersuite, CredentialWithKey, GroupId, KeyPackage, KeyPackageIn,
     LeafNodeIndex, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
-    MlsMessageIn, ProcessedMessageContent, ProtocolVersion, StagedWelcome,
+    MlsMessageIn, ProcessedMessageContent, Proposal, ProtocolVersion, Sender, StagedWelcome,
 };
 use openmls_libcrux_crypto::Provider;
 use openmls_traits::OpenMlsProvider;
+use openmls_traits::random::OpenMlsRand as _;
 use openmls_traits::signatures::{Signer, SignerError};
 use openmls_traits::types::SignatureScheme;
 use sha2::{Digest, Sha256};
@@ -190,6 +191,21 @@ pub enum Incoming {
     },
     /// A Commit was verified and merged; the group is now at `epoch`.
     Commit { epoch: u64, removed_self: bool },
+    /// `sender` proposed its own removal. The proposal is stored and takes effect only when a
+    /// member's next Commit covers it. Until then this member cannot send application messages.
+    LeaveProposal { sender: String, epoch: u64 },
+}
+
+/// One `openmls` storage entry: an opaque key and value. Values hold private key material.
+pub type StorageEntry = (Vec<u8>, Vec<u8>);
+
+/// Draw a fresh 32-byte Ed25519 seed from the MLS provider's random source.
+pub fn generate_seed() -> Result<[u8; 32], ClientError> {
+    Provider::new()
+        .map_err(|error| ClientError::State(debug_detail(error)))?
+        .rand()
+        .random_array()
+        .map_err(|error| ClientError::State(debug_detail(error)))
 }
 
 /// One participant: Ed25519 identity, `openmls` provider state, and at most one group.
@@ -218,6 +234,132 @@ impl Member {
             credential,
             group: None,
         })
+    }
+
+    /// Rebuild a participant from entries written by [`Member::export_state`].
+    ///
+    /// `group_id` names the group to load, if the saved participant held one. A group id with no
+    /// loadable group in `entries` is an error, so a truncated or mismatched state is not mistaken
+    /// for a participant without a group.
+    pub fn restore(
+        principal: &str,
+        seed: [u8; 32],
+        entries: Vec<StorageEntry>,
+        group_id: Option<&str>,
+    ) -> Result<Self, ClientError> {
+        let mut member = Self::new(principal, seed)?;
+        member
+            .provider
+            .storage()
+            .values
+            .write()
+            .map_err(|_| ClientError::State("storage lock poisoned".to_owned()))?
+            .extend(entries);
+        if let Some(group_id) = group_id {
+            let group = MlsGroup::load(
+                member.provider.storage(),
+                &GroupId::from_slice(group_id.as_bytes()),
+            )
+            .map_err(|error| ClientError::State(debug_detail(error)))?
+            .ok_or_else(|| ClientError::State("saved group state is missing".to_owned()))?;
+            if group.own_leaf_node().is_some_and(|leaf| {
+                leaf.credential().serialized_content() != principal.as_bytes()
+                    || leaf.signature_key().as_slice() != member.identity.public_key()
+            }) {
+                return Err(ClientError::State(
+                    "saved group state belongs to another identity".to_owned(),
+                ));
+            }
+            member.group = Some(group);
+        }
+        Ok(member)
+    }
+
+    /// Every `openmls` storage entry, sorted by key.
+    ///
+    /// The entries hold private keys and epoch secrets. Together with the seed they are the whole
+    /// participant: whoever reads them can read and send as this member.
+    pub fn export_state(&self) -> Result<Vec<StorageEntry>, ClientError> {
+        let mut entries: Vec<StorageEntry> = self
+            .provider
+            .storage()
+            .values
+            .read()
+            .map_err(|_| ClientError::State("storage lock poisoned".to_owned()))?
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        entries.sort();
+        Ok(entries)
+    }
+
+    /// Whether a Commit staged by this member has been neither merged nor discarded.
+    pub fn has_pending_commit(&self) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|group| group.pending_commit().is_some())
+    }
+
+    /// Whether stored proposals wait for a Commit.
+    pub fn has_pending_proposals(&self) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(MlsGroup::has_pending_proposals)
+    }
+
+    /// Stage this member's own removal as a serialized Remove proposal (a `PrivateMessage`).
+    ///
+    /// A member cannot commit its own removal. The proposal takes effect when another member's
+    /// Commit covers it.
+    pub fn leave(&mut self) -> Result<Vec<u8>, ClientError> {
+        let provider = &self.provider;
+        let identity = &self.identity;
+        let group = active(&mut self.group)?;
+        group
+            .leave_group(provider, identity)
+            .map_err(|error| ClientError::State(debug_detail(error)))?
+            .to_bytes()
+            .map_err(|error| ClientError::State(debug_detail(error)))
+    }
+
+    /// Drop this member's own stored removal proposals after the relay refused to carry one.
+    ///
+    /// Other members' stored proposals are kept: a later Commit may reference them.
+    pub fn retract_leave(&mut self) -> Result<(), ClientError> {
+        let provider = &self.provider;
+        let group = active(&mut self.group)?;
+        let own = group.own_leaf_index();
+        let references: Vec<_> = group
+            .pending_proposals()
+            .filter(|proposal| matches!(proposal.sender(), Sender::Member(leaf) if *leaf == own))
+            .map(|proposal| proposal.proposal_reference_ref().clone())
+            .collect();
+        for reference in references {
+            group
+                .remove_pending_proposal(provider.storage(), &reference)
+                .map_err(|error| ClientError::State(debug_detail(error)))?;
+        }
+        Ok(())
+    }
+
+    /// The MLS group id of the held group, as text.
+    pub fn group_id(&self) -> Option<String> {
+        self.group
+            .as_ref()
+            .map(|group| String::from_utf8_lossy(group.group_id().as_slice()).into_owned())
+    }
+
+    /// Delete the held group's keys and secrets from this member's storage, active or not.
+    ///
+    /// The member can no longer read or send in that group. Roster membership is unchanged: only a
+    /// Commit removes a member. Unused KeyPackage keys are kept so a later Welcome still works.
+    pub fn forget_group(&mut self) -> Result<(), ClientError> {
+        if let Some(mut group) = self.group.take() {
+            group
+                .delete(self.provider.storage())
+                .map_err(|error| ClientError::State(debug_detail(error)))?;
+        }
+        Ok(())
     }
 
     /// The relay `principal_id` carried in this member's credential.
@@ -513,9 +655,250 @@ impl Member {
                     removed_self,
                 })
             }
+            ProcessedMessageContent::ProposalMessage(proposal) => {
+                // Only a member's own removal is stored. Any other stored proposal would ride
+                // along in this member's next Commit without the committer having chosen it.
+                let self_removal = matches!(
+                    (proposal.proposal(), proposal.sender()),
+                    (Proposal::Remove(remove), Sender::Member(leaf)) if remove.removed() == *leaf
+                );
+                if !self_removal {
+                    return Err(ClientError::Rejected(
+                        "only a member's own removal proposal is accepted by this client"
+                            .to_owned(),
+                    ));
+                }
+                group
+                    .store_pending_proposal(provider.storage(), *proposal)
+                    .map_err(|error| ClientError::State(debug_detail(error)))?;
+                Ok(Incoming::LeaveProposal { sender, epoch })
+            }
             _ => Err(ClientError::Rejected(
-                "standalone proposals are not accepted by this client".to_owned(),
+                "own or unsupported message content".to_owned(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed_of(name: &str) -> [u8; 32] {
+        Sha256::digest(format!("engine unit {name}")).into()
+    }
+
+    fn member(name: &str) -> Member {
+        Member::new(name, seed_of(name)).expect("member")
+    }
+
+    /// Alice, Bob, and Carol in one group at epoch 2.
+    fn trio() -> (Member, Member, Member) {
+        let (mut alice, mut bob, mut carol) = (member("alice"), member("bob"), member("carol"));
+        alice.create_group("room.unit").expect("create");
+        let staged = alice
+            .add_member("bob", &bob.key_package().expect("kp"))
+            .expect("add bob");
+        alice.confirm_commit().expect("confirm");
+        bob.join(&staged.welcome.expect("welcome").1).expect("join");
+        let staged = alice
+            .add_member("carol", &carol.key_package().expect("kp"))
+            .expect("add carol");
+        alice.confirm_commit().expect("confirm");
+        bob.process(&staged.commit).expect("bob follows");
+        carol
+            .join(&staged.welcome.expect("welcome").1)
+            .expect("join");
+        (alice, bob, carol)
+    }
+
+    #[test]
+    fn only_a_members_own_removal_proposal_is_stored() {
+        let (mut alice, mut bob, mut carol) = trio();
+        // Bob proposes removing Carol. Storing it would let it ride in Alice's next Commit.
+        let carol_leaf = bob.leaf_of("carol").expect("leaf");
+        let (proposal, _) = bob
+            .group
+            .as_mut()
+            .expect("group")
+            .propose_remove_member(&bob.provider, &bob.identity, carol_leaf)
+            .expect("propose");
+        let foreign = proposal.to_bytes().expect("bytes");
+        assert!(matches!(
+            alice.process(&foreign),
+            Err(ClientError::Rejected(_))
+        ));
+        assert!(!alice.has_pending_proposals());
+        // An add proposal is refused the same way.
+        let dave = member("dave");
+        let key_package = alice
+            .validate_key_package(&dave.key_package().expect("kp"), "dave")
+            .expect("valid");
+        let (proposal, _) = carol
+            .group
+            .as_mut()
+            .expect("group")
+            .propose_add_member(&carol.provider, &carol.identity, &key_package)
+            .expect("propose");
+        assert!(matches!(
+            alice.process(&proposal.to_bytes().expect("bytes")),
+            Err(ClientError::Rejected(_))
+        ));
+        assert!(!alice.has_pending_proposals());
+    }
+
+    #[test]
+    fn a_leave_proposal_is_stored_blocks_sending_and_is_committed() {
+        let (mut alice, mut bob, mut carol) = trio();
+        let leave = carol.leave().expect("leave");
+        assert_eq!(
+            alice.process(&leave).expect("stored"),
+            Incoming::LeaveProposal {
+                sender: "carol".to_owned(),
+                epoch: 2
+            }
+        );
+        assert!(alice.has_pending_proposals());
+        assert!(matches!(alice.encrypt(b"x"), Err(ClientError::State(_))));
+        // The author cannot read its own proposal back.
+        assert!(matches!(
+            carol.process(&leave),
+            Err(ClientError::Rejected(_))
+        ));
+        bob.process(&leave).expect("bob stores it too");
+        let staged = alice.self_update().expect("commit");
+        assert_eq!(alice.confirm_commit().expect("confirm"), 3);
+        assert_eq!(alice.members().expect("members"), ["alice", "bob"]);
+        assert!(!alice.has_pending_proposals());
+        bob.process(&staged.commit).expect("bob follows");
+        assert_eq!(bob.members().expect("members"), ["alice", "bob"]);
+        assert!(!bob.has_pending_proposals());
+    }
+
+    #[test]
+    fn a_withdrawn_leave_keeps_other_members_proposals() {
+        let (mut alice, mut bob, mut carol) = trio();
+        let bob_leave = bob.leave().expect("bob leaves");
+        alice.process(&bob_leave).expect("alice stores bob's");
+        carol.process(&bob_leave).expect("carol stores bob's");
+        // Alice starts to leave too, then the relay refuses to carry it.
+        alice.leave().expect("alice proposes");
+        alice.retract_leave().expect("withdraw");
+        assert!(alice.has_pending_proposals());
+        let staged = alice.self_update().expect("commit covers bob's leave");
+        alice.confirm_commit().expect("confirm");
+        assert_eq!(alice.members().expect("members"), ["alice", "carol"]);
+        carol.process(&staged.commit).expect("carol follows");
+        assert_eq!(carol.members().expect("members"), ["alice", "carol"]);
+        // With nothing of its own stored, withdrawing is a no-op.
+        carol.retract_leave().expect("nothing to withdraw");
+        assert!(matches!(
+            member("erin").retract_leave(),
+            Err(ClientError::NotInGroup)
+        ));
+        assert!(matches!(
+            member("erin").leave(),
+            Err(ClientError::NotInGroup)
+        ));
+    }
+
+    #[test]
+    fn exported_state_restores_the_same_member_and_refuses_another_identity() {
+        let (mut alice, mut bob, _carol) = trio();
+        let message = bob.encrypt(b"before restart").expect("encrypt");
+        let staged = alice.self_update().expect("stage");
+        assert!(alice.has_pending_commit());
+        let entries = alice.export_state().expect("export");
+        assert_eq!(entries, alice.export_state().expect("export is stable"));
+
+        // A restored member holds the same epoch, roster, authenticator, and staged Commit.
+        let mut restored = Member::restore(
+            "alice",
+            seed_of("alice"),
+            entries.clone(),
+            Some("room.unit"),
+        )
+        .expect("restore");
+        assert_eq!(restored.group_id().as_deref(), Some("room.unit"));
+        assert_eq!(restored.epoch().expect("epoch"), 2);
+        assert_eq!(
+            restored.safety_number().expect("number"),
+            alice.safety_number().expect("number")
+        );
+        assert!(restored.has_pending_commit());
+        assert!(matches!(
+            restored.process(&message).expect("decrypt"),
+            Incoming::Application { plaintext, .. } if plaintext == b"before restart"
+        ));
+        assert_eq!(restored.confirm_commit().expect("merge"), 3);
+        bob.process(&staged.commit).expect("bob follows");
+        let reply = restored.encrypt(b"after restart").expect("encrypt");
+        assert!(matches!(
+            bob.process(&reply).expect("decrypt"),
+            Incoming::Application { plaintext, .. } if plaintext == b"after restart"
+        ));
+
+        // Without a group id the entries load as a member with no group.
+        let bare = Member::restore("alice", seed_of("alice"), entries.clone(), None)
+            .expect("restore without group");
+        assert!(!bare.is_active());
+        assert!(!bare.has_pending_commit());
+        assert!(!bare.has_pending_proposals());
+        assert_eq!(bare.group_id(), None);
+        // The wrong principal, the wrong seed, another group id, and missing entries are refused.
+        for (principal, seed, entries, group) in [
+            ("mallory", seed_of("alice"), entries.clone(), "room.unit"),
+            ("alice", seed_of("mallory"), entries.clone(), "room.unit"),
+            ("alice", seed_of("alice"), entries.clone(), "room.other"),
+            ("alice", seed_of("alice"), Vec::new(), "room.unit"),
+        ] {
+            assert!(matches!(
+                Member::restore(principal, seed, entries, Some(group)),
+                Err(ClientError::State(_))
+            ));
+        }
+        assert!(matches!(
+            Member::restore("bad principal", seed_of("alice"), entries, None),
+            Err(ClientError::InvalidPrincipal)
+        ));
+    }
+
+    #[test]
+    fn forgetting_a_group_removes_its_secrets_and_allows_a_later_welcome() {
+        let (mut alice, mut bob, _carol) = trio();
+        let before = bob.export_state().expect("export").len();
+        bob.forget_group().expect("forget");
+        bob.forget_group().expect("forgetting twice is harmless");
+        assert!(!bob.is_active());
+        assert!(bob.export_state().expect("export").len() < before);
+        assert!(matches!(bob.encrypt(b"x"), Err(ClientError::NotInGroup)));
+        assert!(matches!(
+            Member::restore(
+                "bob",
+                seed_of("bob"),
+                bob.export_state().expect("export"),
+                Some("room.unit")
+            ),
+            Err(ClientError::State(_))
+        ));
+        // Alice removes Bob and adds him again from a new KeyPackage.
+        alice.remove_member("bob").expect("remove");
+        alice.confirm_commit().expect("confirm");
+        let staged = alice
+            .add_member("bob", &bob.key_package().expect("kp"))
+            .expect("add");
+        alice.confirm_commit().expect("confirm");
+        assert_eq!(
+            bob.join(&staged.welcome.expect("welcome").1).expect("join"),
+            4
+        );
+    }
+
+    #[test]
+    fn generated_seeds_differ() {
+        assert_ne!(
+            generate_seed().expect("seed"),
+            generate_seed().expect("seed")
+        );
     }
 }

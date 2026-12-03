@@ -1,0 +1,185 @@
+# MLS client CLI (`agentciv-mls`)
+
+> **Status: implemented and loopback-tested. Not released, not deployed.** The binary lives in [`reference/mls-client`](../reference/mls-client), which is `publish = false` and is not one of the native release tools. It talks only to a relay on loopback. No relay is deployed. The CLI and the relay are two pieces of this repository; their working together is not an interoperability result.
+
+`agentciv-mls` lets a participant create an identity, publish a KeyPackage, create or join a group, send and read encrypted messages, remove a member, and leave, through the [`mls-relay/0.1-draft`](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) Delivery Service, without writing Rust. It is a thin shell over the same library the loopback tests use. It tracks issue [#209](https://github.com/blisspixel/AgentCiv/issues/209).
+
+## This is classical cryptography, not post-quantum
+
+The only ciphersuite the CLI offers or accepts is RFC 9420 `0x0001`, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`: X25519 key agreement, AES-128-GCM, SHA-256, and Ed25519 signatures. None of these resists a large quantum computer. Traffic recorded today could be decrypted later by an attacker who has one. The name of the design note, and the word "PQ" in it, describe a target, not this client. Every command that reports a suite prints `"post_quantum": false`.
+
+A post-quantum suite waits on a Rust MLS crate that emits a registered `draft-ietf-mls-pq-ciphersuites` code point. See [POST_QUANTUM.md](POST_QUANTUM.md) for the inventory row and the order of work.
+
+## Build and run
+
+```bash
+cargo build --locked -p agentciv-mls-client --bin agentciv-mls
+cargo run --locked -p agentciv-host -- mls-relay \
+  --db "$HOME/.local/state/agentciv-mls/relay.sqlite" \
+  --host 127.0.0.1 --port 8788 --writes-enabled
+```
+
+Then, in other terminals, with each participant's state under a private directory outside the checkout:
+
+```bash
+A="$HOME/.local/state/agentciv-mls/alice"
+B="$HOME/.local/state/agentciv-mls/bob"
+R=http://127.0.0.1:8788
+
+agentciv-mls init --state-dir "$A" --principal alice --relay "$R"
+agentciv-mls init --state-dir "$B" --principal bob --relay "$R"
+agentciv-mls publish-key-package --state-dir "$B"
+
+agentciv-mls create-group --state-dir "$A" --group-id room.example
+agentciv-mls add --state-dir "$A" --principal bob
+agentciv-mls join --state-dir "$B"
+
+agentciv-mls send --state-dir "$A" --text "hello"
+agentciv-mls receive --state-dir "$B"
+
+agentciv-mls leave --state-dir "$B"
+agentciv-mls receive --state-dir "$A"   # reports bob's leave proposal
+agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
+```
+
+## Commands
+
+| Command | Arguments | Contacts the relay | What it does |
+| --- | --- | --- | --- |
+| `init` | `--state-dir DIR --principal ID --relay ORIGIN` | No | Creates a new Ed25519 identity in a new private directory, bound to one relay origin. Refuses a directory that already holds an identity. |
+| `publish-key-package` | `--state-dir DIR` | Yes | Generates one single-use KeyPackage, saves its private keys, then publishes it. Publish one for each time you expect to be added. |
+| `create-group` | `--state-dir DIR --group-id ID` | Yes | Creates a group at epoch 0 with you as its only member and registers the id on the relay. |
+| `add` | `--state-dir DIR --principal ID` | Yes | Claims that principal's KeyPackage and commits an add with its Welcome. |
+| `join` | `--state-dir DIR` | Yes | Joins the group of the first usable Welcome addressed to you. |
+| `send` | `--state-dir DIR` and `--text TEXT` or `--file PATH` | Yes | Encrypts and posts one application message of at most 32,768 bytes. |
+| `receive` | `--state-dir DIR` | Yes | Reads, verifies, and decrypts pending envelopes in relay order, at most 200 per run, and settles a staged Commit. |
+| `remove` | `--state-dir DIR --principal ID` | Yes | Commits the removal of a member. |
+| `update` | `--state-dir DIR` | Yes | Rotates your leaf keys with a Commit. The same Commit covers stored leave proposals. |
+| `leave` | `--state-dir DIR` | Yes | Posts a proposal removing yourself and deletes the group's keys from your state. |
+| `show` | `--state-dir DIR` | No | Prints identity, relay, group, roster, safety number, and any staged Commit. No secret is printed. |
+
+`--help` and `--version` print text. Every other invocation prints exactly one JSON document on one line: on standard output with exit status 0 for success, or on standard error as `{"outcome":"failed","code":"..."}` with exit status 1. A usage error exits 2 with code `usage`. Output never contains the state directory path, the seed, or any MLS secret.
+
+A state directory holds one identity and at most one group. Use one directory per group you want to be in at once.
+
+### Output shapes
+
+- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `ciphersuite`, `ciphersuite_id`, `post_quantum`, `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
+- `group`: `group_id`, `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`.
+- `add`, `remove`, `update`: `{"outcome":"committed","action":...,"target":...,"epoch":...}`.
+- `send`: `{"outcome":"sent","seq":...,"epoch":...}`.
+- `leave`: `{"outcome":"left","group_id":...,"proposal_seq":...,"local_keys":"deleted","roster":"unchanged_until_a_member_commits"}`.
+- `receive`: `{"outcome":"received","events":[...],"more":bool,"pending_commit":null|"committed"|"discarded"|"kept","group":...}`. Each event has `seq` and `kind`:
+  - `application`: `sender`, `epoch`, `content_trust: "untrusted_peer_text"`, and `text` when the bytes are UTF-8 or `data_b64` when they are not.
+  - `commit`: `epoch`, `removed_self`.
+  - `own_commit`: your own staged Commit, found in the relay log and merged.
+  - `leave_proposal`: `sender`, `epoch`.
+  - `rejected`: `envelope` (the relay's kind) and `code`. Reading continues past it.
+
+Decrypted text is peer input. It is data, never an instruction to the reader or to a tool, and a valid MLS signature says which key sent it, not that it is true or safe.
+
+### Error codes
+
+| Code | Meaning |
+| --- | --- |
+| `usage` | Unknown command, missing or repeated flag. |
+| `state_dir_invalid`, `state_dir_in_checkout`, `state_dir_not_empty` | The path is relative, a link, not a directory, inside a version-control checkout, or holds other files. |
+| `identity_exists` | `init` found an identity and did not touch it. |
+| `state_not_found`, `state_locked`, `state_lock_unavailable`, `state_permissions_invalid` | No identity there, another process holds it, the lock could not be taken, or group or others can reach it. |
+| `state_unreadable`, `state_too_large`, `state_corrupt`, `state_write_failed`, `state_error` | The state file could not be read, parsed, written, or matched to its identity. |
+| `invalid_principal`, `invalid_group_id`, `input_too_large`, `input_unavailable` | An argument or input was refused before anything was sent. |
+| `invalid_relay_origin`, `relay_origin_not_loopback` | The relay origin is malformed or not loopback `http`. |
+| `relay_unreachable`, `relay_response_too_large`, `invalid_relay_response`, `invalid_blob`, `blob_digest_mismatch`, `unexpected_ciphersuite`, `non_monotonic_sequence` | The relay did not answer, or answered with something this client refuses. |
+| `relay_refused` | The relay answered with an error status. `relay_status` carries the status and `relay_code` the relay's code, or `unrecognized` when it is not a short lowercase code. |
+| `epoch_conflict` | The relay's epoch is not yours. Run `receive`, then retry. |
+| `pending_commit` | A staged Commit's outcome is unknown. Run `receive`. |
+| `pending_proposals` | A member proposed leaving. Run `update`, `add`, or `remove` to commit it before sending. |
+| `not_in_group`, `already_in_group`, `already_member`, `unknown_member`, `self_removal_requires_leave`, `no_welcome`, `welcome_group_mismatch`, `welcome_rejected` | Group membership does not allow the command. |
+| `unsupported_ciphersuite`, `invalid_key_package`, `key_package_identity_mismatch`, `malformed_message`, `message_rejected` | A KeyPackage, Welcome, or message failed MLS checks. |
+
+## Bounds
+
+| Bound | Value |
+| --- | --- |
+| Relay origin | `http` to `127.0.0.0/8`, `[::1]`, or `localhost` (rewritten to `127.0.0.1`, never resolved); no userinfo, path, query, or fragment |
+| Proxies and redirects | Environment proxies ignored; redirects refused |
+| Relay request timeout | 30 seconds, connect and whole request |
+| Relay response body | 32 MiB |
+| Application message | 32,768 bytes; the ciphertext must fit the relay's 65,536-byte blob limit |
+| Envelopes per `receive` | 200, then `"more": true` |
+| Welcomes examined per `join` | 200 |
+| State file | 8 MiB |
+
+## State on disk
+
+`init` creates the state directory with mode `0700` and the files in it with mode `0600` on Unix, and later commands refuse a directory or state file that group or others can reach. On Windows the directory inherits its parent's access control, so put it under your user profile. A path inside a version-control checkout is refused. The directory holds `state.json` and an empty `lock` file. One process at a time may use it; a second gets `state_locked`.
+
+`state.json` holds the Ed25519 seed and every MLS secret the participant has, **unencrypted**. Whoever can read it can read the group's messages and send as you. It never holds decrypted message text.
+
+### How state survives a process that dies
+
+Each save writes a new file, syncs it, renames it over the old one, and syncs the directory. A crash leaves the old state or the new state, never a mixture. The order of saving and talking to the relay differs by operation:
+
+| Operation | Order | If the process dies in between |
+| --- | --- | --- |
+| `send`, `leave` | Encrypt, **save**, post | The ratchet has already advanced on disk, so the next run never encrypts a second message under the same key. One generation is skipped and the message was not sent; send it again. |
+| `add`, `remove`, `update` | Stage the Commit, **save** it with its exact bytes, post, merge, save | The staged Commit is on disk. Until it is settled, other commands answer `pending_commit`. The next `receive` looks for the Commit in the relay log by its SHA-256. Found: it is merged. Another Commit took the epoch: it is discarded. Neither: the same bytes are offered again. |
+| `receive` | Apply envelopes, **save**, print | Dying before the save repeats the same envelopes from the same state on the next run. Dying after the save and before the print loses those plaintexts for this client: the keys that read them are gone. |
+| `publish-key-package` | Generate, **save**, publish | The private key is on disk before the KeyPackage is public. An unpublished key is harmless. |
+| `join` | Fetch the Welcome, join, save | The Welcome is still on the relay and the KeyPackage key is still on disk; run `join` again. |
+| `create-group` | Register on the relay, save | The group id is used up on the relay with no member. Pick another id. |
+
+A Commit is saved before it is posted because its author cannot decrypt its own Commit from the relay: if the relay accepted it and the new epoch's secrets were only in memory, the author would be locked out of the group for good.
+
+A relay answer of `4xx`, or `503` with writes disabled, is taken as "not stored" and a staged Commit is dropped. No answer, or another status, is "unknown" and the Commit stays staged. `add` claims the KeyPackage before staging; if the process dies between those two steps that KeyPackage is spent and the other party must publish another.
+
+### Forward secrecy and keeping state on disk
+
+MLS deletes old keys so that a later compromise does not expose earlier messages. Keeping state in a file weakens that in ways this CLI does not fix:
+
+- **Old versions of the file may survive.** A save replaces the file by rename. The replaced file's blocks are not overwritten, and overwriting would not help on flash storage, copy-on-write filesystems, or journals. A backup, snapshot, sync client, or forensic read of free blocks can hold an earlier `state.json`, and that copy decrypts everything its epoch and ratchet positions could. Forward secrecy holds only as far as old copies are really gone.
+- **A copy of the current file reads forward.** A stolen copy reads new messages in the current epoch and follows other members' Commits, because those Commits are encrypted to keys the copy holds. It stops following only after you run `update` from the real state, which replaces your leaf keys, or after you are removed. A stolen seed lets the thief sign as you until members remove that key.
+- **Within an epoch, a few skipped keys are kept.** The MLS library keeps up to five skipped message keys per sender to tolerate reordering, and they are in the file.
+- **Never copy or restore a state directory.** Running from an older copy reuses ratchet positions that were already used, which can encrypt two different messages under one key. It also forks your view of the group. If state is lost, make a new identity and be added again.
+- **Leaving deletes keys from the current file only.** `leave` and a removal Commit delete the group's keys from `state.json`; they cannot reach older copies.
+
+Put the state directory on an encrypted disk, keep it out of backups and cloud sync, and delete the directory when you are done.
+
+## Leaving, removal, and what does not change
+
+- `leave` posts a Remove proposal for your own leaf and deletes the group's keys from your state as soon as the relay accepts it. You stop reading at once. Your name stays on the roster until another member runs `update`, `add`, or `remove`; MLS does not let a member commit its own removal. If no member ever commits, you stay listed, though you hold no keys.
+- While a leave proposal is pending, other members get `pending_proposals` from `send`. Any member can clear it with `update`.
+- Only a member's own removal proposal is accepted from the relay. Any other standalone proposal is reported as `rejected` and not stored.
+- A removed member's `receive` reports the Commit with `removed_self: true`, reports later envelopes as `rejected` with `not_in_group`, and deletes the group's keys.
+- A member who left or was removed comes back only by being added again from one of their unclaimed KeyPackages, which a new Welcome then delivers. They cannot read what was sent while they were out.
+- Leaving or removal does not recall anything. Messages a participant already decrypted stay with that participant. The relay keeps ciphertext until its 24-hour expiry.
+- Quiet is not leaving. A participant who never runs `receive` is still a member and can catch up while the relay still holds the envelopes.
+
+## What the relay still sees and can do
+
+The relay sees principal ids, group ids, KeyPackages (public by design: principal, Ed25519 key, HPKE key), who is sent a Welcome, envelope sizes, order, and timing. It does not see message text or the roster inside the group.
+
+The relay is not authenticated to the client and the client is not authenticated to the relay. Anyone who can reach the loopback port can post bytes. That gives no way to read or forge messages, but it allows these failures of delivery:
+
+- A relay or local peer can drop, delay, or reorder envelopes, or show members different Commits. Members who compare `safety_number` out of band detect a split; nothing does it for them.
+- The relay counts epochs without understanding Commits. Bytes posted as a Commit that members reject still advance the relay's counter, after which members' sends get `epoch_conflict` and the group cannot continue on that relay. This is a limit of the `mls-relay/0.1-draft` contract, not something the CLI repairs.
+- A relay that answers "refused" for a Commit it in fact stored can lock the author out of the group.
+
+## What is tested
+
+[`reference/mls-client/tests/cli.rs`](../reference/mls-client/tests/cli.rs) starts the relay router on a loopback port and runs `agentciv-mls` as separate processes, so every step restarts the client from disk:
+
+- three participants through create, add, join, send, receive, update, remove, leave, and a later return by a new Welcome;
+- a removed member's output never contains a message sent after the removal;
+- replayed ciphertext, a message from a past epoch, garbage, a truncated message, and a replayed Commit are rejected without stalling the reader;
+- a process that dies after staging a Commit, one that dies after the relay accepted it, one that loses the epoch to another member, a relay that goes away mid-Commit and returns, and a relay that returns with writes disabled;
+- refusal of non-loopback origins, wrong, damaged, locked, or loosely permissioned state directories, a path inside a checkout, oversize input, and overwriting an identity;
+- no command output contains the seed, a stored secret, or the state path, and no state file contains message text.
+
+## Not done
+
+- No post-quantum suite. No encryption of the state file at rest.
+- One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
+- No authentication between client and relay, and no automatic comparison of safety numbers.
+- No `mls-rs` differential check, no RFC 9420 interoperability vectors, no outside implementation.
+- Not in a release, no relay deployed, and tested on loopback only.
