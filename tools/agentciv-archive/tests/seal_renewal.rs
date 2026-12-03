@@ -1924,6 +1924,7 @@ fn weak_policy(entries: &[(&str, &str)]) -> SealPolicy {
             .map(|(alg, when)| ((*alg).to_owned(), secs(when)))
             .collect(),
         trust: Default::default(),
+        required_seal_keys: Vec::new(),
     }
 }
 

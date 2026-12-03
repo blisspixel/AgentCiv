@@ -139,6 +139,17 @@ struct PolicyDocument {
     weak_algorithms: Vec<WeakAlgorithmDocument>,
     #[serde(default)]
     time_anchor_trust: TrustDocument,
+    #[serde(default)]
+    required_seal_keys: Vec<RequiredKeyDocument>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequiredKeyDocument {
+    alg: SealAlgorithm,
+    key_id: String,
+    #[serde(rename = "note")]
+    _note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -166,7 +177,15 @@ struct RoughtimeDocument {
     public_key_b64: String,
 }
 
-/// Caller-supplied verification policy: weak-algorithm dates and time-anchor trust roots.
+/// A seal key the verifier requires in a seal set: an algorithm and a `key_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequiredSealKey {
+    pub alg: SealAlgorithm,
+    pub key_id: String,
+}
+
+/// Caller-supplied verification policy: weak-algorithm dates, time-anchor trust roots, and
+/// optionally the keys a seal set must carry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SealPolicy {
     /// Optional fixed evaluation time (POSIX seconds) for reproducible verification.
@@ -174,6 +193,10 @@ pub struct SealPolicy {
     /// `(algorithm name, weak from POSIX seconds)`. Names are seal algorithms or `ml-dsa-44`.
     pub weak_algorithms: Vec<(String, i64)>,
     pub trust: TimeAnchorTrust,
+    /// Keys pinned by the verifier for `verify_seal_set`. Empty for single-seal and chain
+    /// policies; `verify_seal_chain` refuses a policy that names any, because accepting one
+    /// chain would let the other members be stripped.
+    pub required_seal_keys: Vec<RequiredSealKey>,
 }
 
 impl SealPolicy {
@@ -185,7 +208,7 @@ impl SealPolicy {
             .map(|(_, when)| *when)
     }
 
-    fn weak_at(&self, alg: &str, time: i64) -> bool {
+    pub(crate) fn weak_at(&self, alg: &str, time: i64) -> bool {
         self.weak_after(alg).is_some_and(|when| when <= time)
     }
 }
@@ -243,10 +266,24 @@ pub fn parse_seal_policy(input: &str) -> Result<SealPolicy, SealError> {
             public_key,
         });
     }
+    let mut required_seal_keys: Vec<RequiredSealKey> = Vec::new();
+    for entry in document.required_seal_keys {
+        if required_seal_keys
+            .iter()
+            .any(|existing| existing.key_id == entry.key_id)
+        {
+            return Err(SealError::InvalidPolicy);
+        }
+        required_seal_keys.push(RequiredSealKey {
+            alg: entry.alg,
+            key_id: entry.key_id,
+        });
+    }
     Ok(SealPolicy {
         evaluation_time,
         weak_algorithms,
         trust,
+        required_seal_keys,
     })
 }
 
@@ -459,7 +496,7 @@ pub struct SealChainReport {
     pub authority_transferred: bool,
 }
 
-struct CheckedLink {
+pub(crate) struct CheckedLink {
     kind: &'static str,
     file_sha256: String,
     prior_seal_sha256: Option<String>,
@@ -471,7 +508,7 @@ struct CheckedLink {
     anchor: AnchorOutcome,
 }
 
-fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> {
+pub(crate) fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> {
     if input.len() > MAX_SEAL_BYTES {
         return Err(SealError::SealTooLarge);
     }
@@ -482,12 +519,14 @@ fn parse_renewal_document(input: &str) -> Result<ArchiveSealRenewal, SealError> 
     serde_json::from_value(value).map_err(|_| SealError::InvalidRenewalSchema)
 }
 
-fn check_renewal<V: SealVerifier + ?Sized>(
+/// Check one renewal link. With `trust = None` a present anchor is checked for structure and
+/// digest binding only (`not_attempted`), as the issuing self-check needs.
+pub(crate) fn check_renewal<V: SealVerifier + ?Sized>(
     summary: &RootDigestSummary,
     input: &str,
     expected_prior: &str,
     verifier: &V,
-    trust: &TimeAnchorTrust,
+    trust: Option<&TimeAnchorTrust>,
 ) -> Result<CheckedLink, SealError> {
     let renewal = parse_renewal_document(input)?;
     let (pubkey, signature) = check_signed_fields(
@@ -518,7 +557,7 @@ fn check_renewal<V: SealVerifier + ?Sized>(
         validate_time_anchor(anchor, &preimage_sha256)?;
     }
     verifier.verify(renewal.alg, &pubkey, preimage.as_bytes(), &signature)?;
-    let anchor = anchor_outcome(renewal.time_anchor.as_ref(), Some(trust));
+    let anchor = anchor_outcome(renewal.time_anchor.as_ref(), trust);
     if let Some(error) = anchor.failure() {
         return Err(error);
     }
@@ -573,8 +612,54 @@ fn check_original<V: SealVerifier + ?Sized>(
 /// authority must verify. These failures return `Err` with the link index. A chain that
 /// verifies but does not satisfy the policy returns `Ok` with `policy_satisfied = false` and
 /// a per-link `policy_failure`.
+///
+/// A policy with `required_seal_keys` is refused with
+/// `seal_set_policy_requires_verify_seal_set`: use [`crate::verify_seal_set`].
 pub fn verify_seal_chain<V: SealVerifier + ?Sized>(
     bundle_input: &str,
+    seal_input: &str,
+    renewal_inputs: &[&str],
+    policy: &SealPolicy,
+    evaluation_time: i64,
+    verifier: &V,
+) -> Result<SealChainReport, ChainError> {
+    if !policy.required_seal_keys.is_empty() {
+        return Err(ChainError {
+            link_index: 0,
+            error: SealError::SealSetPolicyNeedsSetVerification,
+        });
+    }
+    // Same check order as before seal sets existed: chain length, evaluation time, bundle.
+    if renewal_inputs.len() > MAX_RENEWALS {
+        return Err(ChainError {
+            link_index: MAX_RENEWALS + 1,
+            error: SealError::RenewalChainTooLong,
+        });
+    }
+    if format_utc_seconds(evaluation_time).is_none() {
+        return Err(ChainError {
+            link_index: 0,
+            error: SealError::InvalidEvaluationTime,
+        });
+    }
+    let summary = compute_root_digest(bundle_input).map_err(|error| ChainError {
+        link_index: 0,
+        error,
+    })?;
+    verify_chain_with_summary(
+        &summary,
+        seal_input,
+        renewal_inputs,
+        policy,
+        evaluation_time,
+        verifier,
+    )
+}
+
+/// [`verify_seal_chain`] over an already validated bundle summary, without the seal-set
+/// refusal. Used by the seal-set verifier for each member.
+pub(crate) fn verify_chain_with_summary<V: SealVerifier + ?Sized>(
+    summary: &RootDigestSummary,
     seal_input: &str,
     renewal_inputs: &[&str],
     policy: &SealPolicy,
@@ -587,7 +672,7 @@ pub fn verify_seal_chain<V: SealVerifier + ?Sized>(
     }
     let evaluation_text =
         format_utc_seconds(evaluation_time).ok_or(at(0)(SealError::InvalidEvaluationTime))?;
-    let summary = compute_root_digest(bundle_input).map_err(at(0))?;
+    let summary = summary.clone();
     let files: Vec<&str> = std::iter::once(seal_input)
         .chain(renewal_inputs.iter().copied())
         .collect();
@@ -602,8 +687,14 @@ pub fn verify_seal_chain<V: SealVerifier + ?Sized>(
     for (offset, input) in renewal_inputs.iter().enumerate() {
         let index = offset + 1;
         checked.push(
-            check_renewal(&summary, input, &hashes[index - 1], verifier, &policy.trust)
-                .map_err(at(index))?,
+            check_renewal(
+                &summary,
+                input,
+                &hashes[index - 1],
+                verifier,
+                Some(&policy.trust),
+            )
+            .map_err(at(index))?,
         );
     }
     let evidence: Vec<LinkEvidence> = checked

@@ -1,0 +1,14 @@
+{
+  "alg": "ed25519",
+  "file_seal_version": "agentciv-file-seal/0.1-draft",
+  "key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447",
+  "preimage_version": "agentciv-file-seal-v1",
+  "pubkey_b64": "LAXGEOGg+3pTJ9LcJ06+CpKAby3TD3zJvVJiG7kK9+E=",
+  "purpose": "agentciv-anything",
+  "sealed_at": "2026-12-02T00:00:00Z",
+  "signature_b64": "zzArhsAcnX4Sl9vwVz3U326WdsoL3MG3+u/OQhIrVL7axBiYONym88RdtvJb29p+giHu3xNjDibP9d+Ri1/dAw==",
+  "signer_note": "Public test key from archive-seal-crypto-vectors; not a project key.",
+  "subject_bytes": 266,
+  "subject_name": "SHA256SUMS",
+  "subject_sha256": "81e500039eeae4e65475e838382e5d7ad5d6c5b54a03c707c240fbf5767244ad"
+}

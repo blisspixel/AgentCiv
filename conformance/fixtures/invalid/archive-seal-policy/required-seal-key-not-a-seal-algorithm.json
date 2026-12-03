@@ -1,0 +1,9 @@
+{
+  "policy_version": "agentciv-archive-seal-policy/0.1-draft",
+  "required_seal_keys": [
+    {
+      "alg": "ml-dsa-44",
+      "key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447"
+    }
+  ]
+}

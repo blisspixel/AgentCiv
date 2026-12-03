@@ -1,22 +1,44 @@
 //! Optional offline utility. The written archive contract and schemas are authoritative.
 //! Nothing here authenticates a source, grants authority, fetches links, or executes records.
 
+pub mod file_seal;
+pub mod issue;
 mod json;
 pub mod peer_list;
+pub mod release_keys;
 pub mod renewal;
 pub mod seal;
 pub mod seal_crypto;
+pub mod seal_set;
 pub mod time_anchor;
 pub mod timestamp;
 
+pub use file_seal::{
+    FILE_SEAL_PREIMAGE_VERSION, FILE_SEAL_VERSION, FileSeal, FileSealError, FileSealExpectation,
+    FileSealOptions, FileSealPurpose, FileSealReport, IssuedFileSeal, MAX_SUBJECT_BYTES,
+    build_file_seal_preimage, check_file_seal, issue_file_seal, parse_file_seal, verify_file_seal,
+};
+pub use release_keys::{
+    FileSealSetReport, KEY_STATEMENT_VERSION, RELEASE_KEYS_VERSION, ReleaseKey, ReleaseKeySet,
+    ReleaseKeySetReport, ReleaseKeyStatus, parse_release_key_set, verify_file_seal_set,
+    verify_release_key_set,
+};
 pub use renewal::{
     ArchiveSealRenewal, ChainError, ChainLinkReport, MAX_RENEWALS, POLICY_VERSION,
-    RENEWAL_PREIMAGE_VERSION, RENEWAL_VERSION, SealChainReport, SealPolicy, build_renewal_preimage,
-    parse_seal_policy, seal_file_sha256, verify_seal_chain,
+    RENEWAL_PREIMAGE_VERSION, RENEWAL_VERSION, RequiredSealKey, SealChainReport, SealPolicy,
+    build_renewal_preimage, parse_seal_policy, seal_file_sha256, verify_seal_chain,
 };
 pub use seal::{inspect_seal_with_trust, verify_seal_envelope_with_trust};
+pub use seal_set::{
+    MAX_SEAL_SET_MEMBERS, RequiredKeyReport, SealSetMember, SealSetMemberReport, SealSetReport,
+    verify_seal_set,
+};
 pub use time_anchor::{TimeAnchorTrust, TimeAttestation};
 
+pub use issue::{
+    IssueError, IssueOptions, IssueReport, IssuedFile, KEY_FILE_VERSION, PublicKeySummary,
+    RECOMMENDED_ALGORITHM, SealKey, issue_renewal, issue_seal,
+};
 pub use seal::{
     ArchiveSeal, MAX_SEAL_BYTES, MAX_SIGNER_NOTE_BYTES, MAX_TIME_ANCHOR_AUTHORITY_BYTES,
     MAX_TIME_ANCHOR_PROOF_BYTES, PREIMAGE_VERSION, ROOT_DIGEST_PREFIX, RootDigestSummary,

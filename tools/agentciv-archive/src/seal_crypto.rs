@@ -1,9 +1,10 @@
 //! Cryptographic signature verification for detached archive root seals.
 //!
 //! The default build verifies `ed25519` seals with `ed25519-dalek` `verify_strict`.
-//! The opt-in `pq-seal` cargo feature adds FIPS 204 ML-DSA-65 (`ml-dsa-65`) and the
-//! RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` (`ed25519+ml-dsa-65`). Without that
-//! feature, and always for `slh-dsa-sha2-128s`, verification returns `unsupported_algorithm`.
+//! The opt-in `pq-seal` cargo feature adds FIPS 204 ML-DSA-65 (`ml-dsa-65`), the
+//! RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` (`ed25519+ml-dsa-65`), and FIPS 205
+//! SLH-DSA-SHA2-128s (`slh-dsa-sha2-128s`, pure, through the `fips205` crate). Without that
+//! feature, verification of those three algorithms returns `unsupported_algorithm`.
 //!
 //! A successful verification shows only that the holder of the private key matching the
 //! public key produced a signature over the exact preimage bytes. It does not establish
@@ -125,10 +126,42 @@ pub fn verify_composite_mldsa65_ed25519(
     }
 }
 
+/// Verify a FIPS 205 pure SLH-DSA-SHA2-128s signature (Algorithm 24 `slh_verify`) with
+/// application context `ctx`.
+///
+/// `pubkey` is the 32-byte FIPS 205 public key `PK.seed || PK.root` and `signature` the
+/// 7856-byte FIPS 205 signature. Any 32-byte value decodes as a public key, so a wrong key
+/// fails as `cryptographic_verification_failed`.
+#[cfg(feature = "pq-seal")]
+pub fn verify_slh_dsa_sha2_128s(
+    pubkey: &[u8],
+    message: &[u8],
+    ctx: &[u8],
+    signature: &[u8],
+) -> std::result::Result<(), SealError> {
+    use fips205::slh_dsa_sha2_128s::{PK_LEN, PublicKey, SIG_LEN};
+    use fips205::traits::{SerDes, Verifier};
+    if ctx.len() > MAX_CONTEXT_BYTES {
+        return Err(SealError::InvalidContextLength);
+    }
+    let pubkey: [u8; PK_LEN] = pubkey
+        .try_into()
+        .map_err(|_| SealError::InvalidPubkeyLength)?;
+    let signature: &[u8; SIG_LEN] = signature
+        .try_into()
+        .map_err(|_| SealError::InvalidSignatureLength)?;
+    let key = PublicKey::try_from_bytes(pubkey).map_err(|_| SealError::MalformedPublicKey)?;
+    if key.verify(message, signature, ctx) {
+        Ok(())
+    } else {
+        Err(SealError::CryptographicVerificationFailed)
+    }
+}
+
 /// Default seal verifier dispatching on [`SealAlgorithm`].
 ///
-/// Seals use an empty application context for both `ml-dsa-65` and `ed25519+ml-dsa-65`;
-/// the signed preimage already carries its own version line.
+/// Seals use an empty application context for `ml-dsa-65`, `ed25519+ml-dsa-65`, and
+/// `slh-dsa-sha2-128s`; the signed preimage already carries its own version line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DefaultSealVerifier;
 
@@ -148,11 +181,14 @@ impl SealVerifier for DefaultSealVerifier {
             SealAlgorithm::Ed25519MlDsa65 => {
                 verify_composite_mldsa65_ed25519(pubkey, preimage, b"", signature)
             }
-            #[cfg(not(feature = "pq-seal"))]
-            SealAlgorithm::MlDsa65 | SealAlgorithm::Ed25519MlDsa65 => {
-                Err(SealError::UnsupportedAlgorithm)
+            #[cfg(feature = "pq-seal")]
+            SealAlgorithm::SlhDsaSha2_128s => {
+                verify_slh_dsa_sha2_128s(pubkey, preimage, b"", signature)
             }
-            SealAlgorithm::SlhDsaSha2_128s => Err(SealError::UnsupportedAlgorithm),
+            #[cfg(not(feature = "pq-seal"))]
+            SealAlgorithm::MlDsa65
+            | SealAlgorithm::Ed25519MlDsa65
+            | SealAlgorithm::SlhDsaSha2_128s => Err(SealError::UnsupportedAlgorithm),
         }
     }
 }
