@@ -176,6 +176,7 @@ async fn fixed_actual_child_runs_once_and_history_denial_never_spawns() {
             write: true,
         }],
         charter: None,
+        discovery: Default::default(),
     })
     .await
     .unwrap();
@@ -226,6 +227,7 @@ async fn wrong_discovered_world_fails_child_without_silent_retry() {
             write: true,
         }],
         charter: None,
+        discovery: Default::default(),
     })
     .await
     .unwrap();

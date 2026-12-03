@@ -13,6 +13,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::peers::{
+    Clock, MAX_CACHE_SECONDS, PEERS_PATH, ReferralPreference, RoomKey, ServedPeers,
+};
 use crate::signature::{CLOCK_SKEW_SECONDS, NONCE_TTL_SECONDS, PREIMAGE_DOMAIN, RegisteredKey};
 use crate::store::{
     CheckpointError, CollaborateError, PrefixCondition, PrefixConditionError, ReadError, Store,
@@ -36,12 +39,27 @@ pub struct App {
     pub origin: String,
     pub credentials: Arc<[Credential]>,
     pub signing_keys: Arc<[RegisteredKey]>,
+    pub room_keys: Arc<[RoomKey]>,
+    pub referral_preference: Option<ReferralPreference>,
+    /// The verified peer list, when one is configured.
+    pub peers: Option<Arc<ServedPeers>>,
+    pub clock: Clock,
     pub store: Store,
+}
+
+impl App {
+    /// The peer list and the seconds it stays valid, or `None` when no list is configured
+    /// or its `not_after` has passed.
+    fn live_peers(&self) -> Option<(&ServedPeers, i64)> {
+        let served = self.peers.as_deref()?;
+        Some((served, served.remaining((self.clock)())?))
+    }
 }
 
 pub fn router(app: App) -> Router {
     Router::new()
         .route("/.well-known/agentciv", get(discover))
+        .route(PEERS_PATH, get(peer_list))
         .route("/submit", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
@@ -109,6 +127,23 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             capabilities.push(json!("world.charter"));
         }
     }
+    // `room_keys` and `referral_preference` are operator statements that stand without a list.
+    // `discovery.peers` is advertised only while a verified, unexpired list is served.
+    if !app.room_keys.is_empty() {
+        descriptor["room_keys"] = app.room_keys.iter().map(RoomKey::descriptor).collect();
+    }
+    if let Some(preference) = app.referral_preference {
+        descriptor["referral_preference"] = json!(preference.as_str());
+    }
+    if app.live_peers().is_some() {
+        endpoints["peers"] = json!(format!("{}{PEERS_PATH}", app.origin));
+        authentication["peers"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("discovery.peers"));
+        }
+    }
     if !app.signing_keys.is_empty() {
         let mut algorithms = Vec::new();
         for key in app.signing_keys.iter() {
@@ -140,6 +175,29 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         });
     }
     Json(descriptor).into_response()
+}
+
+/// `GET` or `HEAD /.well-known/agentciv-peers.json`: the operator's signed peer list, byte for
+/// byte. No request header or query changes the response, so a credential is never read. The
+/// cache lifetime never reaches past the list's `not_after`; after it the path is `404`.
+async fn peer_list(State(app): State<Arc<App>>) -> Response {
+    let Some((served, remaining)) = app.live_peers() else {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    };
+    let mut response = (StatusCode::OK, served.bytes.clone()).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&served.etag) {
+        headers.insert(header::ETAG, value);
+    }
+    let max_age = remaining.min(MAX_CACHE_SECONDS);
+    if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
+        headers.insert(header::CACHE_CONTROL, value);
+    }
+    response
 }
 
 /// `GET /charter`: the current charter bytes, unauthenticated, with a digest `ETag`.

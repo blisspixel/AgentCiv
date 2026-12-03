@@ -47,6 +47,10 @@
           "const": "not_granted",
           "description": "Optional. A grant in this world conveys no access to outside systems. The only accepted value is not_granted, and omitting the field does not grant that access."
         },
+        "peers": {
+          "const": "none",
+          "description": "Present with the discovery.peers capability (docs/PEER_LIST.md). The signed peer list is read without credentials, and a credential never changes its bytes."
+        },
         "signature": {
           "type": "object",
           "description": "Optional signed-request extension (docs/SIGNED_REQUESTS.md). Present only with the auth.signature capability. Bearer credentials stay accepted.",
@@ -93,6 +97,35 @@
       },
       "additionalProperties": true
     },
+    "room_keys": {
+      "type": "array",
+      "description": "Optional. Public keys the room uses only to sign discovery statements such as its peer list (docs/PEER_LIST.md): the current key plus any overlapping rotation key. Publishing a key is a statement by this origin, not proof of who holds it; a reader's first contact is trust on first use.",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "required": ["alg", "key_id", "public_key_b64"],
+        "properties": {
+          "alg": {"enum": ["ed25519+ml-dsa-65", "ed25519", "ml-dsa-65"]},
+          "key_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "lowercase_hex(SHA-256(utf8(alg) || \":\" || raw_public_key))"
+          },
+          "public_key_b64": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 2648,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "referral_preference": {
+      "enum": ["listing_welcome", "not_wanted"],
+      "description": "Optional. Whether the room welcomes being named in other rooms' peer lists. not_wanted is a request that compliant signers and readers honor, not enforcement. Omitting the field states no preference and is not a negative signal."
+    },
     "parent": {
       "type": "object",
       "required": ["world", "event"],
@@ -110,5 +143,20 @@
   "then": {
     "properties": {"authentication": {"required": ["signature"]}}
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "discovery.peers"}}},
+        "required": ["capabilities"]
+      },
+      "then": {
+        "required": ["room_keys"],
+        "properties": {
+          "endpoints": {"required": ["peers"]},
+          "authentication": {"required": ["peers"]}
+        }
+      }
+    }
+  ],
   "additionalProperties": true
 }

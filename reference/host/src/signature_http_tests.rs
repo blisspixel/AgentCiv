@@ -489,9 +489,13 @@ async fn signed_requests_authenticate_alongside_bearer_tokens() {
 #[tokio::test]
 async fn a_failed_self_test_withholds_one_algorithm() {
     let dir = tempdir().expect("temp");
-    let host = start_host(signed_config(dir.path()), &[SignatureAlg::Ed25519])
-        .await
-        .expect("host");
+    let host = start_host(
+        signed_config(dir.path()),
+        &[SignatureAlg::Ed25519],
+        crate::peers::system_clock(),
+    )
+    .await
+    .expect("host");
     let discovery = host.discovery.clone();
     tokio::task::spawn_blocking(move || {
         let http = client();
@@ -534,9 +538,13 @@ async fn a_failed_self_test_withholds_one_algorithm() {
 #[tokio::test]
 async fn a_host_whose_self_tests_all_fail_offers_bearer_only() {
     let dir = tempdir().expect("temp");
-    let host = start_host(signed_config(dir.path()), &SignatureAlg::ALL)
-        .await
-        .expect("host");
+    let host = start_host(
+        signed_config(dir.path()),
+        &SignatureAlg::ALL,
+        crate::peers::system_clock(),
+    )
+    .await
+    .expect("host");
     let discovery = host.discovery.clone();
     tokio::task::spawn_blocking(move || {
         let http = client();

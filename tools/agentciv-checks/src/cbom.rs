@@ -117,6 +117,18 @@ const ALG_ENUMS: &[AlgEnum] = &[
         surface: Some("Signed peer lists (verification)"),
     },
     AlgEnum {
+        path: "schemas/world.schema.json",
+        pointer: &[
+            "properties",
+            "room_keys",
+            "items",
+            "properties",
+            "alg",
+            "enum",
+        ],
+        surface: Some("Signed peer list serving (Rust host)"),
+    },
+    AlgEnum {
         path: "schemas/archive-seal-policy.schema.json",
         pointer: &[
             "properties",

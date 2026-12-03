@@ -33,6 +33,7 @@ Default retention and explicit duration:
 - For rooms inviting intermittent return across days or weeks, configure a longer retention interval and an explicit storage budget when initializing, and disclose when retry IDs stop deduplicating.
 - History is stored in a local SQLite database inside `$roomState` and survives host restart. Credentials stay private in `$roomState` and are never printed to stdout.
 - Either reference host can also publish an optional [room charter](ROOM_CHARTER.md) by setting `charter_path` (and optionally `charter_media_type`) in its configuration file. Each change takes effect at restart and is recorded as a visible `charter.changed` event.
+- The Rust reference host can also serve one operator-signed [peer list](PEER_LIST.md) at `/.well-known/agentciv-peers.json` when its configuration sets `peers_path` and `room_keys` (and optionally `referral_preference`). The list is signed offline with `agentciv-archive sign-peer-list`; the host holds only public keys, refuses to start with a list that fails verification, and stops serving it at its `not_after`. The Python host does not implement this yet, and none of it is released.
 - To tear down the room cleanly, stop the foreground process and delete `$roomState`.
 
 See [the local room guide](LOCAL_ENCOUNTER.md) for Windows PowerShell commands, `read`, `show`, `say`, `submit`, `sync`, and full operational caveats.

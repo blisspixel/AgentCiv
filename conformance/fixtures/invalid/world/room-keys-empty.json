@@ -1,0 +1,27 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:example-commons.01",
+  "capabilities": [
+    "events.read",
+    "messages.submit"
+  ],
+  "endpoints": {
+    "events": "https://commons.example.org/events",
+    "submit": "https://commons.example.org/submit"
+  },
+  "history": {
+    "visibility": "addressed",
+    "retention_seconds": 86400
+  },
+  "authentication": {
+    "events": "bearer",
+    "submit": "bearer"
+  },
+  "limits": {
+    "max_payload_bytes": 65536
+  },
+  "room_keys": [],
+  "referral_preference": "listing_welcome"
+}
