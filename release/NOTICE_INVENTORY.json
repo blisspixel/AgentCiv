@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "8bded7328430d1101f175311671beecf9c8705f07d4b8d2b62e4aa64157e0c87",
+  "source_lock_sha256": "651fc8942443a93ee8c51f1e43420ee4e42f7f468bf93708d0f179814f285a4a",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
-  "notices_sha256": "27e6136f91375a3e9485d1b3f7a39cfc025fc8de1bb44746ca35fe1936a8a7bd",
+  "notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
   "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -29,7 +29,7 @@
   "workspace_packages_excluded_from_third_party_inventory": [
     {
       "name": "agentciv-archive",
-      "version": "0.1.4"
+      "version": "0.1.5"
     },
     {
       "name": "agentciv-bulletin",
@@ -41,7 +41,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.4"
+      "version": "0.1.5"
     },
     {
       "name": "agentciv-directory",
@@ -49,7 +49,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.4"
+      "version": "0.1.5"
     },
     {
       "name": "agentciv-mls-client",
@@ -57,7 +57,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.4"
+      "version": "0.1.5"
     }
   ],
   "entries": [
@@ -17538,5 +17538,44 @@
     ],
     "rustsec_review": "cargo deny check advisories with deny.toml passes with the pin-project-lite and yoke-derive yanked-crate exceptions removed. No RustSec advisory names either package.",
     "release_scope": "pin-project-lite is compiled into every native release binary that uses tokio or reqwest; yoke-derive is a build-time proc macro. included_in_native_windows_metadata is unchanged for both entries. Native audit, candidate build products and publication remain separate gates."
+  },
+  "maintenance_v0_1_5": {
+    "reviewed": "2026-12-02",
+    "previous_release": "v0.1.4 at 66c175bf0d27fd908c32603dde9a755375abe3c8, lock 42b5b84c3e2fbe4dcab032ff9a193c550151c88861b4a3b429c1678d2aa5d744, notices d16a33d5e7f89917dd3a477600656b49e2168d46b985bfae97e0c451fcc2a464 (18726664 bytes), 272 registry packages.",
+    "previous_lock_sha256": "8bded7328430d1101f175311671beecf9c8705f07d4b8d2b62e4aa64157e0c87",
+    "current_lock_sha256": "651fc8942443a93ee8c51f1e43420ee4e42f7f468bf93708d0f179814f285a4a",
+    "lock_change": "Only the version lines of the four native release packages (agentciv-archive, agentciv-conformance, agentciv-host, agentciv-reader) changed from 0.1.4 to 0.1.5. No registry package, source, checksum, or dependency edge changed.",
+    "registry_graph_unchanged": true,
+    "compiler_upgrade": null,
+    "compiler": "Rust 1.100.0, unchanged since v0.1.4; rust-toolchain.toml and toolchain_file_sha256 are unchanged.",
+    "previous_notices_sha256": "27e6136f91375a3e9485d1b3f7a39cfc025fc8de1bb44746ca35fe1936a8a7bd",
+    "current_notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
+    "previous_notices_bytes": 20071759,
+    "current_notices_bytes": 20071759,
+    "notices_change": "Same-length substitution of v0.1.4 with v0.1.5 at byte 92 of the repository-written introduction (\"Inventory status: REVIEWED_COMPLETE for v0.1.5 exact-lock registry packages\"). The first notice section starts at byte 923, so every other byte, every byte offset, and every slice hash is unchanged. Earlier dependency_review and notice_review entries that say the introduction is preserved verbatim describe the file as of their own step.",
+    "inventory_steps_since_v0_1_4": [
+      "dependency_review_2026_12_01",
+      "dependency_review_2026_12_01_mls_client",
+      "dependency_review_2026_12_01_signed_requests",
+      "dependency_review_2026_12_02_conformance_signatures",
+      "dependency_review_2026_12_02_url",
+      "notice_review_2026_12_02_rfc_test_vectors",
+      "dependency_review_2026_12_02_archive_seal_issuing",
+      "dependency_review_2026_12_02_fips205",
+      "dependency_review_2026_12_02_rustls_prefer_post_quantum",
+      "dependency_review_2026_12_02_yanked_proc_macro_bumps"
+    ],
+    "retained_unreferenced_sections": "The aggregate still contains the superseded form_urlencoded 1.2.2, url 2.5.8, pin-project-lite 0.2.17 and yoke-derive 0.8.3 sections listed under retained_superseded_sections in dependency_review_2026_12_02_url and dependency_review_2026_12_02_yanked_proc_macro_bumps. No entry references them. A full regeneration that drops them is optional later work.",
+    "linked_crypto": {
+      "method": "cargo tree --locked -e normal --target all for each native release package on this lock, with the feature set the release workflow uses. This describes dependency graphs, not a per-symbol reading of the linked binaries.",
+      "agentciv-archive": "Built with --features pq-seal by the release and native audit workflows since #283. Graph: ed25519-dalek 3.0.0 with curve25519-dalek 5.1.0; ml-dsa 0.1.2 (alloc, rand_core, zeroize) with module-lattice 0.2.4, shake 0.1.0 and keccak 0.2.2; fips205 0.5.0 (slh-dsa-sha2-128s only) with sha2 0.10.9, sha3 0.10.9 and keccak 0.1.6; sha2 0.11.1; getrandom 0.4.3 (sys_rng); rand_core 0.10.1 and 0.6.4; zeroize 1.9.0. The binary can verify Ed25519, ML-DSA-65, composite ed25519+ml-dsa-65 and SLH-DSA-SHA2-128s seals and seal sets, and can generate keys and issue seals and renewals.",
+      "agentciv-host": "ed25519-dalek 3.0.0 with curve25519-dalek 5.1.0, and ml-dsa 0.1.2 (alloc) with module-lattice 0.2.4, shake 0.1.0 and keccak 0.2.2, for signed-request verification and its startup self-tests. No fips205.",
+      "agentciv-conformance": "ed25519-dalek 3.0.0 with curve25519-dalek 5.1.0, and ml-dsa 0.1.2 (alloc), to sign requests for the signed-request cases. rustls 0.23.46 with prefer-post-quantum over aws-lc-rs 1.18.1, so its HTTPS client offers the X25519MLKEM768 key share first. No fips205.",
+      "agentciv-reader": "Depends on the agentciv-archive library at default features (the archive binary is built in its own cargo invocation so feature unification does not reach the reader), so ed25519-dalek 3.0.0 and curve25519-dalek 5.1.0 are in its graph; no ml-dsa or fips205.",
+      "not_released": "agentciv-mls-client (publish = false, in no release asset) also sets rustls prefer-post-quantum.",
+      "limits": "ml-dsa 0.1.2 and fips205 0.5.0 are pre-1.0 crates. No module here is FIPS 140 validated, and no CNSA 2.0 alignment is claimed."
+    },
+    "rustsec_review": "Run on 2026-12-02 against this lock. cargo deny --locked check advisories with deny.toml (local cargo-deny 0.20.2; CI pins 0.22.2 and is the gate): advisories ok. cargo-audit 0.23.0 with a fresh RustSec advisory-db fetch (commit 95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b, 1596 advisories), which scans the whole lock without deny.toml: 8 vulnerabilities and 3 warnings, the same set recorded in dependency_review_2026_12_02_url apart from the yoke-derive yanked warning removed by dependency_review_2026_12_02_yanked_proc_macro_bumps. None of the 8 is in the normal dependency graph of a native release package: crypto-bigint 0.5.5 (RUSTSEC-2026-0387) and curve25519-dalek 4.1.3 (RUSTSEC-2026-0620) are lock-only; libcrux-hmac-drbg 0.0.1 (RUSTSEC-2026-0329) and libcrux-kem 0.0.9 (RUSTSEC-2026-0330, RUSTSEC-2026-0331) are in the publish = false mls-client graph with reviewed deny.toml exceptions; quinn-proto 0.11.18 (RUSTSEC-2026-0523, RUSTSEC-2026-0524) and quinn-udp 0.5.15 (RUSTSEC-2026-0538) are lock-only. Warnings: rustix 1.1.5 unsound xattr (RUSTSEC-2026-0486) is linked into agentciv-host through tempfile, and the host calls no xattr function; chrono 0.4.45 (RUSTSEC-2026-0543) and proc-macro-error2 2.0.1 (RUSTSEC-2026-0173) are unmaintained and outside the native release graphs. No advisory is reported for ed25519-dalek 3.0.0, curve25519-dalek 5.1.0, ml-dsa 0.1.2, fips205 0.5.0, rustls 0.23.46, aws-lc-rs 1.18.1 or url 2.5.9.",
+    "release_scope": "Reviewed native inventory for v0.1.5 source preparation. v0.1.5 is not released by this entry. The six-target native audit workflow, the exact-green-main release candidate, draft review and immutable publication remain separate gates. No project release key set exists yet, so this inventory makes no statement that v0.1.5 assets are sealed."
   }
 }
