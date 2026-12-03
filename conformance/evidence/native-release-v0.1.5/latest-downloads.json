@@ -1,0 +1,24 @@
+{
+  "observed_at": "2026-12-03T23:07:34.412301+00:00",
+  "source_commit": "d237593cf35c39fbcf70c7b53d12692b0e2fc116",
+  "version": "v0.1.5",
+  "url_pattern": "https://github.com/blisspixel/AgentCiv/releases/latest/download/NAME",
+  "all_match": true,
+  "assets": [
+    {
+      "name": "VERSION",
+      "sha256": "a4a9b871f9553af1e23a9e10f181ad553b893d89d9eba81d4cf55b39d012fd4a",
+      "exact_release_match": true
+    },
+    {
+      "name": "install.sh",
+      "sha256": "d1c6ddb54e3aaef65143899f6b6eb65072f8f274d49235685e7cee49fa196c27",
+      "exact_release_match": true
+    },
+    {
+      "name": "install.ps1",
+      "sha256": "49beaa5ae779a2f3a09ac16daec4ec4514ee322c3b0fb38057f0846e254e9ce4",
+      "exact_release_match": true
+    }
+  ]
+}

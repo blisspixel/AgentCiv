@@ -1,0 +1,41 @@
+{
+  "version": "v0.1.5",
+  "target": "x86_64-pc-windows-msvc",
+  "checked": [
+    {
+      "installed": "agentciv-archive.exe",
+      "asset": "agentciv-archive-v0.1.5-x86_64-pc-windows-msvc.exe",
+      "sha256": "a4aa9fe78faf86790fcd2b2238b7b65b551b8456d009ecac5f882afc0dc34faa"
+    },
+    {
+      "installed": "agentciv-reader.exe",
+      "asset": "agentciv-reader-v0.1.5-x86_64-pc-windows-msvc.exe",
+      "sha256": "a399fba1fc4f453d9c3beb42179c6aa319da7ba63851e4b935735d6e0b0a2333"
+    },
+    {
+      "installed": "agentciv-host.exe",
+      "asset": "agentciv-host-v0.1.5-x86_64-pc-windows-msvc.exe",
+      "sha256": "4b159a51a4f074b3b2f06497c163eaaf104f43c6c432a2f25172fdb85c87edc0"
+    },
+    {
+      "installed": "agentciv-conformance.exe",
+      "asset": "agentciv-conformance-v0.1.5-x86_64-pc-windows-msvc.exe",
+      "sha256": "a69d464a3334d27c56129a434c1df1fd0a6ae3926638d7946c1397a9929d9e9a"
+    },
+    {
+      "installed": "LICENSE",
+      "asset": "LICENSE",
+      "sha256": "63ae6284a7496c7d2bc2a49a947d8afafa42d16a6485d36255637facbababd2d"
+    },
+    {
+      "installed": "THIRD_PARTY_NOTICES.txt",
+      "asset": "THIRD_PARTY_NOTICES.txt",
+      "sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace"
+    },
+    {
+      "installed": "NOTICE_INVENTORY.json",
+      "asset": "NOTICE_INVENTORY.json",
+      "sha256": "11f9094f10ed25398aac23d1c71e3ba302f8b0092018b2215c07b67348f3640b"
+    }
+  ]
+}

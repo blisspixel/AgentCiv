@@ -1,0 +1,55 @@
+{
+  "observed_at": "2026-12-03T23:07:34.511376+00:00",
+  "tool": "GNU objdump (GNU Binutils) 2.47",
+  "scope": "Highest GLIBC_ dynamic symbol version referenced by each published GNU Linux binary. A static symbol reading; not execution on an older system and not a full linkage review.",
+  "binaries": [
+    {
+      "name": "agentciv-archive-v0.1.5-aarch64-unknown-linux-gnu",
+      "bytes": 7609856,
+      "sha256": "b5181d21850501a4a9784b231a3a3474e9a2b9ac6a11e8a13caf929d84e6fab0",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-archive-v0.1.5-x86_64-unknown-linux-gnu",
+      "bytes": 8510648,
+      "sha256": "5724f6a21f11882843e588790afbc38f9fcfb2b3d18379758ecb4ad2cf273922",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-conformance-v0.1.5-aarch64-unknown-linux-gnu",
+      "bytes": 11870432,
+      "sha256": "8c23caf2431829933d02fc60203e00a20b2714310759ff88e1ca61d9a12f76b0",
+      "highest_glibc_symbol_version": "2.38"
+    },
+    {
+      "name": "agentciv-conformance-v0.1.5-x86_64-unknown-linux-gnu",
+      "bytes": 13872344,
+      "sha256": "e6483e16a40ef4fc90260900f0fd5dfcd7d4c60473b3c69e1fae76dfbd59c28d",
+      "highest_glibc_symbol_version": "2.38"
+    },
+    {
+      "name": "agentciv-host-v0.1.5-aarch64-unknown-linux-gnu",
+      "bytes": 10510320,
+      "sha256": "d3f36cf22689f1c6afd24ec3c5ead5a0cd1b10a77c1bf6f33ff3f75e0fcce4e6",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-host-v0.1.5-x86_64-unknown-linux-gnu",
+      "bytes": 11564664,
+      "sha256": "4c19534e2b620d2599ce983c09ec7efcef52af9537b92486d6a995b153c06dca",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-reader-v0.1.5-aarch64-unknown-linux-gnu",
+      "bytes": 10232280,
+      "sha256": "9c50381d46d1579314c410d7c761630db156e283e70883e24d4c803744ea35ce",
+      "highest_glibc_symbol_version": "2.34"
+    },
+    {
+      "name": "agentciv-reader-v0.1.5-x86_64-unknown-linux-gnu",
+      "bytes": 11281944,
+      "sha256": "8230e652d7524c7899a2a0a1c2c47fd324358351ebb84625224faa8e0db0ff84",
+      "highest_glibc_symbol_version": "2.34"
+    }
+  ]
+}

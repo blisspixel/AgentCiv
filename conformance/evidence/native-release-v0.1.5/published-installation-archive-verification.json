@@ -1,0 +1,86 @@
+{
+  "observed_at": "2026-12-03T23:07:00.884541+00:00",
+  "run": 47223178486,
+  "source_commit": "d237593cf35c39fbcf70c7b53d12692b0e2fc116",
+  "scope": "Authenticated artifact API ZIP size and SHA-256 compared with API metadata; every ZIP file member compared byte for byte with the extracted copy retained under published-installation/. Covers the six installation artifacts and the published-release-seal artifact of the same run. ZIPs themselves are not retained.",
+  "all_match": true,
+  "artifacts": [
+    {
+      "artifact": "published-aarch64-apple-darwin",
+      "artifact_id": 15783255923,
+      "api_size_in_bytes": 85923,
+      "api_digest": "sha256:4578ceb91f7a0a1a027545af68eb0c1d205ccb80470b639cd3235d14f735b586",
+      "downloaded_bytes": 85923,
+      "downloaded_digest": "sha256:4578ceb91f7a0a1a027545af68eb0c1d205ccb80470b639cd3235d14f735b586",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-aarch64-pc-windows-msvc",
+      "artifact_id": 15782022951,
+      "api_size_in_bytes": 86044,
+      "api_digest": "sha256:0b8287494385f2867b3d770bca188a6cbf8608289160c8995f9f3a01da3217c8",
+      "downloaded_bytes": 86044,
+      "downloaded_digest": "sha256:0b8287494385f2867b3d770bca188a6cbf8608289160c8995f9f3a01da3217c8",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-aarch64-unknown-linux-gnu",
+      "artifact_id": 15781747948,
+      "api_size_in_bytes": 85957,
+      "api_digest": "sha256:3d4d4a797c3164aefbb0123d16ce1f579fbdce134e0c3e6b8a10ac4964c061cc",
+      "downloaded_bytes": 85957,
+      "downloaded_digest": "sha256:3d4d4a797c3164aefbb0123d16ce1f579fbdce134e0c3e6b8a10ac4964c061cc",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-release-seal",
+      "artifact_id": 15781179412,
+      "api_size_in_bytes": 22374,
+      "api_digest": "sha256:17d5bca14f5dfc339ccbf0e38b81a02efc31b10be5cb25fef73e6e454c58fe05",
+      "downloaded_bytes": 22374,
+      "downloaded_digest": "sha256:17d5bca14f5dfc339ccbf0e38b81a02efc31b10be5cb25fef73e6e454c58fe05",
+      "file_members": 4,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-x86_64-apple-darwin",
+      "artifact_id": 15781528605,
+      "api_size_in_bytes": 85801,
+      "api_digest": "sha256:0b5ff7f25eb4fa9570537dddeebc56cc44dd8ba6a83fb0eb123f507dfa5e9ba2",
+      "downloaded_bytes": 85801,
+      "downloaded_digest": "sha256:0b5ff7f25eb4fa9570537dddeebc56cc44dd8ba6a83fb0eb123f507dfa5e9ba2",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-x86_64-pc-windows-msvc",
+      "artifact_id": 15781737991,
+      "api_size_in_bytes": 86012,
+      "api_digest": "sha256:0bc2ac22928458fcb39571dfe93662a27658fd1516d8635dc574ce99a182431c",
+      "downloaded_bytes": 86012,
+      "downloaded_digest": "sha256:0bc2ac22928458fcb39571dfe93662a27658fd1516d8635dc574ce99a182431c",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    },
+    {
+      "artifact": "published-x86_64-unknown-linux-gnu",
+      "artifact_id": 15781044795,
+      "api_size_in_bytes": 85957,
+      "api_digest": "sha256:d86212890d80998a9f60f104874ba76e021dfee72bea176bf68db1e4d57a123c",
+      "downloaded_bytes": 85957,
+      "downloaded_digest": "sha256:d86212890d80998a9f60f104874ba76e021dfee72bea176bf68db1e4d57a123c",
+      "file_members": 27,
+      "all_members_match_extracted_packet_copy": true,
+      "match": true
+    }
+  ]
+}
