@@ -8,6 +8,7 @@ description = "Black-box HTTP Commons conformance runner"
 publish = false
 
 [dependencies]
+agentciv-archive = { path = "../../tools/agentciv-archive" }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 jsonschema = { version = "=0.63.1", default-features = false }
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"] }

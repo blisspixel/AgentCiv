@@ -822,6 +822,7 @@ fn run_case(
             trusted_key_ids: &trusted,
             previous: previous.as_deref(),
             expect_origin: options["expect_origin"].as_str(),
+            expect_world_id: None,
         },
         &DefaultSealVerifier,
     )
@@ -1073,6 +1074,55 @@ fn previous_list_must_parse_and_name_the_same_publisher() {
 }
 
 #[test]
+fn an_expected_world_id_and_raw_bytes_are_checked() {
+    let file = recorded();
+    let valid = case_input(
+        file["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["id"] == "valid-ed25519")
+            .unwrap(),
+    );
+    let check = |bytes: &[u8], world: Option<&str>| {
+        agentciv_archive::peer_list::verify_peer_list_bytes(
+            bytes,
+            &PeerListOptions {
+                now: parse_utc_seconds(NOW).unwrap(),
+                expect_origin: Some("https://commons.example.org"),
+                expect_world_id: world,
+                ..PeerListOptions::default()
+            },
+            &DefaultSealVerifier,
+        )
+        .map(|report| report.publisher_world_id)
+    };
+    let world = "civ:example-commons.01";
+    assert_eq!(check(valid.as_bytes(), Some(world)).unwrap(), world);
+    assert_eq!(check(valid.as_bytes(), None).unwrap(), world);
+    // The world binding is checked before any signature, so a forged list for another world
+    // never reports a signature result.
+    let mut forged: Value = serde_json::from_str(&valid).unwrap();
+    forged["signatures"][0]["key_id"] = "2".repeat(64).into();
+    for input in [valid.clone(), forged.to_string()] {
+        assert_eq!(
+            check(input.as_bytes(), Some("civ:another.room")),
+            Err(PeerListError::PublisherWorldMismatch)
+        );
+    }
+    assert_eq!(
+        PeerListError::PublisherWorldMismatch.code(),
+        "publisher_world_mismatch"
+    );
+    // The byte cap comes first, then UTF-8, then the ordinary checks.
+    let mut oversize = vec![0xff; MAX_PEER_LIST_BYTES + 1];
+    assert_eq!(check(&oversize, None), Err(PeerListError::TooLarge));
+    oversize.truncate(MAX_PEER_LIST_BYTES);
+    assert_eq!(check(&oversize, None), Err(PeerListError::InvalidJson));
+    assert_eq!(check(b"{}", None), Err(PeerListError::InvalidSchema));
+}
+
+#[test]
 fn error_codes_are_distinct_and_displayed() {
     let errors = [
         PeerListError::TooLarge,
@@ -1088,6 +1138,7 @@ fn error_codes_are_distinct_and_displayed() {
         PeerListError::SelfListed,
         PeerListError::DuplicateSigner,
         PeerListError::PublisherMismatch,
+        PeerListError::PublisherWorldMismatch,
         PeerListError::Signature(SealError::CryptographicVerificationFailed),
         PeerListError::UntrustedSigner,
         PeerListError::InvalidPrevious,

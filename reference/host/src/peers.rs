@@ -8,9 +8,11 @@
 //! with a fixed diagnostic. A list that expires while the host runs is no longer served or
 //! advertised.
 //!
-//! `agentciv-archive`'s `peer_list` module is the offline reader of the same contract. This
-//! host does not link that crate, so the checks are implemented again here against the shared
-//! schema, and the tests run both the recorded vectors and the schema fixtures through them.
+//! The checks themselves are `agentciv-archive`'s `peer_list::verify_peer_list`, the one
+//! implementation in this workspace, which the archive tool and the conformance runner also
+//! call. This host supplies only the signature backend: its own Ed25519, ML-DSA-65, and
+//! composite verifiers, the ones signed requests use, gated by the startup self-test. The
+//! archive library's opt-in `pq-seal` feature is therefore not needed here and is not enabled.
 //!
 //! Serving a list is a statement by the holder of the room key, not endorsement of a listed
 //! room, and it grants nothing. The host fetches no listed URL and contacts no other room.
@@ -19,10 +21,13 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use agentciv_archive::peer_list::{PeerListError, PeerListOptions, verify_peer_list_bytes};
+use agentciv_archive::seal::{SealAlgorithm, SealError, SealVerifier};
+use agentciv_archive::timestamp::parse_utc_seconds;
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,19 +36,11 @@ use crate::signature::{self, SignatureAlg};
 
 /// Path of the served list on the discovery origin.
 pub const PEERS_PATH: &str = "/.well-known/agentciv-peers.json";
-pub const PEER_LIST_PREIMAGE_VERSION: &str = "agentciv-peer-list-v1";
-/// Largest accepted list document, in bytes, including insignificant whitespace.
-pub const MAX_PEER_LIST_BYTES: usize = 128 * 1024;
-/// Longest accepted `not_after - issued_at`: 30 days.
-pub const MAX_VALIDITY_SECONDS: i64 = 30 * 86_400;
-/// How far `issued_at` may lie ahead of the host clock.
-pub const FUTURE_SKEW_SECONDS: i64 = 300;
+pub use agentciv_archive::peer_list::MAX_PEER_LIST_BYTES;
 /// Most room keys a world publishes: the current key plus overlapping rotation.
 pub const MAX_ROOM_KEYS: usize = 4;
 /// Longest `Cache-Control: max-age` sent with a list; it is never past `not_after`.
 pub const MAX_CACHE_SECONDS: i64 = 3600;
-
-const SCHEMA: &str = include_str!("../../../schemas/peer-list.schema.json");
 
 /// A room public key the operator configured. It verifies discovery statements only and is
 /// never accepted as a request signing key.
@@ -116,68 +113,7 @@ pub fn system_clock() -> Clock {
     })
 }
 
-/// Why a list is refused. The codes are the ones `docs/PEER_LIST.md` section 5 fixes, plus
-/// `publisher_world_mismatch` for the host's own world binding.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Refusal {
-    TooLarge,
-    InvalidJson,
-    InvalidSchema,
-    InvalidTimestamp,
-    InvalidValidityWindow,
-    ValidityWindowTooLong,
-    NonCanonicalOrigin,
-    ConsentAfterIssue,
-    DiscoveryUrlOriginMismatch,
-    SelfListed,
-    DuplicatePeer,
-    DuplicateSigner,
-    PublisherMismatch,
-    PublisherWorldMismatch,
-    InvalidBase64,
-    InvalidPubkeyLength,
-    InvalidSignatureLength,
-    KeyIdMismatch,
-    UnsupportedAlgorithm,
-    MalformedPublicKey,
-    VerificationFailed,
-    UntrustedSigner,
-    NotYetValid,
-    Expired,
-}
-
-impl Refusal {
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::TooLarge => "peer_list_too_large",
-            Self::InvalidJson => "invalid_json",
-            Self::InvalidSchema => "invalid_peer_list_schema",
-            Self::InvalidTimestamp => "invalid_timestamp",
-            Self::InvalidValidityWindow => "invalid_validity_window",
-            Self::ValidityWindowTooLong => "validity_window_too_long",
-            Self::NonCanonicalOrigin => "non_canonical_origin",
-            Self::ConsentAfterIssue => "consent_after_issue",
-            Self::DiscoveryUrlOriginMismatch => "discovery_url_origin_mismatch",
-            Self::SelfListed => "self_listed",
-            Self::DuplicatePeer => "duplicate_peer",
-            Self::DuplicateSigner => "duplicate_signer",
-            Self::PublisherMismatch => "publisher_mismatch",
-            Self::PublisherWorldMismatch => "publisher_world_mismatch",
-            Self::InvalidBase64 => "invalid_base64",
-            Self::InvalidPubkeyLength => "invalid_pubkey_length",
-            Self::InvalidSignatureLength => "invalid_signature_length",
-            Self::KeyIdMismatch => "key_id_mismatch",
-            Self::UnsupportedAlgorithm => "unsupported_algorithm",
-            Self::MalformedPublicKey => "malformed_public_key",
-            Self::VerificationFailed => "cryptographic_verification_failed",
-            Self::UntrustedSigner => "untrusted_signer",
-            Self::NotYetValid => "not_yet_valid",
-            Self::Expired => "expired",
-        }
-    }
-}
-
-/// What the caller expects of a list. None of it is read from the list itself.
+/// What the host expects of its own list. None of it is read from the list itself.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Expectation<'a> {
     /// Evaluation time in POSIX seconds.
@@ -202,226 +138,62 @@ pub struct Verified {
     pub content_sha256: String,
 }
 
-fn validator() -> &'static jsonschema::Validator {
-    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
-    VALIDATOR.get_or_init(|| {
-        let schema: Value = serde_json::from_str(SCHEMA).expect("bundled peer list schema parses");
-        jsonschema::options()
-            .should_validate_formats(true)
-            .build(&schema)
-            .expect("bundled peer list schema compiles")
+/// The host's signature backend for the shared list verifier: the verifiers signed requests
+/// use, minus any algorithm whose startup self-test failed.
+struct HostVerifier<'a> {
+    unavailable: &'a [SignatureAlg],
+}
+
+impl SealVerifier for HostVerifier<'_> {
+    fn verify(
+        &self,
+        alg: SealAlgorithm,
+        pubkey: &[u8],
+        preimage: &[u8],
+        signature: &[u8],
+    ) -> Result<(), SealError> {
+        let alg = SignatureAlg::parse(alg.as_str())
+            .filter(|alg| !self.unavailable.contains(alg))
+            .ok_or(SealError::UnsupportedAlgorithm)?;
+        // Only a lone Ed25519 key reports that it does not decode; a composite never names the
+        // failing component.
+        if alg == SignatureAlg::Ed25519 && !signature::public_key_is_valid(alg, pubkey) {
+            return Err(SealError::MalformedPublicKey);
+        }
+        if signature::verify_raw(alg, pubkey, signature, preimage) {
+            Ok(())
+        } else {
+            Err(SealError::CryptographicVerificationFailed)
+        }
+    }
+}
+
+/// Verify a peer list with the shared verifier, in the contract's order. The host keeps no
+/// earlier list, so the contract's rollback step, which compares against one, is a reader's
+/// check and is not requested here.
+pub fn verify(bytes: &[u8], expected: &Expectation<'_>) -> Result<Verified, PeerListError> {
+    let report = verify_peer_list_bytes(
+        bytes,
+        &PeerListOptions {
+            now: expected.now,
+            trusted_key_ids: expected.trusted_key_ids,
+            previous: None,
+            expect_origin: expected.origin,
+            expect_world_id: expected.world_id,
+        },
+        &HostVerifier {
+            unavailable: expected.unavailable,
+        },
+    )?;
+    Ok(Verified {
+        sequence: report.sequence,
+        not_after: parse_utc_seconds(&report.not_after).ok_or(PeerListError::InvalidTimestamp)?,
+        content_sha256: report.content_sha256,
     })
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// A string member of a schema-valid object, or the empty string when it is absent.
-fn text<'a>(value: &'a Value, member: &str) -> &'a str {
-    value[member].as_str().unwrap_or_default()
-}
-
-fn items<'a>(value: &'a Value, member: &str) -> &'a [Value] {
-    value[member].as_array().map_or(&[], Vec::as_slice)
-}
-
-fn time(value: &Value, member: &str) -> Result<i64, Refusal> {
-    signature::parse_not_after(text(value, member)).ok_or(Refusal::InvalidTimestamp)
-}
-
-/// Rules the schema pattern cannot state: no default port and no all-digit https host.
-fn check_origin(origin: &str) -> Result<(), Refusal> {
-    let (scheme, rest) = origin
-        .split_once("://")
-        .ok_or(Refusal::NonCanonicalOrigin)?;
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((host, port)) if !port.contains(']') => (host, Some(port)),
-        _ => (rest, None),
-    };
-    let default_port = if scheme == "https" { "443" } else { "80" };
-    let numeric_host = scheme == "https"
-        && host
-            .split('.')
-            .all(|label| label.bytes().all(|byte| byte.is_ascii_digit()));
-    if port == Some(default_port) || numeric_host {
-        return Err(Refusal::NonCanonicalOrigin);
-    }
-    Ok(())
-}
-
-/// The signed content shared by every signature: each line of the preimage except the final
-/// `<alg>` and `<key_id>` lines. `list` must already be valid against the schema.
-pub fn content(list: &Value) -> String {
-    let entries = items(list, "entries");
-    let mut lines = vec![
-        PEER_LIST_PREIMAGE_VERSION.to_owned(),
-        text(list, "list_version").to_owned(),
-        text(list, "content_trust").to_owned(),
-        text(list, "outside_systems").to_owned(),
-        text(list, "publisher_world_id").to_owned(),
-        text(list, "publisher_origin").to_owned(),
-        list["sequence"].as_u64().unwrap_or_default().to_string(),
-        text(list, "issued_at").to_owned(),
-        text(list, "not_after").to_owned(),
-        entries.len().to_string(),
-    ];
-    for entry in entries {
-        let key_ids: Vec<&str> = items(entry, "peer_key_ids")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
-        let consent = &entry["consent"];
-        lines.push("entry".to_owned());
-        lines.push(text(entry, "peer_origin").to_owned());
-        lines.push(text(entry, "discovery_url").to_owned());
-        lines.push(key_ids.join(","));
-        lines.push(text(consent, "method").to_owned());
-        lines.push(text(consent, "obtained_at").to_owned());
-        lines.push(text(consent, "statement").to_owned());
-        lines.push(text(consent, "evidence_sha256").to_owned());
-        lines.push(text(entry, "note").to_owned());
-    }
-    lines.iter().fold(String::new(), |mut output, line| {
-        output.push_str(line);
-        output.push('\n');
-        output
-    })
-}
-
-/// The exact UTF-8 bytes one signature covers: the content followed by `<alg>\n<key_id>\n`.
-pub fn preimage(list: &Value, alg: &str, key_id: &str) -> String {
-    format!("{}{alg}\n{key_id}\n", content(list))
-}
-
-/// Checks that need neither a key nor a clock: contract steps 1 to 7.
-fn parse(bytes: &[u8]) -> Result<Value, Refusal> {
-    if bytes.len() > MAX_PEER_LIST_BYTES {
-        return Err(Refusal::TooLarge);
-    }
-    let list = crate::validate::parse_unique_json(bytes).ok_or(Refusal::InvalidJson)?;
-    if !validator().is_valid(&list) {
-        return Err(Refusal::InvalidSchema);
-    }
-    let issued_at = time(&list, "issued_at")?;
-    let not_after = time(&list, "not_after")?;
-    if issued_at >= not_after {
-        return Err(Refusal::InvalidValidityWindow);
-    }
-    if not_after - issued_at > MAX_VALIDITY_SECONDS {
-        return Err(Refusal::ValidityWindowTooLong);
-    }
-    let publisher = text(&list, "publisher_origin");
-    check_origin(publisher)?;
-    let mut peers = BTreeSet::new();
-    for entry in items(&list, "entries") {
-        if time(&entry["consent"], "obtained_at")? > issued_at {
-            return Err(Refusal::ConsentAfterIssue);
-        }
-        let origin = text(entry, "peer_origin");
-        check_origin(origin)?;
-        let on_origin = text(entry, "discovery_url")
-            .strip_prefix(origin)
-            .is_some_and(|path| path.starts_with('/'));
-        if !on_origin {
-            return Err(Refusal::DiscoveryUrlOriginMismatch);
-        }
-        if origin == publisher {
-            return Err(Refusal::SelfListed);
-        }
-        if !peers.insert(origin) {
-            return Err(Refusal::DuplicatePeer);
-        }
-    }
-    let mut signers = BTreeSet::new();
-    for entry in items(&list, "signatures") {
-        if !signers.insert(text(entry, "key_id")) {
-            return Err(Refusal::DuplicateSigner);
-        }
-    }
-    Ok(list)
-}
-
-/// Contract step 9 for one signature.
-fn verify_signature(
-    list: &Value,
-    entry: &Value,
-    unavailable: &[SignatureAlg],
-) -> Result<(), Refusal> {
-    let alg_name = text(entry, "alg");
-    let alg = SignatureAlg::parse(alg_name).ok_or(Refusal::UnsupportedAlgorithm)?;
-    let public_key =
-        signature::canonical_b64decode(text(entry, "pubkey_b64")).ok_or(Refusal::InvalidBase64)?;
-    if public_key.len() != alg.public_key_len() {
-        return Err(Refusal::InvalidPubkeyLength);
-    }
-    let bytes = signature::canonical_b64decode(text(entry, "signature_b64"))
-        .ok_or(Refusal::InvalidBase64)?;
-    if bytes.len() != alg.signature_len() {
-        return Err(Refusal::InvalidSignatureLength);
-    }
-    let key_id = text(entry, "key_id");
-    if signature::key_id(alg, &public_key) != key_id {
-        return Err(Refusal::KeyIdMismatch);
-    }
-    if unavailable.contains(&alg) {
-        return Err(Refusal::UnsupportedAlgorithm);
-    }
-    // Only a lone Ed25519 key reports that it does not decode; a composite never names the
-    // failing component.
-    if alg == SignatureAlg::Ed25519 && !signature::public_key_is_valid(alg, &public_key) {
-        return Err(Refusal::MalformedPublicKey);
-    }
-    let message = preimage(list, alg_name, key_id);
-    if signature::verify_raw(alg, &public_key, &bytes, message.as_bytes()) {
-        Ok(())
-    } else {
-        Err(Refusal::VerificationFailed)
-    }
-}
-
-/// Verify a peer list in the contract's order. The host keeps no earlier list, so the
-/// contract's rollback step, which compares against one, is a reader's check and is not made
-/// here.
-pub fn verify(bytes: &[u8], expected: &Expectation<'_>) -> Result<Verified, Refusal> {
-    let list = parse(bytes)?;
-    if expected
-        .origin
-        .is_some_and(|origin| origin != text(&list, "publisher_origin"))
-    {
-        return Err(Refusal::PublisherMismatch);
-    }
-    if expected
-        .world_id
-        .is_some_and(|world| world != text(&list, "publisher_world_id"))
-    {
-        return Err(Refusal::PublisherWorldMismatch);
-    }
-    let signatures = items(&list, "signatures");
-    for entry in signatures {
-        verify_signature(&list, entry, expected.unavailable)?;
-    }
-    let trusted = |entry: &Value| {
-        expected
-            .trusted_key_ids
-            .iter()
-            .any(|key_id| key_id == text(entry, "key_id"))
-    };
-    if !expected.trusted_key_ids.is_empty() && !signatures.iter().any(trusted) {
-        return Err(Refusal::UntrustedSigner);
-    }
-    let not_after = time(&list, "not_after")?;
-    if expected.now < time(&list, "issued_at")? - FUTURE_SKEW_SECONDS {
-        return Err(Refusal::NotYetValid);
-    }
-    if expected.now > not_after {
-        return Err(Refusal::Expired);
-    }
-    Ok(Verified {
-        sequence: list["sequence"].as_u64().unwrap_or_default(),
-        not_after,
-        content_sha256: hex(&Sha256::digest(content(&list).as_bytes())),
-    })
 }
 
 /// A verified list held in memory: the operator file's exact bytes and when they stop being

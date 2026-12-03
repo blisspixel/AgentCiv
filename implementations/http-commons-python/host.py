@@ -780,6 +780,501 @@ def verify_signed_request(
     return key
 
 
+# Optional `discovery.peers`: serving one operator-signed peer list (docs/PEER_LIST.md).
+#
+# The operator signs the list offline. This process holds only the signed file and the room's
+# public keys, never a private key. It checks the file at startup in the order that document
+# fixes and refuses to start on any failure. This is a second implementation of those checks,
+# independent of the Rust verifier; the recorded vectors and schema fixtures hold both to one
+# answer. Serving a list is a statement by the holder of the room key, not endorsement of a
+# listed room, and it grants nothing. Nothing here fetches a listed URL.
+PEERS_PATH = "/.well-known/agentciv-peers.json"
+PEER_LIST_VERSION = "agentciv-peer-list/0.1-draft"
+PEER_LIST_DOMAIN = "agentciv-peer-list-v1"
+MAX_PEER_LIST_BYTES = 128 * 1024
+MAX_PEER_LIST_VALIDITY_SECONDS = 30 * 86400
+PEER_LIST_FUTURE_SKEW_SECONDS = 300
+MAX_PEER_LIST_SEQUENCE = 2**53 - 1
+MAX_ROOM_KEYS = 4
+MAX_PEER_CACHE_SECONDS = 3600
+REFERRAL_PREFERENCES = ("listing_welcome", "not_wanted")
+CONSENT_METHODS = ("peer_operator_agreed", "peer_published_preference", "same_operator")
+# The patterns of schemas/peer-list.schema.json without their anchors; each is matched whole.
+# A test compares them with the schema file.
+PEER_LIST_PATTERNS = {
+    "world_id": r"civ:[a-z0-9][a-z0-9._-]{0,63}",
+    "timestamp": r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+    "origin": (
+        r"(?:https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+        r"|http://(?:127\.0\.0\.1|\[::1\]))"
+        r"(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?"
+    ),
+    "discovery_url": (
+        r"(?:https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+"
+        r"|http://(?:127\.0\.0\.1|\[::1\]))"
+        r"(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?"
+        r"/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*"
+    ),
+    "text": "[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+",
+    "key_id": r"[0-9a-f]{64}",
+    "base64": r"[A-Za-z0-9+/]+={0,2}",
+}
+_PEER_LIST_FORMS = {name: re.compile(pattern) for name, pattern in PEER_LIST_PATTERNS.items()}
+
+
+class PeerListRefused(Exception):
+    """A list failed a check. `code` is one of the fixed codes of docs/PEER_LIST.md section 5."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class RoomKey:
+    """A room public key the operator configured. It verifies discovery statements only and is
+    never accepted as a request signing key."""
+
+    alg: str
+    public_key: bytes
+
+    @property
+    def key_id(self) -> str:
+        return signature_key_id(self.alg, self.public_key)
+
+    def descriptor(self) -> JsonObject:
+        return {
+            "alg": self.alg,
+            "key_id": self.key_id,
+            "public_key_b64": base64.b64encode(self.public_key).decode("ascii"),
+        }
+
+
+def _ed25519_decode(raw: bytes) -> tuple[int, int] | None:
+    """The curve point 32 bytes name, or None when no point has that y coordinate.
+
+    Like the Rust hosts' Ed25519 library, y is reduced modulo p. Whether the point is
+    acceptable as a key is a separate question (`_ed25519_small_order`).
+    """
+    p = _ED25519_P
+    if len(raw) != 32:
+        return None
+    y = (int.from_bytes(raw, "little") & ((1 << 255) - 1)) % p
+    xx = (y * y - 1) * pow(_ED25519_D * y * y + 1, p - 2, p) % p
+    x = pow(xx, (p + 3) // 8, p)
+    if (x * x - xx) % p:
+        x = x * _ED25519_SQRT_M1 % p
+    if (x * x - xx) % p:
+        return None
+    if x & 1 != raw[31] >> 7:
+        x = (p - x) % p
+    return (x, y)
+
+
+def _ed25519_small_order(point: tuple[int, int]) -> bool:
+    for _ in range(3):
+        point = _edwards_add(point, point)
+    return point == (0, 1)
+
+
+def room_key_decodes(key: RoomKey) -> bool:
+    """Whether raw public key bytes have the right length and decode for the algorithm."""
+    sizes = SIGNATURE_SIZES.get(key.alg)
+    if sizes is None or len(key.public_key) != sizes[0]:
+        return False
+    if key.alg == "ed25519":
+        return _ed25519_decode(key.public_key) is not None
+    if key.alg == HYBRID_ALG:
+        return _ed25519_decode(key.public_key[MLDSA65_PUBLIC_KEY_BYTES:]) is not None
+    return True
+
+
+def _wide_int(text: str) -> int | float:
+    """An integer the Rust parser keeps exactly, or the float it becomes there."""
+    value = int(text)
+    if -(2**63) <= value <= 2**64 - 1:
+        return value
+    return _finite_float(text)
+
+
+def parse_peer_list_json(body: bytes) -> object:
+    """Parse list bytes as the Rust verifier does, or raise `MalformedJson`.
+
+    Invalid UTF-8, a byte order mark, duplicate member names, non-finite numbers, lone
+    surrogates, and nesting past 127 levels are malformed. An integer outside the 64-bit
+    ranges becomes a float, which the schema step then refuses.
+    """
+    try:
+        value: object = json.loads(
+            body.decode("utf-8"),
+            parse_float=_finite_float,
+            parse_int=_wide_int,
+            parse_constant=_reject_constant,
+            object_pairs_hook=_unique_object_pairs,
+        )
+    except (ValueError, OverflowError, RecursionError):
+        raise MalformedJson from None
+    if not _well_formed(value, 1):
+        raise MalformedJson
+    return value
+
+
+def _matches(form: str, value: object, longest: int | None = None) -> bool:
+    return (
+        isinstance(value, str)
+        and (longest is None or len(value) <= longest)
+        and _PEER_LIST_FORMS[form].fullmatch(value) is not None
+    )
+
+
+def _members(value: object, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> JsonObject | None:
+    """`value` as an object holding every required member and no unknown one."""
+    found = as_object(value)
+    if found is None or any(name not in found for name in required):
+        return None
+    if any(name not in required and name not in optional for name in found):
+        return None
+    return found
+
+
+def _schema_timestamp(value: object) -> bool:
+    """The schema's timestamp: the fixed form, naming a calendar date and a time of day.
+
+    As in the Rust schema validator, `23:59:60` is a well-formed time; it and years before
+    1970 are refused later as `invalid_timestamp`.
+    """
+    if not isinstance(value, str) or not _matches("timestamp", value):
+        return False
+    year, month, day = int(value[0:4]), int(value[5:7]), int(value[8:10])
+    hour, minute, second = int(value[11:13]), int(value[14:16]), int(value[17:19])
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    days = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    if not 1 <= month <= 12 or not 1 <= day <= days[month - 1] or hour > 23 or minute > 59:
+        return False
+    return second <= 59 or (second == 60 and hour == 23 and minute == 59)
+
+
+def _schema_text(value: object) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= 280 and _matches("text", value)
+
+
+def _schema_entry(value: object) -> bool:
+    entry = _members(value, ("peer_origin", "discovery_url", "consent"), ("peer_key_ids", "note"))
+    if entry is None:
+        return False
+    consent = _members(entry["consent"], ("method", "obtained_at", "statement"), ("evidence_sha256",))
+    if consent is None:
+        return False
+    if consent["method"] not in CONSENT_METHODS or not isinstance(consent["method"], str):
+        return False
+    if not _schema_timestamp(consent["obtained_at"]) or not _schema_text(consent["statement"]):
+        return False
+    if "evidence_sha256" in consent and not _matches("key_id", consent["evidence_sha256"]):
+        return False
+    if "peer_key_ids" in entry:
+        key_ids = entry["peer_key_ids"]
+        if not isinstance(key_ids, list) or not 1 <= len(key_ids) <= 4:
+            return False
+        if not all(_matches("key_id", item) for item in key_ids) or len(set(key_ids)) != len(key_ids):
+            return False
+    if "note" in entry and not _schema_text(entry["note"]):
+        return False
+    return _matches("origin", entry["peer_origin"], 256) and _matches("discovery_url", entry["discovery_url"], 512)
+
+
+def _schema_signature(value: object) -> bool:
+    signature = _members(value, ("alg", "key_id", "pubkey_b64", "signature_b64"))
+    if signature is None:
+        return False
+    alg = signature["alg"]
+    if not isinstance(alg, str) or alg not in SIGNATURE_SIZES or not _matches("key_id", signature["key_id"]):
+        return False
+    pubkey, raw = signature["pubkey_b64"], signature["signature_b64"]
+    return (
+        isinstance(pubkey, str)
+        and isinstance(raw, str)
+        and len(pubkey) >= 4
+        and len(raw) >= 4
+        and _matches("base64", pubkey, 2648)
+        and _matches("base64", raw, 4500)
+    )
+
+
+def peer_list_schema_valid(value: object) -> bool:
+    """Whether `value` is valid against schemas/peer-list.schema.json, written out by hand
+    because this process imports no schema library."""
+    required = (
+        "list_version", "content_trust", "outside_systems", "publisher_world_id", "publisher_origin",
+        "sequence", "issued_at", "not_after", "entries", "signatures",
+    )
+    found = _members(value, required)
+    if found is None:
+        return False
+    sequence, entries, signatures = found["sequence"], found["entries"], found["signatures"]
+    if (
+        found["list_version"] != PEER_LIST_VERSION
+        or found["content_trust"] != "untrusted_peer_list"
+        or found["outside_systems"] != "not_granted"
+        or not _matches("world_id", found["publisher_world_id"])
+        or not _matches("origin", found["publisher_origin"], 256)
+        or type(sequence) is not int
+        or not 1 <= sequence <= MAX_PEER_LIST_SEQUENCE
+        or not _schema_timestamp(found["issued_at"])
+        or not _schema_timestamp(found["not_after"])
+    ):
+        return False
+    if not isinstance(entries, list) or len(entries) > 32 or not all(_schema_entry(item) for item in entries):
+        return False
+    return (
+        isinstance(signatures, list)
+        and 1 <= len(signatures) <= 4
+        and all(_schema_signature(item) for item in signatures)
+    )
+
+
+def _peer_origin_canonical(origin: str) -> bool:
+    """Rules the schema pattern cannot state: no default port and no all-digit https host."""
+    scheme, _, rest = origin.partition("://")
+    host, separator, port = rest.rpartition(":")
+    if not separator or "]" in port:
+        host, port = rest, ""
+    if port == ("443" if scheme == "https" else "80"):
+        return False
+    return not (scheme == "https" and all(label.isascii() and label.isdigit() for label in host.split(".")))
+
+
+def _text_of(value: JsonObject, member: str) -> str:
+    """A string member of a schema-valid object, or the empty string when it is absent."""
+    found = value.get(member, "")
+    return found if isinstance(found, str) else ""
+
+
+def _objects_of(value: JsonObject, member: str) -> list[JsonObject]:
+    found = value.get(member)
+    items = found if isinstance(found, list) else []
+    return [item for item in (as_object(entry) for entry in items) if item is not None]
+
+
+def peer_list_content(document: JsonObject) -> str:
+    """The signed content shared by every signature: each preimage line except the final
+    `<alg>` and `<key_id>` lines. `document` must already be valid against the schema."""
+    entries = _objects_of(document, "entries")
+    lines = [
+        PEER_LIST_DOMAIN,
+        _text_of(document, "list_version"),
+        _text_of(document, "content_trust"),
+        _text_of(document, "outside_systems"),
+        _text_of(document, "publisher_world_id"),
+        _text_of(document, "publisher_origin"),
+        str(document["sequence"]),
+        _text_of(document, "issued_at"),
+        _text_of(document, "not_after"),
+        str(len(entries)),
+    ]
+    for entry in entries:
+        consent = as_object(entry["consent"]) or {}
+        key_ids = entry.get("peer_key_ids")
+        lines += [
+            "entry",
+            _text_of(entry, "peer_origin"),
+            _text_of(entry, "discovery_url"),
+            ",".join(str(item) for item in key_ids) if isinstance(key_ids, list) else "",
+            _text_of(consent, "method"),
+            _text_of(consent, "obtained_at"),
+            _text_of(consent, "statement"),
+            _text_of(consent, "evidence_sha256"),
+            _text_of(entry, "note"),
+        ]
+    return "".join(line + "\n" for line in lines)
+
+
+def peer_list_preimage(document: JsonObject, alg: str, key_id: str) -> bytes:
+    """The exact bytes one signature covers: the content, then `<alg>` and `<key_id>` lines."""
+    return f"{peer_list_content(document)}{alg}\n{key_id}\n".encode("utf-8")
+
+
+def _peer_list_time(text: str) -> int:
+    seconds = parse_not_after(text)
+    if seconds is None:
+        raise PeerListRefused("invalid_timestamp")
+    return seconds
+
+
+def parse_peer_list(body: bytes) -> JsonObject:
+    """Checks that need neither a key nor a clock: contract steps 1 to 7."""
+    if len(body) > MAX_PEER_LIST_BYTES:
+        raise PeerListRefused("peer_list_too_large")
+    try:
+        parsed = parse_peer_list_json(body)
+    except MalformedJson:
+        raise PeerListRefused("invalid_json") from None
+    document = as_object(parsed)
+    if document is None or not peer_list_schema_valid(document):
+        raise PeerListRefused("invalid_peer_list_schema")
+    issued_at = _peer_list_time(_text_of(document, "issued_at"))
+    not_after = _peer_list_time(_text_of(document, "not_after"))
+    if issued_at >= not_after:
+        raise PeerListRefused("invalid_validity_window")
+    if not_after - issued_at > MAX_PEER_LIST_VALIDITY_SECONDS:
+        raise PeerListRefused("validity_window_too_long")
+    publisher = _text_of(document, "publisher_origin")
+    if not _peer_origin_canonical(publisher):
+        raise PeerListRefused("non_canonical_origin")
+    peers: set[str] = set()
+    for entry in _objects_of(document, "entries"):
+        if _peer_list_time(_text_of(as_object(entry["consent"]) or {}, "obtained_at")) > issued_at:
+            raise PeerListRefused("consent_after_issue")
+        origin = _text_of(entry, "peer_origin")
+        if not _peer_origin_canonical(origin):
+            raise PeerListRefused("non_canonical_origin")
+        if not _text_of(entry, "discovery_url").startswith(origin + "/"):
+            raise PeerListRefused("discovery_url_origin_mismatch")
+        if origin == publisher:
+            raise PeerListRefused("self_listed")
+        if origin in peers:
+            raise PeerListRefused("duplicate_peer")
+        peers.add(origin)
+    signers: set[str] = set()
+    for signature in _objects_of(document, "signatures"):
+        key_id = _text_of(signature, "key_id")
+        if key_id in signers:
+            raise PeerListRefused("duplicate_signer")
+        signers.add(key_id)
+    return document
+
+
+def _strict_ed25519(public_key: bytes, signature: bytes) -> bool:
+    """What strict Ed25519 verification refuses beyond the equation: a key or an `R` of small
+    order. The `cryptography` backend checks neither."""
+    key_point = _ed25519_decode(public_key)
+    if key_point is None or _ed25519_small_order(key_point):
+        return False
+    commitment = _ed25519_decode(signature[:32])
+    return commitment is None or not _ed25519_small_order(commitment)
+
+
+def _verify_peer_list_signature(
+    document: JsonObject, entry: JsonObject, verifiers: Mapping[str, SignatureCheck]
+) -> None:
+    """Contract step 9 for one signature."""
+    alg, key_id = _text_of(entry, "alg"), _text_of(entry, "key_id")
+    sizes = SIGNATURE_SIZES[alg]
+    public_key = canonical_b64decode(_text_of(entry, "pubkey_b64"))
+    if public_key is None:
+        raise PeerListRefused("invalid_base64")
+    if len(public_key) != sizes[0]:
+        raise PeerListRefused("invalid_pubkey_length")
+    signature = canonical_b64decode(_text_of(entry, "signature_b64"))
+    if signature is None:
+        raise PeerListRefused("invalid_base64")
+    if len(signature) != sizes[1]:
+        raise PeerListRefused("invalid_signature_length")
+    if signature_key_id(alg, public_key) != key_id:
+        raise PeerListRefused("key_id_mismatch")
+    check = verifiers.get(alg)
+    if check is None:
+        raise PeerListRefused("unsupported_algorithm")
+    # Only a lone Ed25519 key reports that it does not decode; a composite never names the
+    # failing component.
+    if alg == "ed25519" and _ed25519_decode(public_key) is None:
+        raise PeerListRefused("malformed_public_key")
+    if alg == "ed25519":
+        strict = _strict_ed25519(public_key, signature)
+    elif alg == HYBRID_ALG:
+        strict = _strict_ed25519(public_key[MLDSA65_PUBLIC_KEY_BYTES:], signature[MLDSA65_SIGNATURE_BYTES:])
+    else:
+        strict = True
+    if not strict or not check(public_key, signature, peer_list_preimage(document, alg, key_id)):
+        raise PeerListRefused("cryptographic_verification_failed")
+
+
+@dataclass(frozen=True)
+class VerifiedPeerList:
+    sequence: int
+    # Last second the list is valid, as Unix time.
+    not_after: int
+    # SHA-256 of the signed content, independent of who signed.
+    content_sha256: str
+
+
+def verify_peer_list(
+    body: bytes,
+    *,
+    now: int,
+    world_id: str | None = None,
+    origin: str | None = None,
+    trusted_key_ids: Sequence[str] = (),
+    verifiers: Mapping[str, SignatureCheck] | None = None,
+) -> VerifiedPeerList:
+    """Verify a peer list in the contract's order, or raise `PeerListRefused`.
+
+    `verifiers` defaults to the ones that passed this process's startup self-test; an
+    algorithm without one is `unsupported_algorithm`. The host keeps no earlier list, so the
+    contract's rollback step, which compares against one, is a reader's check and is not made.
+    """
+    document = parse_peer_list(body)
+    if origin is not None and origin != document["publisher_origin"]:
+        raise PeerListRefused("publisher_mismatch")
+    if world_id is not None and world_id != document["publisher_world_id"]:
+        raise PeerListRefused("publisher_world_mismatch")
+    signatures = _objects_of(document, "signatures")
+    for entry in signatures:
+        _verify_peer_list_signature(document, entry, VERIFIERS if verifiers is None else verifiers)
+    if trusted_key_ids and not any(entry["key_id"] in trusted_key_ids for entry in signatures):
+        raise PeerListRefused("untrusted_signer")
+    not_after = _peer_list_time(_text_of(document, "not_after"))
+    if now < _peer_list_time(_text_of(document, "issued_at")) - PEER_LIST_FUTURE_SKEW_SECONDS:
+        raise PeerListRefused("not_yet_valid")
+    if now > not_after:
+        raise PeerListRefused("expired")
+    sequence = document["sequence"]
+    return VerifiedPeerList(
+        sequence=sequence if isinstance(sequence, int) else 0,
+        not_after=not_after,
+        content_sha256=hashlib.sha256(peer_list_content(document).encode("utf-8")).hexdigest(),
+    )
+
+
+@dataclass(frozen=True)
+class ServedPeers:
+    """A verified list held in memory: the operator file's exact bytes and when they stop
+    being served."""
+
+    body: bytes
+    # Quoted SHA-256 of the file bytes.
+    etag: str
+    not_after: int
+
+
+def load_served_peers(
+    path: Path,
+    *,
+    now: int,
+    world_id: str,
+    origin: str,
+    room_keys: Sequence[RoomKey],
+    verifiers: Mapping[str, SignatureCheck] | None = None,
+) -> ServedPeers:
+    """Read and verify the operator's file. The diagnostics are fixed strings."""
+    try:
+        with path.open("rb") as file:
+            body = file.read(MAX_PEER_LIST_BYTES + 1)
+    except OSError:
+        raise ConfigError("peer list file could not be read") from None
+    try:
+        verified = verify_peer_list(
+            body,
+            now=now,
+            world_id=world_id,
+            origin=origin,
+            trusted_key_ids=[key.key_id for key in room_keys],
+            verifiers=verifiers,
+        )
+    except PeerListRefused as refusal:
+        raise ConfigError(f"peer list refused: {refusal.code}") from None
+    return ServedPeers(body, f'"{hashlib.sha256(body).hexdigest()}"', verified.not_after)
+
+
 @dataclass(frozen=True)
 class HostConfig:
     world_id: str
@@ -797,6 +1292,12 @@ class HostConfig:
     signing_keys: tuple[SigningKey, ...] = ()
     # Canonical https origin advertised behind a TLS-terminating proxy; the listener stays loopback.
     public_origin: str | None = None
+    # Optional `discovery.peers`: one signed peer list file, verified at startup. Needs a room key.
+    peers_path: Path | None = None
+    # The room's public keys, at most four. Public keys only: no private key reaches this process.
+    room_keys: tuple[RoomKey, ...] = ()
+    # The room's own wish about being named in other rooms' lists, or None to state none.
+    referral_preference: str | None = None
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -847,6 +1348,19 @@ def checked_config(config: HostConfig) -> HostConfig:
         raise ConfigError(
             "public origin must be https://host[:port] in lowercase, without a path, userinfo, or port 443"
         )
+    if len(config.room_keys) > MAX_ROOM_KEYS:
+        raise ConfigError("at most 4 room keys may be configured")
+    room_key_ids: list[str] = []
+    for room_key in config.room_keys:
+        if not room_key_decodes(room_key):
+            raise ConfigError("a room key does not decode for its algorithm")
+        if room_key.key_id in room_key_ids:
+            raise ConfigError("a room key may be configured only once")
+        room_key_ids.append(room_key.key_id)
+    if config.peers_path is not None and not config.room_keys:
+        raise ConfigError("a peer list needs at least one room key")
+    if config.referral_preference is not None and config.referral_preference not in REFERRAL_PREFERENCES:
+        raise ConfigError("referral preference must be listing_welcome or not_wanted")
     principals: list[str] = []
     tokens: list[str] = []
     keyed = {key.principal for key in config.signing_keys}
@@ -930,6 +1444,27 @@ def load_config(path: Path) -> HostConfig:
                 if not_after_text is not None and not_after is None:
                     raise ConfigError("a signing key not_after must be UTC like 2027-01-01T00:00:00Z")
                 signing_keys.append(SigningKey(item["principal"], entry["alg"], raw, not_after))
+        room_keys: list[RoomKey] = []
+        listed_room_keys = file.get("room_keys", [])
+        if not isinstance(listed_room_keys, list):
+            raise ConfigError("configuration file is not valid JSON")
+        for entry in listed_room_keys:
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("alg"), str)
+                or not isinstance(entry.get("public_key_b64"), str)
+            ):
+                raise ConfigError("configuration file is not valid JSON")
+            if entry["alg"] not in SIGNATURE_SIZES:
+                raise ConfigError("room key algorithm is invalid")
+            raw = canonical_b64decode(entry["public_key_b64"])
+            if raw is None:
+                raise ConfigError("room key is not canonical base64")
+            room_keys.append(RoomKey(entry["alg"], raw))
+        if not isinstance(file.get("peers_path", ""), (str, type(None))):
+            raise ConfigError("configuration file is not valid JSON")
+        if not isinstance(file.get("referral_preference", ""), (str, type(None))):
+            raise ConfigError("configuration file is not valid JSON")
         config = HostConfig(
             world_id=file["world_id"],
             title=file["title"],
@@ -943,6 +1478,9 @@ def load_config(path: Path) -> HostConfig:
             charter_media_type=file.get("charter_media_type", "text/markdown"),
             signing_keys=tuple(signing_keys),
             public_origin=file.get("public_origin"),
+            peers_path=None if file.get("peers_path") is None else Path(file["peers_path"]),
+            room_keys=tuple(room_keys),
+            referral_preference=file.get("referral_preference"),
         )
     except ConfigError:
         raise
@@ -2464,6 +3002,10 @@ class CommonsServer(ThreadingHTTPServer):
     serve_thread: threading.Thread
     # Configured keys whose algorithm this Python can verify; empty disables signed requests.
     signing_keys: tuple[SigningKey, ...]
+    # The verified peer list, when one is configured.
+    peers: ServedPeers | None
+    # Whether the one log line for an expired list was written.
+    peers_expiry_logged: bool
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind reverse-resolves the listen address before listen().
@@ -2482,6 +3024,39 @@ class CommonsServer(ThreadingHTTPServer):
         self.listen_origin = http_origin(self.server_address)
         self.origin = config.public_origin or self.listen_origin
         self.signing_keys = usable_signing_keys(config)
+        self.peers = None
+        self.peers_expiry_logged = False
+        if config.peers_path is not None:
+            # The advertised origin is known only once the listener is bound. A list that
+            # fails any check stops startup: the operator asked for it to be served.
+            try:
+                self.peers = load_served_peers(
+                    config.peers_path,
+                    now=store.clock(),
+                    world_id=config.world_id,
+                    origin=self.origin,
+                    room_keys=config.room_keys,
+                )
+            except ConfigError:
+                self.server_close()
+                raise
+
+    def live_peers(self) -> tuple[ServedPeers, int] | None:
+        """The peer list and the seconds it stays valid, or None when no list is configured
+        or its `not_after` has passed. The first expired reading writes one log line."""
+        if self.peers is None:
+            return None
+        remaining = self.peers.not_after - self.store.clock()
+        if remaining >= 0:
+            return self.peers, remaining
+        if not self.peers_expiry_logged:
+            self.peers_expiry_logged = True
+            print(
+                "peer list expired; discovery.peers is withdrawn until a restart with a current list",
+                file=sys.stderr,
+                flush=True,
+            )
+        return None
 
     def descriptor(self) -> JsonObject:
         described: JsonObject = {
@@ -2532,6 +3107,20 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("world.charter")
                 endpoints["charter"] = f"{self.origin}/charter"
                 authentication["charter"] = "none"
+        # `room_keys` and `referral_preference` are operator statements that stand without a list.
+        # `discovery.peers` is advertised only while a verified, unexpired list is served.
+        if self.config.room_keys:
+            described["room_keys"] = [key.descriptor() for key in self.config.room_keys]
+        if self.config.referral_preference is not None:
+            described["referral_preference"] = self.config.referral_preference
+        if self.live_peers() is not None:
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("discovery.peers")
+                endpoints["peers"] = f"{self.origin}{PEERS_PATH}"
+                authentication["peers"] = "none"
         if self.signing_keys:
             capabilities = described["capabilities"]
             authentication = described["authentication"]
@@ -2576,6 +3165,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == "/.well-known/agentciv":
             self._json(200, server.descriptor())
             return
+        if path.path == PEERS_PATH:
+            self._peers(with_body=True)
+            return
         if path.path == "/events":
             self._events(path.query)
             return
@@ -2587,9 +3179,75 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._problem(404, "not_found", "Not found")
 
+    def do_HEAD(self) -> None:
+        self.close_connection = True
+        if urllib.parse.urlsplit(self.path).path == PEERS_PATH:
+            self._peers(with_body=False)
+            return
+        self._unsupported_method()
+
+    def do_PUT(self) -> None:
+        self._other_method()
+
+    def do_DELETE(self) -> None:
+        self._other_method()
+
+    def do_PATCH(self) -> None:
+        self._other_method()
+
+    def do_OPTIONS(self) -> None:
+        self._other_method()
+
+    def _unsupported_method(self) -> None:
+        """What this process answered for these methods before it served a peer list."""
+        self.send_error(501, f"Unsupported method ({self.command!r})")
+
+    def _other_method(self) -> None:
+        """A method that only the peer list path answers, with `405` and its `Allow` header."""
+        self.close_connection = True
+        if urllib.parse.urlsplit(self.path).path == PEERS_PATH:
+            self._peers_method_not_allowed()
+            return
+        self._unsupported_method()
+
+    def _peers_method_not_allowed(self) -> None:
+        """`405` for any method but `GET` and `HEAD`, whether or not a list is configured."""
+        try:
+            # Consume a bounded body first so the refusal is not lost to a connection reset.
+            self._read_limited(self._commons().config.max_payload_bytes)
+        except MalformedJson:
+            pass
+        self.send_response(405, REASONS[405])
+        self.send_header("Allow", "GET, HEAD")
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _peers(self, with_body: bool) -> None:
+        """The operator's signed peer list, byte for byte. No request header or query changes
+        the response, so a credential is never read. The cache lifetime never reaches past
+        the list's `not_after`; after it the path is `404`."""
+        live = self._commons().live_peers()
+        if live is None:
+            self._problem(404, "not_found", "Not found", with_body=with_body)
+            return
+        served, remaining = live
+        self.send_response(200, "OK")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(served.body)))
+        self.send_header("ETag", served.etag)
+        self.send_header("Cache-Control", f"public, max-age={min(remaining, MAX_PEER_CACHE_SECONDS)}")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if with_body:
+            self.wfile.write(served.body)
+
     def do_POST(self) -> None:
         self.close_connection = True
         path = urllib.parse.urlsplit(self.path)
+        if path.path == PEERS_PATH:
+            self._peers_method_not_allowed()
+            return
         if path.path == "/submit":
             self._submit()
             return
@@ -2966,7 +3624,7 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, body: JsonObject) -> None:
         self._bytes(status, json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"), "application/json")
 
-    def _problem(self, status: int, code: str, title: str) -> None:
+    def _problem(self, status: int, code: str, title: str, with_body: bool = True) -> None:
         extra = None
         if status == 401:
             challenge = BOTH_CHALLENGES if self._commons().signing_keys else 'Bearer realm="agentciv"'
@@ -2976,6 +3634,7 @@ class Handler(BaseHTTPRequestHandler):
             json.dumps(problem(status, code, title), allow_nan=False).encode("utf-8"),
             "application/problem+json",
             extra,
+            with_body,
         )
 
     def _bytes(
@@ -2984,6 +3643,7 @@ class Handler(BaseHTTPRequestHandler):
         payload: bytes,
         content_type: str,
         extra: list[tuple[str, str]] | None = None,
+        with_body: bool = True,
     ) -> None:
         self.send_response(status, REASONS.get(status, "Error"))
         self.send_header("Content-Type", content_type)
@@ -2994,7 +3654,8 @@ class Handler(BaseHTTPRequestHandler):
             for name, value in extra:
                 self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(payload)
+        if with_body:
+            self.wfile.write(payload)
 
 
 def start_server(config: HostConfig) -> CommonsServer:

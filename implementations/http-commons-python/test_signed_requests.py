@@ -80,6 +80,9 @@ class Signer:
             self.public_key = ml_key.public_key().public_bytes_raw()
             self._sign = ml_key.sign
 
+    def sign(self, message: bytes) -> bytes:
+        return self._sign(message)
+
     @property
     def key(self) -> host.SigningKey:
         return host.SigningKey(self.principal, self.alg, self.public_key)
@@ -1092,3 +1095,691 @@ class UnsignedHostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Signed peer lists (docs/PEER_LIST.md). The Python host verifies the operator's list with its
+# own code, so the recorded vectors and the schema fixtures are run here as they are run
+# against the Rust verifier.
+PEER_VECTORS = ROOT / "conformance" / "vectors" / "peer-list-vectors.json"
+PEER_INVALID_FIXTURES = ROOT / "conformance" / "fixtures" / "invalid" / "peer-list"
+PEER_VALID_FIXTURE = ROOT / "conformance" / "fixtures" / "valid" / "peer-list.json"
+PEER_SCHEMA = ROOT / "schemas" / "peer-list.schema.json"
+PEER_NOW = "2026-12-02T00:00:00Z"
+PEER_WORLD = "civ:local"
+PEER_ORIGIN = "https://commons.example.org"
+
+
+def peer_seconds(text: str) -> int:
+    found = host.parse_not_after(text)
+    assert found is not None, text
+    return found
+
+
+def stamp(seconds: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def peer_vectors() -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(PEER_VECTORS.read_text(encoding="utf-8"))
+    return document
+
+
+def unsigned_list(world: str = PEER_WORLD, origin: str = PEER_ORIGIN) -> dict[str, Any]:
+    return {
+        "list_version": "agentciv-peer-list/0.1-draft",
+        "content_trust": "untrusted_peer_list",
+        "outside_systems": "not_granted",
+        "publisher_world_id": world,
+        "publisher_origin": origin,
+        "sequence": 3,
+        "issued_at": "2026-12-01T00:00:00Z",
+        "not_after": "2026-12-08T00:00:00Z",
+        "entries": [
+            {
+                "peer_origin": "https://garden.example.net",
+                "discovery_url": "https://garden.example.net/.well-known/agentciv",
+                "peer_key_ids": ["5125edd960bb7d95aab44c1aabc251a8832cf38099f56104a059d930058a8098"],
+                "consent": {
+                    "method": "peer_operator_agreed",
+                    "obtained_at": "2026-11-30T12:00:00Z",
+                    "statement": "The garden room operator agreed to be listed.",
+                    "evidence_sha256": "ba53aac0189bb3c2a9084e8e0d1fb5f83290466a8ace2867f33717e4f8870fdc",
+                },
+                "note": "Synthetic test entry, not a real room.",
+            },
+            {
+                "peer_origin": "http://127.0.0.1:8443",
+                "discovery_url": "http://127.0.0.1:8443/.well-known/agentciv",
+                "consent": {
+                    "method": "same_operator",
+                    "obtained_at": "2026-11-29T00:00:00Z",
+                    "statement": "Both rooms have one operator.",
+                },
+            },
+        ],
+        "signatures": [],
+    }
+
+
+def signed_list(document: dict[str, Any], signers: list[Signer]) -> dict[str, Any]:
+    """Sign as the offline tool does. Private keys stay in the test."""
+    document["signatures"] = [
+        {"alg": signer.alg, "key_id": signer.key_id, "pubkey_b64": "AAAA", "signature_b64": "AAAA"}
+        for signer in signers
+    ]
+    for entry, signer in zip(document["signatures"], signers):
+        entry["pubkey_b64"] = base64.b64encode(signer.public_key).decode("ascii")
+        entry["signature_b64"] = base64.b64encode(
+            signer.sign(host.peer_list_preimage(document, signer.alg, signer.key_id))
+        ).decode("ascii")
+    return document
+
+
+def list_bytes(document: dict[str, Any]) -> bytes:
+    return json.dumps(document, ensure_ascii=False).encode("utf-8")
+
+
+def refusal(body: bytes, **options: Any) -> str:
+    options.setdefault("now", peer_seconds(PEER_NOW))
+    try:
+        host.verify_peer_list(body, **options)
+    except host.PeerListRefused as refused:
+        return refused.code
+    return "valid"
+
+
+def schema_code(change: Callable[[dict[str, Any]], None]) -> str:
+    """The code for an unsigned list after `change`; structure is checked before signatures."""
+    document = unsigned_list()
+    document["signatures"] = [
+        {"alg": "ed25519", "key_id": "a" * 64, "pubkey_b64": "A" * 44, "signature_b64": "A" * 88}
+    ]
+    change(document)
+    return refusal(list_bytes(document))
+
+
+class PeerListStructureTests(unittest.TestCase):
+    """Checks that need no signature library, so they run on every supported Python."""
+
+    def test_patterns_are_the_schema_patterns(self) -> None:
+        schema = json.loads(PEER_SCHEMA.read_text(encoding="utf-8"))
+        found: set[str] = set()
+
+        def collect(node: object) -> None:
+            if isinstance(node, dict):
+                if isinstance(node.get("pattern"), str):
+                    found.add(node["pattern"])
+                for value in node.values():
+                    collect(value)
+            elif isinstance(node, list):
+                for value in node:
+                    collect(value)
+
+        collect(schema)
+        ours = {f"^{pattern}$" for pattern in host.PEER_LIST_PATTERNS.values()}
+        self.assertEqual(found - ours, set())
+        self.assertEqual(ours - found, set())
+
+    def test_every_invalid_schema_fixture_is_refused(self) -> None:
+        paths = sorted(PEER_INVALID_FIXTURES.iterdir())
+        self.assertEqual(len(paths), 19)
+        for path in paths:
+            with self.subTest(fixture=path.name):
+                self.assertEqual(refusal(path.read_bytes()), "invalid_peer_list_schema")
+        self.assertTrue(host.peer_list_schema_valid(json.loads(PEER_VALID_FIXTURE.read_bytes())))
+
+    def test_malformed_json_and_size(self) -> None:
+        text = json.dumps(unsigned_list())
+        cases: tuple[bytes, ...] = (
+            b"",
+            b"\xff",
+            b"\xef\xbb\xbf" + text.encode(),
+            (text + " x").encode(),
+            text.replace('"sequence": 3', '"sequence": 3, "sequence": 4').encode(),
+            text.replace('"sequence": 3', '"sequence": NaN').encode(),
+            text.replace('"sequence": 3', '"sequence": 1e400').encode(),
+            text.replace("Synthetic", "\\ud800").encode(),
+            b"[" * 128 + b"]" * 128,
+            b"[" * 5000 + b"]" * 5000,
+        )
+        for body in cases:
+            with self.subTest(body=body[:40]):
+                self.assertEqual(refusal(body), "invalid_json")
+        self.assertEqual(refusal(b"[" * 127 + b"]" * 127), "invalid_peer_list_schema")
+        self.assertEqual(refusal(b"[]"), "invalid_peer_list_schema")
+        self.assertEqual(refusal(b" " * (host.MAX_PEER_LIST_BYTES + 1)), "peer_list_too_large")
+        self.assertEqual(refusal(b" " * host.MAX_PEER_LIST_BYTES), "invalid_json")
+
+    def test_schema_refusals(self) -> None:
+        def member(path: tuple[str | int, ...], value: object) -> Callable[[dict[str, Any]], None]:
+            def change(document: dict[str, Any]) -> None:
+                node: Any = document
+                for step in path[:-1]:
+                    node = node[step]
+                node[path[-1]] = value
+
+            return change
+
+        entry: tuple[str | int, ...] = ("entries", 0)
+        consent = (*entry, "consent")
+        signature: tuple[str | int, ...] = ("signatures", 0)
+        cases: tuple[tuple[tuple[str | int, ...], object], ...] = (
+            (("sequence",), 1.0),
+            (("sequence",), True),
+            (("sequence",), "7"),
+            (("sequence",), 2**53),
+            (("sequence",), 10**30),
+            (("sequence",), 0),
+            (("list_version",), "agentciv-peer-list/0.2"),
+            (("content_trust",), "trusted"),
+            (("publisher_world_id",), "civ:local\n"),
+            (("publisher_world_id",), 5),
+            (("publisher_origin",), "https://commons.example.org\n"),
+            (("publisher_origin",), "https://commons.example.org:65536"),
+            (("publisher_origin",), "https://commons.example.org:0443"),
+            (("publisher_origin",), "https://" + "a" * 250 + ".org"),
+            (("issued_at",), "2026-12-01T24:00:00Z"),
+            (("issued_at",), "2026-12-01T23:60:00Z"),
+            (("issued_at",), "2026-12-01T23:59:61Z"),
+            (("issued_at",), "2026-12-01T00:00:60Z"),
+            (("issued_at",), "2026-02-30T00:00:00Z"),
+            (("issued_at",), "2025-02-29T00:00:00Z"),
+            (("issued_at",), "2026-13-01T00:00:00Z"),
+            (("issued_at",), "2026-12-01T00:00:00Z\n"),
+            (("not_after",), 5),
+            (("entries",), {}),
+            (entry, "peer"),
+            ((*entry, "score"), 1),
+            ((*entry, "note"), "x" * 281),
+            ((*entry, "note"), "a\u0085b"),
+            ((*entry, "note"), ""),
+            ((*entry, "peer_key_ids"), ["a" * 64, "a" * 64]),
+            ((*entry, "peer_key_ids"), ["a" * 63]),
+            ((*entry, "peer_key_ids"), "a" * 64),
+            ((*entry, "discovery_url"), "https://garden.example.net/a?b"),
+            ((*entry, "consent"), "agreed"),
+            ((*consent, "method"), "assumed"),
+            ((*consent, "method"), ["same_operator"]),
+            ((*consent, "obtained_at"), "yesterday"),
+            ((*consent, "statement"), ""),
+            ((*consent, "evidence_sha256"), "A" * 64),
+            (("signatures",), []),
+            (signature, "sig"),
+            ((*signature, "alg"), "slh-dsa-sha2-128s"),
+            ((*signature, "alg"), 5),
+            ((*signature, "key_id"), "a" * 64 + "\n"),
+            ((*signature, "pubkey_b64"), "A"),
+            ((*signature, "pubkey_b64"), 7),
+            ((*signature, "signature_b64"), "A" * 4501),
+        )
+        for path, value in cases:
+            with self.subTest(path=path, value=str(value)[:40]):
+                self.assertEqual(schema_code(member(path, value)), "invalid_peer_list_schema")
+        self.assertEqual(schema_code(lambda document: document.pop("entries")), "invalid_peer_list_schema")
+        # Length is counted in code points, as the schema counts it.
+        self.assertEqual(
+            schema_code(member((*entry, "note"), "\U0001f331" * 280)), "invalid_pubkey_length"
+        )
+
+    def test_structural_refusals_have_the_contract_codes(self) -> None:
+        def entry_member(name: str, value: object) -> Callable[[dict[str, Any]], None]:
+            def change(document: dict[str, Any]) -> None:
+                document["entries"][0][name] = value
+
+            return change
+
+        def top(name: str, value: object) -> Callable[[dict[str, Any]], None]:
+            def change(document: dict[str, Any]) -> None:
+                document[name] = value
+
+            return change
+
+        def duplicate_entry(document: dict[str, Any]) -> None:
+            document["entries"].append(dict(document["entries"][0]))
+
+        def duplicate_signer(document: dict[str, Any]) -> None:
+            document["signatures"].append(dict(document["signatures"][0]))
+
+        def self_listed(document: dict[str, Any]) -> None:
+            document["entries"][0]["peer_origin"] = PEER_ORIGIN
+            document["entries"][0]["discovery_url"] = PEER_ORIGIN + "/.well-known/agentciv"
+
+        def late_consent(document: dict[str, Any]) -> None:
+            document["entries"][0]["consent"]["obtained_at"] = "2026-12-01T00:00:01Z"
+
+        def old_consent(document: dict[str, Any]) -> None:
+            document["entries"][0]["consent"]["obtained_at"] = "1969-12-31T23:59:59Z"
+
+        cases: tuple[tuple[Callable[[dict[str, Any]], None], str], ...] = (
+            (top("issued_at", "2026-12-01T23:59:60Z"), "invalid_timestamp"),
+            (top("issued_at", "0000-01-01T00:00:00Z"), "invalid_timestamp"),
+            (top("not_after", "1969-12-31T23:59:59Z"), "invalid_timestamp"),
+            (old_consent, "invalid_timestamp"),
+            (top("not_after", "2026-12-01T00:00:00Z"), "invalid_validity_window"),
+            (top("not_after", "2026-12-31T00:00:01Z"), "validity_window_too_long"),
+            (top("publisher_origin", "https://commons.example.org:443"), "non_canonical_origin"),
+            (top("publisher_origin", "http://[::1]:80"), "non_canonical_origin"),
+            (top("publisher_origin", "https://1.2.3.4"), "non_canonical_origin"),
+            (top("publisher_origin", "https://12.34"), "non_canonical_origin"),
+            (late_consent, "consent_after_issue"),
+            (entry_member("peer_origin", "http://127.0.0.1:80"), "non_canonical_origin"),
+            (entry_member("discovery_url", "https://garden.example.net.evil.example/x"), "discovery_url_origin_mismatch"),
+            (self_listed, "self_listed"),
+            (duplicate_entry, "duplicate_peer"),
+            (duplicate_signer, "duplicate_signer"),
+        )
+        for change, code in cases:
+            with self.subTest(code=code):
+                self.assertEqual(schema_code(change), code)
+        # Loopback publishers and hosts that only look numeric are canonical.
+        for origin in ("http://[::1]", "http://127.0.0.1:8080", "https://1.2.3.4a", "http://[::1]:8080"):
+            self.assertEqual(schema_code(top("publisher_origin", origin)), "invalid_pubkey_length", origin)
+
+    def test_signature_encoding_refusals_come_before_any_verifier(self) -> None:
+        def with_signature(**members: str) -> bytes:
+            document = unsigned_list()
+            entry = {"alg": "ed25519", "key_id": "a" * 64, "pubkey_b64": "A" * 43 + "=", "signature_b64": "A" * 86 + "=="}
+            entry.update(members)
+            document["signatures"] = [entry]
+            return list_bytes(document)
+
+        key = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        key_id = host.signature_key_id("ed25519", key)
+        key_b64 = base64.b64encode(key).decode()
+        self.assertEqual(refusal(with_signature(pubkey_b64="AB==")), "invalid_base64")
+        self.assertEqual(refusal(with_signature(pubkey_b64="AAAA")), "invalid_pubkey_length")
+        self.assertEqual(refusal(with_signature(signature_b64="AB==")), "invalid_base64")
+        self.assertEqual(refusal(with_signature(signature_b64="AAAA")), "invalid_signature_length")
+        self.assertEqual(refusal(with_signature()), "key_id_mismatch")
+        # The commitment half of the stand-in signature is an ordinary curve point.
+        ready = with_signature(
+            pubkey_b64=key_b64, key_id=key_id, signature_b64=base64.b64encode(key + bytes(32)).decode()
+        )
+        self.assertEqual(refusal(ready, verifiers={}), "unsupported_algorithm")
+        # A bound origin or world is compared before any signature is read.
+        self.assertEqual(refusal(with_signature(), origin="https://other.example.org"), "publisher_mismatch")
+        self.assertEqual(refusal(with_signature(), origin=PEER_ORIGIN, world_id="civ:other"), "publisher_world_mismatch")
+
+        def accept(_key: bytes, _signature: bytes, _message: bytes) -> bool:
+            return True
+
+        # 32 bytes that name no curve point: only a lone Ed25519 key reports this.
+        no_point = next(
+            raw
+            for raw in (bytes([value]) + bytes(31) for value in range(2, 255))
+            if host._ed25519_decode(raw) is None
+        )
+        bad = with_signature(
+            pubkey_b64=base64.b64encode(no_point).decode(), key_id=host.signature_key_id("ed25519", no_point)
+        )
+        self.assertEqual(refusal(bad, verifiers={"ed25519": accept}), "malformed_public_key")
+        # A small-order key or commitment fails strict verification even if a backend accepts it.
+        identity = bytes([1]) + bytes(31)
+        weak = with_signature(
+            pubkey_b64=base64.b64encode(identity).decode(), key_id=host.signature_key_id("ed25519", identity)
+        )
+        self.assertEqual(refusal(weak, verifiers={"ed25519": accept}), "cryptographic_verification_failed")
+        weak_commitment = with_signature(
+            pubkey_b64=key_b64, key_id=key_id, signature_b64=base64.b64encode(identity + bytes(32)).decode()
+        )
+        self.assertEqual(
+            refusal(weak_commitment, verifiers={"ed25519": accept}), "cryptographic_verification_failed"
+        )
+        self.assertIsNone(host._ed25519_decode(bytes(31)))
+        # With a stand-in verifier the remaining steps run without a signature library.
+        self.assertEqual(refusal(ready, verifiers={"ed25519": accept}), "valid")
+        self.assertEqual(
+            refusal(ready, verifiers={"ed25519": accept}, trusted_key_ids=["b" * 64]), "untrusted_signer"
+        )
+        self.assertEqual(
+            refusal(ready, verifiers={"ed25519": accept}, now=peer_seconds("2026-11-30T23:54:59Z")), "not_yet_valid"
+        )
+        self.assertEqual(
+            refusal(ready, verifiers={"ed25519": accept}, now=peer_seconds("2026-12-08T00:00:01Z")), "expired"
+        )
+
+    def test_room_key_settings_are_checked(self) -> None:
+        key = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        room = host.RoomKey("ed25519", key)
+        self.assertEqual(
+            room.descriptor(),
+            {"alg": "ed25519", "key_id": room.key_id, "public_key_b64": base64.b64encode(key).decode()},
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            base = config(directory)
+            host.checked_config(replace(base, room_keys=(room,), referral_preference="not_wanted"))
+            host.checked_config(replace(base, room_keys=(host.RoomKey("ml-dsa-65", bytes(1952)),)))
+            host.checked_config(replace(base, room_keys=(host.RoomKey(host.HYBRID_ALG, bytes(1952) + key),)))
+            others = tuple(host.RoomKey("ml-dsa-65", bytes([value]) * 1952) for value in range(4))
+            cases: tuple[tuple[dict[str, Any], str], ...] = (
+                ({"room_keys": (room, *others)}, "at most 4 room keys may be configured"),
+                ({"room_keys": (host.RoomKey("ed25519", bytes(31)),)}, "a room key does not decode for its algorithm"),
+                ({"room_keys": (host.RoomKey("ed448", key),)}, "a room key does not decode for its algorithm"),
+                (
+                    {"room_keys": (host.RoomKey(host.HYBRID_ALG, bytes(1952) + bytes([2]) + bytes(31)),)},
+                    "a room key does not decode for its algorithm",
+                ),
+                ({"room_keys": (room, room)}, "a room key may be configured only once"),
+                ({"peers_path": directory / "peers.json"}, "a peer list needs at least one room key"),
+                ({"referral_preference": "maybe"}, "referral preference must be listing_welcome or not_wanted"),
+            )
+            for changes, text in cases:
+                with self.subTest(text=text):
+                    with self.assertRaises(host.ConfigError) as raised:
+                        host.checked_config(replace(base, **changes))
+                    self.assertEqual(str(raised.exception), text)
+
+    def test_file_loads_room_keys_list_path_and_preference(self) -> None:
+        key = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            path = directory / "host.json"
+            document: dict[str, object] = {
+                "world_id": "civ:local",
+                "title": "Local",
+                "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "members",
+                "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True}],
+                "room_keys": [{"alg": "ed25519", "public_key_b64": base64.b64encode(key).decode()}],
+                "peers_path": str(directory / "peers.json"),
+                "referral_preference": "listing_welcome",
+            }
+
+            def load(**changes: object) -> host.HostConfig:
+                path.write_text(json.dumps({**document, **changes}), encoding="utf-8")
+                return host.load_config(path)
+
+            loaded = load()
+            self.assertEqual(loaded.room_keys, (host.RoomKey("ed25519", key),))
+            self.assertEqual(loaded.peers_path, directory / "peers.json")
+            self.assertEqual(loaded.referral_preference, "listing_welcome")
+            plain = load(room_keys=[], peers_path=None, referral_preference=None)
+            self.assertEqual((plain.room_keys, plain.peers_path, plain.referral_preference), ((), None, None))
+            cases: tuple[tuple[dict[str, object], str], ...] = (
+                ({"room_keys": {"alg": "ed25519"}}, "configuration file is not valid JSON"),
+                ({"room_keys": ["ed25519"]}, "configuration file is not valid JSON"),
+                ({"room_keys": [{"alg": "ed25519"}]}, "configuration file is not valid JSON"),
+                ({"room_keys": [{"alg": "ed448", "public_key_b64": "AAAA"}]}, "room key algorithm is invalid"),
+                ({"room_keys": [{"alg": "ed25519", "public_key_b64": "AB=="}]}, "room key is not canonical base64"),
+                ({"peers_path": 5}, "configuration file is not valid JSON"),
+                ({"referral_preference": 5}, "configuration file is not valid JSON"),
+                ({"referral_preference": "maybe"}, "referral preference must be listing_welcome or not_wanted"),
+            )
+            for changes, text in cases:
+                with self.subTest(changes=str(changes)[:50]):
+                    with self.assertRaises(host.ConfigError) as raised:
+                        load(**changes)
+                    self.assertEqual(str(raised.exception), text)
+
+
+@needs_verifiers
+class PeerListVectorTests(unittest.TestCase):
+    def test_every_recorded_vector_gives_its_expected_result(self) -> None:
+        cases = peer_vectors()["cases"]
+        self.assertEqual(len(cases), 33)
+        valid = rollback = 0
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                body = (case["list_json"] + " " * case["list_json_suffix_spaces"]).encode("utf-8")
+                options = case["options"]
+                expected = case["expected"]
+                try:
+                    verified = host.verify_peer_list(
+                        body,
+                        now=peer_seconds(options["now"]),
+                        origin=options["expect_origin"],
+                        trusted_key_ids=options["trusted_key_ids"],
+                    )
+                except host.PeerListRefused as refused:
+                    self.assertEqual(refused.code, expected.get("error"))
+                    continue
+                if expected.get("error") in ("sequence_rollback", "sequence_reused"):
+                    # Rollback compares against a list the reader accepted earlier. The host
+                    # keeps none, so these two lists pass here: each is valid in isolation.
+                    rollback += 1
+                    continue
+                self.assertTrue(expected["valid"])
+                document = json.loads(case["list_json"])
+                self.assertEqual(verified.content_sha256, expected["content_sha256"])
+                self.assertEqual(verified.sequence, expected["sequence"])
+                self.assertEqual(verified.not_after, peer_seconds(document["not_after"]))
+                for signed in expected["signed_preimages"]:
+                    preimage = host.peer_list_preimage(document, signed["alg"], signed["key_id"])
+                    self.assertEqual(preimage.decode("utf-8"), signed["preimage_utf8"])
+                    self.assertEqual(hashlib.sha256(preimage).hexdigest(), signed["preimage_sha256"])
+                valid += 1
+        self.assertEqual((valid, rollback), (8, 2))
+
+    def test_locally_signed_lists_verify_for_every_algorithm(self) -> None:
+        room = Signer("ed25519", bytes([21]) * 32, "room")
+        lattice = Signer("ml-dsa-65", bytes([22]) * 32, "room")
+        hybrid = Signer(host.HYBRID_ALG, bytes([23]) * 32 + bytes([24]) * 32, "room")
+        stranger = Signer("ed25519", bytes([25]) * 32, "room")
+        for signers in ([room], [lattice], [hybrid], [room, lattice, hybrid]):
+            body = list_bytes(signed_list(unsigned_list(), signers))
+            verified = host.verify_peer_list(
+                body,
+                now=peer_seconds(PEER_NOW),
+                world_id=PEER_WORLD,
+                origin=PEER_ORIGIN,
+                trusted_key_ids=[signers[-1].key_id],
+            )
+            self.assertEqual((verified.sequence, verified.not_after), (3, peer_seconds("2026-12-08T00:00:00Z")))
+            self.assertEqual(refusal(body, trusted_key_ids=[stranger.key_id]), "untrusted_signer")
+            self.assertEqual(refusal(body, world_id="civ:other"), "publisher_world_mismatch")
+            self.assertEqual(refusal(body, origin="https://other.example.org"), "publisher_mismatch")
+        # Every signature must verify, not only a pinned one.
+        both = signed_list(unsigned_list(), [room, hybrid])
+        raw = bytearray(base64.b64decode(both["signatures"][1]["signature_b64"]))
+        raw[-1] ^= 1
+        both["signatures"][1]["signature_b64"] = base64.b64encode(bytes(raw)).decode()
+        self.assertEqual(refusal(list_bytes(both), trusted_key_ids=[room.key_id]), "cryptographic_verification_failed")
+        # A member changed after signing no longer matches the signed bytes.
+        tampered = dict(signed_list(unsigned_list(), [room]), sequence=4)
+        self.assertEqual(refusal(list_bytes(tampered)), "cryptographic_verification_failed")
+        # An algorithm whose self-test failed is unsupported, not a failed signature.
+        passed, _ = host.self_tested_verifiers(host.load_verifiers(), frozenset({"ml-dsa-65"}))
+        self.assertEqual(
+            refusal(list_bytes(signed_list(unsigned_list(), [lattice])), verifiers=passed), "unsupported_algorithm"
+        )
+
+
+@needs_verifiers
+class PeerListHttpTests(unittest.TestCase):
+    PATH = "/.well-known/agentciv-peers.json"
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.room = Signer(host.HYBRID_ALG, bytes([31]) * 32 + bytes([32]) * 32, "room")
+        self.port = self.free_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
+
+    @staticmethod
+    def free_port() -> int:
+        import socket
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port: int = probe.getsockname()[1]
+            return port
+
+    def room_key(self, signer: Signer | None = None) -> host.RoomKey:
+        signer = signer or self.room
+        return host.RoomKey(signer.alg, signer.public_key)
+
+    def write_list(self, now: int, lifetime: int = 3 * 86400, **changes: Any) -> bytes:
+        document = unsigned_list(origin=self.origin)
+        document["issued_at"] = stamp(now - 60)
+        document["not_after"] = stamp(now + lifetime)
+        document.update(changes)
+        body = json.dumps(signed_list(document, [self.room]), indent=1).encode("utf-8") + b"\n"
+        (self.directory / "peers.json").write_bytes(body)
+        return body
+
+    def settings(self, **changes: Any) -> host.HostConfig:
+        base = replace(
+            config(self.directory, listen=("127.0.0.1", self.port)),
+            peers_path=self.directory / "peers.json",
+            room_keys=(self.room_key(),),
+            referral_preference="listing_welcome",
+        )
+        return replace(base, **changes)
+
+    def start(self, cfg: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(cfg)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def descriptor(self, server: host.CommonsServer) -> dict[str, object]:
+        status, _, payload = raw_request(server, "GET", "/.well-known/agentciv", [], b"")
+        self.assertEqual(status, 200)
+        return json_body(payload)
+
+    def test_list_is_served_byte_for_byte_and_advertised(self) -> None:
+        now = int(time.time())
+        body = self.write_list(now)
+        server = self.start(self.settings())
+        described = self.descriptor(server)
+        self.assertIn("discovery.peers", expect_list(described["capabilities"]))
+        self.assertEqual(at(described, "endpoints", "peers"), self.origin + self.PATH)
+        self.assertEqual(at(described, "authentication", "peers"), "none")
+        self.assertEqual(described["room_keys"], [self.room_key().descriptor()])
+        self.assertEqual(described["referral_preference"], "listing_welcome")
+        status, headers, payload = raw_request(server, "GET", self.PATH, [], b"")
+        self.assertEqual((status, payload), (200, body))
+        self.assertEqual(headers["content-type"], "application/json")
+        self.assertEqual(headers["etag"], f'"{hashlib.sha256(body).hexdigest()}"')
+        self.assertEqual(headers["cache-control"], "public, max-age=3600")
+        self.assertEqual(headers["content-length"], str(len(body)))
+        head_status, head_headers, head_payload = raw_request(server, "HEAD", self.PATH, [], b"")
+        self.assertEqual((head_status, head_payload), (200, b""))
+        for name in ("content-type", "content-length", "etag", "cache-control"):
+            self.assertEqual(head_headers[name], headers[name])
+        # No credential, signature header, or query changes the response.
+        variants: tuple[tuple[str, list[tuple[str, str]]], ...] = (
+            (self.PATH, [("Authorization", "Bearer writer-token-value")]),
+            (self.PATH, [("Authorization", "Bearer no-such-token")]),
+            (self.PATH, [("X-AgentCiv-Sig", "!"), ("X-AgentCiv-Alg", "none")]),
+            (self.PATH + "?since=1", []),
+        )
+        for target, extra in variants:
+            got = raw_request(server, "GET", target, extra, b"")
+            self.assertEqual((got[0], got[2], got[1]["etag"]), (200, body, headers["etag"]), target)
+        for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
+            refused = raw_request(server, method, self.PATH, [("Authorization", "Bearer writer-token-value")], b"{}")
+            self.assertEqual((refused[0], refused[2]), (405, b""), method)
+            self.assertEqual(refused[1]["allow"], "GET, HEAD")
+        # The host verified what the offline signer wrote.
+        self.assertEqual(refusal(body, now=now, world_id=PEER_WORLD, origin=self.origin), "valid")
+
+    def test_cache_lifetime_stops_at_not_after_then_the_list_is_withdrawn(self) -> None:
+        now = int(time.time())
+        self.write_list(now, lifetime=600)
+        server = self.start(self.settings())
+        moment = [now + 590]
+        server.store.clock = lambda: moment[0]
+        self.assertEqual(raw_request(server, "GET", self.PATH, [], b"")[1]["cache-control"], "public, max-age=10")
+        moment[0] = now + 600
+        self.assertEqual(raw_request(server, "HEAD", self.PATH, [], b"")[1]["cache-control"], "public, max-age=0")
+        moment[0] = now + 601
+        with mock.patch("sys.stderr") as stderr:
+            status, headers, payload = raw_request(server, "GET", self.PATH, [], b"")
+            self.assertEqual(status, 404)
+            self.assertEqual(json_body(payload)["code"], "not_found")
+            self.assertNotIn("etag", headers)
+            head = raw_request(server, "HEAD", self.PATH, [], b"")
+            self.assertEqual((head[0], head[2]), (404, b""))
+            described = self.descriptor(server)
+            written = "".join(call.args[0] for call in stderr.write.call_args_list)
+        # One log line, however many readings find the list expired.
+        self.assertEqual(written.count("peer list expired"), 1)
+        self.assertNotIn("discovery.peers", expect_list(described["capabilities"]))
+        self.assertNotIn("peers", expect_dict(described["endpoints"]))
+        self.assertNotIn("peers", expect_dict(described["authentication"]))
+        # The room's keys and its own preference are statements that stand without a list.
+        self.assertEqual(described["room_keys"], [self.room_key().descriptor()])
+        self.assertEqual(described["referral_preference"], "listing_welcome")
+        self.assertEqual(raw_request(server, "POST", self.PATH, [], b"")[0], 405)
+
+    def test_a_host_without_a_list_answers_404_and_405(self) -> None:
+        server = self.start(replace(config(self.directory), room_keys=(self.room_key(),)))
+        described = self.descriptor(server)
+        self.assertNotIn("discovery.peers", expect_list(described["capabilities"]))
+        self.assertNotIn("referral_preference", described)
+        self.assertEqual(described["room_keys"], [self.room_key().descriptor()])
+        status, _, payload = raw_request(server, "GET", self.PATH, [], b"")
+        self.assertEqual((status, json_body(payload)["code"]), (404, "not_found"))
+        self.assertEqual(raw_request(server, "HEAD", self.PATH, [], b"")[0], 404)
+        refused = raw_request(server, "POST", self.PATH, [], b"{}")
+        self.assertEqual((refused[0], refused[1]["allow"]), (405, "GET, HEAD"))
+        # A body past the payload limit is still answered, not reset.
+        self.assertEqual(raw_request(server, "PUT", self.PATH, [], b"x" * 5000)[0], 405)
+        # Other paths keep what they answered before a list could be served.
+        self.assertEqual(raw_request(server, "HEAD", "/.well-known/agentciv", [], b"")[0], 501)
+        self.assertEqual(raw_request(server, "PUT", "/submit", [], b"")[0], 501)
+        self.assertEqual(raw_request(server, "DELETE", "/events", [], b"")[0], 501)
+        (self.directory / "plain").mkdir()
+        plain = self.start(config(self.directory / "plain"))
+        self.assertNotIn("room_keys", self.descriptor(plain))
+
+    def assert_refused_at_startup(self, cfg: host.HostConfig, text: str) -> None:
+        with self.assertRaises(host.ConfigError) as raised:
+            host.start_server(cfg)
+        self.assertEqual(str(raised.exception), text)
+
+    def test_a_list_that_fails_any_check_stops_startup(self) -> None:
+        now = int(time.time())
+        self.assert_refused_at_startup(self.settings(), "peer list file could not be read")
+        self.write_list(now)
+        stranger = Signer("ed25519", bytes([33]) * 32, "room")
+        self.assert_refused_at_startup(
+            self.settings(room_keys=(self.room_key(stranger),)), "peer list refused: untrusted_signer"
+        )
+        self.assert_refused_at_startup(
+            self.settings(world_id="civ:other", database_path=self.directory / "other.sqlite"),
+            "peer list refused: publisher_world_mismatch",
+        )
+        self.assert_refused_at_startup(
+            self.settings(public_origin="https://commons.example.org"), "peer list refused: publisher_mismatch"
+        )
+        with mock.patch.dict(host.VERIFIERS, clear=True):
+            self.assert_refused_at_startup(self.settings(), "peer list refused: unsupported_algorithm")
+        self.write_list(now, lifetime=-1)
+        self.assert_refused_at_startup(self.settings(), "peer list refused: expired")
+        self.write_list(now, sequence=0)
+        self.assert_refused_at_startup(self.settings(), "peer list refused: invalid_peer_list_schema")
+        (self.directory / "peers.json").write_bytes(b" " * (host.MAX_PEER_LIST_BYTES + 1))
+        self.assert_refused_at_startup(self.settings(), "peer list refused: peer_list_too_large")
+        # The listener was released each time, so a corrected list starts on the same port.
+        self.write_list(now)
+        server = self.start(self.settings())
+        self.assertEqual(raw_request(server, "GET", self.PATH, [], b"")[0], 200)
+
+    def test_main_reports_the_fixed_diagnostic(self) -> None:
+        self.write_list(int(time.time()), lifetime=-1)
+        path = self.directory / "host.json"
+        room = self.room_key()
+        document = {
+            "world_id": "civ:local",
+            "title": "Local",
+            "database_path": str(self.directory / "world.sqlite"),
+            "listen": f"127.0.0.1:{self.port}",
+            "visibility": "members",
+            "retention_seconds": 60,
+            "max_payload_bytes": 4096,
+            "credentials": [{"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True}],
+            "room_keys": [{"alg": room.alg, "public_key_b64": base64.b64encode(room.public_key).decode()}],
+            "peers_path": str(self.directory / "peers.json"),
+        }
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with mock.patch("sys.stderr") as stderr:
+            self.assertEqual(host.main(["--config", str(path)]), 2)
+            written = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("peer list refused: expired\n", written)

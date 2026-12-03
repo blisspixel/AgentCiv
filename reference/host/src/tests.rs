@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use agentciv_conformance::{CaseStatus, SIGNATURE_CASES, run, run_extended_with_peer};
+use agentciv_conformance::{CaseStatus, PEERS_CASES, SIGNATURE_CASES, run, run_extended_with_peer};
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde_json::json;
@@ -599,8 +599,10 @@ async fn public_http_covers_recording_refusal_and_restart() {
     .await
     .expect("runner");
     // Without signing keys the signed-request cases are optional skips; the
-    // signature HTTP tests run them against keys registered to the writer.
-    assert_eq!(report.cases.len(), 119, "{report:?}");
+    // signature HTTP tests run them against keys registered to the writer. This world
+    // serves no peer list, so the peer list cases are optional skips too; the peers
+    // HTTP tests run them against a served list.
+    assert_eq!(report.cases.len(), 127, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",
@@ -623,7 +625,10 @@ async fn public_http_covers_recording_refusal_and_restart() {
     }
     assert!(
         report.cases.iter().all(|case| {
-            if hidden_cases.contains(&case.id) || SIGNATURE_CASES.contains(&case.id) {
+            if hidden_cases.contains(&case.id)
+                || SIGNATURE_CASES.contains(&case.id)
+                || PEERS_CASES.contains(&case.id)
+            {
                 case.status == CaseStatus::Skipped && !case.required
             } else {
                 case.status == CaseStatus::Passed && case.required

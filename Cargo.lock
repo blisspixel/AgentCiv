@@ -87,6 +87,7 @@ dependencies = [
 name = "agentciv-conformance"
 version = "0.1.5"
 dependencies = [
+ "agentciv-archive",
  "ed25519-dalek",
  "jsonschema",
  "ml-dsa",
@@ -115,6 +116,7 @@ dependencies = [
 name = "agentciv-host"
 version = "0.1.5"
 dependencies = [
+ "agentciv-archive",
  "agentciv-conformance",
  "axum",
  "ed25519-dalek",

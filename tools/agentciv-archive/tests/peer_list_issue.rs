@@ -179,6 +179,7 @@ fn a_signed_list_verifies_and_the_report_holds_public_values_only() {
                 trusted_key_ids: &pins,
                 previous: None,
                 expect_origin: Some("https://commons.example.org"),
+                expect_world_id: Some("civ:example-commons.01"),
             },
             &DefaultSealVerifier,
         )

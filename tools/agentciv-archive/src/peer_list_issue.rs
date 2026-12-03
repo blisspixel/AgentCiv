@@ -175,6 +175,7 @@ pub fn sign_peer_list(
             trusted_key_ids: &trusted,
             previous: options.previous,
             expect_origin: None,
+            expect_world_id: None,
         },
         &DefaultSealVerifier,
     )

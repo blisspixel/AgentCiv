@@ -13,6 +13,7 @@ name = "agentciv-host"
 path = "src/main.rs"
 
 [dependencies]
+agentciv-archive = { path = "../../tools/agentciv-archive" }
 axum = "=0.8.9"
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 jsonschema = { version = "=0.63.1", default-features = false }

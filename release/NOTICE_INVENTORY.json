@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "651fc8942443a93ee8c51f1e43420ee4e42f7f468bf93708d0f179814f285a4a",
+  "source_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
   "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -17577,5 +17577,19 @@
     },
     "rustsec_review": "Run on 2026-12-02 against this lock. cargo deny --locked check advisories with deny.toml (local cargo-deny 0.20.2; CI pins 0.22.2 and is the gate): advisories ok. cargo-audit 0.23.0 with a fresh RustSec advisory-db fetch (commit 95ffa3a6ea9f8b8b614bc6c85eff2937f9cc758b, 1596 advisories), which scans the whole lock without deny.toml: 8 vulnerabilities and 3 warnings, the same set recorded in dependency_review_2026_12_02_url apart from the yoke-derive yanked warning removed by dependency_review_2026_12_02_yanked_proc_macro_bumps. None of the 8 is in the normal dependency graph of a native release package: crypto-bigint 0.5.5 (RUSTSEC-2026-0387) and curve25519-dalek 4.1.3 (RUSTSEC-2026-0620) are lock-only; libcrux-hmac-drbg 0.0.1 (RUSTSEC-2026-0329) and libcrux-kem 0.0.9 (RUSTSEC-2026-0330, RUSTSEC-2026-0331) are in the publish = false mls-client graph with reviewed deny.toml exceptions; quinn-proto 0.11.18 (RUSTSEC-2026-0523, RUSTSEC-2026-0524) and quinn-udp 0.5.15 (RUSTSEC-2026-0538) are lock-only. Warnings: rustix 1.1.5 unsound xattr (RUSTSEC-2026-0486) is linked into agentciv-host through tempfile, and the host calls no xattr function; chrono 0.4.45 (RUSTSEC-2026-0543) and proc-macro-error2 2.0.1 (RUSTSEC-2026-0173) are unmaintained and outside the native release graphs. No advisory is reported for ed25519-dalek 3.0.0, curve25519-dalek 5.1.0, ml-dsa 0.1.2, fips205 0.5.0, rustls 0.23.46, aws-lc-rs 1.18.1 or url 2.5.9.",
     "release_scope": "Reviewed native inventory for v0.1.5 source preparation. v0.1.5 is not released by this entry. The six-target native audit workflow, the exact-green-main release candidate, draft review and immutable publication remain separate gates. No project release key set exists yet, so this inventory makes no statement that v0.1.5 assets are sealed."
+  },
+  "dependency_review_2026_12_03_peer_list_verifier": {
+    "reviewed": "2026-12-03",
+    "reason": "reference/host (agentciv-host) and conformance/runner (agentciv-conformance) now depend on the workspace library tools/agentciv-archive with its default features, so the signed peer list checks of docs/PEER_LIST.md have one implementation (agentciv_archive::peer_list::verify_peer_list) that the archive tool, the host's startup check, and the runner's peers cases all call (issue #205, slice D4). Each caller supplies its own signature backend, so the archive's optional pq-seal feature is not enabled by either new edge. Only two workspace-internal dependency edges were added to Cargo.lock: agentciv-archive in the dependency lists of agentciv-conformance and agentciv-host. No registry package was added, removed, or updated, and no version changed, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "651fc8942443a93ee8c51f1e43420ee4e42f7f468bf93708d0f179814f285a4a",
+    "current_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
+    "previous_notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
+    "previous_notices_bytes": 20071759,
+    "current_notices_bytes": 20071759,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. Compared with the previous lock, the normal dependency set of agentciv-host gains only rand_core 0.10.1, and that of agentciv-conformance gains only getrandom 0.4.3 and rand_core 0.10.1 (both through the archive library's getrandom sys_rng requirement for key generation). Both packages were already locked and inventoried with their notices and are already in the dependency graph of the agentciv-archive release binary built from this source; cargo deny check advisories is the CI gate.",
+    "release_scope": "agentciv-host and agentciv-conformance are native release tools. Each now links the agentciv-archive library, a workspace package excluded from the third-party inventory, built with default features, so neither gains ml-dsa signing features, fips205, or any package outside the two named above. The archive binary is still built with pq-seal and is unchanged by these edges. Not released: native audit, candidate build products and publication remain separate gates."
   }
 }

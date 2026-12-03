@@ -47,6 +47,7 @@ pub enum PeerListError {
     SelfListed,
     DuplicateSigner,
     PublisherMismatch,
+    PublisherWorldMismatch,
     Signature(SealError),
     UntrustedSigner,
     InvalidPrevious,
@@ -73,6 +74,7 @@ impl PeerListError {
             Self::SelfListed => "self_listed",
             Self::DuplicateSigner => "duplicate_signer",
             Self::PublisherMismatch => "publisher_mismatch",
+            Self::PublisherWorldMismatch => "publisher_world_mismatch",
             Self::Signature(error) => error.code(),
             Self::UntrustedSigner => "untrusted_signer",
             Self::InvalidPrevious => "invalid_previous_list",
@@ -168,6 +170,8 @@ pub struct PeerListOptions<'a> {
     pub previous: Option<&'a str>,
     /// Publisher origin the caller fetched the list from or expects.
     pub expect_origin: Option<&'a str>,
+    /// Publisher world id the caller expects. A host serving its own list supplies its own id.
+    pub expect_world_id: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +208,11 @@ pub struct PeerListReport {
     pub authority_transferred: bool,
 }
 
+// Inlined into the calling crate on purpose. The schema library's validators are generic and
+// are compiled in whichever crate builds a validator. A host or runner that links this
+// library already builds validators of its own, so compiling this one there shares that code
+// instead of adding a second copy to the binary.
+#[inline]
 fn validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| {
@@ -255,6 +264,7 @@ fn check_origin(origin: &str) -> Result<(), PeerListError> {
 
 /// Parse a list and apply every check that needs neither a clock nor a key: byte cap,
 /// duplicate members, schema, timestamp syntax and ordering, origin rules, and uniqueness.
+#[inline]
 pub fn parse_peer_list(input: &str) -> Result<PeerList, PeerListError> {
     if input.len() > MAX_PEER_LIST_BYTES {
         return Err(PeerListError::TooLarge);
@@ -381,8 +391,37 @@ fn verify_signature<V: SealVerifier + ?Sized>(
     verifier.verify(signature.alg, &pubkey, preimage.as_bytes(), &bytes)
 }
 
+/// [`verify_peer_list`] for bytes as read from a file or a response body. The byte cap is
+/// checked before anything else, and bytes that are not UTF-8 are `invalid_json`.
+pub fn verify_peer_list_bytes<V: SealVerifier + ?Sized>(
+    input: &[u8],
+    options: &PeerListOptions<'_>,
+    verifier: &V,
+) -> Result<PeerListReport, PeerListError> {
+    if input.len() > MAX_PEER_LIST_BYTES {
+        return Err(PeerListError::TooLarge);
+    }
+    let text = std::str::from_utf8(input).map_err(|_| PeerListError::InvalidJson)?;
+    verify_peer_list(text, options, verifier)
+}
+
+/// [`verify_peer_list`] with this library's own signature verifiers, for the archive tool.
+///
+/// It is not generic, so it is compiled here, beside this library's other schema validators,
+/// and the tool's binary does not carry a second copy of the schema code.
+pub fn verify_peer_list_with_default_verifier(
+    input: &str,
+    options: &PeerListOptions<'_>,
+) -> Result<PeerListReport, PeerListError> {
+    verify_peer_list(input, options, &crate::DefaultSealVerifier)
+}
+
 /// Verify a peer list in the order `docs/PEER_LIST.md` fixes: structure, publisher binding,
 /// every signature, pinning, rollback against a previously accepted list, then freshness.
+///
+/// This is the one implementation of the list checks in this workspace. The archive tool, the
+/// Rust loopback host, and the conformance runner all call it; each supplies the
+/// [`SealVerifier`] that checks one signature over the preimage built here.
 pub fn verify_peer_list<V: SealVerifier + ?Sized>(
     input: &str,
     options: &PeerListOptions<'_>,
@@ -394,6 +433,12 @@ pub fn verify_peer_list<V: SealVerifier + ?Sized>(
         .is_some_and(|origin| origin != list.publisher_origin)
     {
         return Err(PeerListError::PublisherMismatch);
+    }
+    if options
+        .expect_world_id
+        .is_some_and(|world| world != list.publisher_world_id)
+    {
+        return Err(PeerListError::PublisherWorldMismatch);
     }
     for signature in &list.signatures {
         verify_signature(&list, signature, verifier).map_err(PeerListError::Signature)?;
