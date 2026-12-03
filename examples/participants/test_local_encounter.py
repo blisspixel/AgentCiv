@@ -14,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+import urllib.error
+from collections.abc import Callable
 from pathlib import Path
 from decimal import Decimal
 from types import SimpleNamespace
@@ -92,6 +95,43 @@ def free_port() -> int:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         return int(listener.getsockname()[1])
+
+
+# WSAENOBUFS. Windows reports it from connect() when it cannot give a new loopback
+# connection a socket buffer or an ephemeral port. One exchange here is one connection,
+# because the Python host closes after every response, so a test that seeds a thousand
+# records opens a thousand connections in a few seconds on a runner that earlier suites
+# already loaded.
+WINSOCK_NO_BUFFER_SPACE = 10055
+SEED_RETRY_DELAYS = (1.0, 2.0, 4.0, 8.0, 16.0)
+
+
+def local_sockets_exhausted(error: wire.ParticipantError) -> bool:
+    cause = error.__cause__
+    if not isinstance(cause, urllib.error.URLError) or not isinstance(cause.reason, OSError):
+        return False
+    return getattr(cause.reason, "winerror", None) == WINSOCK_NO_BUFFER_SPACE
+
+
+def seed(send: Callable[[], int], pause: Callable[[float], None] = time.sleep) -> int:
+    """Send one bulk seeding request and return its HTTP status.
+
+    Only for filling a room before the behavior under test. It waits and sends again
+    only when the operating system refused to open the connection (WinError 10055),
+    which is a fault of the runner and not a host response. Any HTTP status, timeout,
+    refusal, or other transport error is returned or raised on the first attempt. The
+    resend carries the same id and bytes, which the hosts answer with the original
+    receipt, and the calling test still asserts the exact number of recorded events.
+    Do not use it where a single delivery or a refusal is what the test observes.
+    """
+    for delay in SEED_RETRY_DELAYS:
+        try:
+            return send()
+        except wire.ParticipantError as error:
+            if not local_sockets_exhausted(error):
+                raise
+            pause(delay)
+    return send()
 
 
 def settings(root: Path, principal: str = A) -> tuple[Path, JsonObject, Path]:
@@ -1119,6 +1159,44 @@ class EncounterOperatorTests(unittest.TestCase):
             })
 
 
+class SeedHelperTests(unittest.TestCase):
+    @staticmethod
+    def refused(winerror: int | None) -> wire.ParticipantError:
+        reason = OSError("connect failed")
+        if winerror is not None:
+            setattr(reason, "winerror", winerror)
+        error = wire.ParticipantError(0, "unreachable")
+        error.__cause__ = urllib.error.URLError(reason)
+        return error
+
+    def test_only_local_socket_exhaustion_is_sent_again_and_only_a_bounded_number_of_times(self) -> None:
+        pauses: list[float] = []
+        outcomes: list[wire.ParticipantError | int] = [self.refused(10055), self.refused(10055), 409]
+
+        def send() -> int:
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, int):
+                return outcome
+            raise outcome
+
+        # A status is returned as it arrived, including one that is not success.
+        self.assertEqual(seed(send, pauses.append), 409)
+        self.assertEqual(pauses, [1.0, 2.0])
+
+        outcomes[:] = [self.refused(10055)] * (len(SEED_RETRY_DELAYS) + 2)
+        with self.assertRaises(wire.ParticipantError):
+            seed(send, pauses.append)
+        self.assertEqual(len(outcomes), 1)
+
+        for other in (self.refused(10053), self.refused(10054), self.refused(None), wire.ParticipantError(0, "timed_out"),
+                      wire.ParticipantError(0, "unreachable")):
+            pauses.clear()
+            outcomes[:] = [other, 200]
+            with self.assertRaises(wire.ParticipantError):
+                seed(send, pauses.append)
+            self.assertEqual((pauses, outcomes), ([], [200]))
+
+
 class LocalEncounterProcessTests(unittest.TestCase):
     reader_binary: Path
     host_binary: Path
@@ -1393,7 +1471,8 @@ class LocalEncounterProcessTests(unittest.TestCase):
                     operator._wait_ready(owned)
                     publish(authored("artifact_revision", "revision:prefix-original", A, audience=[C]))
                     def post(number: int) -> None:
-                        publish(authored("message", f"message:prefix-{number}", A, audience=[C]))
+                        body = json.dumps(authored("message", f"message:prefix-{number}", A, audience=[C])).encode()
+                        self.assertEqual(seed(lambda: wire.exchange("POST", origin + "/submit", token=str(settings["token"]), body=body)[0]), 200)
                     with ThreadPoolExecutor(max_workers=4) as pool:
                         list(pool.map(post, range(999)))
                     first = client.sync(configs[C], reader_binary=self.reader_binary)

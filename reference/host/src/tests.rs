@@ -54,9 +54,14 @@ fn message(id: &str, text: &str) -> Vec<u8> {
     .expect("message")
 }
 
+/// Bounds one loopback request in these tests. It is a hang guard, not a latency claim:
+/// an accepted record waits for a durable commit, which a loaded runner can hold for
+/// many seconds. No test here depends on this value expiring.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub(super) fn client() -> Client {
     Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .expect("client")
 }
@@ -717,7 +722,12 @@ async fn public_http_covers_recording_refusal_and_restart() {
 async fn public_retention_observes_history_retry_and_later_id_reuse() {
     let directory = tempdir().expect("temp");
     let mut settings = config(directory.path(), Visibility::Members);
-    settings.retention_seconds = 8;
+    // The runner refuses to report an inside-window observation once its own recording
+    // requests have used the window up to one second before the end, after sleeping for
+    // half of it. An 8-second window left 3 seconds for five durable loopback requests,
+    // which a loaded Windows runner exceeded. The widest window the runner accepts
+    // leaves 14 seconds; the host behavior observed is the same.
+    settings.retention_seconds = 30;
     settings.max_payload_bytes = 4096;
     let running = start_test_host(settings).await.expect("start");
     let discovery = running.discovery.clone();
