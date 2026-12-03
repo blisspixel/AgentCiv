@@ -1,9 +1,16 @@
 //! `verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST]
 //! [--expect-origin ORIGIN]`: offline verification of a saved signed peer list.
+//!
+//! `sign-peer-list DRAFT KEYFILE --out LIST [--now TIME] [--previous LIST]`: offline issuing.
+//! It adds one signature from a local key file, checks the result with the same verifier, and
+//! writes a new file. It prints public values only and never contacts a network.
 
+use agentciv_archive::issue::files::{ensure_absent, read_key_file, write_new};
+use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use agentciv_archive::peer_list::{
     MAX_PEER_LIST_BYTES, MAX_TRUSTED_KEY_IDS, PeerListError, PeerListOptions, verify_peer_list,
 };
+use agentciv_archive::peer_list_issue::{SignPeerListOptions, sign_peer_list};
 use agentciv_archive::timestamp::parse_utc_seconds;
 use agentciv_archive::{DefaultSealVerifier, Result};
 use serde_json::{Value, json};
@@ -100,4 +107,57 @@ pub fn run(args: &[String]) -> Result<(Value, bool)> {
         )),
         Err(error) => Ok(failure(error)),
     }
+}
+
+/// Run `sign-peer-list`. Every failure returns `Err` with one code and writes nothing.
+///
+/// The output path is checked first, then the key file (owner-only on Unix), then the draft.
+/// The key is read only from the named file and no part of it is printed.
+pub fn run_sign(args: &[String]) -> Result<(Value, bool)> {
+    let mut positional = Vec::new();
+    let (mut out, mut now, mut previous) = (None, None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" if out.is_none() => out = Some(rest.next().ok_or(super::USAGE)?),
+            "--now" if now.is_none() => {
+                let text = rest.next().ok_or(super::USAGE)?;
+                now = Some(parse_utc_seconds(text).ok_or("invalid_evaluation_time")?);
+            }
+            "--previous" if previous.is_none() => {
+                previous = Some(rest.next().ok_or(super::USAGE)?);
+            }
+            flag if flag.starts_with("--") => return Err(super::USAGE),
+            path => positional.push(path),
+        }
+    }
+    let ([draft, key_path], Some(out)) = (positional.as_slice(), out) else {
+        return Err(super::USAGE);
+    };
+    let out = std::path::Path::new(out);
+    ensure_absent(out)?;
+    let key_text = read_key_file(std::path::Path::new(key_path))?;
+    let key = SealKey::parse_key_file(&key_text).map_err(|error| error.code())?;
+    let too_large = PeerListError::TooLarge.code();
+    let draft = super::read_bounded(draft, MAX_PEER_LIST_BYTES, too_large)?;
+    let previous = previous
+        .map(|path| {
+            super::read_bounded(path, MAX_PEER_LIST_BYTES, "invalid_previous_list")
+                .map_err(|_| "invalid_previous_list")
+        })
+        .transpose()?;
+    let now = match now {
+        Some(seconds) => seconds,
+        None => super::now_seconds()?,
+    };
+    let options = SignPeerListOptions {
+        now,
+        previous: previous.as_deref(),
+        randomness: MlDsaRandomness::Hedged,
+    };
+    let issued = sign_peer_list(&draft, &key, &options).map_err(|error| error.code())?;
+    write_new(out, issued.file.as_bytes(), false)?;
+    let mut report = serde_json::to_value(issued.report).map_err(|_| "serialization_failed")?;
+    report["written"] = json!(out.display().to_string());
+    Ok((report, true))
 }

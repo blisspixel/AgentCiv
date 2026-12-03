@@ -566,6 +566,57 @@ mod tests {
     }
 
     #[test]
+    fn discovery_peers_descriptor_fixture_is_valid_and_each_field_is_required() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("schemas/world.schema.json");
+        let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+        let schema = read_json(&path).unwrap();
+        let descriptor =
+            read_json(&root.join("conformance/fixtures/valid/world-discovery-peers.json")).unwrap();
+        validate_with_registry(&schema, &descriptor, &registry).unwrap();
+
+        // Room keys and a preference stand without a served list.
+        let mut quiet = descriptor.clone();
+        quiet["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|c| c != "discovery.peers");
+        quiet["endpoints"].as_object_mut().unwrap().remove("peers");
+        quiet["authentication"]
+            .as_object_mut()
+            .unwrap()
+            .remove("peers");
+        validate_with_registry(&schema, &quiet, &registry).unwrap();
+        quiet.as_object_mut().unwrap().remove("referral_preference");
+        quiet.as_object_mut().unwrap().remove("room_keys");
+        validate_with_registry(&schema, &quiet, &registry).unwrap();
+
+        // The capability needs each of its three companions.
+        for (parent, field) in [
+            (None, "room_keys"),
+            (Some("endpoints"), "peers"),
+            (Some("authentication"), "peers"),
+        ] {
+            let mut bad = descriptor.clone();
+            let object = match parent {
+                Some(parent) => bad[parent].as_object_mut().unwrap(),
+                None => bad.as_object_mut().unwrap(),
+            };
+            object.remove(field);
+            assert!(
+                validate_with_registry(&schema, &bad, &registry).is_err(),
+                "{parent:?} {field}"
+            );
+        }
+        let mut bad = descriptor.clone();
+        bad["room_keys"][0]["alg"] = Value::from("slh-dsa-sha2-128s");
+        assert!(validate_with_registry(&schema, &bad, &registry).is_err());
+        let mut bad = descriptor;
+        bad["referral_preference"] = Value::from("endorsed");
+        assert!(validate_with_registry(&schema, &bad, &registry).is_err());
+    }
+
+    #[test]
     fn collaboration_basis_fixture_is_a_valid_artifact_revision() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/collaboration-artifact.schema.json");

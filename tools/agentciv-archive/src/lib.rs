@@ -5,6 +5,7 @@ pub mod file_seal;
 pub mod issue;
 mod json;
 pub mod peer_list;
+pub mod peer_list_issue;
 pub mod release_keys;
 pub mod renewal;
 pub mod seal;

@@ -5,6 +5,7 @@ mod http;
 pub mod merkle;
 pub mod mls_relay;
 pub mod mls_relay_http;
+pub mod peers;
 pub mod runtime;
 pub mod signature;
 mod store;
@@ -23,6 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
+use crate::peers::{Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers};
 use crate::signature::{RegisteredKey, SignatureAlg};
 use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
 
@@ -82,6 +84,9 @@ pub struct HostConfig {
     pub signing_keys: Vec<RegisteredKey>,
     /// Optional `world.charter` file. Read at startup; a changed digest appends `charter.changed`.
     pub charter: Option<CharterConfig>,
+    /// Optional `discovery.peers` settings: a signed peer list file, the room's public keys,
+    /// and the room's referral preference. The default publishes nothing.
+    pub discovery: DiscoveryConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +128,18 @@ struct ConfigFile {
     charter_path: Option<PathBuf>,
     #[serde(default)]
     charter_media_type: Option<String>,
+    #[serde(default)]
+    peers_path: Option<PathBuf>,
+    #[serde(default)]
+    room_keys: Vec<RoomKeyFile>,
+    #[serde(default)]
+    referral_preference: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RoomKeyFile {
+    alg: String,
+    public_key_b64: String,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +197,22 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             });
         }
     }
+    let mut room_keys = Vec::new();
+    for key in &file.room_keys {
+        let alg = SignatureAlg::parse(&key.alg)
+            .ok_or_else(|| HostError::Config("room key algorithm is invalid".to_owned()))?;
+        let public_key = signature::canonical_b64decode(&key.public_key_b64)
+            .ok_or_else(|| HostError::Config("room key is not canonical base64".to_owned()))?;
+        room_keys.push(RoomKey { alg, public_key });
+    }
+    let referral_preference = match &file.referral_preference {
+        Some(text) => Some(ReferralPreference::parse(text).ok_or_else(|| {
+            HostError::Config(
+                "referral preference must be listing_welcome or not_wanted".to_owned(),
+            )
+        })?),
+        None => None,
+    };
     let credentials = file
         .credentials
         .into_iter()
@@ -208,6 +241,11 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 .unwrap_or_else(|| "text/markdown".to_owned()),
         }),
         signing_keys,
+        discovery: DiscoveryConfig {
+            peers_path: file.peers_path,
+            room_keys,
+            referral_preference,
+        },
     })
 }
 
@@ -239,6 +277,8 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
             "charter media type must be a type/subtype token".to_owned(),
         ));
     }
+    peers::check_config(&config.discovery)
+        .map_err(|detail| HostError::Config(detail.to_owned()))?;
     if let Some(origin) = &config.public_origin
         && !valid_public_origin(origin)
     {
@@ -308,7 +348,7 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
 }
 
 pub async fn serve(config: HostConfig) -> Result<(), HostError> {
-    let (listener, app, local) = bind(config, &[]).await?;
+    let (listener, app, local) = bind(config, &[], peers::system_clock()).await?;
     println!("discovery {local}/.well-known/agentciv");
     if app.origin != local {
         println!(
@@ -336,14 +376,19 @@ impl Drop for TestHost {
 }
 
 pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> {
-    start_host(config, &[]).await
+    start_host(config, &[], peers::system_clock()).await
 }
 
 /// Start a test host as if the algorithms in `forced` had failed their startup
-/// self-test. Tests use it to check that a failed algorithm is neither
-/// advertised nor accepted.
-async fn start_host(config: HostConfig, forced: &[SignatureAlg]) -> Result<TestHost, HostError> {
-    let (listener, app, local) = bind(config, forced).await?;
+/// self-test, reading time from `clock`. Tests use it to check that a failed
+/// algorithm is neither advertised nor accepted, and to move time past a peer
+/// list's expiry.
+async fn start_host(
+    config: HostConfig,
+    forced: &[SignatureAlg],
+    clock: Clock,
+) -> Result<TestHost, HostError> {
+    let (listener, app, local) = bind(config, forced, clock).await?;
     let discovery = format!("{local}/.well-known/agentciv");
     let (shutdown, signal) = oneshot::channel();
     tokio::spawn(async move {
@@ -366,9 +411,13 @@ async fn start_host(config: HostConfig, forced: &[SignatureAlg]) -> Result<TestH
 /// known-answer self-test. Keys of an algorithm that failed, or that `forced`
 /// names, are dropped, so discovery omits the algorithm and its requests get
 /// the same `401` as an unknown key.
+///
+/// A configured peer list is read and verified once the advertised origin is
+/// known. A list that fails any check stops startup.
 async fn bind(
     config: HostConfig,
     forced: &[SignatureAlg],
+    clock: Clock,
 ) -> Result<(TcpListener, App, String), HostError> {
     let mut config = checked_config(config)?;
     let failed = signature::self_test::failed_algorithms(forced);
@@ -435,6 +484,28 @@ async fn bind(
     }
     let local = origin_for(address);
     let origin = config.public_origin.unwrap_or_else(|| local.clone());
+    let room_key_ids: Vec<String> = config
+        .discovery
+        .room_keys
+        .iter()
+        .map(RoomKey::key_id)
+        .collect();
+    let served_peers = match &config.discovery.peers_path {
+        Some(path) => Some(
+            ServedPeers::load(
+                path,
+                &peers::Expectation {
+                    now: clock(),
+                    world_id: Some(&config.world_id),
+                    origin: Some(&origin),
+                    trusted_key_ids: &room_key_ids,
+                    unavailable: &failed,
+                },
+            )
+            .map_err(HostError::Config)?,
+        ),
+        None => None,
+    };
     let app = App {
         world_id: config.world_id,
         title: config.title,
@@ -444,6 +515,10 @@ async fn bind(
         origin,
         credentials: Arc::from(config.credentials),
         signing_keys: Arc::from(config.signing_keys),
+        room_keys: Arc::from(config.discovery.room_keys),
+        referral_preference: config.discovery.referral_preference,
+        peers: served_peers.map(Arc::new),
+        clock,
         store,
     };
     Ok((listener, app, local))
@@ -532,6 +607,8 @@ mod charter_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 mod citation_tests;
+#[cfg(test)]
+mod peers_http_tests;
 #[cfg(test)]
 mod references_tests;
 #[cfg(test)]

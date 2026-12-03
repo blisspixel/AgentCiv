@@ -33,6 +33,7 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
             },
         ],
         charter: None,
+        discovery: Default::default(),
     }
 }
 
