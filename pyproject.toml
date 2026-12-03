@@ -20,11 +20,13 @@ files = [
     "services/bulletin/measure_edge.py",
     "services/bulletin/test_measure_edge.py",
     "installers/test_release_workflows.py",
+    "release/seal_release.py",
+    "release/test_seal_release.py",
     "conformance/vectors",
 ]
 
 [tool.coverage.run]
-source = ["implementations/http-commons-python", "examples/http-commons", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors"]
+source = ["implementations/http-commons-python", "examples/http-commons", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "release"]
 omit = ["*/test_*.py"]
 patch = ["subprocess"]
 sigterm = true

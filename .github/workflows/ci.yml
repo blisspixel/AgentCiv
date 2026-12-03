@@ -186,6 +186,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Lint the archive with the opt-in pq-seal feature
         run: cargo clippy -p agentciv-archive --all-targets --all-features --locked -- -D warnings
+      - name: Verify the release key set and its statement seals
+        run: cargo run --locked -p agentciv-archive --features pq-seal -- verify-release-keys release/keys
       - name: Check documentation and schemas
         run: cargo run --locked -p agentciv-checks
       - name: Type-check Python
@@ -252,6 +254,10 @@ jobs:
           python -m coverage run examples/participants/durable_gathering.py --host rust --output .agents/durable-rust-ci
       - name: Validate visibility, lifecycle, and signed requests against both hosts
         run: python -m coverage run examples/http-commons/validate.py --output local-validation.json
+      - name: Test the release sealing helper with the built archive tool and public test keys
+        run: |
+          cargo build --locked -p agentciv-archive
+          AGENTCIV_ARCHIVE_BIN="$PWD/target/debug/agentciv-archive" python -m coverage run -m unittest release/test_seal_release.py -v
       - name: Check Python coverage
         run: |
           python -m coverage combine

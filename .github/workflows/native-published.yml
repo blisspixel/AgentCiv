@@ -224,3 +224,93 @@ jobs:
           path: evidence/
           if-no-files-found: error
           retention-days: 7
+
+  # Offline release manifest seals (docs/RELEASE_SIGNING.md). The key set is read from the
+  # repository at the release's source commit, never from the release. A release whose source
+  # commit lists no active release key is reported as not sealed and does not fail here.
+  release-seal:
+    name: Release manifest seals
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bind the published manifest to its source commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir evidence downloads
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_VERSION" > evidence/release.json
+          jq -e --arg version "$RELEASE_VERSION" '.tag_name == $version and .draft == false and .prerelease == false and .immutable == true' evidence/release.json
+          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir downloads --pattern SHA256SUMS --pattern SOURCE_COMMIT --pattern VERSION
+          release_source=$(tr -d '\r\n' < downloads/SOURCE_COMMIT)
+          [[ "$release_source" =~ ^[0-9a-f]{40}$ ]]
+          test "$(cat downloads/VERSION)" = "$RELEASE_VERSION"
+          for name in SOURCE_COMMIT VERSION; do
+            grep -Fxq "$(sha256sum "downloads/$name" | cut -d ' ' -f1)  $name" downloads/SHA256SUMS
+          done
+          gh attestation verify downloads/SHA256SUMS --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$release_source" --source-ref refs/heads/main --deny-self-hosted-runners --format json > evidence/manifest-provenance.json
+          printf 'RELEASE_SOURCE=%s\n' "$release_source" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.RELEASE_SOURCE }}
+          path: source
+          persist-credentials: false
+      - name: Read the release key set recorded at the source commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          keyset=source/release/keys/keyset.json
+          active=0
+          if [ -f "$keyset" ]; then
+            active=$(jq '[.keys[] | select(.status == "active")] | length' "$keyset")
+            cp "$keyset" evidence/keyset.json
+          fi
+          if [ "$active" = 0 ]; then
+            printf '%s\n' 'not sealed: no release key set at this commit' | tee evidence/result.txt >> "$GITHUB_STEP_SUMMARY"
+            printf 'SEAL_REQUIRED=false\n' >> "$GITHUB_ENV"
+          else
+            printf 'SEAL_REQUIRED=true\n' >> "$GITHUB_ENV"
+          fi
+      - name: Build the verifier from source at the release commit
+        if: env.SEAL_REQUIRED == 'true'
+        shell: bash
+        working-directory: source
+        run: cargo build --locked --release -p agentciv-archive --features pq-seal
+      - name: Require a valid seal from every active release key
+        if: env.SEAL_REQUIRED == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          verifier=source/target/release/agentciv-archive
+          keyset=source/release/keys/keyset.json
+          "$verifier" verify-release-keys source/release/keys > evidence/release-keys.json
+          mapfile -t key_ids < <(jq -r '.keys[] | select(.status == "active") | .key_id' "$keyset")
+          test "${#key_ids[@]}" -gt 0
+          members=()
+          for key_id in "${key_ids[@]}"; do
+            [[ "$key_id" =~ ^[0-9a-f]{64}$ ]]
+            gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir downloads --pattern "SHA256SUMS.$key_id.seal.json"
+            test -f "downloads/SHA256SUMS.$key_id.seal.json"
+            members+=(--member "downloads/SHA256SUMS.$key_id.seal.json")
+          done
+          "$verifier" verify-file-seal-set downloads/SHA256SUMS --keys "$keyset" "${members[@]}" > evidence/source-built-verdict.json
+          jq -e '.policy_satisfied == true' evidence/source-built-verdict.json
+          # The published binary must reach the same verdict, but it cannot vouch for itself:
+          # the source-built verifier above is the one that decides.
+          published="agentciv-archive-$RELEASE_VERSION-x86_64-unknown-linux-gnu"
+          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir downloads --pattern "$published"
+          grep -Fxq "$(sha256sum "downloads/$published" | cut -d ' ' -f1)  $published" downloads/SHA256SUMS
+          chmod +x "downloads/$published"
+          "downloads/$published" verify-file-seal-set downloads/SHA256SUMS --keys "$keyset" "${members[@]}" > evidence/published-binary-verdict.json
+          cmp evidence/source-built-verdict.json evidence/published-binary-verdict.json
+          printf '%s\n' "sealed: every active release key recorded at $RELEASE_SOURCE has a valid seal over SHA256SUMS; the source-built and published verifiers agree" | tee evidence/result.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: published-release-seal
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7

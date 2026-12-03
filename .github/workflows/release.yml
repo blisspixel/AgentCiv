@@ -250,6 +250,8 @@ jobs:
           record="docs/NATIVE_RELEASE_V$(printf '%s' "${RELEASE_VERSION#v}" | tr . _).md"
           printf '%s\n' 'Native utilities; draft contracts. GNU Linux assets built on Ubuntu 24.04; macOS assets tested on macOS 26. Windows targets tested on the listed native release runners.' \
             'Inspect installer scripts and provenance before use. No OS code-signing claim.' \
+            'Release manifest seals (SHA256SUMS.<key id>.seal.json) are not made by this workflow. When present, the owner added them offline before publication; a release without them is not sealed.' \
+            "Seal format, key set and verification: https://github.com/$GH_REPO/blob/main/docs/RELEASE_SIGNING.md" \
             '' \
             "Release record and verification evidence (added after publication): https://github.com/$GH_REPO/blob/main/$record" > release-notes.txt
           gh release create "$RELEASE_VERSION" dist/* --draft --target "$GITHUB_SHA" --title "AgentCiv $RELEASE_VERSION" --notes-file release-notes.txt

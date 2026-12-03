@@ -99,5 +99,34 @@ class PublishedReleaseGuards(unittest.TestCase):
                         self.assertEqual(evidence["target"], target)
 
 
+class ReleaseSealJob(unittest.TestCase):
+    """The seal job reads its key set from the source commit and never from the release."""
+
+    def setUp(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.job = text.split("\n  release-seal:\n", 1)[1]
+        self.assertNotIn("\n  verify:\n", self.job)
+
+    def test_keys_come_from_the_checked_out_source_commit(self) -> None:
+        self.assertIn("ref: ${{ env.RELEASE_SOURCE }}", self.job)
+        self.assertIn("keyset=source/release/keys/keyset.json", self.job)
+        self.assertEqual(self.job.count("keyset="), 2)
+        self.assertIn("--source-ref refs/heads/main", self.job)
+        patterns = [line.split("--pattern", 1)[1] for line in self.job.splitlines() if "gh release download" in line]
+        self.assertEqual(len(patterns), 3)
+        for pattern in patterns:
+            self.assertNotIn("keyset", pattern)
+            self.assertNotIn("keys", pattern)
+
+    def test_seal_steps_run_only_when_required_and_no_failure_is_ignored(self) -> None:
+        self.assertEqual(self.job.count("if: env.SEAL_REQUIRED == 'true'"), 2)
+        self.assertIn("'not sealed: no release key set at this commit'", self.job)
+        self.assertNotIn("continue-on-error", self.job)
+        self.assertNotIn("|| true", self.job)
+        self.assertEqual(self.job.count("set -euo pipefail"), 3)
+        decided = self.job.index("evidence/source-built-verdict.json\n")
+        self.assertLess(decided, self.job.index("published-binary-verdict.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ mod docs_index;
 mod inventory;
 mod notices;
 mod release_builds;
+mod release_keys;
 mod research;
 mod signed_requests;
 mod workflows;
@@ -22,6 +23,7 @@ pub use docs_index::check_docs_index;
 pub use inventory::check_inventory;
 pub use notices::check_notices;
 pub use release_builds::check_release_builds;
+pub use release_keys::check_release_keys;
 pub use research::check_research_fixtures;
 pub use signed_requests::check_signed_request_vectors;
 pub use workflows::{check_advisory_exceptions, check_workflows};
@@ -196,9 +198,13 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                     name.as_ref(),
                     "problem.schema.json"
                         | "archive-seal.schema.json"
+                        | "archive-seal-key.schema.json"
                         | "archive-seal-policy.schema.json"
                         | "archive-seal-renewal.schema.json"
                         | "peer-list.schema.json"
+                        | "file-seal.schema.json"
+                        | "release-keys.schema.json"
+                        | "release-key-statement.schema.json"
                         | "peer-referral.schema.json"
                         | "postcard.schema.json"
                         | "webfinger-jrd.schema.json"
@@ -744,6 +750,13 @@ mod tests {
                     validate_with_registry(&schema, &wrong_version, &registry).is_err(),
                     "{name}"
                 );
+            } else if name == "archive-seal-key.schema.json" {
+                let mut wrong_version = record.clone();
+                wrong_version["key_file_version"] = Value::from("unsupported");
+                assert!(
+                    validate_with_registry(&schema, &wrong_version, &registry).is_err(),
+                    "{name}"
+                );
             } else if name == "archive-seal-policy.schema.json" {
                 let mut wrong_version = record.clone();
                 wrong_version["policy_version"] = Value::from("unsupported");
@@ -751,9 +764,15 @@ mod tests {
                     validate_with_registry(&schema, &wrong_version, &registry).is_err(),
                     "{name}"
                 );
-            } else if name == "peer-list.schema.json" {
+            } else if let Some(field) = match name {
+                "peer-list.schema.json" => Some("list_version"),
+                "file-seal.schema.json" => Some("file_seal_version"),
+                "release-keys.schema.json" => Some("keyset_version"),
+                "release-key-statement.schema.json" => Some("statement_version"),
+                _ => None,
+            } {
                 let mut wrong_version = record.clone();
-                wrong_version["list_version"] = Value::from("unsupported");
+                wrong_version[field] = Value::from("unsupported");
                 assert!(
                     validate_with_registry(&schema, &wrong_version, &registry).is_err(),
                     "{name}"

@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "42cc5e3780733267e0c3012fd3b7f32dc68570e42ead91c6f36949e539fab45f",
+  "source_lock_sha256": "9ccedb1b2c4906f1866ba275a5331811cfb24094184cc913530c584d78163f28",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
-  "notices_sha256": "9ef2fef011c9d9053ea9dba64a5c8362c1f557fc433198b943d5e030096075bf",
-  "scope": "All 388 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "50ea547b61e9e2c195a39456ddcb1dcce4d6e7c5d8bfb182466468350c9bb863",
+  "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_02_all_platform_dependencies",
@@ -16,14 +16,14 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 388,
-    "available_crate_sources": 388,
-    "crate_source_notice_files": 648,
+    "locked_registry_packages": 392,
+    "available_crate_sources": 392,
+    "crate_source_notice_files": 656,
     "compiler_notice_files": 23,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1109,
+    "total_embedded_source_sections": 1117,
     "additional_original_source_headers": 386,
-    "source_notice_sections_including_headers": 1086,
+    "source_notice_sections_including_headers": 1094,
     "non_crate_notice_sections": 1
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -4874,6 +4874,39 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "fips205",
+      "version": "0.5.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "4a5a5dcc490a93ad15deabf0534af8b2b6e9d20e01e8066f6fcba4da7e316100",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "09a7bbb81c3ceb256e0070cb535472dad5de5c6d2596e82f43f7d196ca7124f2"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20010053,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "d27687b51f2874822c1530976b7e837eac4f308d94bf3dd42047011b7d437b47",
+          "byte_offset": 20020944,
+          "byte_length": 1070,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
+    },
+    {
       "name": "fluent-uri",
       "version": "0.4.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7235,6 +7268,39 @@
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
+    },
+    {
+      "name": "keccak",
+      "version": "0.1.6",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "cb26cec98cce3a3d96cbb7bced3c4b16e3d13f27ec56dbd62cbc8f39cfb9d653",
+      "source_available": true,
+      "license": "Apache-2.0 OR MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "caee935a44813ae577515d594ae80ed73b7560e8053642629abce46d214d2c52"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20022058,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "bdebaf9156a298f8fdab56dd26cb5144673de522d80f4c0d88e0039145f147f9",
+          "byte_offset": 20032948,
+          "byte_length": 1070,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -12970,6 +13036,72 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "sha2",
+      "version": "0.10.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "f5b86209df69360114aaee67a66c3fcd31d8c840b8f34b9ad383aacd63cd15da"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20034061,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1",
+          "byte_offset": 20044950,
+          "byte_length": 1138,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
+    },
+    {
+      "name": "sha3",
+      "version": "0.10.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "df7d885d7804fe8a279a915c6595fd37fed35065b312dc112c6d50a009992509"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20046131,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "f18f6229547ab07f0b7b3e1f83acad8bb436f5f4c95a8a98b44f876caa00f04e",
+          "byte_offset": 20057020,
+          "byte_length": 1197,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
+    },
+    {
       "name": "shake",
       "version": "0.1.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -17308,5 +17440,45 @@
       "non_crate_sources[0].source_notices[0]"
     ],
     "append_method": "One section was appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. The section is recorded under non_crate_sources, which the repository checker and the release preflight verify like entries[] and compiler. The copyright lines and license text are the copies retained with the RFC values in conformance/vectors/archive-seal-crypto-vectors.json. The aggregate introduction text written for v0.1.4 is preserved verbatim; this JSON inventory records the current scope."
+  },
+  "dependency_review_2026_12_02_archive_seal_issuing": {
+    "reviewed": "2026-12-02",
+    "reason": "tools/agentciv-archive now issues seals and renewals (issue #194, wave Q2, docs/ARCHIVE_BUNDLE.md). It depends directly on the already locked getrandom 0.4.3 with its sys_rng feature (key generation and the random number generator for hedged ML-DSA signing, from the operating system CSPRNG, native targets only) and zeroize 1.9.0. It enables the zeroize and rand_core features of the already locked ml-dsa 0.1.2, so that hedged signing goes through the crate's supported sign_randomized rather than a locally built FIPS 204 message construction. The zeroize feature adds zeroize to the dependency lists of block-buffer, digest, hybrid-array, module-lattice, and sponge-cursor; the rand_core feature adds the already locked rand_core 0.10.1 to the dependency lists of crypto-common and signature; getrandom 0.4.3 adds rand_core 0.10.1 through sys_rng. Only dependency lists in Cargo.lock changed; no registry package was added, removed, or updated, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "42cc5e3780733267e0c3012fd3b7f32dc68570e42ead91c6f36949e539fab45f",
+    "current_lock_sha256": "44fc5ab28dfa7d36ea30b62e64c3312f3ed695355a5b0c56c5b3e92dd0bd9a7e",
+    "previous_notices_sha256": "9ef2fef011c9d9053ea9dba64a5c8362c1f557fc433198b943d5e030096075bf",
+    "previous_notices_bytes": 20010009,
+    "current_notices_bytes": 20010009,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "rustsec_review": "No new registry packages. getrandom 0.4.3, rand_core 0.10.1, and zeroize 1.9.0 were already locked and inventoried; ml-dsa 0.1.2 was reviewed in dependency_review_2026_12_01 (outside RUSTSEC-2025-0144). cargo deny --locked check advisories against this lock is recorded in the pull request.",
+    "release_scope": "agentciv-archive is a native release tool, and since #283 the release and native audit workflows build it with pq-seal, so from the next release after v0.1.4 its binary contains ml-dsa 0.1.2 with the zeroize and rand_core features, getrandom 0.4.3 with sys_rng, rand_core 0.10.1, and zeroize 1.9.0, and can issue seals and renewals. All of these were already locked and inventoried. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_02_fips205": {
+    "reviewed": "2026-12-02",
+    "reason": "tools/agentciv-archive signs and verifies FIPS 205 SLH-DSA-SHA2-128s seals behind its optional pq-seal feature (issue #194, wave F1a, docs/ARCHIVE_BUNDLE.md). It depends on fips205 =0.5.0 with default features off and only slh-dsa-sha2-128s enabled. fips205 0.5.0 requires sha2 0.10 and sha3 0.10, which bring sha2 0.10.9, sha3 0.10.9, and keccak 0.1.6 into the lock beside the already locked sha2 0.11.1 and keccak 0.2.2. Its other dependencies (rand_core 0.6.4 and zeroize 1.9.0, and through sha2 0.10.9, sha3 0.10.9, and keccak 0.1.6: digest 0.10.7, cfg-if, cpufeatures 0.2.17, and zeroize) were already locked and inventoried.",
+    "previous_lock_sha256": "44fc5ab28dfa7d36ea30b62e64c3312f3ed695355a5b0c56c5b3e92dd0bd9a7e",
+    "current_lock_sha256": "9ccedb1b2c4906f1866ba275a5331811cfb24094184cc913530c584d78163f28",
+    "previous_notices_sha256": "9ef2fef011c9d9053ea9dba64a5c8362c1f557fc433198b943d5e030096075bf",
+    "previous_notices_bytes": 20010009,
+    "current_notices_bytes": 20058218,
+    "new_or_updated_packages": [
+      "fips205:0.5.0",
+      "keccak:0.1.6",
+      "sha2:0.10.9",
+      "sha3:0.10.9"
+    ],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Notice files were read from the locked crate archives (each matched its Cargo.lock SHA-256) without extraction. No new package has a copyright-bearing source comment block, so no source headers were added. The aggregate introduction text is preserved verbatim; this JSON inventory records the current scope.",
+    "fips205_license_mit_note": {
+      "byte_offset": 20020944,
+      "byte_length": 1070,
+      "sha256": "d27687b51f2874822c1530976b7e837eac4f308d94bf3dd42047011b7d437b47",
+      "text": "The LICENSE-MIT file shipped in the published fips205 0.5.0 crate reads \"Copyright (c) 2020-2022 RustCrypto Developers\", although the crate's Cargo.toml names Eric Schorn as its author. It is recorded here exactly as shipped, because the release distributes that archive's terms. Upstream corrected the copyright line to Eric Schorn on 2026-10-30, after the 0.5.0 release; a later fips205 release would carry the corrected text, and its notice must then be appended as shipped in that release."
+    },
+    "rustsec_review": "cargo-audit 0.23.0 with a fresh RustSec advisory-db fetch on 2026-12-02 (commit 9f3c50ad6a9b0dd1c74c5a15e16df52c7e29604c, 1596 advisories) against the updated lock: no advisory applies to fips205 0.5.0, sha2 0.10.9, sha3 0.10.9, or keccak 0.1.6, and cargo deny check advisories with deny.toml passes. Every other report is unchanged by this update and already reviewed in deny.toml and dependency_review_2026_12_02_url.",
+    "release_scope": "fips205 0.5.0, sha2 0.10.9, sha3 0.10.9, and keccak 0.1.6 are built only when the agentciv-archive pq-seal feature is enabled. Since #283 the native release workflow builds the archive binary with pq-seal, so they will be linked into the agentciv-archive binary of the next release after v0.1.4. included_in_native_windows_metadata stays false because the default-feature metadata used for that flag does not include them. Native audit, candidate build products and publication remain separate gates."
   }
 }

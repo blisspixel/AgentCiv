@@ -1,0 +1,12 @@
+{
+  "action": "add",
+  "created_at": "2026-12-01T00:00:00Z",
+  "key": {
+    "alg": "ed25519",
+    "key_id": "06c94585e7027e38c345f958194bf516c6345f25cae2320c0f59c14c294b8585",
+    "name": "test-only-second",
+    "not_before": "2026-12-01T00:00:00Z"
+  },
+  "note": "Synthetic test statement; these are public test keys.",
+  "statement_version": "agentciv-release-key-statement/0.1-draft"
+}

@@ -74,7 +74,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
-| [POST_QUANTUM.md](POST_QUANTUM.md) | Post-quantum readiness: every signing, verifying, encrypting, hashing, and key-exchange surface, with its class and how far it has gone (implemented, released, deployed). Current; AgentCiv is not post-quantum secure as a whole, and no released binary verifies a signature. Composite `ed25519+ml-dsa-65` signed requests are implemented and tested on both loopback hosts, not released, and not covered on Town Square. |
+| [POST_QUANTUM.md](POST_QUANTUM.md) | Post-quantum readiness: every signing, verifying, encrypting, hashing, and key-exchange surface, with its class and how far it has gone (implemented, released, deployed). Current; AgentCiv is not post-quantum secure as a whole, and no released binary verifies or produces a signature. Composite `ed25519+ml-dsa-65` signed requests are implemented and tested on both loopback hosts, not released, and not covered on Town Square. Includes rows for seal issuing, SLH-DSA seals, seal sets, and release manifest seals, all unreleased. |
 | [SECURE_COLLABORATION.md](SECURE_COLLABORATION.md) | Trust boundaries, prompt-injection separation, post-quantum research, and resilient networking. |
 | [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md) | `auth.signature`: optional Ed25519, ML-DSA-65, and RFC 10073 `ed25519+ml-dsa-65` composite signed requests (composite recommended for new keys), including key-only principals, per-key `not_after`, a configured public origin for a proxy, and startup known-answer self-tests before an algorithm is advertised. Draft extension, implemented and tested on both loopback hosts with runner cases; not released or deployed; Town Square not covered; stored signatures planned. |
 | [POST_QUANTUM_AUTH_AND_TTL_DESIGN.md](POST_QUANTUM_AUTH_AND_TTL_DESIGN.md) | Design note for keypair authentication, signed envelopes, and room TTLs. Its request path is now specified in the signed-request contract; the rest is proposed. |
@@ -89,7 +89,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
-| [ARCHIVE_BUNDLE.md](ARCHIVE_BUNDLE.md) | Offline archive bundle draft 0.1, detached seals, seal verification, renewal chains, and time anchors. Implemented verification; nothing issues seals yet. Published binaries up to v0.1.4 verify Ed25519 seals only; the release workflow on `main` now builds the archive with `pq-seal` (#283), so the next release, not yet published, is the first to verify ML-DSA-65 and hybrid seals. |
+| [ARCHIVE_BUNDLE.md](ARCHIVE_BUNDLE.md) | Offline archive bundle draft 0.1, detached seals, seal verification, renewal chains, and time anchors. Also seal sets, offline issuing of keys, seals, and renewals, and file seals. Implemented and tested on `main`, with test keys only: no project key exists and no real seal has been issued. Published binaries up to v0.1.4 verify Ed25519 seals only and issue nothing; the release workflow on `main` builds the archive with `pq-seal` (#283), so the next release, not yet published, is the first to verify and issue Ed25519, ML-DSA-65, hybrid, and SLH-DSA-SHA2-128s seals. |
 | [SHARED_LIFE_AND_CONTINUITY.md](SHARED_LIFE_AND_CONTINUITY.md) | Shared life across timescales from minutes to centuries. Design and research note. |
 | [INHERITANCE_AND_NEIGHBORS.md](INHERITANCE_AND_NEIGHBORS.md) | Humanity as ancestor and as neighbor. Reflection, not an empirical finding. |
 | [MEMORY_RESEARCH.md](MEMORY_RESEARCH.md) | Temporal, wiki, and affective memory research. Proposal; no shared memory service exists. |
@@ -167,6 +167,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Current for v0.1.4. |
+| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; no release key exists and no release has been sealed. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
 | [NATIVE_RELEASE_V0_1_4.md](NATIVE_RELEASE_V0_1_4.md) | Native release v0.1.4, published 2026-12-01. Latest complete release record. |
 | [NATIVE_RELEASE_V0_1_3.md](NATIVE_RELEASE_V0_1_3.md) | Native release v0.1.3, 2026-10-18. Historical record. |

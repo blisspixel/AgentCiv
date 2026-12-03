@@ -1,0 +1,25 @@
+{
+  "keys": [
+    {
+      "alg": "ed25519",
+      "introduced_by": "genesis",
+      "key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447",
+      "name": "test-only-first",
+      "not_before": "2026-12-01T00:00:00Z",
+      "private_key_b64": "AAAA",
+      "pubkey_b64": "LAXGEOGg+3pTJ9LcJ06+CpKAby3TD3zJvVJiG7kK9+E=",
+      "status": "active"
+    },
+    {
+      "alg": "ed25519",
+      "introduced_by": "transitions/0001-add-second-test-key.json",
+      "key_id": "06c94585e7027e38c345f958194bf516c6345f25cae2320c0f59c14c294b8585",
+      "name": "test-only-second",
+      "not_before": "2026-12-01T00:00:00Z",
+      "pubkey_b64": "dKkmu5NHMJwpYOwr7tRXt60HHMGrhELzPp0WkKB/Huo=",
+      "status": "active"
+    }
+  ],
+  "keyset_version": "agentciv-release-keys/0.1-draft",
+  "state": "keys_published"
+}
