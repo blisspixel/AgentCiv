@@ -29,7 +29,7 @@ from types import FrameType
 from typing import IO
 
 import encounter_private as private
-from loopback import require_loopback
+from loopback import DeferredHTTPSHandler, require_loopback
 
 JsonObject = dict[str, object]
 ROOT = Path(__file__).resolve().parents[2]
@@ -227,7 +227,7 @@ def _http_json(
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect, DeferredHTTPSHandler)
     try:
         with opener.open(request, timeout=15) as response:
             status = int(response.status)

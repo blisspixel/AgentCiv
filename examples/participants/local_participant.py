@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from http.client import HTTPMessage
 from typing import IO, Protocol, TypedDict
 
-from loopback import loopback_origin, require_loopback
+from loopback import DeferredHTTPSHandler, loopback_origin, require_loopback
 
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -229,7 +229,7 @@ def exchange(
     if headers:
         for name, value in headers.items():
             request.add_header(name, value)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect, DeferredHTTPSHandler)
     try:
         with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             return int(response.status), _limited_body(response.read(MAX_RESPONSE_BYTES + 1))
