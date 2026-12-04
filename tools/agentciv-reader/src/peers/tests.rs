@@ -1275,3 +1275,348 @@ fn the_published_fixture_is_this_clients_output() {
     let reviewed = review(&seeded, &recorded, None, now()).unwrap();
     assert_eq!(view_json(&reviewed.view).unwrap()["rooms"], view["rooms"]);
 }
+
+// ---------------------------------------------------------------------------
+// Room key rotation statements
+// ---------------------------------------------------------------------------
+
+fn rotations_url(n: u32) -> String {
+    format!("{}/.well-known/agentciv-room-keys.json", origin(n))
+}
+
+/// Room `n`'s descriptor naming `keys` and advertising its rotation document.
+fn rotating_descriptor(n: u32, keys: &[&SealKey]) -> String {
+    let mut value = descriptor_value(n, true, keys, None);
+    value["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("discovery.room_key_rotations"));
+    value["endpoints"]["room_key_rotations"] = json!(rotations_url(n));
+    value["authentication"]["room_key_rotations"] = json!("none");
+    value.to_string()
+}
+
+/// One rotation step: the key set before, the set after, and who signs (every key of both
+/// sets when no signers are named).
+type Step<'a> = (
+    &'a [&'a SealKey],
+    &'a [&'a SealKey],
+    Option<&'a [&'a SealKey]>,
+);
+
+/// A rotation document for `world` at room `n`'s origin. Each step moves from one key set to
+/// the next and is signed by `signers` (by default every key of both sets).
+fn rotation_document(n: u32, world_id: &str, steps: &[Step<'_>]) -> String {
+    use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
+    let ids = |keys: &[&SealKey]| -> Vec<String> {
+        keys.iter().map(|key| key.key_id().to_owned()).collect()
+    };
+    let mut document = json!({
+        "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+        "content_trust": "untrusted_room_key_statement",
+        "outside_systems": "not_granted",
+        "world_id": world_id,
+        "origin": origin(n),
+        "rotations": []
+    });
+    for (index, (from, to, signers)) in steps.iter().enumerate() {
+        let sequence = u64::try_from(index).unwrap() + 1;
+        document["rotations"].as_array_mut().unwrap().push(json!({
+            "sequence": sequence,
+            "issued_at": utc(now() - 10 * DAY + i64::try_from(index).unwrap() * DAY),
+            "previous_key_ids": ids(from),
+            "next_key_ids": ids(to),
+        }));
+        let mut every: Vec<&SealKey> = from.to_vec();
+        every.extend(
+            to.iter()
+                .filter(|key| !from.iter().any(|old| old.key_id() == key.key_id())),
+        );
+        let mut text = document.to_string();
+        for key in signers.unwrap_or(&every) {
+            text = sign_room_key_rotation(
+                &text,
+                key,
+                &SignRotationOptions {
+                    now: now(),
+                    previous: None,
+                    randomness: MlDsaRandomness::Hedged,
+                },
+            )
+            .unwrap()
+            .file;
+        }
+        document = serde_json::from_str(&text).unwrap();
+    }
+    serde_json::to_string_pretty(&document).unwrap()
+}
+
+/// A config whose only seed is room `n`, pinned to `pins`.
+fn pinned(n: u32, pins: &[&SealKey]) -> PeerConfig {
+    let mut config = config(&[n]);
+    config.seeds[0].key_ids = Some(pins.iter().map(|key| key.key_id().to_owned()).collect());
+    config
+}
+
+fn rotation(view: &PeerView, n: u32) -> RotationStatus {
+    room(view, n)
+        .peer_list
+        .room_key_rotations
+        .clone()
+        .expect("a rotation status")
+}
+
+#[test]
+fn a_signed_rotation_moves_a_pinned_key_to_the_rooms_new_key() {
+    let old = room_key(0);
+    let new = key("0-rotated");
+    let names = [origin(1)];
+    let mut graph = Graph::default();
+    graph.leaf(1);
+    graph.set(discovery(0), rotating_descriptor(0, &[&new]));
+    graph.set(
+        list_url(0),
+        sign(&draft(0, &names, 2, now() - DAY, now() + DAY), &new, now()),
+    );
+
+    // Without the rotation document, a reader that pinned the old key refuses the new list.
+    graph.set(
+        discovery(0),
+        descriptor_value(0, true, &[&new], None).to_string(),
+    );
+    let before = run(&pinned(0, &[&old]), &mut graph);
+    assert_eq!(
+        room(&before.view, 0).peer_list.code,
+        Some("untrusted_signer")
+    );
+    assert!(room(&before.view, 0).peer_list.room_key_rotations.is_none());
+
+    // With it, the old key's signed statement moves the pin, and the list verifies.
+    graph.set(discovery(0), rotating_descriptor(0, &[&new]));
+    let document = rotation_document(0, &world(0), &[(&[&old], &[&new], None)]);
+    graph.set(rotations_url(0), document.clone());
+    let after = run(&pinned(0, &[&old]), &mut graph);
+    let status = rotation(&after.view, 0);
+    assert_eq!(status.outcome, "verified");
+    assert_eq!(status.anchor_sequence, Some(0));
+    assert_eq!(status.pins_moved, Some(true));
+    assert_eq!(status.rollback_checked, Some(false));
+    assert_eq!(status.head_key_ids, Some(vec![new.key_id().to_owned()]));
+    assert_eq!(room(&after.view, 0).peer_list.outcome, "verified");
+    assert!(find(&after.view, 1).is_some());
+    let cached = after.cache.get(&origin(0)).unwrap();
+    assert_eq!(cached.pinned_key_ids, [new.key_id().to_owned()]);
+    assert_eq!(cached.rotations_utf8.as_deref(), Some(document.as_str()));
+    // The fetch is in the observation, so an offline review sees the same bytes.
+    assert!(
+        after
+            .view
+            .observation
+            .fetches
+            .iter()
+            .any(|fetch| fetch.url == rotations_url(0))
+    );
+
+    // A later run compares against the cached document and pins at its head.
+    let again = run_with(&config(&[0]), &after.cache, &mut graph);
+    let status = rotation(&again.view, 0);
+    assert_eq!(status.rollback_checked, Some(true));
+    assert_eq!(status.pins_moved, Some(false));
+    assert_eq!(
+        room(&again.view, 0).peer_list.pin_source,
+        Some("rollback_cache")
+    );
+}
+
+#[test]
+fn forged_cross_world_rolled_back_and_forked_rotations_are_refused() {
+    let old = room_key(0);
+    let middle = key("0-middle");
+    let new = key("0-rotated");
+    let thief = key("0-thief");
+    let names = [origin(1)];
+    let serve = |graph: &mut Graph, head: &SealKey, document: String| {
+        graph.set(discovery(0), rotating_descriptor(0, &[head]));
+        graph.set(
+            list_url(0),
+            sign(&draft(0, &names, 2, now() - DAY, now() + DAY), head, now()),
+        );
+        graph.set(rotations_url(0), document);
+    };
+    let refused = |graph: &mut Graph, cache: &PeerCache, code: &str| {
+        let outcome = run_with(&pinned(0, &[&old]), cache, graph);
+        let status = rotation(&outcome.view, 0);
+        assert_eq!((status.outcome, status.code), ("refused", Some(code)));
+        // The pin stayed on the old key, so the list by the new key alone is refused too.
+        assert_eq!(
+            room(&outcome.view, 0).peer_list.code,
+            Some("untrusted_signer")
+        );
+        assert_eq!(&outcome.cache, cache);
+    };
+    let mut graph = Graph::default();
+    graph.leaf(1);
+
+    // Only the new key signed: a key cannot vouch for itself.
+    let forged = rotation_document(0, &world(0), &[(&[&old], &[&new], Some(&[&new]))]);
+    serve(&mut graph, &new, forged);
+    refused(
+        &mut graph,
+        &PeerCache::default(),
+        "missing_rotation_signature",
+    );
+    // A statement signed for another world does not move this room's pin.
+    serve(
+        &mut graph,
+        &new,
+        rotation_document(0, &world(9), &[(&[&old], &[&new], None)]),
+    );
+    refused(
+        &mut graph,
+        &PeerCache::default(),
+        "publisher_world_mismatch",
+    );
+    // The chain must end at the keys the room's descriptor names.
+    serve(
+        &mut graph,
+        &new,
+        rotation_document(0, &world(0), &[(&[&old], &[&middle], None)]),
+    );
+    refused(&mut graph, &PeerCache::default(), "rotation_head_mismatch");
+    // A chain that never names a pinned key is a key change the reader decides by hand.
+    serve(
+        &mut graph,
+        &new,
+        rotation_document(0, &world(0), &[(&[&thief], &[&new], None)]),
+    );
+    refused(&mut graph, &PeerCache::default(), "untrusted_signer");
+
+    // Accept old to middle to new, then a replay of the shorter chain is a rollback.
+    serve(
+        &mut graph,
+        &new,
+        rotation_document(
+            0,
+            &world(0),
+            &[(&[&old], &[&middle], None), (&[&middle], &[&new], None)],
+        ),
+    );
+    let accepted = run(&pinned(0, &[&old]), &mut graph);
+    assert_eq!(rotation(&accepted.view, 0).anchor_sequence, Some(0));
+    assert_eq!(rotation(&accepted.view, 0).last_sequence, Some(2));
+    serve(
+        &mut graph,
+        &middle,
+        rotation_document(0, &world(0), &[(&[&old], &[&middle], None)]),
+    );
+    let outcome = run_with(&pinned(0, &[&old]), &accepted.cache, &mut graph);
+    assert_eq!(rotation(&outcome.view, 0).code, Some("rotation_rollback"));
+    // A thief holding the old key forks sequence 1 toward its own keys: equivocation.
+    let thief_next = key("0-thief-next");
+    serve(
+        &mut graph,
+        &thief_next,
+        rotation_document(
+            0,
+            &world(0),
+            &[
+                (&[&old], &[&thief], None),
+                (&[&thief], &[&thief_next], None),
+            ],
+        ),
+    );
+    let outcome = run_with(&pinned(0, &[&old]), &accepted.cache, &mut graph);
+    assert_eq!(
+        rotation(&outcome.view, 0).code,
+        Some("rotation_sequence_reused")
+    );
+}
+
+#[test]
+fn rotation_endpoints_and_fetches_are_checked() {
+    let new = room_key(0);
+    let mut graph = Graph::default();
+    graph.leaf(1);
+    graph.set(
+        list_url(0),
+        sign(
+            &draft(0, &[origin(1)], 1, now() - DAY, now() + DAY),
+            &new,
+            now(),
+        ),
+    );
+    let mut value: Value = serde_json::from_str(&rotating_descriptor(0, &[&new])).unwrap();
+    value["endpoints"]["room_key_rotations"] = json!(rotations_url(9));
+    graph.set(discovery(0), value.to_string());
+    let outcome = run(&config(&[0]), &mut graph);
+    let status = rotation(&outcome.view, 0);
+    assert_eq!(
+        (status.outcome, status.code),
+        ("refused", Some("invalid_endpoint"))
+    );
+    // A rotation that cannot be judged leaves trust on first use as it was.
+    assert_eq!(room(&outcome.view, 0).peer_list.outcome, "verified");
+
+    graph.set(discovery(0), rotating_descriptor(0, &[&new]));
+    let outcome = run(&config(&[0]), &mut graph);
+    let status = rotation(&outcome.view, 0);
+    assert_eq!(
+        (status.outcome, status.code),
+        ("not_fetched", Some("http_failed"))
+    );
+
+    // A list that cannot be fetched still reports the rotation outcome.
+    graph.responses.remove(&list_url(0));
+    let outcome = run(&config(&[0]), &mut graph);
+    assert_eq!(room(&outcome.view, 0).peer_list.outcome, "not_fetched");
+    assert!(
+        room(&outcome.view, 0)
+            .peer_list
+            .room_key_rotations
+            .is_some()
+    );
+
+    // The world schema requires room keys beside the capability, so a keyless descriptor that
+    // advertises rotations is refused before any list or rotation is read.
+    let mut keyless: Value = serde_json::from_str(&rotating_descriptor(0, &[&new])).unwrap();
+    keyless.as_object_mut().unwrap().remove("room_keys");
+    graph.set(discovery(0), keyless.to_string());
+    let outcome = run(&config(&[0]), &mut graph);
+    assert_eq!(
+        room(&outcome.view, 0).descriptor.code,
+        Some("invalid_discovery")
+    );
+}
+
+#[test]
+fn a_cached_rotation_document_must_parse_and_name_the_same_room() {
+    let old = room_key(0);
+    let new = key("0-rotated");
+    let mut graph = Graph::default();
+    graph.leaf(1);
+    graph.set(discovery(0), rotating_descriptor(0, &[&new]));
+    graph.set(
+        list_url(0),
+        sign(
+            &draft(0, &[origin(1)], 1, now() - DAY, now() + DAY),
+            &new,
+            now(),
+        ),
+    );
+    graph.set(
+        rotations_url(0),
+        rotation_document(0, &world(0), &[(&[&old], &[&new], None)]),
+    );
+    let cache = run(&pinned(0, &[&old]), &mut graph).cache;
+    let text = cache.to_json().unwrap();
+    assert_eq!(PeerCache::parse(&text).unwrap(), cache);
+    let value: Value = serde_json::from_str(&text).unwrap();
+    let refused = |value: &Value| PeerCache::parse(&value.to_string()).err();
+    let mut garbled = value.clone();
+    garbled["publishers"][0]["rotations_utf8"] = json!("{}");
+    assert_eq!(refused(&garbled), Some(Error::InvalidPeerCache));
+    let mut elsewhere = value.clone();
+    elsewhere["publishers"][0]["rotations_utf8"] =
+        json!(rotation_document(0, &world(7), &[(&[&old], &[&new], None)]));
+    assert_eq!(refused(&elsewhere), Some(Error::InvalidPeerCache));
+}

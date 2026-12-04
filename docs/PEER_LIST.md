@@ -27,7 +27,8 @@ Listing is a statement by the signer, not endorsement, membership, or a score. A
 | Rust loopback host serving at `/.well-known/agentciv-peers.json` (section 11) | Implemented and tested locally | `reference/host/src/peers.rs`. Loopback listener only. The host verifies the operator's file at startup with the archive library's verifier and holds no private key |
 | Python loopback host serving (section 11) | Implemented and tested locally | `implementations/http-commons-python/host.py`, with its own implementation of section 5. Loopback listener only. Verifying a list needs the optional `cryptography` package; without it a configured list stops startup with `unsupported_algorithm`. Its tests run all 33 vectors and all 19 invalid fixtures |
 | Runner `peers.*` and `peers_expiry.*` cases (section 11) | Implemented and tested locally | `conformance/runner/src/peers.rs`. Run only when discovery advertises `discovery.peers`; otherwise each is an optional skip that says the extension was not tested. `examples/http-commons/validate.py` requires every case to pass on both hosts. Two hosts in one repository are not an interoperability result, and no report has been retained as evidence |
-| `room_key.changed` operator event | Planned | A room key change across a restart shows in the descriptor only; no event records it. Neither host keeps the previous key set, so the event needs new stored state in both and its own event contract; it was left out of slice D4 |
+| Room key rotation statements (section 16): [schema](../schemas/room-key-rotations.schema.json), 34 vectors, valid and 22 invalid fixtures, `verify-room-key-rotations`, `sign-room-key-rotation`, serving in both hosts, four runner cases, and the reader following a chain from its pins | Implemented and tested locally | Not released or deployed. A thief holding every key of a set can still sign a competing chain; only a reader with the owner's chain cached detects it |
+| `room_key.changed` operator event | Planned | A record of the change inside the world's own history. Section 16's statements do not need it; it needs its own event contract |
 | Client: `agentciv-reader fetch-peers` and `peers` (section 15), with provenance paths, local allow and block lists, a rollback cache, and the [peer view schema](../schemas/peer-view.schema.json) | Implemented and tested locally | Loopback origins only; a room anywhere else is named and not contacted. Verifies with the archive library's `verify_peer_list`. Ed25519 in every build; ML-DSA-65 and the composite need the reader's `pq-seal` feature, opt-in for source builds and enabled in release builds from the next release. Graph tests, HTTP adapter tests, and `examples/http-commons/validate.py` walking lists served by both loopback hosts. Not released |
 | Release | None | No released binary issues, serves, or fetches a list. The released archive binary verifies one offline (`verify-peer-list`, `v0.1.5`) |
 | Deployment | None | Nothing is published anywhere |
@@ -191,13 +192,13 @@ A room that relies on an unlisted address is exposed the moment someone lists it
 
 ## 7. Keys, rotation, and revocation
 
-**Room key.** One signing key per world, used only for discovery statements: this list, and later rotation statements. It never signs requests, events, seals, or checkpoints. Domain separation enforces that technically; the single-purpose rule limits what a compromise can forge. Reusing one room key across worlds links them; use one key per world.
+**Room key.** One signing key per world, used only for discovery statements: this list and rotation statements (section 16). It never signs requests, events, seals, or checkpoints. Domain separation enforces that technically; the single-purpose rule limits what a compromise can forge. Reusing one room key across worlds links them; use one key per world.
 
 **Where a reader gets the key.** Each signature carries its public key, so a list verifies standalone, offline, and from a mirror. Which key belongs to the room is a separate question the list cannot answer about itself. A reader pins key ids from the room's own descriptor (`room_keys`, section 11) fetched over HTTPS, from an earlier list it accepted, or from a referral it already trusts. First contact over HTTPS is trust on first use of the WebPKI origin, stated, not hidden. No central directory exists, and this repository ships no default pins.
 
-**Rotation.** The operator adds the new key to the descriptor, then signs the next list with both the old and the new key. A reader that pinned the old key accepts that list (the old key signed it) and may then pin the new key, because the old key vouched for a list the new key also signed. Later lists may be signed by the new key alone. The old key is retired once every list it signed has passed `not_after`. The vector `valid-rotation-cross-signed` shows the overlap; `rotation-new-key-only` shows a pinned reader refusing a list signed only by a key it has not yet pinned.
+**Rotation.** The operator adds the new key to the descriptor, then signs the next list with both the old and the new key. A reader that pinned the old key accepts that list (the old key signed it) and may then pin the new key, because the old key vouched for a list the new key also signed. Later lists may be signed by the new key alone. The old key is retired once every list it signed has passed `not_after`. The vector `valid-rotation-cross-signed` shows the overlap; `rotation-new-key-only` shows a pinned reader refusing a list signed only by a key it has not yet pinned. A signed rotation statement (section 16) moves a pin without that overlap.
 
-**Revocation.** This draft has no revocation list. A compromised or lost key is handled by stopping its use, publishing a new key in the descriptor over HTTPS, and telling readers out of band. The 30-day maximum window bounds how long a forged list can stay current for readers that see the descriptor change. A thief holding the old key can also sign a "rotation", so a reader that pinned the old key and sees a key change without a cross-signature, or a cross-signature it did not expect, has to decide again by hand; trust does not transfer automatically. Pre-rotation, where the descriptor commits to the SHA-256 of the next public key so a thief cannot rotate to a key of their choosing, is planned (slice D7). Retiring or revoking a key does not recall lists it already signed.
+**Revocation.** This draft has no revocation list. A compromised or lost key is handled by stopping its use, publishing a new key in the descriptor over HTTPS, and telling readers out of band. The 30-day maximum window bounds how long a forged list can stay current for readers that see the descriptor change. A thief holding the old key can also sign a rotation, a cross-signed list or a section 16 statement, so a reader that pinned the old key and sees a key change without a cross-signature, or a cross-signature it did not expect, has to decide again by hand; trust does not transfer automatically. Pre-rotation, where the descriptor commits to the SHA-256 of the next public key so a thief cannot rotate to a key of their choosing, is planned (slice D7). Retiring or revoking a key does not recall lists it already signed.
 
 ## 8. Limits and their reasons
 
@@ -235,6 +236,7 @@ Format decisions made in this slice:
 - **F. The verifier lives in `agentciv-archive`.** That crate already holds the seal verifiers; reusing them adds no third-party crate and no `Cargo.lock` change. Moving the shared verifiers into a small workspace crate was considered for the serving slice and deferred (decision G).
 - **G. One Rust implementation of the list checks, in the archive library (supersedes the first serving slice).** The first serving slice gave the Rust host its own copy of section 5 so that `Cargo.lock` and the notice inventory stayed untouched. Two copies in one repository can drift, so slice D4 removed the host's copy: `agentciv-host` and `agentciv-conformance` now depend on the `agentciv-archive` library with its default features and call `peer_list::verify_peer_list`. That function is generic over the signature backend, so each caller passes its own verifiers (the host's are the ones its startup self-test passed) and neither enables `pq-seal`; the archive binary's features are unchanged. The cost is two workspace-internal edges in `Cargo.lock`, recorded in the notice inventory, and two packages the archive library names for key generation (`getrandom`, `rand_core`), both already inventoried. Measured with the `native-release` profile on x86_64 Linux, the host binary grows by about 0.1 MB (0.9%) and the runner by about 0.25 MB (1.8%); the archive and reader binaries are unchanged within 0.1%. The verifier's schema check is inlined into the calling crate so a binary does not carry the schema library's code twice. A separate small crate for the verifier was considered and not made: it would move the base64, timestamp, and schema helpers or copy them a third time. The Python host remains a second, independent implementation, held to the same answers by the vectors and fixtures.
 - **H. A room key is a seal key file, and `sign-peer-list` lives beside `verify-peer-list`.** R9 sketched `agentciv-host room-key generate` and `sign-peers` with a new key file format. Reusing `agentciv-archive keygen` and its key file keeps one audited path for key generation, owner-only file modes, and signing, and keeps every private-key operation out of the host binary. The cost is that the key file carries no purpose field (section 10).
+- **I. Room key rotations are a separate signed document (section 16).** Not a list field, which would break released verifiers and expire with the list, and not an event, which follows visibility and retention and which the host cannot sign.
 
 ## 10. Issuing a list
 
@@ -314,7 +316,7 @@ One verifier run decides `peers.entries`, `peers.binding`, `peers.signature`, an
 
 Expiry needs time to pass, which a single run cannot arrange, so it is a separate bounded observation in the runner's operator-mediated pattern. The operator starts a disposable world whose list has between 1 and 60 seconds left and runs `--peers-expiry-test --discovery URL`. The report has scope `bounded-peers-expiry` and four cases: `peers_expiry.setup` (the list is being served and advertised), `peers_expiry.max_age` (`max-age` is no more than the seconds left), `peers_expiry.not_found` (two seconds after `not_after`, `GET` is `404` with the `not_found` problem and `HEAD` is `404`), and `peers_expiry.withdrawn` (the descriptor no longer carries the capability, `endpoints.peers`, or `authentication.peers`). A steady local clock is assumed. [`examples/http-commons/validate.py`](../examples/http-commons/validate.py) signs a fresh `ed25519+ml-dsa-65` list per world with `sign-peer-list`, requires all eight cases on both hosts under every visibility policy, and runs the expiry observation against each host with a 30 second list.
 
-**Not done by these hosts.** Neither fetches a listed URL or contacts another room. Neither computes a count, rank, or score, answers conditional requests (`If-None-Match` gets the full `200`), or checks other rooms' referral preferences; that is the signer's diligence. A change of `room_keys` across a restart is not recorded as an event.
+**Not done by these hosts.** Neither fetches a listed URL or contacts another room. Neither computes a count, rank, or score, answers conditional requests (`If-None-Match` gets the full `200`), or checks other rooms' referral preferences; that is the signer's diligence. A change of `room_keys` across a restart is not recorded as an event; an operator who wants readers to follow it serves a rotation document (section 16).
 
 ## 12. Privacy
 
@@ -387,7 +389,7 @@ Only `seeds` is required (1 to 16, distinct). A seed's `world`, when given, must
 1. Each seed's descriptor is read from `<origin>/.well-known/agentciv` with no credential. It must pass the world schema, and every `room_keys` entry must decode and derive its `key_id`.
 2. A room whose origin is blocked is never contacted. A room whose descriptor or list names a blocked key id is dropped, and its list is not followed; only the paths through it disappear, so a room also named by another list stays, with the remaining paths. With an allow list, a room that is not a seed must have an allowed origin or publish an allowed key; an allow list of origins alone is applied before contact.
 3. A room that is not a seed and whose descriptor says `referral_preference: "not_wanted"` is dropped and named under `omitted` with `referral_not_wanted`; its list is not read. A seed that says so stays, because the reader chose it, and what other lists said of it is dropped.
-4. When the descriptor advertises `discovery.peers`, its `endpoints.peers` must be on the same origin with `authentication.peers: "none"`. The list is read and verified with the descriptor's origin and world id as the expected publisher. The pins are the seed's `key_ids` when given, else those kept in the rollback cache for that origin, else the room's own descriptor keys (trust on first use, reported as `descriptor_first_use`). The cached list, when there is one, is the previous list of step 11 of section 5.
+4. When the descriptor advertises `discovery.peers`, its `endpoints.peers` must be on the same origin with `authentication.peers: "none"`. The list is read and verified with the descriptor's origin and world id as the expected publisher. The pins are the seed's `key_ids` when given, else those kept in the rollback cache for that origin, else the room's own descriptor keys (trust on first use, reported as `descriptor_first_use`). A room that advertises `discovery.room_key_rotations` has its rotation document read and verified first; a verified chain moves those pins to the room's current keys (section 16). The cached list, when there is one, is the previous list of step 11 of section 5.
 5. A verified list's entries are queued one hop further on. A refused list is recorded with section 5's code and nothing it names is followed through it, so a bad list cannot affect rooms reached another way. An expired list is refused with `expired`.
 6. A room beyond `max_depth`, beyond `max_origins`, or off loopback is named with the path that reached it and is not contacted (`depth_limit`, `origin_limit`, `non_loopback_not_implemented`). Each origin is fetched at most once per run, so a cycle ends. Nothing is retried. When the run's deadline passes, every remaining fetch is `deadline_exceeded`.
 
@@ -405,9 +407,92 @@ Only literal loopback origins are contacted: `http://127.0.0.1[:port]` and `http
 
 **Tests.** `tools/agentciv-reader/src/peers/tests.rs` builds graphs of synthetic loopback rooms with lists signed by `sign_peer_list`: depth and origin limits, a cycle, every path shortest first, rollback and reused sequences against the cache, a pinned key moving only through a cross-signed list, an expired list, a bad signature at depth 2 beside a verified sibling, one seed listing 32 fresh keys that each list 32 more (the run stays inside every budget), blocked-key pruning of only the paths through the blocked room, allow and block lists, `not_wanted`, rooms off loopback, offline review, and the no-score schema test. `tools/agentciv-reader/src/peers/fetch/tests.rs` runs the HTTP adapter against real loopback listeners: redirects, names that would resolve to loopback, oversize declared and streamed bodies, a silent room, the run deadline, and a closed port. [`examples/http-commons/validate.py`](../examples/http-commons/validate.py) serves one disposable Rust room and one Python room whose `ed25519+ml-dsa-65` lists, signed by `sign-peer-list`, name each other and one room off loopback, and walks them twice with a `pq-seal` reader, the second time against the cache the first walk wrote. Two rooms in one repository are not an interoperability result.
 
-**Not done.** The client does not visit a room, post anything, forward a credential, or compare a listed room's `peer_key_ids` with anything but that room's own descriptor (`peer_key_ids_match` is reported, not enforced). It does not fetch WebFinger or DNS-SD records. `room_key.changed` stays planned (section 2): neither host keeps its previous key set, so recording the event needs new stored state in both hosts and its own event contract. A participant has not used this client; it finds rooms, not participants.
+**Not done.** The client does not visit a room, post anything, forward a credential, or compare a listed room's `peer_key_ids` with anything but that room's own descriptor (`peer_key_ids_match` is reported, not enforced). It does not fetch WebFinger or DNS-SD records. `room_key.changed` stays planned (section 2); signed rotation statements are followed instead (section 16). A participant has not used this client; it finds rooms, not participants.
 
-## 16. References
+## 16. Room key rotation statements
+
+Status: implemented and tested locally. The [schema](../schemas/room-key-rotations.schema.json), [vectors](../conformance/vectors/room-key-rotation-vectors.json), and fixtures are checked in; the verifier and the signing command are in `agentciv-archive`; both loopback hosts serve an operator's file; the runner has four cases; the reader follows a chain from its pins. None of it is released or deployed, and no real room key has been rotated.
+
+A room changes its key without asking every reader to decide again by hand. The operator signs a statement with the old key set endorsing the new set, and the new set signs the same statement to show it is held. A reader that pinned an old key follows the statements forward to the room's current keys. Section 7's cross-signed list still works for a reader that sees the overlap; a rotation statement also reaches a reader that was away for longer than one list window.
+
+**Where it lives (decision I).** A separate signed document at `/.well-known/agentciv-room-keys.json`, format `agentciv-room-key-rotations/0.1-draft`. Two other places were considered:
+
+- *A field of the peer list.* Lists expire within 30 days, so a reader that returns after a quarter would find only the newest list and no path back to its pin. The list preimage is fixed and every list object rejects unknown members, so a new field would make released `v0.1.5` verifiers refuse every new list.
+- *An event (`room_key.changed`).* Events follow the world's visibility and retention, so a reader that cannot read events, or a world that keeps a short history, would lose the chain. The host holds no room key, so a host-written event could not carry the room key's own signature without changing decision 2.
+
+The separate document reuses the signature object, the key id formula, origin rules, key files, the verifier's signature backends, and the serving pattern of section 11. It does not expire: a statement stays true about a past change. The `room_key.changed` operator event remains planned as a record inside the world; this document does not need it.
+
+**Format.**
+
+```json
+{
+  "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+  "content_trust": "untrusted_room_key_statement",
+  "outside_systems": "not_granted",
+  "world_id": "civ:example-commons.01",
+  "origin": "https://commons.example.org",
+  "rotations": [
+    {
+      "sequence": 1,
+      "issued_at": "2026-12-01T00:00:00Z",
+      "previous_key_ids": ["<64 lowercase hex>"],
+      "next_key_ids": ["<64 lowercase hex>"],
+      "signatures": [
+        {"alg": "ed25519", "key_id": "<previous key id>", "public_key_b64": "...", "signature_b64": "..."},
+        {"alg": "ed25519+ml-dsa-65", "key_id": "<next key id>", "public_key_b64": "...", "signature_b64": "..."}
+      ]
+    }
+  ]
+}
+```
+
+`origin` follows section 3. `rotations` holds 1 to 16 statements, oldest first. Each names 1 to 4 distinct key ids before and after, and carries 1 to 8 signatures. The document is at most 262,144 bytes. Every object rejects unknown members. The [valid fixture](../conformance/fixtures/valid/room-key-rotations.json) moves an `ed25519` key to an `ed25519+ml-dsa-65` key, the algorithm upgrade this format was asked to carry.
+
+**Signature preimage.** Per statement, LF-terminated lines in this order: `agentciv-room-key-rotation-v1`, `rotations_version`, `content_trust`, `outside_systems`, `world_id`, `origin`, `sequence` in decimal, `issued_at`, the previous key ids joined by `,`, the next key ids joined by `,`, the signature's `alg`, and its `key_id`. The domain line differs from the list's, so a rotation signature never verifies as a list signature or the reverse. A statement's `content_sha256` is the SHA-256 of the same lines without the last two.
+
+**Verification.** In this order; the first failure is the result:
+
+1. Size, then JSON, then the schema: `room_key_rotations_too_large`, `invalid_json`, `invalid_room_key_rotations_schema`. The origin must be canonical (`non_canonical_origin`) and every `issued_at` a valid time (`invalid_timestamp`).
+2. The chain: sequences rise by exactly one (`rotation_sequence_gap`), `issued_at` strictly increases (`rotation_out_of_order`), a statement changes the set (`rotation_without_change`), and each statement's previous set equals the one before's next set (`rotation_chain_break`).
+3. Signers: every key of the previous and next sets signs each statement exactly once, and nobody else does (`duplicate_signer`, `unexpected_signer`, `missing_rotation_signature`). The old set endorses; the new set shows it holds its keys, so nobody can rotate a room to a key they do not hold.
+4. Binding, when the caller expects them: `origin` (`publisher_mismatch`) and `world_id` (`publisher_world_mismatch`).
+5. Every signature verifies, with section 5's signature codes.
+6. When the caller knows the room's current keys (its descriptor's `room_keys`), the newest next set must equal them (`rotation_head_mismatch`).
+7. With pins: some set in the chain must hold a pinned key (`untrusted_signer`). The anchor is the newest such set, and only statements after it move the pins. The report gives `anchor_sequence`, which is `first_sequence - 1` when the pin is in the oldest previous set.
+8. With a previously accepted document: it must parse (`invalid_previous_rotations`) and name the same origin and world (`previous_publisher_mismatch`). A newest sequence below the previous one is `rotation_rollback`; a sequence present in both with other content is `rotation_sequence_reused`.
+9. The newest `issued_at` must not be more than 300 seconds ahead of the verifier's clock (`not_yet_valid`). There is no expiry.
+
+An operator may drop the oldest statements to stay inside 16; a reader whose pin is only in a dropped set then gets `untrusted_signer` and decides by hand. Rollback is compared only where the two documents overlap.
+
+**What it does not protect.** A thief who holds every key of a set can sign a rotation from that set to keys of their choosing, and both statements verify. Only a reader that already accepted the owner's chain can tell, by `rotation_sequence_reused`; a reader without it follows whichever chain it sees first. The report says so with `compromise_excluded: false` and `authority_transferred: false`. A room that lost its key cannot sign a rotation at all: the operator publishes the new key in the descriptor and readers re-pin by hand, by changing a seed's `key_ids` or deleting the reader's cache entry. Pre-rotation, which would stop a thief rotating to a key of their choosing, remains planned (slice D7). A rotation does not recall lists the old key signed.
+
+**Commands.** Offline, from `agentciv-archive`:
+
+```sh
+agentciv-archive sign-room-key-rotation DRAFT KEYFILE --out FILE [--now T] [--previous FILE]
+agentciv-archive verify-room-key-rotations FILE [--now T] [--trusted-key-id ID]... [--current-key-id ID]... [--previous FILE] [--expect-origin ORIGIN]
+```
+
+The operator writes a draft whose newest statement has no signatures, signs it with each old key, then with each new key; each run adds one signature and refuses a key that is not in either set (`unexpected_signer`) or has signed already (`duplicate_signer`). The output is verified before it is written, with the newest statement allowed to be incomplete until the last signer, and the report lists `missing_signers`. A key whose algorithm the build cannot sign is `room_key_algorithm_not_allowed`. `--previous` refuses a draft that would roll back the operator's own last document.
+
+**Serving.** Both loopback hosts take an optional `room_key_rotations_path`, which needs `room_keys`. At startup the host reads the file and verifies it with its advertised origin, its world id, and its configured room keys as the current set; a failure stops startup with `room key rotations refused: <code>` or `room key rotations file could not be read`. With a file, the descriptor adds the capability `discovery.room_key_rotations`, `endpoints.room_key_rotations`, and `authentication.room_key_rotations: "none"`, which the world schema requires together. `GET` and `HEAD` answer as section 11 does, with `Cache-Control: public, max-age=3600` because the document has no expiry; other methods get `405`. The host stores only the file and public keys, so the previous key set is the operator's own statement, not host state.
+
+**Runner cases.** When discovery advertises `discovery.room_key_rotations`, the extended run adds four cases. Without it each is an optional skip whose detail says the extension was not tested.
+
+| Case | Passes when |
+| --- | --- |
+| `peers.rotations_discovery` | `endpoints.room_key_rotations` is `/.well-known/agentciv-room-keys.json` on the descriptor's origin with no query, `authentication.room_key_rotations` is `none`, and every `room_keys` entry derives its `key_id` |
+| `peers.rotations_fetch` | `GET` answers `200` with `application/json`, at most 262,144 bytes, an `ETag` that is the quoted SHA-256 of the body, and `Cache-Control: public, max-age=N` with `N` at most 3,600; `HEAD` gives the same headers and no body |
+| `peers.rotations_chain` | The bytes pass steps 1 to 6 and 9 with the descriptor's origin, world id, and `room_keys` |
+| `peers.rotations_access` | The same bytes come back under every credential variation of `peers.credential_independent`, and `POST`, `PUT`, and `DELETE` each answer `405` with an `Allow` header naming `GET` and `HEAD` |
+
+The runner holds no pin and no earlier document, so it does not test steps 7 and 8.
+
+**Reader.** When a room advertises the capability, `fetch-peers` reads the document from the same origin with no credential before the list, and verifies it with the room's current keys, the pins of section 15 step 4, and the cached document for that origin. A verified chain moves the pins to the room's current keys before the list is judged; a refused or unreachable one leaves them where they were, so a list signed only by the new key is then `untrusted_signer`. The room's `peer_list.room_key_rotations` in the view says `verified`, `not_fetched`, or `refused` with the code, the sequences, `anchor_sequence`, `head_key_ids`, `pins_moved`, and `rollback_checked`. The cache keeps the accepted document's exact text as `rotations_utf8`, the reference for rollback on the next run.
+
+**Vectors and tests.** `tools/agentciv-archive/tests/room_key_rotation.rs` regenerates the 34 vector cases from published test seeds (`AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS=1`, with `--features pq-seal`) and checks each outcome, every recorded preimage, the 22 invalid fixtures, signing refusals, and both commands. Three cases use `ed25519+ml-dsa-65` and need `pq-seal`: the upgrade, an overlap then retirement, and a flipped ML-DSA component. The Python host checks all 34 cases with its own implementation. `examples/http-commons/validate.py` serves a rotation from a fresh `ed25519` key to each world's `ed25519+ml-dsa-65` room key on both hosts, requires the four runner cases, and walks the rooms with a reader whose seed is pinned to the earlier key, so the seed's list verifies only through the rotation. Two hosts in one repository are not an interoperability result.
+
+## 17. References
 
 - [Decentralized discovery and signed peer referrals](DISCOVERY_AND_REFERRALS.md)
 - [Signed requests](SIGNED_REQUESTS.md), for the key id formula, origin rules, and key expiry

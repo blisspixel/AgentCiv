@@ -35,7 +35,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
-    } | validate.SIGNATURE_CASES | validate.PEERS_CASES)
+    } | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
          "required": not (policy == "members" and case_id in validate.HIDDEN_CASES)}
@@ -45,6 +45,11 @@ def report(policy: str = "addressed") -> dict[str, object]:
     return {"profile": "http-commons/0.1-draft", "runner_scope": "credentialed-extended",
             "cases": cases, "summary": {"passed": len(cases) - skipped, "failed": 0, "skipped": skipped}}
 
+
+def keygen_report(alg: str) -> str:
+    """What `agentciv-archive keygen --alg ALG` reports: public values only."""
+    key_id = ("c" if alg == "ed25519+ml-dsa-65" else "e") * 64
+    return json.dumps({"alg": alg, "key_id": key_id, "pubkey_b64": "cHVibGlj"})
 
 class ReportTests(unittest.TestCase):
     def test_accepts_all_passes_and_only_declared_members_skips(self) -> None:
@@ -144,7 +149,7 @@ class ReportTests(unittest.TestCase):
                     validate.checked_report(json.dumps(payload), 0, "addressed")
 
     def test_signature_and_peer_list_cases_must_all_pass_on_every_host(self) -> None:
-        for case_id in sorted(validate.SIGNATURE_CASES | validate.PEERS_CASES):
+        for case_id in sorted(validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES):
             for change in ("missing", "not_tested", "failed"):
                 payload = report("members")
                 cases = payload["cases"]
@@ -201,8 +206,8 @@ class ReportTests(unittest.TestCase):
         def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             calls.append(argv)
             if argv[1] == "keygen":
-                return subprocess.CompletedProcess(argv, 0, json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"}), "")
-            self.assertEqual(argv[1], "sign-peer-list")
+                return subprocess.CompletedProcess(argv, 0, keygen_report(argv[3]), "")
+            self.assertIn(argv[1], ("sign-peer-list", "sign-room-key-rotation"))
             return subprocess.CompletedProcess(argv, 0, "{}", "")
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run", fake):
@@ -221,13 +226,29 @@ class ReportTests(unittest.TestCase):
             issued = datetime.strptime(draft["issued_at"], "%Y-%m-%dT%H:%M:%SZ")
             expires = datetime.strptime(draft["not_after"], "%Y-%m-%dT%H:%M:%SZ")
             self.assertEqual((expires - issued).total_seconds(), 30)
-            self.assertEqual([call[1] for call in calls], ["keygen", "sign-peer-list"])
+            self.assertEqual([call[1] for call in calls],
+                             ["keygen", "sign-peer-list", "keygen", "sign-room-key-rotation", "sign-room-key-rotation"])
             self.assertEqual(calls[1][2:], [str(directory / "peers.draft.json"), str(directory / "room.key.json"),
                                             "--out", str(directory / "peers.json")])
-        good = json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"})
+            # The earlier key signs first, then the current room key adds its signature.
+            self.assertEqual(calls[3][2:], [str(directory / "room-keys.draft.json"), str(directory / "earlier.key.json"),
+                                            "--out", str(directory / "room-keys.half.json")])
+            self.assertEqual(calls[4][2:], [str(directory / "room-keys.half.json"), str(directory / "room.key.json"),
+                                            "--out", str(directory / "room-keys.json")])
+            self.assertEqual(settings["room_key_rotations_path"], str(directory / "room-keys.json"))
+            rotation = json.loads((directory / "room-keys.draft.json").read_text(encoding="utf-8"))
+            self.assertEqual(rotation["origin"], f"http://127.0.0.1:{port}")
+            self.assertEqual(rotation["world_id"], settings["world_id"])
+            self.assertEqual(rotation["rotations"][0]["previous_key_ids"], ["e" * 64])
+            self.assertEqual(rotation["rotations"][0]["next_key_ids"], ["c" * 64])
+            self.assertEqual((directory / "earlier.key_id").read_text(encoding="utf-8"), "e" * 64)
+        good = keygen_report("ed25519+ml-dsa-65")
+        earlier = keygen_report("ed25519")
         outcomes = (
             [(1, good)], [(0, "not JSON")], [(0, "[]")], [(0, json.dumps({"alg": "ed25519", "pubkey_b64": "a"}))],
             [(0, json.dumps({"alg": "ed25519+ml-dsa-65"}))], [(0, good), (1, "")],
+            [(0, good), (0, "{}"), (1, "")], [(0, good), (0, "{}"), (0, good)],
+            [(0, good), (0, "{}"), (0, earlier), (1, "")], [(0, good), (0, "{}"), (0, earlier), (0, "{}"), (1, "")],
         )
         for outcome in outcomes:
             results = [subprocess.CompletedProcess(["archive"], code, stdout, "") for code, stdout in outcome]
@@ -368,15 +389,21 @@ class ReportTests(unittest.TestCase):
         seed, peer, garden = "http://127.0.0.1:1001", "http://127.0.0.1:1002", validate.GARDEN
 
         def view(cached: bool) -> dict[str, object]:
+            def rotation(moved: bool) -> dict[str, object]:
+                return {"outcome": "verified", "last_sequence": 1, "rollback_checked": cached,
+                        "pins_moved": moved, "anchor_sequence": 0 if moved else 1}
+            seed_status = {"outcome": "verified", "rollback_checked": cached, "pin_source": "seed_key_ids",
+                           "room_key_rotations": rotation(True)}
             status = {"outcome": "verified", "rollback_checked": cached,
-                      "pin_source": "rollback_cache" if cached else "descriptor_first_use"}
+                      "pin_source": "rollback_cache" if cached else "descriptor_first_use",
+                      "room_key_rotations": rotation(False)}
             return {
                 "format": "agentciv-peer-view/0.1-example", "source": "network",
-                "report": {"origins_contacted": 2, "requests": 4,
+                "report": {"origins_contacted": 2, "requests": 6,
                            "rollback_cache": "supplied" if cached else "not_supplied"},
                 "rooms": [
-                    {"origin": seed, "depth": 0, "paths": [[seed]], "peer_list": dict(status)},
-                    {"origin": peer, "depth": 1, "paths": [[seed, peer]], "peer_list": dict(status)},
+                    {"origin": seed, "depth": 0, "paths": [[seed]], "peer_list": seed_status},
+                    {"origin": peer, "depth": 1, "paths": [[seed, peer]], "peer_list": status},
                     {"origin": garden, "depth": 1, "paths": [[seed, garden], [seed, peer, garden]],
                      "descriptor": {"outcome": "not_fetched", "code": "non_loopback_not_implemented"},
                      "peer_list": {"outcome": "not_fetched"}},
@@ -396,7 +423,8 @@ class ReportTests(unittest.TestCase):
 
         broken: list[tuple[str, int]] = [("not JSON", 0), (json.dumps(view(False)), 1)]
         mutations: list[dict[str, object]] = []
-        for change in ("format", "requests", "rooms", "duplicate", "extra", "path", "status", "pins", "garden"):
+        for change in ("format", "requests", "rooms", "duplicate", "extra", "path", "status", "pins", "garden",
+                       "rotation", "unmoved"):
             value = view(False)
             rooms = rooms_of(value)
             if change == "format":
@@ -414,7 +442,17 @@ class ReportTests(unittest.TestCase):
             elif change == "status":
                 rooms[1]["peer_list"] = {"outcome": "refused", "rollback_checked": False}
             elif change == "pins":
-                rooms[0]["peer_list"] = {"outcome": "verified", "rollback_checked": False, "pin_source": "seed_key_ids"}
+                rooms[0]["peer_list"] = {"outcome": "verified", "rollback_checked": False,
+                                         "pin_source": "descriptor_first_use"}
+            elif change == "rotation":
+                rooms[1]["peer_list"] = {"outcome": "verified", "rollback_checked": False,
+                                         "pin_source": "descriptor_first_use",
+                                         "room_key_rotations": {"outcome": "refused", "code": "untrusted_signer"}}
+            elif change == "unmoved":
+                rooms[0]["peer_list"] = {"outcome": "verified", "rollback_checked": False, "pin_source": "seed_key_ids",
+                                         "room_key_rotations": {"outcome": "verified", "last_sequence": 1,
+                                                                "rollback_checked": False, "pins_moved": False,
+                                                                "anchor_sequence": 1}}
             else:
                 rooms[2]["descriptor"] = {"outcome": "fetched"}
             mutations.append(value)
@@ -428,7 +466,7 @@ class ReportTests(unittest.TestCase):
     def test_peer_list_draft_can_name_another_room_of_the_run(self) -> None:
         def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             if argv[1] == "keygen":
-                return subprocess.CompletedProcess(argv, 0, json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"}), "")
+                return subprocess.CompletedProcess(argv, 0, keygen_report(argv[3]), "")
             return subprocess.CompletedProcess(argv, 0, "{}", "")
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run", fake):

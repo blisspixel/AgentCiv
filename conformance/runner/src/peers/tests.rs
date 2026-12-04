@@ -1175,11 +1175,8 @@ fn each_rotation_fault_fails_its_own_case() {
         )
     );
 
-    let served_faults: Vec<(
-        &str,
-        Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send>,
-        &str,
-    )> = vec![
+    type ServedFault = Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send>;
+    let served_faults: Vec<(&str, ServedFault, &str)> = vec![
         (
             "peers.rotations_fetch",
             Box::new(|method, _, document| {

@@ -687,7 +687,8 @@ fn recorded_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
     let generated = generate();
     let mut file = recorded();
     if std::env::var_os("AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS").is_some() {
-        assert!(PQ_SEAL_ENABLED, "write vectors with --features pq-seal");
+        let writable = PQ_SEAL_ENABLED;
+        assert!(writable, "write vectors with --features pq-seal");
         file = json!({
             "format": FORMAT,
             "note": "Generated and checked by tools/agentciv-archive/tests/room_key_rotation.rs. Regenerate with AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS=1 cargo test -p agentciv-archive --features pq-seal --test room_key_rotation. Keys are public test keys derived from fixed labels; never use them for a real room. Ed25519 and ML-DSA-65 signing are deterministic (ML-DSA-65 with rnd = 32 zero bytes), so every byte regenerates. Each case's input is document_json followed by document_json_suffix_spaces ASCII spaces. previous_case names the case whose document_json the caller accepted earlier. current_key_ids, when not null, is the room's current key set. All example origins are synthetic.",
