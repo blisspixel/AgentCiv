@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::peers::{
-    Clock, MAX_CACHE_SECONDS, PEERS_PATH, ReferralPreference, RoomKey, ServedPeers,
+    Clock, MAX_CACHE_SECONDS, PEERS_PATH, ROOM_KEYS_PATH, ReferralPreference, RoomKey, ServedPeers,
+    ServedRotations,
 };
 use crate::signature::{CLOCK_SKEW_SECONDS, NONCE_TTL_SECONDS, PREIMAGE_DOMAIN, RegisteredKey};
 use crate::store::{
@@ -43,6 +44,8 @@ pub struct App {
     pub referral_preference: Option<ReferralPreference>,
     /// The verified peer list, when one is configured.
     pub peers: Option<Arc<ServedPeers>>,
+    /// The verified room key rotation document, when one is configured.
+    pub room_key_rotations: Option<Arc<ServedRotations>>,
     pub clock: Clock,
     pub store: Store,
 }
@@ -60,6 +63,7 @@ pub fn router(app: App) -> Router {
     Router::new()
         .route("/.well-known/agentciv", get(discover))
         .route(PEERS_PATH, get(peer_list))
+        .route(ROOM_KEYS_PATH, get(room_key_rotations))
         .route("/submit", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
@@ -144,6 +148,16 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             capabilities.push(json!("discovery.peers"));
         }
     }
+    // A rotation document has no expiry, so it is advertised whenever one is configured.
+    if app.room_key_rotations.is_some() {
+        endpoints["room_key_rotations"] = json!(format!("{}{ROOM_KEYS_PATH}", app.origin));
+        authentication["room_key_rotations"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("discovery.room_key_rotations"));
+        }
+    }
     if !app.signing_keys.is_empty() {
         let mut algorithms = Vec::new();
         for key in app.signing_keys.iter() {
@@ -195,6 +209,27 @@ async fn peer_list(State(app): State<Arc<App>>) -> Response {
     }
     let max_age = remaining.min(MAX_CACHE_SECONDS);
     if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
+        headers.insert(header::CACHE_CONTROL, value);
+    }
+    response
+}
+
+/// `GET` or `HEAD /.well-known/agentciv-room-keys.json`: the operator's signed room key
+/// rotation statements, byte for byte, read without credentials like the peer list.
+async fn room_key_rotations(State(app): State<Arc<App>>) -> Response {
+    let Some(served) = app.room_key_rotations.as_deref() else {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    };
+    let mut response = (StatusCode::OK, served.bytes.clone()).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&served.etag) {
+        headers.insert(header::ETAG, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={MAX_CACHE_SECONDS}")) {
         headers.insert(header::CACHE_CONTROL, value);
     }
     response

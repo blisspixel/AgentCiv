@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/room-key-rotations.schema.json",
+  "title": "AgentCiv room key rotation statements, draft 0.1",
+  "description": "A room's chain of signed room key rotation statements. Each statement is signed by every key of the set it replaces and by every key of the set it introduces, so a reader that pinned an earlier key can move its pin by verification. A rotation is the key holders' statement, not proof of who operates the room, and it grants no authority. See docs/PEER_LIST.md section 16. Schema validation checks syntax and local bounds only; verifiers must also apply the byte cap, duplicate-member rejection, origin rules, chain rules, and signature checks in that document.",
+  "type": "object",
+  "required": [
+    "rotations_version",
+    "content_trust",
+    "outside_systems",
+    "world_id",
+    "origin",
+    "rotations"
+  ],
+  "properties": {
+    "rotations_version": {
+      "const": "agentciv-room-key-rotations/0.1-draft"
+    },
+    "content_trust": {
+      "const": "untrusted_room_key_statement",
+      "description": "A rotation is the key holders' unverified statement, not proof of who operates the room, endorsement, or authorization."
+    },
+    "outside_systems": {
+      "const": "not_granted",
+      "description": "A rotation conveys no access to outside systems."
+    },
+    "world_id": {
+      "type": "string",
+      "pattern": "^civ:[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "origin": {
+      "$ref": "#/$defs/origin"
+    },
+    "rotations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/rotation"
+      },
+      "description": "Statements in increasing sequence order with no gap. An operator may drop the oldest statements; a reader whose pin appears only in a dropped statement has to decide again by hand."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "origin": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(?:https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+|http://(?:127\\.0\\.0\\.1|\\[::1\\]))(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+      "description": "The canonical origin rules of the peer list (docs/PEER_LIST.md section 3)."
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "key_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/key_id"
+      }
+    },
+    "rotation": {
+      "type": "object",
+      "required": [
+        "sequence",
+        "issued_at",
+        "previous_key_ids",
+        "next_key_ids",
+        "signatures"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "1 for the first rotation away from the room's first key set, then one more for each rotation."
+        },
+        "issued_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "previous_key_ids": {
+          "$ref": "#/$defs/key_ids",
+          "description": "The complete key set being replaced. It equals the previous statement's next_key_ids."
+        },
+        "next_key_ids": {
+          "$ref": "#/$defs/key_ids",
+          "description": "The complete key set the room publishes in room_keys after this rotation."
+        },
+        "signatures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/signature"
+          },
+          "description": "Exactly one signature by each key in previous_key_ids and next_key_ids. A verifier refuses a missing or extra signer."
+        }
+      },
+      "additionalProperties": false
+    },
+    "signature": {
+      "type": "object",
+      "required": [
+        "alg",
+        "key_id",
+        "pubkey_b64",
+        "signature_b64"
+      ],
+      "properties": {
+        "alg": {
+          "enum": [
+            "ed25519+ml-dsa-65",
+            "ed25519",
+            "ml-dsa-65"
+          ]
+        },
+        "key_id": {
+          "$ref": "#/$defs/key_id"
+        },
+        "pubkey_b64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 2648,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        },
+        "signature_b64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4500,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

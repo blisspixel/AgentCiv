@@ -213,7 +213,23 @@
             "content_sha256": {"$ref": "#/$defs/sha256"},
             "signer_key_ids": {"$ref": "#/$defs/key_ids"},
             "pin_source": {"enum": ["seed_key_ids", "rollback_cache", "descriptor_first_use"]},
-            "rollback_checked": {"type": "boolean"}
+            "rollback_checked": {"type": "boolean"},
+            "room_key_rotations": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["outcome"],
+              "description": "Present when the room advertises discovery.room_key_rotations (docs/PEER_LIST.md section 16). verified means the chain verified from one of the reader's pins; pins_moved says the pins then moved to the newest key set before the list was judged.",
+              "properties": {
+                "outcome": {"enum": ["verified", "not_fetched", "refused"]},
+                "code": {"$ref": "#/$defs/code"},
+                "first_sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                "last_sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                "anchor_sequence": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                "head_key_ids": {"$ref": "#/$defs/key_ids"},
+                "pins_moved": {"type": "boolean"},
+                "rollback_checked": {"type": "boolean"}
+              }
+            }
           }
         },
         "listed_by": {

@@ -1157,6 +1157,14 @@ def _verify_peer_list_signature(
     document: JsonObject, entry: JsonObject, verifiers: Mapping[str, SignatureCheck]
 ) -> None:
     """Contract step 9 for one signature."""
+    _verify_discovery_signature(entry, verifiers, lambda alg, key_id: peer_list_preimage(document, alg, key_id))
+
+
+def _verify_discovery_signature(
+    entry: JsonObject, verifiers: Mapping[str, SignatureCheck], preimage_of: Callable[[str, str], bytes]
+) -> None:
+    """One signature object of a discovery statement (a peer list or a room key rotation), with
+    the checks and codes of docs/PEER_LIST.md section 5 step 9."""
     alg, key_id = _text_of(entry, "alg"), _text_of(entry, "key_id")
     sizes = SIGNATURE_SIZES[alg]
     public_key = canonical_b64decode(_text_of(entry, "pubkey_b64"))
@@ -1184,7 +1192,7 @@ def _verify_peer_list_signature(
         strict = _strict_ed25519(public_key[MLDSA65_PUBLIC_KEY_BYTES:], signature[MLDSA65_SIGNATURE_BYTES:])
     else:
         strict = True
-    if not strict or not check(public_key, signature, peer_list_preimage(document, alg, key_id)):
+    if not strict or not check(public_key, signature, preimage_of(alg, key_id)):
         raise PeerListRefused("cryptographic_verification_failed")
 
 
@@ -1275,6 +1283,293 @@ def load_served_peers(
     return ServedPeers(body, f'"{hashlib.sha256(body).hexdigest()}"', verified.not_after)
 
 
+# Optional `discovery.room_key_rotations`: serving the operator's signed chain of room key
+# rotation statements (docs/PEER_LIST.md section 16).
+#
+# Each statement is signed offline by every key of the set it replaces and every key of the set
+# it introduces, so a reader that pinned an earlier room key can move its pin by verification.
+# This process holds the file and public keys only. It checks the chain at startup, including
+# that the newest statement ends at the configured room keys, and refuses to start on any
+# failure. This is a second implementation of those checks, independent of the Rust verifier;
+# the recorded vectors and schema fixtures hold both to one answer. A rotation is the key
+# holders' statement: it cannot tell the operator from a thief holding every key of an earlier
+# set, and it grants nothing.
+ROOM_KEYS_PATH = "/.well-known/agentciv-room-keys.json"
+ROTATIONS_VERSION = "agentciv-room-key-rotations/0.1-draft"
+ROTATIONS_CONTENT_TRUST = "untrusted_room_key_statement"
+ROTATION_DOMAIN = "agentciv-room-key-rotation-v1"
+MAX_ROTATIONS_BYTES = 256 * 1024
+MAX_ROTATIONS = 16
+MAX_ROTATION_SIGNATURES = 8
+ROTATION_FUTURE_SKEW_SECONDS = 300
+MAX_ROTATION_CACHE_SECONDS = 3600
+
+
+class RotationRefused(PeerListRefused):
+    """A rotation document failed a check. `code` is one of the fixed codes of
+    docs/PEER_LIST.md section 16."""
+
+
+def _schema_key_ids(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= 4
+        and all(_matches("key_id", item) for item in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def _schema_rotation(value: object) -> bool:
+    rotation = _members(value, ("sequence", "issued_at", "previous_key_ids", "next_key_ids", "signatures"))
+    if rotation is None:
+        return False
+    sequence, signatures = rotation["sequence"], rotation["signatures"]
+    return (
+        type(sequence) is int
+        and 1 <= sequence <= MAX_PEER_LIST_SEQUENCE
+        and _schema_timestamp(rotation["issued_at"])
+        and _schema_key_ids(rotation["previous_key_ids"])
+        and _schema_key_ids(rotation["next_key_ids"])
+        and isinstance(signatures, list)
+        and 1 <= len(signatures) <= MAX_ROTATION_SIGNATURES
+        and all(_schema_signature(item) for item in signatures)
+    )
+
+
+def room_key_rotations_schema_valid(value: object) -> bool:
+    """Whether `value` is valid against schemas/room-key-rotations.schema.json, written out by
+    hand because this process imports no schema library."""
+    found = _members(value, ("rotations_version", "content_trust", "outside_systems", "world_id", "origin", "rotations"))
+    if found is None:
+        return False
+    rotations = found["rotations"]
+    return (
+        found["rotations_version"] == ROTATIONS_VERSION
+        and found["content_trust"] == ROTATIONS_CONTENT_TRUST
+        and found["outside_systems"] == "not_granted"
+        and _matches("world_id", found["world_id"])
+        and _matches("origin", found["origin"], 256)
+        and isinstance(rotations, list)
+        and 1 <= len(rotations) <= MAX_ROTATIONS
+        and all(_schema_rotation(item) for item in rotations)
+    )
+
+
+def _key_ids_of(value: JsonObject, member: str) -> list[str]:
+    found = value.get(member)
+    return [item for item in found if isinstance(item, str)] if isinstance(found, list) else []
+
+
+def _sequence_of(rotation: JsonObject) -> int:
+    """The sequence of a schema-valid statement."""
+    sequence = rotation["sequence"]
+    return sequence if isinstance(sequence, int) else 0
+
+
+def rotation_required_signers(rotation: JsonObject) -> list[str]:
+    """Every key that must sign: the previous set, then any next key not already in it."""
+    required = _key_ids_of(rotation, "previous_key_ids")
+    required += [key_id for key_id in _key_ids_of(rotation, "next_key_ids") if key_id not in required]
+    return required
+
+
+def rotation_content(document: JsonObject, rotation: JsonObject) -> str:
+    """The signed content of one statement: each preimage line except `<alg>` and `<key_id>`."""
+    lines = [
+        ROTATION_DOMAIN,
+        _text_of(document, "rotations_version"),
+        _text_of(document, "content_trust"),
+        _text_of(document, "outside_systems"),
+        _text_of(document, "world_id"),
+        _text_of(document, "origin"),
+        str(_sequence_of(rotation)),
+        _text_of(rotation, "issued_at"),
+        ",".join(_key_ids_of(rotation, "previous_key_ids")),
+        ",".join(_key_ids_of(rotation, "next_key_ids")),
+    ]
+    return "".join(line + "\n" for line in lines)
+
+
+def rotation_preimage(document: JsonObject, rotation: JsonObject, alg: str, key_id: str) -> bytes:
+    """The exact bytes one signature covers: the content, then `<alg>` and `<key_id>` lines."""
+    return f"{rotation_content(document, rotation)}{alg}\n{key_id}\n".encode("utf-8")
+
+
+def _rotation_time(text: str) -> int:
+    seconds = parse_not_after(text)
+    if seconds is None:
+        raise RotationRefused("invalid_timestamp")
+    return seconds
+
+
+def parse_room_key_rotations(body: bytes) -> JsonObject:
+    """Checks that need neither a key nor a clock: size, JSON, schema, origin, then each
+    statement's sequence, time order, change, chain link, and signer set."""
+    if len(body) > MAX_ROTATIONS_BYTES:
+        raise RotationRefused("room_key_rotations_too_large")
+    try:
+        parsed = parse_peer_list_json(body)
+    except MalformedJson:
+        raise RotationRefused("invalid_json") from None
+    document = as_object(parsed)
+    if document is None or not room_key_rotations_schema_valid(document):
+        raise RotationRefused("invalid_room_key_rotations_schema")
+    if not _peer_origin_canonical(_text_of(document, "origin")):
+        raise RotationRefused("non_canonical_origin")
+    earlier: tuple[JsonObject, int] | None = None
+    for rotation in _objects_of(document, "rotations"):
+        issued_at = _rotation_time(_text_of(rotation, "issued_at"))
+        previous_ids = set(_key_ids_of(rotation, "previous_key_ids"))
+        if earlier is not None:
+            if _sequence_of(rotation) != _sequence_of(earlier[0]) + 1:
+                raise RotationRefused("rotation_sequence_gap")
+            if issued_at <= earlier[1]:
+                raise RotationRefused("rotation_out_of_order")
+        if previous_ids == set(_key_ids_of(rotation, "next_key_ids")):
+            raise RotationRefused("rotation_without_change")
+        if earlier is not None and set(_key_ids_of(earlier[0], "next_key_ids")) != previous_ids:
+            raise RotationRefused("rotation_chain_break")
+        required = rotation_required_signers(rotation)
+        seen: set[str] = set()
+        for signature in _objects_of(rotation, "signatures"):
+            key_id = _text_of(signature, "key_id")
+            if key_id in seen:
+                raise RotationRefused("duplicate_signer")
+            if key_id not in required:
+                raise RotationRefused("unexpected_signer")
+            seen.add(key_id)
+        if len(seen) != len(required):
+            raise RotationRefused("missing_rotation_signature")
+        earlier = (rotation, issued_at)
+    return document
+
+
+@dataclass(frozen=True)
+class VerifiedRotations:
+    first_sequence: int
+    last_sequence: int
+    # The newest key set: the newest statement's `next_key_ids`.
+    head_key_ids: tuple[str, ...]
+    # With pins: the sequence after which a pinned key is in the room's key set.
+    anchor_sequence: int | None
+
+
+def _rotation_anchor(rotations: Sequence[JsonObject], pins: Sequence[str]) -> int | None:
+    """The latest chain position whose key set holds a pin: 0 for the first statement's
+    previous set, k for statement k's next set (counting from 1)."""
+    for position in range(len(rotations), 0, -1):
+        if any(key_id in pins for key_id in _key_ids_of(rotations[position - 1], "next_key_ids")):
+            return position
+    if any(key_id in pins for key_id in _key_ids_of(rotations[0], "previous_key_ids")):
+        return 0
+    return None
+
+
+def _rotation_signature_check(
+    document: JsonObject, rotation: JsonObject, entry: JsonObject, verifiers: Mapping[str, SignatureCheck]
+) -> None:
+    try:
+        _verify_discovery_signature(
+            entry, verifiers, lambda alg, key_id: rotation_preimage(document, rotation, alg, key_id)
+        )
+    except PeerListRefused as refused:
+        raise RotationRefused(refused.code) from None
+
+
+def verify_room_key_rotations(
+    body: bytes,
+    *,
+    now: int,
+    world_id: str | None = None,
+    origin: str | None = None,
+    current_key_ids: Sequence[str] | None = None,
+    trusted_key_ids: Sequence[str] = (),
+    previous: bytes | None = None,
+    verifiers: Mapping[str, SignatureCheck] | None = None,
+) -> VerifiedRotations:
+    """Verify a rotation document in the contract's order, or raise `RotationRefused`:
+    structure and chain, binding, every signature, the current key set, pins, rollback against
+    a previously accepted document, then the clock. There is no expiry: a rotation stays a
+    record of what the keys signed."""
+    document = parse_room_key_rotations(body)
+    if origin is not None and origin != document["origin"]:
+        raise RotationRefused("publisher_mismatch")
+    if world_id is not None and world_id != document["world_id"]:
+        raise RotationRefused("publisher_world_mismatch")
+    rotations = _objects_of(document, "rotations")
+    for rotation in rotations:
+        for entry in _objects_of(rotation, "signatures"):
+            _rotation_signature_check(document, rotation, entry, VERIFIERS if verifiers is None else verifiers)
+    head = rotations[-1]
+    head_ids = _key_ids_of(head, "next_key_ids")
+    if current_key_ids is not None and set(current_key_ids) != set(head_ids):
+        raise RotationRefused("rotation_head_mismatch")
+    first_sequence, last_sequence = _sequence_of(rotations[0]), _sequence_of(head)
+    anchor_sequence = None
+    if trusted_key_ids:
+        position = _rotation_anchor(rotations, trusted_key_ids)
+        if position is None:
+            raise RotationRefused("untrusted_signer")
+        anchor_sequence = first_sequence - 1 + position
+    if previous is not None:
+        try:
+            accepted = parse_room_key_rotations(previous)
+        except PeerListRefused:
+            raise RotationRefused("invalid_previous_rotations") from None
+        if accepted["origin"] != document["origin"] or accepted["world_id"] != document["world_id"]:
+            raise RotationRefused("previous_publisher_mismatch")
+        earlier_rotations = _objects_of(accepted, "rotations")
+        if last_sequence < _sequence_of(earlier_rotations[-1]):
+            raise RotationRefused("rotation_rollback")
+        ours = {_sequence_of(rotation): rotation_content(document, rotation) for rotation in rotations}
+        for earlier in earlier_rotations:
+            content = ours.get(_sequence_of(earlier))
+            if content is not None and content != rotation_content(accepted, earlier):
+                raise RotationRefused("rotation_sequence_reused")
+    if now < _rotation_time(_text_of(head, "issued_at")) - ROTATION_FUTURE_SKEW_SECONDS:
+        raise RotationRefused("not_yet_valid")
+    return VerifiedRotations(first_sequence, last_sequence, tuple(head_ids), anchor_sequence)
+
+
+@dataclass(frozen=True)
+class ServedRotations:
+    """A verified rotation document held in memory: the operator file's exact bytes."""
+
+    body: bytes
+    # Quoted SHA-256 of the file bytes.
+    etag: str
+
+
+def load_served_rotations(
+    path: Path,
+    *,
+    now: int,
+    world_id: str,
+    origin: str,
+    room_keys: Sequence[RoomKey],
+    verifiers: Mapping[str, SignatureCheck] | None = None,
+) -> ServedRotations:
+    """Read and verify the operator's file. The newest statement must end at the configured
+    room keys. The diagnostics are fixed strings."""
+    try:
+        with path.open("rb") as file:
+            body = file.read(MAX_ROTATIONS_BYTES + 1)
+    except OSError:
+        raise ConfigError("room key rotations file could not be read") from None
+    try:
+        verify_room_key_rotations(
+            body,
+            now=now,
+            world_id=world_id,
+            origin=origin,
+            current_key_ids=[key.key_id for key in room_keys],
+            verifiers=verifiers,
+        )
+    except PeerListRefused as refusal:
+        raise ConfigError(f"room key rotations refused: {refusal.code}") from None
+    return ServedRotations(body, f'"{hashlib.sha256(body).hexdigest()}"')
+
+
 @dataclass(frozen=True)
 class HostConfig:
     world_id: str
@@ -1298,6 +1593,9 @@ class HostConfig:
     room_keys: tuple[RoomKey, ...] = ()
     # The room's own wish about being named in other rooms' lists, or None to state none.
     referral_preference: str | None = None
+    # Optional `discovery.room_key_rotations`: the operator's signed rotation chain, verified at
+    # startup against `room_keys`. It is the record of the room's previous key sets.
+    room_key_rotations_path: Path | None = None
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -1359,6 +1657,8 @@ def checked_config(config: HostConfig) -> HostConfig:
         room_key_ids.append(room_key.key_id)
     if config.peers_path is not None and not config.room_keys:
         raise ConfigError("a peer list needs at least one room key")
+    if config.room_key_rotations_path is not None and not config.room_keys:
+        raise ConfigError("room key rotations need at least one room key")
     if config.referral_preference is not None and config.referral_preference not in REFERRAL_PREFERENCES:
         raise ConfigError("referral preference must be listing_welcome or not_wanted")
     principals: list[str] = []
@@ -1465,6 +1765,9 @@ def load_config(path: Path) -> HostConfig:
             raise ConfigError("configuration file is not valid JSON")
         if not isinstance(file.get("referral_preference", ""), (str, type(None))):
             raise ConfigError("configuration file is not valid JSON")
+        if not isinstance(file.get("room_key_rotations_path", ""), (str, type(None))):
+            raise ConfigError("configuration file is not valid JSON")
+        rotations_path = file.get("room_key_rotations_path")
         config = HostConfig(
             world_id=file["world_id"],
             title=file["title"],
@@ -1481,6 +1784,7 @@ def load_config(path: Path) -> HostConfig:
             peers_path=None if file.get("peers_path") is None else Path(file["peers_path"]),
             room_keys=tuple(room_keys),
             referral_preference=file.get("referral_preference"),
+            room_key_rotations_path=None if rotations_path is None else Path(rotations_path),
         )
     except ConfigError:
         raise
@@ -3006,6 +3310,8 @@ class CommonsServer(ThreadingHTTPServer):
     peers: ServedPeers | None
     # Whether the one log line for an expired list was written.
     peers_expiry_logged: bool
+    # The verified room key rotation chain, when one is configured. It does not expire.
+    rotations: ServedRotations | None
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind reverse-resolves the listen address before listen().
@@ -3032,6 +3338,20 @@ class CommonsServer(ThreadingHTTPServer):
             try:
                 self.peers = load_served_peers(
                     config.peers_path,
+                    now=store.clock(),
+                    world_id=config.world_id,
+                    origin=self.origin,
+                    room_keys=config.room_keys,
+                )
+            except ConfigError:
+                self.server_close()
+                raise
+        self.rotations = None
+        if config.room_key_rotations_path is not None:
+            # Checked against the advertised origin and the configured room keys, like the list.
+            try:
+                self.rotations = load_served_rotations(
+                    config.room_key_rotations_path,
                     now=store.clock(),
                     world_id=config.world_id,
                     origin=self.origin,
@@ -3121,6 +3441,15 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("discovery.peers")
                 endpoints["peers"] = f"{self.origin}{PEERS_PATH}"
                 authentication["peers"] = "none"
+        # The rotation chain has no expiry, so it is advertised whenever one was loaded.
+        if self.rotations is not None:
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("discovery.room_key_rotations")
+                endpoints["room_key_rotations"] = f"{self.origin}{ROOM_KEYS_PATH}"
+                authentication["room_key_rotations"] = "none"
         if self.signing_keys:
             capabilities = described["capabilities"]
             authentication = described["authentication"]
@@ -3168,6 +3497,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == PEERS_PATH:
             self._peers(with_body=True)
             return
+        if path.path == ROOM_KEYS_PATH:
+            self._rotations(with_body=True)
+            return
         if path.path == "/events":
             self._events(path.query)
             return
@@ -3181,8 +3513,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self.close_connection = True
-        if urllib.parse.urlsplit(self.path).path == PEERS_PATH:
+        target = urllib.parse.urlsplit(self.path).path
+        if target == PEERS_PATH:
             self._peers(with_body=False)
+            return
+        if target == ROOM_KEYS_PATH:
+            self._rotations(with_body=False)
             return
         self._unsupported_method()
 
@@ -3203,9 +3539,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(501, f"Unsupported method ({self.command!r})")
 
     def _other_method(self) -> None:
-        """A method that only the peer list path answers, with `405` and its `Allow` header."""
+        """A method that only the discovery statement paths answer, with `405` and `Allow`."""
         self.close_connection = True
-        if urllib.parse.urlsplit(self.path).path == PEERS_PATH:
+        if urllib.parse.urlsplit(self.path).path in (PEERS_PATH, ROOM_KEYS_PATH):
             self._peers_method_not_allowed()
             return
         self._unsupported_method()
@@ -3242,10 +3578,27 @@ class Handler(BaseHTTPRequestHandler):
         if with_body:
             self.wfile.write(served.body)
 
+    def _rotations(self, with_body: bool) -> None:
+        """The operator's signed room key rotation chain, byte for byte. No request header or
+        query changes the response, so a credential is never read."""
+        served = self._commons().rotations
+        if served is None:
+            self._problem(404, "not_found", "Not found", with_body=with_body)
+            return
+        self.send_response(200, "OK")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(served.body)))
+        self.send_header("ETag", served.etag)
+        self.send_header("Cache-Control", f"public, max-age={MAX_ROTATION_CACHE_SECONDS}")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if with_body:
+            self.wfile.write(served.body)
+
     def do_POST(self) -> None:
         self.close_connection = True
         path = urllib.parse.urlsplit(self.path)
-        if path.path == PEERS_PATH:
+        if path.path in (PEERS_PATH, ROOM_KEYS_PATH):
             self._peers_method_not_allowed()
             return
         if path.path == "/submit":

@@ -8,6 +8,8 @@ pub mod peer_list;
 pub mod peer_list_issue;
 pub mod release_keys;
 pub mod renewal;
+pub mod room_key_rotation;
+pub mod room_key_rotation_issue;
 pub mod seal;
 pub mod seal_crypto;
 pub mod seal_set;

@@ -25,7 +25,9 @@ info:
       charter (`GET /charter`, `GET /charter/sha256/{digest}`, `charter.changed` events).
     - `docs/PEER_LIST.md` defines the optional `discovery.peers` signed peer list
       (`GET /.well-known/agentciv-peers.json`) and the descriptor's `room_keys` and
-      `referral_preference`. The list format is `schemas/peer-list.schema.json`.
+      `referral_preference`. The list format is `schemas/peer-list.schema.json`. Section 16
+      defines the optional `discovery.room_key_rotations` signed key rotation statements
+      (`GET /.well-known/agentciv-room-keys.json`, `schemas/room-key-rotations.schema.json`).
     - `docs/CHANGE_STREAM.md` defines the optional `events.changes` ordered change
       stream (`GET /changes`).
     - `docs/COLLABORATION_BASIS.md` defines the optional `collaboration.basis` field
@@ -290,6 +292,49 @@ paths:
                 type: object
         "404":
           description: No list is configured, or its `not_after` has passed (`not_found`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/not_found
+                title: Not found
+                status: 404
+                code: not_found
+  /.well-known/agentciv-room-keys.json:
+    get:
+      tags:
+        - discovery
+      operationId: readRoomKeyRotations
+      summary: Read the room's signed key rotation statements
+      description: |
+        Optional `discovery.room_key_rotations` capability (`docs/PEER_LIST.md` section 16).
+        Returns the operator's signed rotation document byte for byte. No credential is read
+        and a query string is ignored. `HEAD` returns the same headers without a body. Any
+        other method is `405` with an `Allow` header naming `GET` and `HEAD`. A verified chain
+        is the signers' statement about their keys; follow it only from a key already pinned.
+      security: []
+      responses:
+        "200":
+          description: The rotation document (`schemas/room-key-rotations.schema.json`), at most 262144 bytes
+          headers:
+            ETag:
+              description: The quoted lowercase hex SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`public, max-age=3600`; the document does not expire."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+        "404":
+          description: No rotation document is configured (`not_found`)
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"

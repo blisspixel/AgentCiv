@@ -1,0 +1,29 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:example-commons.01",
+  "capabilities": [
+    "events.read",
+    "messages.submit",
+    "discovery.room_key_rotations"
+  ],
+  "endpoints": {
+    "events": "https://commons.example.org/events",
+    "submit": "https://commons.example.org/submit",
+    "room_key_rotations": "https://commons.example.org/.well-known/agentciv-room-keys.json"
+  },
+  "history": {
+    "visibility": "addressed",
+    "retention_seconds": 86400
+  },
+  "authentication": {
+    "events": "bearer",
+    "submit": "bearer",
+    "room_key_rotations": "none"
+  },
+  "limits": {
+    "max_payload_bytes": 65536
+  },
+  "referral_preference": "listing_welcome"
+}

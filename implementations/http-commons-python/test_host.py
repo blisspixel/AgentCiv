@@ -7,6 +7,7 @@ conformance command as a black box.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
 import json
@@ -26,7 +27,9 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -1525,13 +1528,13 @@ class PublicRunnerTest(unittest.TestCase):
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
         # No signing keys are registered and no peer list is served here, so the 16
-        # signed-request cases and the 8 peer list cases are optional skips that say the
-        # extension was not tested; validate.py runs them.
-        self.assertEqual(summary["skipped"], 35)
+        # signed-request cases, the 8 peer list cases, and the 4 room key rotation cases are
+        # optional skips that say the extension was not tested; validate.py runs them.
+        self.assertEqual(summary["skipped"], 39)
         self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 127)
+        self.assertEqual(len(ids), 131)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1557,7 +1560,7 @@ class PublicRunnerTest(unittest.TestCase):
                 self.assertIn("not tested", expect_str(case["detail"]))
         hidden_ids |= signature_ids
         peers_ids = {case_id for case_id in ids if case_id.startswith("peers.")}
-        self.assertEqual(len(peers_ids), 8)
+        self.assertEqual(len(peers_ids), 12)
         for case in cases:
             if case["id"] in peers_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
@@ -2639,6 +2642,393 @@ class BasisTests(HostDirectoryCase):
             status, body = post(json.dumps(spelled).replace('"ONE"', "1.0").encode())
             self.assertEqual((status, body.get("code")), (422, "invalid_record"))
             self.assertEqual(history(), before)
+
+
+# Room key rotation statements (docs/PEER_LIST.md section 16). The Python host verifies the
+# operator's chain with its own implementation; the recorded vectors hold it to the Rust answers.
+ROOT = Path(__file__).resolve().parents[2]
+ROTATION_VECTORS = ROOT / "conformance" / "vectors" / "room-key-rotation-vectors.json"
+ROTATION_INVALID_FIXTURES = ROOT / "conformance" / "fixtures" / "invalid" / "room-key-rotations"
+ROTATION_VALID_FIXTURE = ROOT / "conformance" / "fixtures" / "valid" / "room-key-rotations.json"
+ROTATION_PATH = "/.well-known/agentciv-room-keys.json"
+HAS_ED25519_VERIFIER = "ed25519" in host.VERIFIERS
+HAS_PQ_VERIFIERS = {"ml-dsa-65", host.HYBRID_ALG} <= set(host.VERIFIERS)
+
+
+def rotation_vectors() -> dict[str, object]:
+    return expect_dict(json.loads(ROTATION_VECTORS.read_text(encoding="utf-8")))
+
+
+def rotation_cases() -> list[dict[str, object]]:
+    return [expect_dict(case) for case in expect_list(rotation_vectors()["cases"])]
+
+
+def rotation_case_body(case: Mapping[str, object]) -> bytes:
+    text = case["document_json"]
+    spaces = case["document_json_suffix_spaces"]
+    assert isinstance(text, str) and isinstance(spaces, int)
+    return (text + " " * spaces).encode("utf-8")
+
+
+def rotation_case(case_id: str) -> dict[str, object]:
+    return next(case for case in rotation_cases() if case["id"] == case_id)
+
+
+def rotation_seconds(text: object) -> int:
+    assert isinstance(text, str)
+    seconds = host.parse_not_after(text)
+    assert seconds is not None
+    return seconds
+
+
+def rotation_refusal(body: bytes, **options: object) -> str:
+    """The code a rotation document gets, or "valid". `now` defaults to the vectors' clock."""
+    now = options.pop("now", rotation_seconds("2026-12-03T00:00:00Z"))
+    assert isinstance(now, int)
+    try:
+        host.verify_room_key_rotations(body, now=now, **options)  # type: ignore[arg-type]
+    except host.RotationRefused as refused:
+        return refused.code
+    return "valid"
+
+
+def accept_any(public_key: bytes, signature: bytes, message: bytes) -> bool:
+    return True
+
+
+class Ed25519TestKey:
+    """A vector test key. The private key stays in the test; the host sees public keys only."""
+
+    def __init__(self, name: str) -> None:
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        key = expect_dict(expect_dict(rotation_vectors()["keys"])[name])
+        secret = key["ed25519_secret_hex"]
+        assert isinstance(secret, str)
+        self.private = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(secret))
+        self.public_key = self.private.public_key().public_bytes_raw()
+        self.key_id = host.signature_key_id("ed25519", self.public_key)
+
+    def room_key(self) -> host.RoomKey:
+        return host.RoomKey("ed25519", self.public_key)
+
+
+def signed_rotations(
+    origin: str, world_id: str, steps: list[tuple[int, int, list[Ed25519TestKey], list[Ed25519TestKey]]]
+) -> bytes:
+    """A rotation document with every statement signed by its full required set."""
+    document: dict[str, object] = {
+        "rotations_version": host.ROTATIONS_VERSION,
+        "content_trust": host.ROTATIONS_CONTENT_TRUST,
+        "outside_systems": "not_granted",
+        "world_id": world_id,
+        "origin": origin,
+        "rotations": [],
+    }
+    rotations: list[dict[str, object]] = []
+    for sequence, issued_at, before, after in steps:
+        rotation: dict[str, object] = {
+            "sequence": sequence,
+            "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(issued_at)),
+            "previous_key_ids": [key.key_id for key in before],
+            "next_key_ids": [key.key_id for key in after],
+        }
+        signers = before + [key for key in after if key not in before]
+        rotation["signatures"] = [
+            {
+                "alg": "ed25519",
+                "key_id": key.key_id,
+                "pubkey_b64": base64.b64encode(key.public_key).decode("ascii"),
+                "signature_b64": base64.b64encode(
+                    key.private.sign(host.rotation_preimage(document, rotation, "ed25519", key.key_id))
+                ).decode("ascii"),
+            }
+            for key in signers
+        ]
+        rotations.append(rotation)
+        document["rotations"] = rotations
+    return json.dumps(document, indent=1).encode("utf-8") + b"\n"
+
+
+class RoomKeyRotationVectorTests(unittest.TestCase):
+    def test_every_recorded_vector_gives_its_expected_result(self) -> None:
+        cases = rotation_cases()
+        by_id = {case["id"]: case for case in cases}
+        self.assertEqual(len(cases), 34)
+        checked = 0
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                options = expect_dict(case["options"])
+                expected = expect_dict(case["expected"])
+                previous = options["previous_case"]
+                current = options["current_key_ids"]
+                trusted = [str(item) for item in expect_list(options["trusted_key_ids"])]
+                world_id, origin = options["expect_world_id"], options["expect_origin"]
+                assert world_id is None or isinstance(world_id, str)
+                assert origin is None or isinstance(origin, str)
+                pq = case["requires_feature"] is not None
+                try:
+                    verified = host.verify_room_key_rotations(
+                        rotation_case_body(case),
+                        now=rotation_seconds(options["now"]),
+                        world_id=world_id,
+                        origin=origin,
+                        current_key_ids=None if current is None else [str(item) for item in expect_list(current)],
+                        trusted_key_ids=trusted,
+                        previous=None if previous is None else rotation_case_body(by_id[previous]),
+                    )
+                except host.RotationRefused as refused:
+                    if pq and not HAS_PQ_VERIFIERS and refused.code == "unsupported_algorithm":
+                        continue
+                    if not HAS_ED25519_VERIFIER and refused.code == "unsupported_algorithm":
+                        continue
+                    self.assertEqual(refused.code, expected.get("error"))
+                    checked += 1
+                    continue
+                self.assertTrue(expected["valid"])
+                self.assertEqual(verified.anchor_sequence, expected["anchor_sequence"])
+                self.assertEqual(verified.last_sequence, expected["last_sequence"])
+                self.assertEqual(list(verified.head_key_ids), expected["head_key_ids"])
+                document = expect_dict(json.loads(rotation_case_body(case)))
+                for rotation, statement in zip(expect_list(document["rotations"]), expect_list(expected["statements"])):
+                    rotation_object, statement_object = expect_dict(rotation), expect_dict(statement)
+                    content = host.rotation_content(document, rotation_object).encode("utf-8")
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), statement_object["content_sha256"])
+                    for signed in expect_list(statement_object["signed_preimages"]):
+                        signed_object = expect_dict(signed)
+                        alg, key_id = signed_object["alg"], signed_object["key_id"]
+                        assert isinstance(alg, str) and isinstance(key_id, str)
+                        preimage = host.rotation_preimage(document, rotation_object, alg, key_id)
+                        self.assertEqual(preimage.decode("utf-8"), signed_object["preimage_utf8"])
+                checked += 1
+        if HAS_ED25519_VERIFIER and HAS_PQ_VERIFIERS:
+            self.assertEqual(checked, 34)
+
+    def test_schema_fixtures(self) -> None:
+        paths = sorted(ROTATION_INVALID_FIXTURES.iterdir())
+        self.assertGreaterEqual(len(paths), 12)
+        for path in paths:
+            with self.subTest(path=path.name):
+                self.assertEqual(rotation_refusal(path.read_bytes()), "invalid_room_key_rotations_schema")
+        self.assertTrue(host.room_key_rotations_schema_valid(json.loads(ROTATION_VALID_FIXTURE.read_bytes())))
+
+    def test_structural_failures_have_fixed_codes(self) -> None:
+        chain = rotation_case_body(rotation_case("valid-ed25519-chain"))
+
+        def edited(value: object, *path: str | int) -> bytes:
+            """The chain with the member at `path` replaced, edited in place in the parsed JSON."""
+            document: Any = json.loads(chain)
+            target = document
+            for step in path[:-1]:
+                target = target[step]
+            target[path[-1]] = value
+            return json.dumps(document).encode("utf-8")
+
+        statement: tuple[str | int, ...] = ("rotations", 0)
+        signature: tuple[str | int, ...] = (*statement, "signatures", 0)
+        cases: tuple[tuple[bytes, str], ...] = (
+            (b" " * (host.MAX_ROTATIONS_BYTES + 1), "room_key_rotations_too_large"),
+            (b"\xff", "invalid_json"),
+            (b"[]", "invalid_room_key_rotations_schema"),
+            (edited(True, *statement, "sequence"), "invalid_room_key_rotations_schema"),
+            (edited("2026-02-30T00:00:00Z", *statement, "issued_at"), "invalid_room_key_rotations_schema"),
+            (edited("1969-12-31T00:00:00Z", *statement, "issued_at"), "invalid_timestamp"),
+            (edited("https://commons.example.org:443", "origin"), "non_canonical_origin"),
+            (edited("https://192.168.0.1", "origin"), "non_canonical_origin"),
+        )
+        for body, code in cases:
+            with self.subTest(code=code):
+                self.assertEqual(rotation_refusal(body), code)
+        # Signature codes come from the shared step 9 helper, renamed as rotation refusals.
+        for body, code in (
+            (edited("AAB=", *signature, "pubkey_b64"), "invalid_base64"),
+            (edited("AAAA", *signature, "pubkey_b64"), "invalid_pubkey_length"),
+            (edited("AAAA", *signature, "signature_b64"), "invalid_signature_length"),
+            (chain, "unsupported_algorithm"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(rotation_refusal(body, verifiers={}), code)
+        # Rollback references: a document that does not parse, or names another room.
+        accepted = {"ed25519": accept_any}
+        self.assertEqual(rotation_refusal(chain, previous=b"{}", verifiers=accepted), "invalid_previous_rotations")
+        other = edited("civ:another-room.01", "world_id")
+        self.assertEqual(rotation_refusal(chain, previous=other, verifiers=accepted), "previous_publisher_mismatch")
+        self.assertEqual(rotation_refusal(chain, previous=chain, verifiers=accepted), "valid")
+
+
+@unittest.skipUnless(HAS_ED25519_VERIFIER, "the cryptography package is not installed")
+class RoomKeyRotationHttpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.old = Ed25519TestKey("key_e1")
+        self.new = Ed25519TestKey("key_e2")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = int(probe.getsockname()[1])
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.file = self.directory / "room-keys.json"
+
+    def write(self, issued_at: int | None = None, world_id: str = "civ:local") -> bytes:
+        moment = int(time.time()) - 60 if issued_at is None else issued_at
+        body = signed_rotations(self.origin, world_id, [(1, moment, [self.old], [self.new])])
+        self.file.write_bytes(body)
+        return body
+
+    def settings(self, **changes: object) -> host.HostConfig:
+        base = replace(
+            config(self.directory, listen=("127.0.0.1", self.port)),
+            room_keys=(self.new.room_key(),),
+            room_key_rotations_path=self.file,
+        )
+        return replace(base, **changes)  # type: ignore[arg-type]
+
+    def start(self, cfg: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(cfg)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def exchange(
+        self, server: host.CommonsServer, method: str, target: str, headers: list[tuple[str, str]] | None = None,
+        body: bytes = b"",
+    ) -> tuple[int, dict[str, str], bytes]:
+        address = host.listen_pair(server.server_address)
+        connection = http.client.HTTPConnection(address[0], address[1], timeout=REQUEST_TIMEOUT_SECONDS)
+        try:
+            connection.putrequest(method, target, skip_accept_encoding=True)
+            for name, value in headers or []:
+                connection.putheader(name, value)
+            connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return response.status, {key.lower(): value for key, value in response.getheaders()}, response.read()
+        finally:
+            connection.close()
+
+    def descriptor(self, server: host.CommonsServer) -> dict[str, object]:
+        status, _, payload = self.exchange(server, "GET", "/.well-known/agentciv")
+        self.assertEqual(status, 200)
+        return json_body(payload)
+
+    def test_chain_is_served_byte_for_byte_and_advertised(self) -> None:
+        body = self.write()
+        server = self.start(self.settings())
+        described = self.descriptor(server)
+        self.assertIn("discovery.room_key_rotations", expect_list(described["capabilities"]))
+        self.assertNotIn("discovery.peers", expect_list(described["capabilities"]))
+        self.assertEqual(at(described, "endpoints", "room_key_rotations"), self.origin + ROTATION_PATH)
+        self.assertEqual(at(described, "authentication", "room_key_rotations"), "none")
+        self.assertEqual(described["room_keys"], [self.new.room_key().descriptor()])
+        status, headers, payload = self.exchange(server, "GET", ROTATION_PATH)
+        self.assertEqual((status, payload), (200, body))
+        self.assertEqual(headers["content-type"], "application/json")
+        self.assertEqual(headers["etag"], f'"{hashlib.sha256(body).hexdigest()}"')
+        self.assertEqual(headers["cache-control"], "public, max-age=3600")
+        self.assertEqual(headers["content-length"], str(len(body)))
+        head_status, head_headers, head_payload = self.exchange(server, "HEAD", ROTATION_PATH)
+        self.assertEqual((head_status, head_payload), (200, b""))
+        for name in ("content-type", "content-length", "etag", "cache-control"):
+            self.assertEqual(head_headers[name], headers[name])
+        # No credential, signature header, or query changes the response; it never answers 401.
+        variants: tuple[tuple[str, list[tuple[str, str]]], ...] = (
+            (ROTATION_PATH, [("Authorization", "Bearer writer-token-value")]),
+            (ROTATION_PATH, [("Authorization", "Bearer no-such-token")]),
+            (ROTATION_PATH, [("X-AgentCiv-Sig", "!"), ("X-AgentCiv-Alg", "none")]),
+            (ROTATION_PATH + "?since=1", []),
+        )
+        for target, extra in variants:
+            got = self.exchange(server, "GET", target, extra)
+            self.assertEqual((got[0], got[2], got[1]["etag"]), (200, body, headers["etag"]), target)
+        for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
+            refused = self.exchange(server, method, ROTATION_PATH, [("Authorization", "Bearer writer-token-value")], b"{}")
+            self.assertEqual((refused[0], refused[2]), (405, b""), method)
+            self.assertEqual(refused[1]["allow"], "GET, HEAD")
+        # A pinned reader of the old key moves to the new one with what the host served.
+        verified = host.verify_room_key_rotations(
+            body, now=int(time.time()), origin=self.origin, trusted_key_ids=[self.old.key_id]
+        )
+        self.assertEqual((verified.anchor_sequence, verified.head_key_ids), (0, (self.new.key_id,)))
+        # The chain does not expire: a much later clock still serves and advertises it.
+        server.store.clock = lambda: int(time.time()) + 400 * 86400
+        self.assertEqual(self.exchange(server, "GET", ROTATION_PATH)[0], 200)
+        self.assertIn("discovery.room_key_rotations", expect_list(self.descriptor(server)["capabilities"]))
+
+    def test_a_host_without_a_chain_answers_404_and_405(self) -> None:
+        server = self.start(replace(config(self.directory), room_keys=(self.new.room_key(),)))
+        described = self.descriptor(server)
+        self.assertNotIn("discovery.room_key_rotations", expect_list(described["capabilities"]))
+        self.assertNotIn("room_key_rotations", expect_dict(described["endpoints"]))
+        status, _, payload = self.exchange(server, "GET", ROTATION_PATH)
+        self.assertEqual((status, json_body(payload)["code"]), (404, "not_found"))
+        head = self.exchange(server, "HEAD", ROTATION_PATH)
+        self.assertEqual((head[0], head[2]), (404, b""))
+        refused = self.exchange(server, "POST", ROTATION_PATH, body=b"{}")
+        self.assertEqual((refused[0], refused[1]["allow"]), (405, "GET, HEAD"))
+        self.assertEqual(self.exchange(server, "DELETE", ROTATION_PATH)[0], 405)
+
+    def assert_refused_at_startup(self, cfg: host.HostConfig, text: str) -> None:
+        with self.assertRaises(host.ConfigError) as raised:
+            host.start_server(cfg)
+        self.assertEqual(str(raised.exception), text)
+
+    def test_a_chain_that_fails_any_check_stops_startup(self) -> None:
+        self.assert_refused_at_startup(self.settings(), "room key rotations file could not be read")
+        self.write()
+        self.assert_refused_at_startup(
+            self.settings(room_keys=(self.old.room_key(),)), "room key rotations refused: rotation_head_mismatch"
+        )
+        self.assert_refused_at_startup(
+            self.settings(world_id="civ:other", database_path=self.directory / "other.sqlite"),
+            "room key rotations refused: publisher_world_mismatch",
+        )
+        self.assert_refused_at_startup(
+            self.settings(public_origin="https://commons.example.org"), "room key rotations refused: publisher_mismatch"
+        )
+        with mock.patch.dict(host.VERIFIERS, clear=True):
+            self.assert_refused_at_startup(self.settings(), "room key rotations refused: unsupported_algorithm")
+        self.write(issued_at=int(time.time()) + 3600)
+        self.assert_refused_at_startup(self.settings(), "room key rotations refused: not_yet_valid")
+        self.file.write_bytes(b"{}")
+        self.assert_refused_at_startup(self.settings(), "room key rotations refused: invalid_room_key_rotations_schema")
+        self.file.write_bytes(b" " * (host.MAX_ROTATIONS_BYTES + 1))
+        self.assert_refused_at_startup(self.settings(), "room key rotations refused: room_key_rotations_too_large")
+        # The listener was released each time, so a corrected chain starts on the same port.
+        self.write()
+        server = self.start(self.settings())
+        self.assertEqual(self.exchange(server, "GET", ROTATION_PATH)[0], 200)
+
+    def test_configuration_needs_a_room_key_and_a_path_text(self) -> None:
+        with self.assertRaises(host.ConfigError) as raised:
+            host.checked_config(replace(config(self.directory), room_key_rotations_path=self.file))
+        self.assertEqual(str(raised.exception), "room key rotations need at least one room key")
+        path = self.directory / "host.json"
+        document: dict[str, object] = {
+            "world_id": "civ:local",
+            "title": "Local",
+            "database_path": str(self.directory / "world.sqlite"),
+            "listen": "127.0.0.1:0",
+            "visibility": "members",
+            "retention_seconds": 60,
+            "max_payload_bytes": 4096,
+            "credentials": [{"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True}],
+            "room_keys": [{"alg": "ed25519", "public_key_b64": base64.b64encode(self.new.public_key).decode()}],
+            "room_key_rotations_path": str(self.file),
+        }
+
+        def load(**changes: object) -> host.HostConfig:
+            path.write_text(json.dumps({**document, **changes}), encoding="utf-8")
+            return host.load_config(path)
+
+        self.assertEqual(load().room_key_rotations_path, self.file)
+        self.assertIsNone(load(room_key_rotations_path=None).room_key_rotations_path)
+        with self.assertRaises(host.ConfigError) as raised:
+            load(room_key_rotations_path=5)
+        self.assertEqual(str(raised.exception), "configuration file is not valid JSON")
+        with self.assertRaises(host.ConfigError) as raised:
+            load(room_keys=[])
+        self.assertEqual(str(raised.exception), "room key rotations need at least one room key")
 
 
 if __name__ == "__main__":

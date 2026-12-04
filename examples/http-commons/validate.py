@@ -57,6 +57,10 @@ PEERS_CASES = {
     "peers.discovery", "peers.fetch", "peers.entries", "peers.binding", "peers.signature",
     "peers.freshness", "peers.credential_independent", "peers.methods",
 }
+# Room key rotation cases (docs/PEER_LIST.md section 16). Each world also serves a rotation
+# from a fresh `ed25519` key to its `ed25519+ml-dsa-65` room key, signed offline by both keys
+# with `agentciv-archive sign-room-key-rotation`, so both hosts must pass them.
+ROTATION_CASES = {"peers.rotations_discovery", "peers.rotations_fetch", "peers.rotations_chain", "peers.rotations_access"}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -136,7 +140,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
-    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES
+    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -237,16 +241,10 @@ def free_loopback_port() -> int:
         return port
 
 
-def signed_peer_list(
-    directory: Path, archive: Path, origin: str, lifetime_seconds: int, peer_origin: str | None = None,
-) -> dict[str, object]:
-    """Sign a list for `origin` as an operator would, offline, and return the room's public key
-    in the host configuration form. The key is made for this run and discarded with the
-    directory. The first entry is synthetic and names no real room; `peer_origin`, when given,
-    adds a second entry naming another disposable loopback room of this run."""
-    key_path = directory / "room.key.json"
+def generated_key(archive: Path, path: Path, alg: str) -> dict[str, object]:
+    """Generate a room key file for this run and return the public values keygen reported."""
     made = subprocess.run(
-        [str(archive), "keygen", "--out", str(key_path)],
+        [str(archive), "keygen", "--alg", alg, "--out", str(path)],
         cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
     )
     if made.returncode != 0:
@@ -255,9 +253,55 @@ def signed_peer_list(
         key = object_of(json.loads(made.stdout))
     except json.JSONDecodeError as error:
         raise ValidationFailure("room key generation did not report JSON") from error
+    if key.get("alg") != alg or not isinstance(key.get("key_id"), str) or not isinstance(key.get("pubkey_b64"), str):
+        raise ValidationFailure("room key generation reported unexpected public values")
+    return key
+
+
+def signed_rotation(directory: Path, archive: Path, origin: str, room_key_id: str) -> str:
+    """Sign, as an operator would and offline, a rotation from an earlier `ed25519` key made
+    for this run to the room's current key, and return the earlier key's id. Both keys sign:
+    the earlier one endorses the move, the current one shows it is held. Writes
+    `room-keys.json` beside the list."""
+    earlier = generated_key(archive, directory / "earlier.key.json", "ed25519")
+    earlier_id = str(earlier["key_id"])
+    issued_at = utc(datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60))
+    draft_path = directory / "room-keys.draft.json"
+    draft_path.write_text(json.dumps({
+        "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+        "content_trust": "untrusted_room_key_statement",
+        "outside_systems": "not_granted",
+        "world_id": "civ:validation",
+        "origin": origin,
+        "rotations": [{
+            "sequence": 1, "issued_at": issued_at,
+            "previous_key_ids": [earlier_id], "next_key_ids": [room_key_id],
+        }],
+    }), encoding="utf-8")
+    half = directory / "room-keys.half.json"
+    for source, key_file, out in (
+        (draft_path, directory / "earlier.key.json", half),
+        (half, directory / "room.key.json", directory / "room-keys.json"),
+    ):
+        signed = subprocess.run(
+            [str(archive), "sign-room-key-rotation", str(source), str(key_file), "--out", str(out)],
+            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+        )
+        if signed.returncode != 0:
+            raise ValidationFailure("the archive tool could not sign the room key rotation")
+    return earlier_id
+
+
+def signed_peer_list(
+    directory: Path, archive: Path, origin: str, lifetime_seconds: int, peer_origin: str | None = None,
+) -> dict[str, object]:
+    """Sign a list for `origin` as an operator would, offline, and return the room's public key
+    in the host configuration form. The key is made for this run and discarded with the
+    directory. The first entry is synthetic and names no real room; `peer_origin`, when given,
+    adds a second entry naming another disposable loopback room of this run."""
+    key_path = directory / "room.key.json"
+    key = generated_key(archive, key_path, "ed25519+ml-dsa-65")
     alg, public_key = key.get("alg"), key.get("pubkey_b64")
-    if alg != "ed25519+ml-dsa-65" or not isinstance(public_key, str):
-        raise ValidationFailure("expected an ed25519+ml-dsa-65 room key")
     now = datetime.now(timezone.utc).replace(microsecond=0)
     entries: list[dict[str, object]] = [{
         "peer_origin": "https://garden.example.net",
@@ -297,7 +341,8 @@ def signed_peer_list(
     )
     if signed.returncode != 0:
         raise ValidationFailure("the archive tool could not sign the peer list")
-    return {"alg": alg, "public_key_b64": public_key}
+    earlier_id = signed_rotation(directory, archive, origin, str(key["key_id"]))
+    return {"alg": alg, "public_key_b64": public_key, "earlier_key_id": earlier_id}
 
 
 def configure(
@@ -340,10 +385,14 @@ def configure(
         # The peer list cases need a list bound to this world's origin, so the port is fixed here.
         port = free_loopback_port() if port is None else port
         config["listen"] = f"127.0.0.1:{port}"
-        config["room_keys"] = [signed_peer_list(
+        room_key = signed_peer_list(
             directory, archive, f"http://127.0.0.1:{port}", peers_lifetime_seconds, peer_origin,
-        )]
+        )
+        # The earlier key id stays with the operator; the host is told only public keys.
+        (directory / "earlier.key_id").write_text(str(room_key.pop("earlier_key_id")), encoding="utf-8")
+        config["room_keys"] = [room_key]
         config["peers_path"] = str(directory / "peers.json")
+        config["room_key_rotations_path"] = str(directory / "room-keys.json")
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return path, environment
@@ -482,7 +531,8 @@ def checked_peer_walk(text: str, returncode: int, seed: str, peer: str, cached: 
     if (view.get("format"), view.get("source")) != ("agentciv-peer-view/0.1-example", "network"):
         raise ValidationFailure("unexpected peer view format or source")
     expected_cache = "supplied" if cached else "not_supplied"
-    if (report.get("origins_contacted"), report.get("requests"), report.get("rollback_cache")) != (2, 4, expected_cache):
+    # Each room: its descriptor, its rotation statements, and its list.
+    if (report.get("origins_contacted"), report.get("requests"), report.get("rollback_cache")) != (2, 6, expected_cache):
         raise ValidationFailure("the peer walk did not contact exactly the two loopback rooms once each")
     raw_rooms = view.get("rooms")
     if not isinstance(raw_rooms, list):
@@ -504,14 +554,24 @@ def checked_peer_walk(text: str, returncode: int, seed: str, peer: str, cached: 
         status = object_of(rooms[origin].get("peer_list"))
         if status.get("outcome") != "verified" or status.get("rollback_checked") is not cached:
             raise ValidationFailure("a served peer list was not verified as expected")
-        expected_pins = "rollback_cache" if cached else "descriptor_first_use"
+        # The seed is pinned to its earlier key in the reader's own configuration, so its list,
+        # signed by the current key alone, verifies only through the signed rotation.
+        expected_pins = "seed_key_ids" if origin == seed else "rollback_cache" if cached else "descriptor_first_use"
         if status.get("pin_source") != expected_pins:
             raise ValidationFailure("a served peer list was pinned from an unexpected source")
+        rotation = object_of(status.get("room_key_rotations"))
+        if (rotation.get("outcome"), rotation.get("last_sequence"), rotation.get("rollback_checked")) != ("verified", 1, cached):
+            raise ValidationFailure("a room's key rotation was not verified as expected")
+        moved = origin == seed
+        if rotation.get("pins_moved") is not moved or rotation.get("anchor_sequence") != (0 if moved else 1):
+            raise ValidationFailure("a room key rotation moved the reader's pins unexpectedly")
     if object_of(rooms[GARDEN].get("descriptor")).get("code") != "non_loopback_not_implemented":
         raise ValidationFailure("a room off loopback must be named and not contacted")
     return {
         "rooms": [{"origin": origin, "depth": rooms[origin].get("depth"), "paths": expected_paths[origin],
-                   "peer_list": object_of(rooms[origin].get("peer_list")).get("outcome")}
+                   "peer_list": object_of(rooms[origin].get("peer_list")).get("outcome"),
+                   "room_key_rotations": object_of(object_of(rooms[origin].get("peer_list")).get("room_key_rotations",
+                                                                                                {})).get("outcome")}
                   for origin in (seed, peer, GARDEN)],
         "report": {key: report.get(key) for key in ("origins_contacted", "requests", "rollback_cache")},
     }
@@ -539,8 +599,9 @@ def run_peer_walk(host_path: Path, archive: Path, reader: Path) -> dict[str, obj
                 hosts.append(walk.start_host(argv[label](config)))
                 walk.wait_until_ready(hosts[-1])
             seeds = base / "peers.config.json"
+            earlier = (base / "rust" / "earlier.key_id").read_text(encoding="utf-8")
             seeds.write_text(json.dumps({
-                "seeds": [{"origin": origins["rust"], "world": "civ:validation"}],
+                "seeds": [{"origin": origins["rust"], "world": "civ:validation", "key_ids": [earlier]}],
                 "budgets": {"seconds": 60, "request_seconds": 10},
             }), encoding="utf-8")
             cache = base / "peers.cache.json"
@@ -555,7 +616,8 @@ def run_peer_walk(host_path: Path, archive: Path, reader: Path) -> dict[str, obj
             for host in hosts:
                 walk.stop_host(host)
         return {"seed_host": "rust", "peer_host": "python", "list_alg": "ed25519+ml-dsa-65",
-                "operator_actions": ["sign_peer_list_offline", "two_loopback_rooms_naming_each_other"],
+                "operator_actions": ["sign_peer_list_offline", "sign_room_key_rotation_offline",
+                                     "two_loopback_rooms_naming_each_other", "seed_pinned_to_the_earlier_key"],
                 "walks": walks}
 
 

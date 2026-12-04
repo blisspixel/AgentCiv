@@ -40,6 +40,7 @@ fn settings(directory: &Path, list: &[u8], room_keys: Vec<RoomKey>) -> HostConfi
         peers_path: Some(path),
         room_keys,
         referral_preference: Some(ReferralPreference::ListingWelcome),
+        room_key_rotations_path: None,
     };
     settings
 }
@@ -255,6 +256,7 @@ async fn room_keys_and_a_preference_stand_without_a_list() {
         peers_path: None,
         room_keys: vec![key.clone()],
         referral_preference: Some(ReferralPreference::NotWanted),
+        room_key_rotations_path: None,
     };
     let host = start_host(settings, &[], movable(NOW).0).await.unwrap();
     let base = base_of(&host);
@@ -475,12 +477,27 @@ fn loopback_settings(directory: &Path, lifetime: i64) -> HostConfig {
     list["entries"][0]["consent"]["obtained_at"] = json!(stamp(now - 3600));
     let path = directory.join("peers.json");
     std::fs::write(&path, format!("{:#}\n", sign(list, &[&key]))).unwrap();
+    // The room moved to its two current keys from an earlier one; the rotation is signed by
+    // all three, as the contract requires.
+    let rotations = directory.join("room-keys.json");
+    let current = [key.clone(), test_key("next room key")];
+    std::fs::write(
+        &rotations,
+        signed_rotation(
+            &format!("http://{listen}"),
+            &test_key("earlier room key"),
+            &current,
+            now - 60,
+        ),
+    )
+    .unwrap();
     let mut settings = config(directory, Visibility::Members);
     settings.listen = listen;
     settings.discovery = DiscoveryConfig {
         peers_path: Some(path),
-        room_keys: vec![room_key(&key), room_key(&test_key("next room key"))],
+        room_keys: current.iter().map(room_key).collect(),
         referral_preference: Some(ReferralPreference::ListingWelcome),
+        room_key_rotations_path: Some(rotations),
     };
     settings.credentials.push(crate::Credential {
         principal: "agent:peer".to_owned(),
@@ -498,6 +515,51 @@ fn loopback_settings(directory: &Path, lifetime: i64) -> HostConfig {
         not_after: None,
     }];
     settings
+}
+
+/// A complete rotation from `earlier` to `current` for `civ:local` at `origin`, signed by the
+/// archive library's signing code with each test key.
+fn signed_rotation(
+    origin: &str,
+    earlier: &ed25519_dalek::SigningKey,
+    current: &[ed25519_dalek::SigningKey],
+    issued_at: i64,
+) -> String {
+    use agentciv_archive::issue::SealKey;
+    use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
+    use agentciv_archive::seal::SealAlgorithm;
+    let seal_key = |key: &ed25519_dalek::SigningKey| {
+        SealKey::from_private_key(
+            SealAlgorithm::Ed25519,
+            &key.to_bytes(),
+            "2026-12-01T00:00:00Z",
+        )
+        .unwrap()
+    };
+    let earlier = seal_key(earlier);
+    let current: Vec<SealKey> = current.iter().map(seal_key).collect();
+    let mut text = json!({
+        "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+        "content_trust": "untrusted_room_key_statement",
+        "outside_systems": "not_granted",
+        "world_id": "civ:local",
+        "origin": origin,
+        "rotations": [{
+            "sequence": 1,
+            "issued_at": agentciv_archive::timestamp::format_utc_seconds(issued_at).unwrap(),
+            "previous_key_ids": [earlier.key_id()],
+            "next_key_ids": current.iter().map(SealKey::key_id).collect::<Vec<_>>()
+        }]
+    })
+    .to_string();
+    let options = SignRotationOptions {
+        now: issued_at + 60,
+        ..SignRotationOptions::default()
+    };
+    for key in std::iter::once(&earlier).chain(&current) {
+        text = sign_room_key_rotation(&text, key, &options).unwrap().file;
+    }
+    text
 }
 
 /// Start that host. Another process can take the reserved port before this one binds it, so a
@@ -521,7 +583,9 @@ fn start_loopback(
 
 #[test]
 fn the_public_runner_passes_every_peers_case_against_this_host() {
-    use agentciv_conformance::{CaseStatus, PEERS_CASES, SigningSeeds, run_extended_signed};
+    use agentciv_conformance::{
+        CaseStatus, PEERS_CASES, ROOM_KEY_ROTATION_CASES, SigningSeeds, run_extended_signed,
+    };
     let directory = tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let host = start_loopback(&runtime, directory.path(), 7 * 86_400);
@@ -541,7 +605,7 @@ fn the_public_runner_passes_every_peers_case_against_this_host() {
         .collect();
     assert_eq!(
         peers.iter().map(|case| case.id).collect::<Vec<_>>(),
-        PEERS_CASES
+        [PEERS_CASES.as_slice(), ROOM_KEY_ROTATION_CASES.as_slice()].concat()
     );
     for case in &peers {
         assert_eq!(

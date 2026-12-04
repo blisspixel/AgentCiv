@@ -1,0 +1,8 @@
+{
+  "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+  "content_trust": "untrusted_room_key_statement",
+  "outside_systems": "not_granted",
+  "world_id": "civ:example-commons.01",
+  "origin": "https://commons.example.org",
+  "rotations": []
+}

@@ -1066,23 +1066,22 @@ fn run_extended_cases(
         },
         cases,
     );
-    peers::run(
-        &peers::PeersInput {
-            client,
-            world,
-            discovery: endpoints.discovery,
-            writer: Party {
-                principal: writer,
-                token: writer_token,
-            },
-            reader: Party {
-                principal: reader,
-                token: reader_token,
-            },
-            seeds: endpoints.signing,
+    let peers_input = peers::PeersInput {
+        client,
+        world,
+        discovery: endpoints.discovery,
+        writer: Party {
+            principal: writer,
+            token: writer_token,
         },
-        cases,
-    );
+        reader: Party {
+            principal: reader,
+            token: reader_token,
+        },
+        seeds: endpoints.signing,
+    };
+    peers::run(&peers_input, cases);
+    peers::run_rotations(&peers_input, cases);
 }
 
 fn expect_problem(response: Response, status: StatusCode, code: &str) -> Result<(), String> {
@@ -2400,7 +2399,7 @@ mod race_recovery;
 mod references;
 mod retention;
 mod signature;
-pub use peers::{PEERS_CASES, PEERS_EXPIRY_CASES, run_peers_expiry};
+pub use peers::{PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_ROTATION_CASES, run_peers_expiry};
 pub use retention::run_retention;
 pub use signature::{EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds};
 mod revisions;

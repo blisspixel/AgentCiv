@@ -984,3 +984,245 @@ fn the_runner_backend_gives_every_recorded_vector_its_expected_result() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Room key rotation statements (`peers.rotations_*`)
+// ---------------------------------------------------------------------------
+
+const ROTATIONS_PATH: &str = "/.well-known/agentciv-room-keys.json";
+
+/// A complete rotation from `old` to `new` for `world` at `origin`, issued a minute ago and
+/// signed by the published signing code.
+fn signed_rotation(world: &str, origin: &str, old: &SealKey, new: &SealKey) -> Vec<u8> {
+    use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
+    let now = now_unix();
+    let mut text = json!({
+        "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+        "content_trust": "untrusted_room_key_statement",
+        "outside_systems": "not_granted",
+        "world_id": world,
+        "origin": origin,
+        "rotations": [{
+            "sequence": 1,
+            "issued_at": stamp(now - 60),
+            "previous_key_ids": [old.key_id()],
+            "next_key_ids": [new.key_id()]
+        }]
+    })
+    .to_string();
+    let options = SignRotationOptions {
+        now,
+        ..SignRotationOptions::default()
+    };
+    for key in [old, new] {
+        text = sign_room_key_rotation(&text, key, &options).unwrap().file;
+    }
+    text.into_bytes()
+}
+
+fn rotation_descriptor(origin: &str, room_keys: Value) -> Value {
+    let mut world = descriptor(origin, room_keys);
+    world["capabilities"] = json!(["events.read", "messages.submit", CAPABILITY_ROTATIONS]);
+    world["endpoints"].as_object_mut().unwrap().remove("peers");
+    world["authentication"]
+        .as_object_mut()
+        .unwrap()
+        .remove("peers");
+    world["endpoints"]["room_key_rotations"] = json!(format!("{origin}{ROTATIONS_PATH}"));
+    world["authentication"]["room_key_rotations"] = json!("none");
+    world
+}
+
+const CAPABILITY_ROTATIONS: &str = "discovery.room_key_rotations";
+
+/// A host that serves a correct rotation document, except that `change` may replace any reply.
+fn rotation_host(
+    change: impl Fn(&str, &str, &str, &[u8]) -> Option<Reply> + Send + 'static,
+) -> (Mock, Value) {
+    let old = test_key("old room");
+    let new = test_key("room");
+    let keys = json!([room_key(&new)]);
+    let slot: Arc<std::sync::OnceLock<Vec<u8>>> = Arc::new(std::sync::OnceLock::new());
+    let served = Arc::clone(&slot);
+    let host = mock(move |method, target, head| {
+        let document = served.get().expect("signed before any request");
+        change(method, target, head, document).unwrap_or_else(|| correct(method, document))
+    });
+    slot.set(signed_rotation(WORLD, &host.origin, &old, &new))
+        .unwrap();
+    (host, keys)
+}
+
+fn rotation_cases(world: &Value, origin: &str) -> Vec<Case> {
+    let discovery = Url::parse(&format!("{origin}/.well-known/agentciv")).unwrap();
+    let client = client();
+    let mut cases = Vec::new();
+    run_rotations(
+        &PeersInput {
+            client: &client,
+            world,
+            discovery: &discovery,
+            writer: Party {
+                principal: "agent:writer",
+                token: "token-writer",
+            },
+            reader: Party {
+                principal: "agent:reader",
+                token: "token-reader",
+            },
+            seeds: None,
+        },
+        &mut cases,
+    );
+    assert_eq!(
+        cases.iter().map(|case| case.id).collect::<Vec<_>>(),
+        ROOM_KEY_ROTATION_CASES
+    );
+    cases
+}
+
+#[test]
+fn a_host_without_rotations_is_skipped_as_untested() {
+    // Port 9 answers nothing: a request here would fail the case instead of skipping it.
+    let world = descriptor("http://127.0.0.1:9", json!([]));
+    for case in rotation_cases(&world, "http://127.0.0.1:9") {
+        assert_eq!(case.status, CaseStatus::Skipped);
+        assert!(!case.required);
+        assert!(
+            case.detail
+                .ends_with("room key rotation statements were not tested")
+        );
+    }
+}
+
+#[test]
+fn a_correct_rotation_host_passes_every_case() {
+    let (host, keys) = rotation_host(|_, _, _, _| None);
+    let world = rotation_descriptor(&host.origin, keys);
+    let cases = rotation_cases(&world, &host.origin);
+    for case in &cases {
+        assert_eq!(
+            case.status,
+            CaseStatus::Passed,
+            "{}: {}",
+            case.id,
+            case.detail
+        );
+    }
+    let chain = cases[2].evidence.as_ref().unwrap();
+    assert_eq!(chain["last_sequence"], 1);
+    assert_eq!(chain["pinned"], false);
+    assert_eq!(
+        cases[3].evidence.as_ref().unwrap()["same_bytes_for"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+}
+
+#[test]
+fn each_rotation_fault_fails_its_own_case() {
+    // Discovery faults stop the run before any request.
+    let origin = "http://127.0.0.1:9";
+    let good = rotation_descriptor(origin, json!([room_key(&test_key("room"))]));
+    type Fault = Box<dyn Fn(&mut Value)>;
+    let faults: Vec<(Fault, &str)> = vec![
+        (
+            Box::new(|world| {
+                world["endpoints"]["room_key_rotations"] = json!("http://127.0.0.1:9/keys.json");
+            }),
+            "the room_key_rotations endpoint is not /.well-known/agentciv-room-keys.json",
+        ),
+        (
+            Box::new(|world| world["authentication"]["room_key_rotations"] = json!("bearer")),
+            "the room_key_rotations endpoint must be declared unauthenticated",
+        ),
+        (
+            Box::new(|world| world["room_keys"] = json!([])),
+            "room_keys must hold 1 to 4 keys",
+        ),
+    ];
+    for (fault, detail) in faults {
+        let mut world = good.clone();
+        fault(&mut world);
+        let cases = rotation_cases(&world, origin);
+        assert_eq!(
+            status_of(&cases, "peers.rotations_discovery"),
+            (CaseStatus::Failed, detail)
+        );
+        for case in &cases[1..] {
+            assert_eq!(case.status, CaseStatus::Skipped);
+            assert_eq!(case.detail, "room key rotation discovery did not pass");
+        }
+    }
+
+    // A fetch that fails skips the cases that need the bytes.
+    let world = rotation_descriptor(origin, json!([room_key(&test_key("room"))]));
+    let cases = rotation_cases(&world, origin);
+    assert_eq!(cases[1].status, CaseStatus::Failed);
+    assert_eq!(cases[2].status, CaseStatus::Skipped);
+
+    // The chain must end at the descriptor's keys.
+    let (host, _) = rotation_host(|_, _, _, _| None);
+    let other_keys = json!([room_key(&test_key("another"))]);
+    let cases = rotation_cases(&rotation_descriptor(&host.origin, other_keys), &host.origin);
+    assert_eq!(
+        status_of(&cases, "peers.rotations_chain"),
+        (
+            CaseStatus::Failed,
+            "room key rotations refused: rotation_head_mismatch"
+        )
+    );
+
+    type ServedFault = Box<dyn Fn(&str, &str, &[u8]) -> Option<Reply> + Send>;
+    let served_faults: Vec<(&str, ServedFault, &str)> = vec![
+        (
+            "peers.rotations_fetch",
+            Box::new(|method, _, document| {
+                (method == "GET").then(|| correct(method, document).without("ETag"))
+            }),
+            "ETag is not the quoted SHA-256 of the list bytes",
+        ),
+        (
+            "peers.rotations_fetch",
+            Box::new(|method, _, _| (method == "HEAD").then(|| correct(method, b"other bytes"))),
+            "HEAD: ETag is not the quoted SHA-256 of the list bytes",
+        ),
+        (
+            "peers.rotations_chain",
+            Box::new(|method, _, document| {
+                let mut tampered = document.to_vec();
+                let at = tampered
+                    .windows(10)
+                    .position(|part| part == b"\"sequence\"")
+                    .unwrap();
+                tampered[at + 12] = b'2';
+                (method == "GET" || method == "HEAD").then(|| correct(method, &tampered))
+            }),
+            "room key rotations refused: cryptographic_verification_failed",
+        ),
+        (
+            "peers.rotations_access",
+            Box::new(|method, head, document| {
+                (method == "GET" && head.contains("authorization:"))
+                    .then(|| Reply::new("401 Unauthorized", "application/json", b"{}"))
+                    .or_else(|| (method == "GET").then(|| correct(method, document)))
+            }),
+            "writer_bearer: expected the same 200 and bytes, got HTTP 401 Unauthorized",
+        ),
+        (
+            "peers.rotations_access",
+            Box::new(|method, _, document| (method == "POST").then(|| correct("GET", document))),
+            "POST: expected HTTP 405, got 200 OK",
+        ),
+    ];
+    for (id, change, detail) in served_faults {
+        let (host, keys) =
+            rotation_host(move |method, _, head, document| change(method, head, document));
+        let cases = rotation_cases(&rotation_descriptor(&host.origin, keys), &host.origin);
+        let (status, found) = status_of(&cases, id);
+        assert_eq!(status, CaseStatus::Failed, "{id}");
+        assert_eq!(found, detail, "{id}");
+    }
+}

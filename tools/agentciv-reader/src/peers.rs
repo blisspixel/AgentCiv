@@ -17,6 +17,9 @@ use crate::{Error, Result};
 use agentciv_archive::peer_list::{
     Consent, MAX_PEER_LIST_BYTES, PeerListOptions, parse_peer_list, verify_peer_list,
 };
+use agentciv_archive::room_key_rotation::{
+    MAX_ROTATIONS_BYTES, RotationOptions, parse_room_key_rotations, verify_room_key_rotations,
+};
 use agentciv_archive::seal::{SealAlgorithm, compute_key_id, decode_base64_canonical};
 use agentciv_archive::timestamp::{format_utc_seconds, parse_utc_seconds};
 use agentciv_archive::{DefaultSealVerifier, MAX_INPUT_BYTES, PQ_SEAL_ENABLED, parse_unique};
@@ -42,6 +45,7 @@ pub const MAX_PATHS_PER_ROOM: usize = 32;
 const MAX_PATH_STEPS: usize = 4096;
 const DISCOVERY_PATH: &str = "/.well-known/agentciv";
 const CAPABILITY: &str = "discovery.peers";
+const ROTATION_CAPABILITY: &str = "discovery.room_key_rotations";
 const SCHEMA: &str = include_str!("../../../schemas/peer-view.schema.json");
 
 /// Failure codes a fetch may record. A saved observation may hold no other code.
@@ -345,6 +349,10 @@ pub struct CachedPublisher {
     pub pinned_key_ids: Vec<String>,
     /// Exact text of the accepted list. It is the rollback reference for the next run.
     pub list_utf8: String,
+    /// Exact text of the room key rotation document accepted with that list, when the room
+    /// published one. It is the rollback reference for the room's key history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotations_utf8: Option<String>,
 }
 
 /// The reader's private rollback cache: one accepted list per publisher origin. With it, a
@@ -393,6 +401,14 @@ impl PeerCache {
                 || !key_ids_valid(&publisher.pinned_key_ids, 4)
             {
                 return Err(Error::InvalidPeerCache);
+            }
+            if let Some(text) = &publisher.rotations_utf8 {
+                let rotations =
+                    parse_room_key_rotations(text).map_err(|_| Error::InvalidPeerCache)?;
+                if rotations.origin != publisher.origin || rotations.world_id != publisher.world_id
+                {
+                    return Err(Error::InvalidPeerCache);
+                }
             }
         }
         Ok(cache)
@@ -534,6 +550,46 @@ pub struct ListStatus {
     pub pin_source: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rollback_checked: Option<bool>,
+    /// The room's key rotation chain, when it publishes one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room_key_rotations: Option<RotationStatus>,
+}
+
+/// What the reader made of a room's key rotation statements. A verified chain moved the pins
+/// only when it started at a key the reader already pinned.
+#[derive(Clone, Debug, Serialize)]
+pub struct RotationStatus {
+    /// `verified`, `not_fetched`, or `refused`.
+    pub outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_sequence: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_key_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pins_moved: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback_checked: Option<bool>,
+}
+
+impl RotationStatus {
+    const fn without(outcome: &'static str, code: &'static str) -> Self {
+        Self {
+            outcome,
+            code: Some(code),
+            first_sequence: None,
+            last_sequence: None,
+            anchor_sequence: None,
+            head_key_ids: None,
+            pins_moved: None,
+            rollback_checked: None,
+        }
+    }
 }
 
 impl ListStatus {
@@ -548,6 +604,7 @@ impl ListStatus {
             signer_key_ids: None,
             pin_source: None,
             rollback_checked: None,
+            room_key_rotations: None,
         }
     }
 }
@@ -838,18 +895,97 @@ impl<F: Fetcher> Crawl<'_, F> {
             return;
         }
         let cap = MAX_PEER_LIST_BYTES.min(self.config.budgets.max_response_bytes);
+        let rotations = self.fetch_rotations(node, &descriptor);
         let list_text = match self.fetch_text(endpoint, cap) {
             Ok(text) => text,
             Err(code) => {
                 node.peer_list = ListStatus::without("not_fetched", Some(code));
+                node.peer_list.room_key_rotations = rotations.map(|(status, _)| status);
                 return;
             }
         };
-        self.judge(node, &world_id, &list_text);
+        self.judge(node, &world_id, &list_text, rotations);
+    }
+
+    /// The room's rotation document, when its descriptor advertises one: the fetched text, or
+    /// a status saying why there is none. The text is judged with the list, once pins are known.
+    fn fetch_rotations(
+        &mut self,
+        node: &Node,
+        descriptor: &Value,
+    ) -> Option<(RotationStatus, Option<String>)> {
+        let advertised = descriptor["capabilities"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item == ROTATION_CAPABILITY));
+        if !advertised {
+            return None;
+        }
+        let endpoint = descriptor["endpoints"]["room_key_rotations"]
+            .as_str()
+            .unwrap_or_default();
+        if !on_origin(endpoint, &node.origin)
+            || descriptor["authentication"]["room_key_rotations"] != "none"
+        {
+            return Some((RotationStatus::without("refused", "invalid_endpoint"), None));
+        }
+        let cap = MAX_ROTATIONS_BYTES.min(self.config.budgets.max_response_bytes);
+        Some(match self.fetch_text(endpoint, cap) {
+            Ok(text) => (
+                RotationStatus::without("not_fetched", "not_judged"),
+                Some(text),
+            ),
+            Err(code) => (RotationStatus::without("not_fetched", code), None),
+        })
+    }
+
+    /// Verify a rotation chain from `pins`. When it verifies, the pins move to its newest key
+    /// set, which the verifier has already checked equals the descriptor's `room_keys`.
+    fn judge_rotations(
+        &self,
+        node: &Node,
+        world_id: &str,
+        pins: &[String],
+        text: &str,
+    ) -> (RotationStatus, Option<Vec<String>>) {
+        let cached = self
+            .previous
+            .get(&node.origin)
+            .and_then(|cached| cached.rotations_utf8.as_deref());
+        let options = RotationOptions {
+            now: self.now,
+            trusted_key_ids: pins,
+            current_key_ids: Some(&node.key_ids),
+            previous: cached,
+            expect_origin: Some(&node.origin),
+            expect_world_id: Some(world_id),
+        };
+        match verify_room_key_rotations(text, &options, &DefaultSealVerifier) {
+            Ok(report) => {
+                let moved = report.anchor_sequence != Some(report.last_sequence);
+                let status = RotationStatus {
+                    outcome: "verified",
+                    code: None,
+                    first_sequence: Some(report.first_sequence),
+                    last_sequence: Some(report.last_sequence),
+                    anchor_sequence: report.anchor_sequence,
+                    head_key_ids: Some(report.head_key_ids.clone()),
+                    pins_moved: Some(moved),
+                    rollback_checked: Some(report.rollback_checked),
+                };
+                (status, Some(report.head_key_ids))
+            }
+            Err(error) => (RotationStatus::without("refused", error.code()), None),
+        }
     }
 
     /// Verify one list with the shared verifier and, when it is accepted, record what it names.
-    fn judge(&mut self, node: &mut Node, world_id: &str, list_text: &str) {
+    fn judge(
+        &mut self,
+        node: &mut Node,
+        world_id: &str,
+        list_text: &str,
+        rotations: Option<(RotationStatus, Option<String>)>,
+    ) {
         let cached = self.previous.get(&node.origin);
         let seed_pins = node
             .seed
@@ -864,6 +1000,17 @@ impl<F: Fetcher> Crawl<'_, F> {
             node.peer_list = ListStatus::without("refused", Some("untrusted_signer"));
             return;
         }
+        // A verified rotation chain that starts at a pinned key moves the pins to the room's
+        // current keys. A refused chain leaves them where they were.
+        let (rotation_status, rotations_text, pins) = match rotations {
+            Some((_, Some(text))) => {
+                let (status, head) = self.judge_rotations(node, world_id, &pins, &text);
+                let accepted = head.is_some();
+                (Some(status), accepted.then_some(text), head.unwrap_or(pins))
+            }
+            Some((status, None)) => (Some(status), None, pins),
+            None => (None, None, pins),
+        };
         let options = PeerListOptions {
             now: self.now,
             trusted_key_ids: &pins,
@@ -875,6 +1022,7 @@ impl<F: Fetcher> Crawl<'_, F> {
             Ok(report) => report,
             Err(error) => {
                 node.peer_list = ListStatus::without("refused", Some(error.code()));
+                node.peer_list.room_key_rotations = rotation_status;
                 return;
             }
         };
@@ -907,6 +1055,8 @@ impl<F: Fetcher> Crawl<'_, F> {
             world_id: world_id.to_owned(),
             pinned_key_ids: next_pins,
             list_utf8: list_text.to_owned(),
+            rotations_utf8: rotations_text
+                .or_else(|| cached.and_then(|cached| cached.rotations_utf8.clone())),
         });
         node.peer_list = ListStatus {
             outcome: "verified",
@@ -918,6 +1068,7 @@ impl<F: Fetcher> Crawl<'_, F> {
             signer_key_ids: Some(signers),
             pin_source: Some(pin_source),
             rollback_checked: Some(report.rollback_checked),
+            room_key_rotations: rotation_status,
         };
         let list = parse_peer_list(list_text).expect("a verified list parses");
         for entry in list.entries {
