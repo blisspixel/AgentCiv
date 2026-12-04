@@ -4,11 +4,37 @@
 
 `agentciv-mls` lets a participant create an identity, publish a KeyPackage, create or join a group, send and read encrypted messages, remove a member, and leave, through the [`mls-relay/0.1-draft`](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) Delivery Service, without writing Rust. It is a thin shell over the same library the loopback tests use. It tracks issue [#209](https://github.com/blisspixel/AgentCiv/issues/209).
 
-## This is classical cryptography, not post-quantum
+## Ciphersuites: hybrid by default, classical authentication
 
-The only ciphersuite the CLI offers or accepts is RFC 9420 `0x0001`, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`: X25519 key agreement, AES-128-GCM, SHA-256, and Ed25519 signatures. None of these resists a large quantum computer. Traffic recorded today could be decrypted later by an attacker who has one. The name of the design note, and the word "PQ" in it, describe a target, not this client. Every command that reports a suite prints `"post_quantum": false`.
+The CLI offers two suites. `create-group` and `publish-key-package` take `--suite hybrid` (the default) or `--suite classical`. A group uses one suite, fixed when it is created; MLS does not let a group mix suites.
 
-A post-quantum suite waits on a Rust MLS crate that emits a registered `draft-ietf-mls-pq-ciphersuites` code point. See [POST_QUANTUM.md](POST_QUANTUM.md) for the inventory row and the order of work.
+| `--suite` | Wire code point | Relay tag | Algorithms |
+| --- | --- | --- | --- |
+| `hybrid` (default) | `0x004F`, provisional | `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` | ML-KEM-768 + X25519 hybrid KEM (X-Wing draft-06 as HPKE KEM `0x647a`), AES-128-GCM, SHA-256, Ed25519 |
+| `classical` | `0x0001`, RFC 9420 | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` | X25519, AES-128-GCM, SHA-256, Ed25519 |
+
+What the hybrid suite does and does not do:
+
+- **Confidentiality is hybrid.** Group secrets are wrapped with ML-KEM-768 and X25519 together, so traffic recorded today stays confidential unless both are broken. This is the "harvest now, decrypt later" threat.
+- **Authentication is classical.** Credentials and every signature are Ed25519 in both suites. An attacker with a large quantum computer could forge KeyPackages or Commits; with trust-on-first-use credentials, that attacker could also insert itself into a group. `draft-ietf-mls-pq-ciphersuites` says the same of its suite `0x0010`: post-quantum confidentiality against passive attackers, classical authenticity. Every suite report prints `"pq_authentication": false`.
+- **The code point is provisional and will change.** The suite is the one `draft-ietf-mls-pq-ciphersuites-08` (an Internet-Draft in IETF Last Call, not an RFC) registers as `0x0010`, but `openmls` 0.9.2, the version this client is locked to, puts it on the wire as `0x004F` and builds it from X-Wing draft-06. Its bytes interoperate with no other implementation, including `openmls` 0.10, whose changelog says its PQ suites cannot interoperate with 0.9. Groups and saved state created under `0x004F` will not carry over when the client moves to the registered code point: recreate them. Suite reports print `"codepoint": "provisional"`.
+- **Larger messages.** Each hybrid HPKE public key is 1,216 bytes against 32 for X25519, and the relay limits each blob to 65,536 bytes. Measured on 2026-12-04 with this client, one creator adding members one at a time and committing a key update after each add (application messages stay 132 bytes for a 2-byte text in both suites):
+
+  | Group size | Suite | KeyPackage | Welcome | Add Commit | Update Commit |
+  | --- | --- | --- | --- | --- | --- |
+  | 2 | hybrid | 2,646 | 5,411 | 5,404 | 3,930 |
+  | 9 | hybrid | 2,646 | 18,670 | 17,263 | 15,787 |
+  | 41 | hybrid | 2,647 | 64,599 | 57,181 | 55,705 |
+  | 2 | classical | 276 | 767 | 663 | 471 |
+  | 41 | classical | 277 | 7,807 | 4,039 | 3,844 |
+
+  The Welcome carries the whole ratchet tree, so a hybrid group reaches the blob limit at about 41 members; adding a 42nd is refused by the relay. Sizes depend on who commits and when, so treat these as one measured pattern, not a bound.
+
+When a member is added, the KeyPackage must use the group's suite. A KeyPackage of the other suite is refused with `ciphersuite_mismatch`; the relay has already handed it out, so it is spent, and the peer has to publish one for the group's suite. A client never moves a member into a weaker suite than the group's: the group's suite is chosen once, by its creator, and every KeyPackage's suite is checked against it twice, against the relay's tag and against the signed bytes. Every KeyPackage lists both suites in its leaf capabilities, because the client supports both.
+
+`libcrux-kem` 0.0.9, which the locked `openmls_libcrux_crypto` 0.4.0 requires, panics when it decodes an X-Wing public key shorter than 1,184 bytes (RUSTSEC-2026-0331). Under the hybrid suite that decoder is reachable from peer bytes. The client checks that every HPKE public key it might encrypt to has the suite's exact length first: the init and leaf keys of a KeyPackage before an add, every key in a Welcome's tree before joining, every key in a Commit's new tree before merging, and the whole tree before this member commits. A test shows that the unguarded `openmls` call panics on a forged short key and that the client refuses the same bytes with `invalid_key_package`.
+
+See [POST_QUANTUM.md](POST_QUANTUM.md) for the inventory row.
 
 ## Build and run
 
@@ -47,8 +73,8 @@ agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
 | Command | Arguments | Contacts the relay | What it does |
 | --- | --- | --- | --- |
 | `init` | `--state-dir DIR --principal ID --relay ORIGIN` | No | Creates a new Ed25519 identity in a new private directory, bound to one relay origin. Refuses a directory that already holds an identity. |
-| `publish-key-package` | `--state-dir DIR` | Yes | Generates one single-use KeyPackage, saves its private keys, then publishes it. Publish one for each time you expect to be added. |
-| `create-group` | `--state-dir DIR --group-id ID` | Yes | Creates a group at epoch 0 with you as its only member and registers the id on the relay. |
+| `publish-key-package` | `--state-dir DIR [--suite hybrid\|classical]` | Yes | Generates one single-use KeyPackage for the suite (default `hybrid`), saves its private keys, then publishes it. Publish one for each time you expect to be added, in the suite of the group that will add you. |
+| `create-group` | `--state-dir DIR --group-id ID [--suite hybrid\|classical]` | Yes | Creates a group at epoch 0 using the suite (default `hybrid`), with you as its only member, and registers the id and suite on the relay. |
 | `add` | `--state-dir DIR --principal ID` | Yes | Claims that principal's KeyPackage and commits an add with its Welcome. |
 | `join` | `--state-dir DIR` | Yes | Joins the group of the first usable Welcome addressed to you. |
 | `send` | `--state-dir DIR` and `--text TEXT` or `--file PATH` | Yes | Encrypts and posts one application message of at most 32,768 bytes. |
@@ -64,8 +90,10 @@ A state directory holds one identity and at most one group. Use one directory pe
 
 ### Output shapes
 
-- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `ciphersuite`, `ciphersuite_id`, `post_quantum`, `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
-- `group`: `group_id`, `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`.
+- A suite report is an object: `name` (the relay tag), `id` (for example `"0x004f"`), `pq_confidentiality`, `pq_authentication` (always `false`), and `codepoint` (`"provisional"` or `"rfc9420"`).
+- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `default_ciphersuite` (the suite `create-group` and `publish-key-package` use without `--suite`), `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
+- `publish-key-package`: `outcome` (`published`), `kp_id`, `principal`, `ciphersuite`.
+- `group`: `group_id`, `ciphersuite` (the group's suite), `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`.
 - `add`, `remove`, `update`: `{"outcome":"committed","action":...,"target":...,"epoch":...}`.
 - `send`: `{"outcome":"sent","seq":...,"epoch":...}`.
 - `leave`: `{"outcome":"left","group_id":...,"proposal_seq":...,"local_keys":"deleted","roster":"unchanged_until_a_member_commits"}`.
@@ -95,7 +123,8 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | `pending_commit` | A staged Commit's outcome is unknown. Run `receive`. |
 | `pending_proposals` | A member proposed leaving. Run `update`, `add`, or `remove` to commit it before sending. |
 | `not_in_group`, `already_in_group`, `already_member`, `unknown_member`, `self_removal_requires_leave`, `no_welcome`, `welcome_group_mismatch`, `welcome_rejected` | Group membership does not allow the command. |
-| `unsupported_ciphersuite`, `invalid_key_package`, `key_package_identity_mismatch`, `malformed_message`, `message_rejected` | A KeyPackage, Welcome, or message failed MLS checks. |
+| `unsupported_ciphersuite`, `invalid_key_package`, `key_package_identity_mismatch`, `malformed_message`, `message_rejected` | A KeyPackage, Welcome, or message failed MLS checks, or `--suite` named a suite this client does not offer (that failure also lists `supported`). |
+| `ciphersuite_mismatch` | The claimed KeyPackage uses the other suite than the group. It is spent; the peer publishes one for the group's suite. |
 
 ## Bounds
 
@@ -169,7 +198,8 @@ The relay is not authenticated to the client and the client is not authenticated
 
 [`reference/mls-client/tests/cli.rs`](../reference/mls-client/tests/cli.rs) starts the relay router on a loopback port and runs `agentciv-mls` as separate processes, so every step restarts the client from disk:
 
-- three participants through create, add, join, send, receive, update, remove, leave, and a later return by a new Welcome;
+- three participants through create, add, join, send, receive, update, remove, leave, and a later return by a new Welcome, under the default hybrid suite;
+- a classical group created with `--suite classical`, a hybrid KeyPackage refused by it with `ciphersuite_mismatch`, and an unknown `--suite` refused with the supported names;
 - a removed member's output never contains a message sent after the removal;
 - replayed ciphertext, a message from a past epoch, garbage, a truncated message, and a replayed Commit are rejected without stalling the reader;
 - a process that dies after staging a Commit, one that dies after the relay accepted it, one that loses the epoch to another member, a relay that goes away mid-Commit and returns, and a relay that returns with writes disabled;
@@ -178,7 +208,7 @@ The relay is not authenticated to the client and the client is not authenticated
 
 ## Not done
 
-- No post-quantum suite. No encryption of the state file at rest.
+- No registered post-quantum code point and no post-quantum authentication: the hybrid suite uses `openmls` 0.9.2's provisional `0x004F` and Ed25519. No encryption of the state file at rest.
 - One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
 - No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.

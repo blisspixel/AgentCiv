@@ -48,7 +48,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use agentciv_mls_client::{ClientError, Ed25519Identity, Member};
+use agentciv_mls_client::{ClientError, Ed25519Identity, Member, Suite};
 use openmls::ciphersuite::hash_ref::make_key_package_ref;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
@@ -527,7 +527,7 @@ fn client_holds_the_vector_signature_key_and_checks_vector_key_packages() {
             member.identity().public_key()
         );
         let bytes = unhex(&case.key_package);
-        let checked = member.validate_key_package(&bytes, VECTOR_IDENTITY);
+        let checked = member.validate_key_package(&bytes, VECTOR_IDENTITY, Suite::Classical);
         if case.epochs.is_empty() {
             // passive-client-welcome KeyPackages expired on 2024-03-02.
             assert!(
@@ -539,7 +539,9 @@ fn client_holds_the_vector_signature_key_and_checks_vector_key_packages() {
             // implementation verifies under the client's libcrux provider.
             checked.expect("foreign KeyPackage accepted");
             assert_eq!(
-                member.validate_key_package(&bytes, "someone-else").err(),
+                member
+                    .validate_key_package(&bytes, "someone-else", Suite::Classical)
+                    .err(),
                 Some(ClientError::KeyPackageIdentityMismatch)
             );
         }
@@ -597,7 +599,11 @@ fn client_refuses_a_public_message_commit() {
     let mut group = MlsGroup::new(&provider, &creator, &config, credential).expect("group");
     let mut member = Member::new("joiner", [9; 32]).expect("member");
     let key_package = member
-        .validate_key_package(&member.key_package().expect("kp"), "joiner")
+        .validate_key_package(
+            &member.key_package(Suite::Classical).expect("kp"),
+            "joiner",
+            Suite::Classical,
+        )
         .expect("valid");
     let (_, welcome, _) = group
         .add_members(&provider, &creator, &[key_package])

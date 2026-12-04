@@ -48,9 +48,14 @@ pub const MAX_FETCH_LIMIT: usize = 256;
 pub const MAX_IDENTIFIER_BYTES: usize = 128;
 
 /// Supported PQ hybrid and classical MLS ciphersuite identifiers.
+///
+/// The relay never parses MLS bytes: these tags only label what a client says it stored. The
+/// `MLKEM768X25519` Ed25519 tag is the hybrid suite the optional Rust MLS client offers by
+/// default (provisional code point `0x004F` in `openmls` 0.9.2).
 pub const SUPPORTED_CIPHERSUITES: &[&str] = &[
     "MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65",
     "MLS_256_X25519MLKEM768_AES256GCM_SHA512_MLDSA65",
+    "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
     "MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519",
     "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
 ];

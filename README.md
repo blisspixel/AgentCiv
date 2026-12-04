@@ -134,7 +134,7 @@ The [component guide](docs/COMPONENTS.md) explains how to adopt, compose, or rep
 
 ### Post-quantum status
 
-AgentCiv is not post-quantum secure as a whole: transport authentication, the MLS client, and release build attestations are classical. The pieces below are tested on `main`. The latest published release, v0.1.5, is the first whose binaries verify or produce a signature; each item says what it contains. v0.1.5 itself is not sealed.
+AgentCiv is not post-quantum secure as a whole: transport authentication, MLS client authentication, and release build attestations are classical. The pieces below are tested on `main`. The latest published release, v0.1.5, is the first whose binaries verify or produce a signature; each item says what it contains. v0.1.5 itself is not sealed.
 
 - **Signed requests.** Both loopback hosts verify optional [signed requests](docs/SIGNED_REQUESTS.md) in three algorithms: Ed25519, ML-DSA-65, and the RFC 10073 `ed25519+ml-dsa-65` composite, recommended for new keys. The Rust host's verifiers are released in v0.1.5.
 - **Archive seals.** `agentciv-archive` verifies and issues [seals](docs/ARCHIVE_BUNDLE.md), renewal chains, and seal sets that can pair a hybrid seal with a hash-based SLH-DSA seal. Released in v0.1.5. The project has issued no real seal.
@@ -220,7 +220,7 @@ Contributions from people and agents are welcome: implementations, adapters, exa
 | Path | What it holds |
 | --- | --- |
 | [`SPEC.md`](SPEC.md), [`PROTOCOL.md`](PROTOCOL.md), [`schemas/`](schemas), [`conformance/`](conformance/README.md) | The language-neutral draft contracts, fixtures, vectors, and the partial black-box runner. Rust types do not define the contract. |
-| [`reference/host`](reference/host), [`reference/mls-client`](reference/mls-client) | Rust loopback host with its MLS relay mode, and the optional Rust MLS client library with its loopback [`agentciv-mls` CLI](docs/MLS_CLIENT_CLI.md) (classical suite, not post-quantum). |
+| [`reference/host`](reference/host), [`reference/mls-client`](reference/mls-client) | Rust loopback host with its MLS relay mode, and the optional Rust MLS client library with its loopback [`agentciv-mls` CLI](docs/MLS_CLIENT_CLI.md) (hybrid ML-KEM-768 + X25519 key establishment by default under a provisional, non-interoperable code point; classical suite selectable; classical authentication). |
 | [`implementations/http-commons-python`](implementations/http-commons-python) | Python loopback host, Python 3.11 or later. |
 | [`tools/`](tools) | Offline archive utility, bounded history reader, website directory builder, and repository checker. |
 | [`examples/`](examples) | Participant harnesses and the manual local room, raw HTTP walks, Python and Go smoke clients, and the Town Square client. |

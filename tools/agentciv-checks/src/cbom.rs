@@ -53,6 +53,12 @@ const SPELLINGS: &[(&str, &[&str])] = &[
     ("ECDSA", &["ECDSA"]),
     ("TLS", &["TLS"]),
     ("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", &["0x0001"]),
+    (
+        "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
+        &["0x004F"],
+    ),
+    ("ML-KEM-768", &["ML-KEM-768"]),
+    ("X-Wing", &["X-Wing"]),
     ("Bearer token", &["Shared secret tokens"]),
 ];
 

@@ -13,7 +13,7 @@ use agentciv_host::mls_relay_http::{self, MlsRelayState};
 use agentciv_mls_client::relay::{Envelope, is_epoch_conflict};
 use agentciv_mls_client::session::Received;
 use agentciv_mls_client::{
-    CIPHERSUITE_NAME, ClientError, Incoming, Member, RelayClient, Session, encode_base64,
+    ClientError, Incoming, Member, RelayClient, Session, Suite, encode_base64,
 };
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -112,13 +112,21 @@ fn applications(received: &[Received]) -> Vec<(String, Vec<u8>)> {
 }
 
 fn invite(owner: &mut Session, guest: &mut Session) {
-    guest.publish_key_package().unwrap();
+    guest
+        .publish_key_package(owner.member().suite().unwrap())
+        .unwrap();
     owner.add(guest.member().principal()).unwrap();
     guest.join().unwrap();
 }
 
 #[test]
 fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay() {
+    for suite in Suite::ALL {
+        one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay_in(suite);
+    }
+}
+
+fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay_in(suite: Suite) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("relay.sqlite3");
     let marker = b"PLAINTEXT-MARKER-7f3a";
@@ -129,13 +137,13 @@ fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay() {
         assert!(
             info.supported_ciphersuites
                 .iter()
-                .any(|suite| suite == CIPHERSUITE_NAME)
+                .any(|name| name == suite.name())
         );
 
         let mut alice = relay.session("alice");
         let mut bob = relay.session("bob");
         let mut carol = relay.session("carol");
-        alice.create_group(GROUP).unwrap();
+        alice.create_group(GROUP, suite).unwrap();
         invite(&mut alice, &mut bob);
         assert_eq!(bob.group_id().unwrap(), GROUP);
         assert_eq!(
@@ -177,7 +185,7 @@ fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay() {
         assert!(applications(&carol.sync().unwrap()).is_empty());
         let group = alice.relay().group(GROUP).unwrap();
         assert_eq!(group.current_epoch, 2);
-        assert_eq!(group.ciphersuite, CIPHERSUITE_NAME);
+        assert_eq!(group.ciphersuite, suite.name());
     }
     // Relay shut down; every file it wrote is scanned for the plaintext marker.
     let mut scanned = 0;
@@ -194,11 +202,17 @@ fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay() {
 
 #[test]
 fn removed_member_cannot_read_the_next_epoch_through_the_relay() {
+    for suite in Suite::ALL {
+        removed_member_cannot_read_the_next_epoch_through_the_relay_in(suite);
+    }
+}
+
+fn removed_member_cannot_read_the_next_epoch_through_the_relay_in(suite: Suite) {
     let relay = Relay::start(None, true);
     let mut alice = relay.session("alice");
     let mut bob = relay.session("bob");
     let mut carol = relay.session("carol");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     invite(&mut alice, &mut bob);
     invite(&mut alice, &mut carol);
     bob.sync().unwrap();
@@ -229,10 +243,16 @@ fn removed_member_cannot_read_the_next_epoch_through_the_relay() {
 
 #[test]
 fn concurrent_commits_lose_cleanly_and_recover() {
+    for suite in Suite::ALL {
+        concurrent_commits_lose_cleanly_and_recover_in(suite);
+    }
+}
+
+fn concurrent_commits_lose_cleanly_and_recover_in(suite: Suite) {
     let relay = Relay::start(None, true);
     let mut alice = relay.session("alice");
     let mut bob = relay.session("bob");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     invite(&mut alice, &mut bob);
 
     // Both build a Commit on epoch 1. Alice's lands first; Bob's is refused by the relay.
@@ -267,10 +287,16 @@ fn concurrent_commits_lose_cleanly_and_recover() {
 
 #[test]
 fn forged_envelopes_from_a_member_are_reported_without_stalling_the_reader() {
+    for suite in Suite::ALL {
+        forged_envelopes_from_a_member_are_reported_without_stalling_the_reader_in(suite);
+    }
+}
+
+fn forged_envelopes_from_a_member_are_reported_without_stalling_the_reader_in(suite: Suite) {
     let relay = Relay::start(None, true);
     let mut alice = relay.session("alice");
     let mut bob = relay.session("bob");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     invite(&mut alice, &mut bob);
 
     // A participant with relay write access posts garbage and a bit-flipped ciphertext.
@@ -299,20 +325,26 @@ fn forged_envelopes_from_a_member_are_reported_without_stalling_the_reader() {
 
 #[test]
 fn key_packages_are_single_use_and_bound_to_their_principal() {
+    for suite in Suite::ALL {
+        key_packages_are_single_use_and_bound_to_their_principal_in(suite);
+    }
+}
+
+fn key_packages_are_single_use_and_bound_to_their_principal_in(suite: Suite) {
     let relay = Relay::start(None, true);
     let mut alice = relay.session("alice");
     let bob = relay.session("bob");
     let mallory = relay.session("mallory");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
 
     // No KeyPackage published yet.
     assert_eq!(alice.add("bob").unwrap_err().code(), "not_found");
-    bob.publish_key_package().unwrap();
+    bob.publish_key_package(suite).unwrap();
     // Mallory publishes her own KeyPackage under Bob's principal_id.
-    let mallory_kp = mallory.member().key_package().unwrap();
+    let mallory_kp = mallory.member().key_package(suite).unwrap();
     alice
         .relay()
-        .publish_key_package("kp-mallory-as-bob", "bob", &mallory_kp)
+        .publish_key_package("kp-mallory-as-bob", "bob", suite, &mallory_kp)
         .unwrap();
     // The relay hands out Bob's first; the second claim gets Mallory's, which is refused.
     alice.add("bob").unwrap();
@@ -325,15 +357,71 @@ fn key_packages_are_single_use_and_bound_to_their_principal() {
 }
 
 #[test]
+fn a_key_package_of_another_suite_never_joins_the_group() {
+    let relay = Relay::start(None, true);
+    let mut alice = relay.session("alice");
+    let mut bob = relay.session("bob");
+    alice.create_group(GROUP, Suite::Hybrid).unwrap();
+    let mismatch = ClientError::CiphersuiteMismatch {
+        group: Suite::Hybrid.id(),
+        key_package: Suite::Classical.id(),
+    };
+
+    // The relay hands out whatever Bob published; a classical KeyPackage is refused, and spent.
+    bob.publish_key_package(Suite::Classical).unwrap();
+    assert_eq!(alice.add("bob").unwrap_err(), mismatch);
+    assert_eq!(alice.add("bob").unwrap_err().code(), "not_found");
+
+    // A relay tag that misstates the bytes is caught by the suite inside the KeyPackage.
+    let classical = bob.member().key_package(Suite::Classical).unwrap();
+    bob.relay()
+        .publish_key_package("kp-mislabelled", "bob", Suite::Hybrid, &classical)
+        .unwrap();
+    assert_eq!(alice.add("bob").unwrap_err(), mismatch);
+
+    // A tag this client does not offer is refused before the bytes are read.
+    let hybrid = bob.member().key_package(Suite::Hybrid).unwrap();
+    let response = reqwest::blocking::Client::new()
+        .post(format!("{}/mls/v1/key-packages", relay.base_url))
+        .header("content-type", "application/json")
+        .body(
+            serde_json::json!({"kp_id": "kp-other-tag", "principal_id": "bob",
+                "ciphersuite": "MLS_256_X25519MLKEM768_AES256GCM_SHA512_MLDSA65",
+                "blob_b64": encode_base64(&hybrid)})
+            .to_string(),
+        )
+        .send()
+        .unwrap();
+    assert!(response.status().is_success());
+    assert_eq!(
+        alice.add("bob").unwrap_err().code(),
+        "unexpected_ciphersuite"
+    );
+    assert_eq!(alice.member().epoch().unwrap(), 0);
+    assert!(!alice.member().has_pending_commit());
+
+    // A KeyPackage of the group's suite adds Bob; both see the hybrid suite.
+    invite(&mut alice, &mut bob);
+    assert_eq!(bob.member().suite(), Ok(Suite::Hybrid));
+    assert_eq!(alice.member().members().unwrap(), ["alice", "bob"]);
+}
+
+#[test]
 fn relay_retention_expires_groups_key_packages_and_envelopes_after_24_hours() {
+    for suite in Suite::ALL {
+        relay_retention_expires_groups_key_packages_and_envelopes_after_24_hours_in(suite);
+    }
+}
+
+fn relay_retention_expires_groups_key_packages_and_envelopes_after_24_hours_in(suite: Suite) {
     let relay = Relay::start(None, true);
     let mut alice = relay.session("alice");
     let mut bob = relay.session("bob");
     let carol = relay.session("carol");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     invite(&mut alice, &mut bob);
     alice.send(b"ephemeral").unwrap();
-    carol.publish_key_package().unwrap();
+    carol.publish_key_package(suite).unwrap();
 
     relay.advance(DEFAULT_RETENTION_SECONDS - 1);
     assert_eq!(applications(&bob.sync().unwrap()).len(), 1);
@@ -355,7 +443,7 @@ fn relay_failures_are_typed() {
     let info = alice.relay().info().unwrap();
     assert!(!info.writes_enabled);
     assert_eq!(info.profile, "mls-relay/0.1-draft");
-    let error = alice.publish_key_package().unwrap_err();
+    let error = alice.publish_key_package(Suite::DEFAULT).unwrap_err();
     assert_eq!(
         error,
         ClientError::Relay {
@@ -365,7 +453,10 @@ fn relay_failures_are_typed() {
     );
     let mut alice = alice;
     assert_eq!(
-        alice.create_group(GROUP).unwrap_err().code(),
+        alice
+            .create_group(GROUP, Suite::DEFAULT)
+            .unwrap_err()
+            .code(),
         "writes_disabled"
     );
     assert_eq!(alice.sync().unwrap_err(), ClientError::NotInGroup);

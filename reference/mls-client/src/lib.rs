@@ -5,10 +5,14 @@
 //! base64 inside the existing `/mls/v1/*` JSON endpoints; `openmls` types never cross the crate
 //! boundary.
 //!
-//! - [`engine::Member`] wraps one participant's `openmls` state for ciphersuite `0x0001`
-//!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`), the only suite this client offers or
-//!   accepts. Post-quantum suites are not advertised because no Rust MLS crate implements the
-//!   `draft-ietf-mls-pq-ciphersuites` code points yet.
+//! - [`engine::Member`] wraps one participant's `openmls` state for one of two suites
+//!   ([`engine::Suite`]). The default for new groups and KeyPackages is the hybrid suite
+//!   `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (ML-KEM-768 + X25519 through X-Wing
+//!   draft-06, Ed25519 credentials) under the provisional code point `0x004F` that `openmls`
+//!   0.9.2 uses; `draft-ietf-mls-pq-ciphersuites` assigns this suite `0x0010`, so the wire bytes
+//!   interoperate with no other implementation and will change. RFC 9420 `0x0001`
+//!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, classical) remains selectable. A group
+//!   uses exactly one suite. Authentication is classical Ed25519 in both.
 //! - Credentials are RFC 9420 basic credentials whose identity is the relay `principal_id`,
 //!   signed with an Ed25519 key held by `ed25519-dalek`.
 //! - [`relay::RelayClient`] speaks the relay HTTP contract.
@@ -30,9 +34,7 @@ pub mod relay;
 pub mod session;
 pub mod store;
 
-pub use engine::{
-    CIPHERSUITE_ID, CIPHERSUITE_NAME, ClientError, Ed25519Identity, Incoming, Member, PendingCommit,
-};
+pub use engine::{ClientError, Ed25519Identity, Incoming, Member, PendingCommit, Suite};
 pub use relay::RelayClient;
 pub use session::Session;
 
