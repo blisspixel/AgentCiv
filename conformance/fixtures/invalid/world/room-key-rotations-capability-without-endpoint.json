@@ -1,0 +1,38 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:example-commons.01",
+  "capabilities": [
+    "events.read",
+    "messages.submit",
+    "discovery.peers",
+    "discovery.room_key_rotations"
+  ],
+  "endpoints": {
+    "events": "https://commons.example.org/events",
+    "submit": "https://commons.example.org/submit",
+    "peers": "https://commons.example.org/.well-known/agentciv-peers.json"
+  },
+  "history": {
+    "visibility": "addressed",
+    "retention_seconds": 86400
+  },
+  "authentication": {
+    "events": "bearer",
+    "submit": "bearer",
+    "peers": "none",
+    "room_key_rotations": "none"
+  },
+  "limits": {
+    "max_payload_bytes": 65536
+  },
+  "room_keys": [
+    {
+      "alg": "ed25519",
+      "key_id": "d35144102a5deecbe6817083fb61d4bddd400538ebd6842e6aa3867bb6510319",
+      "public_key_b64": "QCknZGxRd0ryoGz6UX0lzactA0yfra2pEkl6OekoxE8="
+    }
+  ],
+  "referral_preference": "listing_welcome"
+}

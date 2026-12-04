@@ -26,6 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agentciv_archive::peer_list::{PeerListError, PeerListOptions, verify_peer_list_bytes};
+use agentciv_archive::room_key_rotation::{
+    MAX_ROTATIONS_BYTES, RotationError, RotationOptions, verify_room_key_rotations_bytes,
+};
 use agentciv_archive::seal::{SealAlgorithm, SealError, SealVerifier};
 use agentciv_archive::timestamp::parse_utc_seconds;
 use axum::body::Bytes;
@@ -36,6 +39,8 @@ use crate::signature::{self, SignatureAlg};
 
 /// Path of the served list on the discovery origin.
 pub const PEERS_PATH: &str = "/.well-known/agentciv-peers.json";
+/// Path of the served room key rotation statements on the discovery origin.
+pub const ROOM_KEYS_PATH: &str = "/.well-known/agentciv-room-keys.json";
 pub use agentciv_archive::peer_list::MAX_PEER_LIST_BYTES;
 /// Most room keys a world publishes: the current key plus overlapping rotation.
 pub const MAX_ROOM_KEYS: usize = 4;
@@ -95,6 +100,9 @@ pub struct DiscoveryConfig {
     pub peers_path: Option<PathBuf>,
     /// The room's public keys, at most [`MAX_ROOM_KEYS`].
     pub room_keys: Vec<RoomKey>,
+    /// A signed room key rotation document whose newest key set is `room_keys`. It is the
+    /// operator's record of the room's earlier key sets. Needs at least one room key.
+    pub room_key_rotations_path: Option<PathBuf>,
     pub referral_preference: Option<ReferralPreference>,
 }
 
@@ -243,6 +251,74 @@ impl ServedPeers {
     }
 }
 
+/// What the host expects of its own rotation document. None of it is read from the document.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RotationExpectation<'a> {
+    /// Evaluation time in POSIX seconds.
+    pub now: i64,
+    pub world_id: &'a str,
+    pub origin: &'a str,
+    /// The configured room key ids: the newest statement must move to exactly this set.
+    pub current_key_ids: &'a [String],
+    /// Algorithms this process may not rely on (a failed startup self-test).
+    pub unavailable: &'a [SignatureAlg],
+}
+
+/// Verify a rotation document with the shared verifier, as the host checks its own: bound to
+/// its world and origin, ending at its configured room keys, and not dated in the future. The
+/// host pins nothing and keeps no earlier document; pins and rollback are a reader's checks.
+pub fn verify_rotations(
+    bytes: &[u8],
+    expected: &RotationExpectation<'_>,
+) -> Result<u64, RotationError> {
+    verify_room_key_rotations_bytes(
+        bytes,
+        &RotationOptions {
+            now: expected.now,
+            trusted_key_ids: &[],
+            current_key_ids: Some(expected.current_key_ids),
+            previous: None,
+            expect_origin: Some(expected.origin),
+            expect_world_id: Some(expected.world_id),
+        },
+        &HostVerifier {
+            unavailable: expected.unavailable,
+        },
+    )
+    .map(|report| report.last_sequence)
+}
+
+/// A verified rotation document held in memory: the operator file's exact bytes. It has no
+/// expiry: a rotation stays a record of what the keys signed.
+#[derive(Debug)]
+pub struct ServedRotations {
+    pub bytes: Bytes,
+    /// Quoted SHA-256 of the file bytes.
+    pub etag: String,
+    /// The newest statement's sequence.
+    pub last_sequence: u64,
+}
+
+impl ServedRotations {
+    /// Read and verify the operator's file. The diagnostics are fixed strings.
+    pub fn load(path: &Path, expected: &RotationExpectation<'_>) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take(u64::try_from(MAX_ROTATIONS_BYTES).unwrap_or(u64::MAX) + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| "room key rotations file could not be read".to_owned())?;
+        let last_sequence = verify_rotations(&bytes, expected)
+            .map_err(|refusal| format!("room key rotations refused: {}", refusal.code()))?;
+        Ok(Self {
+            etag: format!("\"{}\"", hex(&Sha256::digest(&bytes))),
+            bytes: Bytes::from(bytes),
+            last_sequence,
+        })
+    }
+}
+
 /// Configuration rules for the discovery settings, with fixed diagnostics.
 pub fn check_config(discovery: &DiscoveryConfig) -> Result<(), &'static str> {
     if discovery.room_keys.len() > MAX_ROOM_KEYS {
@@ -259,6 +335,9 @@ pub fn check_config(discovery: &DiscoveryConfig) -> Result<(), &'static str> {
     }
     if discovery.peers_path.is_some() && discovery.room_keys.is_empty() {
         return Err("a peer list needs at least one room key");
+    }
+    if discovery.room_key_rotations_path.is_some() && discovery.room_keys.is_empty() {
+        return Err("room key rotations need at least one room key");
     }
     Ok(())
 }

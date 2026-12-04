@@ -24,7 +24,9 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
-use crate::peers::{Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers};
+use crate::peers::{
+    Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers, ServedRotations,
+};
 use crate::signature::{RegisteredKey, SignatureAlg};
 use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
 
@@ -132,6 +134,8 @@ struct ConfigFile {
     peers_path: Option<PathBuf>,
     #[serde(default)]
     room_keys: Vec<RoomKeyFile>,
+    #[serde(default)]
+    room_key_rotations_path: Option<PathBuf>,
     #[serde(default)]
     referral_preference: Option<String>,
 }
@@ -244,6 +248,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         discovery: DiscoveryConfig {
             peers_path: file.peers_path,
             room_keys,
+            room_key_rotations_path: file.room_key_rotations_path,
             referral_preference,
         },
     })
@@ -506,6 +511,22 @@ async fn bind(
         ),
         None => None,
     };
+    let served_rotations = match &config.discovery.room_key_rotations_path {
+        Some(path) => Some(
+            ServedRotations::load(
+                path,
+                &peers::RotationExpectation {
+                    now: clock(),
+                    world_id: &config.world_id,
+                    origin: &origin,
+                    current_key_ids: &room_key_ids,
+                    unavailable: &failed,
+                },
+            )
+            .map_err(HostError::Config)?,
+        ),
+        None => None,
+    };
     let app = App {
         world_id: config.world_id,
         title: config.title,
@@ -518,6 +539,7 @@ async fn bind(
         room_keys: Arc::from(config.discovery.room_keys),
         referral_preference: config.discovery.referral_preference,
         peers: served_peers.map(Arc::new),
+        room_key_rotations: served_rotations.map(Arc::new),
         clock,
         store,
     };
@@ -611,5 +633,7 @@ mod citation_tests;
 mod peers_http_tests;
 #[cfg(test)]
 mod references_tests;
+#[cfg(test)]
+mod rotations_http_tests;
 #[cfg(test)]
 mod signature_http_tests;

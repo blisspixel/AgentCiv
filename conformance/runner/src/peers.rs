@@ -157,6 +157,11 @@ struct Fetched {
 }
 
 fn send(request: RequestBuilder) -> Result<Fetched, String> {
+    send_capped(request, MAX_PEER_LIST_BYTES)
+}
+
+/// [`send`] with the body read up to one byte past `cap`.
+fn send_capped(request: RequestBuilder, cap: usize) -> Result<Fetched, String> {
     let response = request
         .send()
         .map_err(|error| format!("peer list request failed: {error}"))?;
@@ -177,7 +182,7 @@ fn send(request: RequestBuilder) -> Result<Fetched, String> {
         body: Vec::new(),
     };
     response
-        .take(u64::try_from(MAX_PEER_LIST_BYTES).unwrap_or(u64::MAX) + 1)
+        .take(u64::try_from(cap).unwrap_or(u64::MAX) + 1)
         .read_to_end(&mut fetched.body)
         .map_err(|_| "peer list body could not be read".to_owned())?;
     Ok(fetched)
@@ -192,6 +197,11 @@ fn check_discovery(world: &Value, discovery: &Url) -> Result<(Url, Vec<String>),
     if world["authentication"]["peers"] != "none" {
         return Err("the peers endpoint must be declared unauthenticated".to_owned());
     }
+    Ok((url, room_key_ids(world)?))
+}
+
+/// The key ids of the descriptor's `room_keys`, each checked against its public key.
+fn room_key_ids(world: &Value) -> Result<Vec<String>, String> {
     let keys = world["room_keys"]
         .as_array()
         .ok_or("room_keys is missing")?;
@@ -220,7 +230,7 @@ fn check_discovery(world: &Value, discovery: &Url) -> Result<(Url, Vec<String>),
         }
         key_ids.push(key_id);
     }
-    Ok((url, key_ids))
+    Ok(key_ids)
 }
 
 /// The `max-age` of a `public, max-age=N` cache directive within the contract's bound.
@@ -557,6 +567,10 @@ fn observe_expiry(discovery: &str, cases: &mut Vec<Case>) -> Result<(), String> 
     cases.push(withdrawn);
     Ok(())
 }
+
+mod rotations;
+pub use rotations::ROOM_KEY_ROTATION_CASES;
+pub(crate) use rotations::run as run_rotations;
 
 #[cfg(test)]
 mod tests;

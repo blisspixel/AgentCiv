@@ -51,6 +51,10 @@
           "const": "none",
           "description": "Present with the discovery.peers capability (docs/PEER_LIST.md). The signed peer list is read without credentials, and a credential never changes its bytes."
         },
+        "room_key_rotations": {
+          "const": "none",
+          "description": "Present with the discovery.room_key_rotations capability (docs/PEER_LIST.md section 16). The signed room key rotation statements are read without credentials, and a credential never changes their bytes."
+        },
         "signature": {
           "type": "object",
           "description": "Optional signed-request extension (docs/SIGNED_REQUESTS.md). Present only with the auth.signature capability. Bearer credentials stay accepted.",
@@ -154,6 +158,19 @@
         "properties": {
           "endpoints": {"required": ["peers"]},
           "authentication": {"required": ["peers"]}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "discovery.room_key_rotations"}}},
+        "required": ["capabilities"]
+      },
+      "then": {
+        "required": ["room_keys"],
+        "properties": {
+          "endpoints": {"required": ["room_key_rotations"]},
+          "authentication": {"required": ["room_key_rotations"]}
         }
       }
     }
