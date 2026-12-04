@@ -52,13 +52,15 @@ jobs:
           rustc -vV > dist/audit/rustc.txt
           cargo -vV > dist/audit/cargo.txt
           cp Cargo.lock rust-toolchain.toml dist/audit/
-          # The archive ships with pq-seal. Build and test it in its own cargo
-          # invocation so feature unification leaves the reader's copy of the
-          # archive library at its default features.
+          # The archive and the reader ship with pq-seal. Build and test each in
+          # its own cargo invocation so feature unification leaves the host's and
+          # the conformance runner's copies of the archive library at their
+          # default features.
           cargo test --locked --target "$TARGET" -p agentciv-archive --features pq-seal
-          cargo test --locked --target "$TARGET" -p agentciv-reader
+          cargo test --locked --target "$TARGET" -p agentciv-reader --features pq-seal
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-archive --features pq-seal
-          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader -p agentciv-host
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader --features pq-seal
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-host
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-conformance
           cargo metadata --locked --format-version 1 --filter-platform "$TARGET" > dist/audit/metadata.json
           audit_version=$(jq -er '[.packages[] | select(.name == "agentciv-archive" or .name == "agentciv-reader" or .name == "agentciv-host" or .name == "agentciv-conformance") | .version] | select(length == 4) | unique | select(length == 1) | .[0]' dist/audit/metadata.json)
@@ -75,6 +77,10 @@ jobs:
           grep -q 'source_authenticity' dist/audit/demo.json
           "target/$TARGET/native-release/agentciv-archive$SUFFIX" inspect-seal conformance/fixtures/valid/archive-bundle.json conformance/fixtures/valid/archive-seal.json > dist/audit/seal.json
           grep -q '"pq_seal_feature_enabled": true' dist/audit/seal.json
+          # Re-verify the published peer-view fixture offline; nothing is fetched.
+          printf '%s\n' '{"seeds":[{"origin":"http://127.0.0.1:20000","world":"civ:room-0"}],"evaluate_at":"2026-12-02T00:00:00Z"}' > dist/audit/peer-config.json
+          "target/$TARGET/native-release/agentciv-reader$SUFFIX" peers dist/audit/peer-config.json conformance/fixtures/valid/peer-view.json > dist/audit/peers.json
+          grep -q '"pq_seal_feature_enabled":true' dist/audit/peers.json
           (
             cd dist
             # Windows GNU emits a binary marker. Preserve binary hashing and
