@@ -236,7 +236,7 @@ fn parse_time(text: &str) -> Result<i64, PeerListError> {
 }
 
 /// Rules the schema pattern cannot state: no default port and no all-digit https host.
-fn check_origin(origin: &str) -> Result<(), PeerListError> {
+pub(crate) fn check_origin(origin: &str) -> Result<(), PeerListError> {
     let (scheme, rest) = origin
         .split_once("://")
         .ok_or(PeerListError::NonCanonicalOrigin)?;

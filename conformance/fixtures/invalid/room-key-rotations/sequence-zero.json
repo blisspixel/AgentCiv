@@ -1,0 +1,57 @@
+{
+  "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+  "content_trust": "untrusted_room_key_statement",
+  "outside_systems": "not_granted",
+  "world_id": "civ:example-commons.01",
+  "origin": "https://commons.example.org",
+  "rotations": [
+    {
+      "sequence": 0,
+      "issued_at": "2026-12-01T00:00:00Z",
+      "previous_key_ids": [
+        "8ee398632d7f11bc9486d8468302209ef40a7fc40a18d55eff1612bc5aaf2e99"
+      ],
+      "next_key_ids": [
+        "7586acaa7a85a70a781d4c23e9c4cfa309e54530a4ae76c305253cb28e5c208e"
+      ],
+      "signatures": [
+        {
+          "alg": "ed25519",
+          "key_id": "8ee398632d7f11bc9486d8468302209ef40a7fc40a18d55eff1612bc5aaf2e99",
+          "pubkey_b64": "M4H5eG55LPrifih/q0oD9d9j1lZuM2EM1Pl1mgQ64KI=",
+          "signature_b64": "oeYaaN4JiuIsksVfyZWU92UCBaMwL4v4IdCIhdApmctU46i2ee6CBLVGETdm0M6s3I2HQ+YZXHEfk5AK6K5WDQ=="
+        },
+        {
+          "alg": "ed25519",
+          "key_id": "7586acaa7a85a70a781d4c23e9c4cfa309e54530a4ae76c305253cb28e5c208e",
+          "pubkey_b64": "zf3npP7+yLYFX6fimbwZursjHIrd3z+bb0Qh7BcEywY=",
+          "signature_b64": "6PvykJx9+en6Co8e5P2kqpRY4ECC1jCckw4LDa/Ybgwi3GoPEofNeNOWZ2WW/nqcD0mJNxtovVfaBPqg675MDA=="
+        }
+      ]
+    },
+    {
+      "sequence": 2,
+      "issued_at": "2026-12-02T00:00:00Z",
+      "previous_key_ids": [
+        "7586acaa7a85a70a781d4c23e9c4cfa309e54530a4ae76c305253cb28e5c208e"
+      ],
+      "next_key_ids": [
+        "e4c7b9fb726888b14f3126c604d3b3b32681c88489ce567958fab86f784e86d4"
+      ],
+      "signatures": [
+        {
+          "alg": "ed25519",
+          "key_id": "7586acaa7a85a70a781d4c23e9c4cfa309e54530a4ae76c305253cb28e5c208e",
+          "pubkey_b64": "zf3npP7+yLYFX6fimbwZursjHIrd3z+bb0Qh7BcEywY=",
+          "signature_b64": "fZ+on+eakZQORZGXJMpPSQjiRJsYUeNqaGcugtbkoHCf86RBAKVqSfzIH0jKn+Q9tBvIu4SKkJEK4rSiuhIUDQ=="
+        },
+        {
+          "alg": "ed25519",
+          "key_id": "e4c7b9fb726888b14f3126c604d3b3b32681c88489ce567958fab86f784e86d4",
+          "pubkey_b64": "ez7rMSZq9usp9IRNhtIB1hM0A3sXdV/3MLxdLL4HoFw=",
+          "signature_b64": "BxA9lUZNJNuZicRi8Pf1V/TcKrJBkSzcUlzAax70BRPqnYRzRpla3Wy7XI1s6Xar48Uy1ymfhDooPEnIcMwGCA=="
+        }
+      ]
+    }
+  ]
+}

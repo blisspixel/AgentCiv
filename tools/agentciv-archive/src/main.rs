@@ -1,4 +1,5 @@
 mod peer_list_cli;
+mod rotation_cli;
 
 use agentciv_archive::issue::files::{
     OWNER_ONLY_ENFORCED, ensure_absent, read_key_file, write_new,
@@ -28,7 +29,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST] [--expect-origin ORIGIN] | sign-peer-list DRAFT KEYFILE --out LIST [--now TIME] [--previous LIST] | verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]... | keygen [--alg ALG] --out KEYFILE | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | seal-file FILE KEYFILE --out SEAL [FILE-OPTIONS] [--sealed-at YYYY-MM-DDTHH:MM:SSZ] [--signer-note TEXT] | verify-file-seal FILE SEAL --trusted-key-id KEYID [--trusted-key-id KEYID]... [FILE-OPTIONS] | verify-file-seal-set FILE --keys KEYSET --member SEAL [--member SEAL]... [FILE-OPTIONS] | verify-release-keys DIRECTORY | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nFILE-OPTIONS: --purpose agentciv-release-manifest (default) or agentciv-release-key-statement, --name NAME (default: the file name of FILE)\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), slh-dsa-sha2-128s (needs pq-seal), ed25519\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST] [--expect-origin ORIGIN] | sign-peer-list DRAFT KEYFILE --out LIST [--now TIME] [--previous LIST] | verify-room-key-rotations FILE [--now TIME] [--trusted-key-id HEX]... [--current-key-id HEX]... [--previous FILE] [--expect-origin ORIGIN] | sign-room-key-rotation DRAFT KEYFILE --out FILE [--now TIME] [--previous FILE] | verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]... | keygen [--alg ALG] --out KEYFILE | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | seal-file FILE KEYFILE --out SEAL [FILE-OPTIONS] [--sealed-at YYYY-MM-DDTHH:MM:SSZ] [--signer-note TEXT] | verify-file-seal FILE SEAL --trusted-key-id KEYID [--trusted-key-id KEYID]... [FILE-OPTIONS] | verify-file-seal-set FILE --keys KEYSET --member SEAL [--member SEAL]... [FILE-OPTIONS] | verify-release-keys DIRECTORY | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nFILE-OPTIONS: --purpose agentciv-release-manifest (default) or agentciv-release-key-statement, --name NAME (default: the file name of FILE)\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), slh-dsa-sha2-128s (needs pq-seal), ed25519\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -566,6 +567,8 @@ fn run(args: &[String]) -> Result<Outcome> {
         [command, rest @ ..] if command == "verify-seal-chain" => chain_report(rest),
         [command, rest @ ..] if command == "verify-peer-list" => peer_list_cli::run(rest),
         [command, rest @ ..] if command == "sign-peer-list" => peer_list_cli::run_sign(rest),
+        [command, rest @ ..] if command == "verify-room-key-rotations" => rotation_cli::run(rest),
+        [command, rest @ ..] if command == "sign-room-key-rotation" => rotation_cli::run_sign(rest),
         [command, rest @ ..] if command == "verify-seal-set" => set_report(rest),
         [command, rest @ ..] if command == "keygen" => keygen(rest),
         [command, rest @ ..] if command == "seal" => issue(rest, false),
