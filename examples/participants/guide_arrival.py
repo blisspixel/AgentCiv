@@ -24,7 +24,7 @@ import encounter_client as client
 import encounter_private as private
 import local_participant as wire
 import providers
-from loopback import loopback_origin
+from loopback import DeferredHTTPSHandler, loopback_origin
 
 JsonObject = dict[str, object]
 ROOT = Path(__file__).resolve().parents[2]
@@ -792,7 +792,7 @@ def openai_compat_complete(origin: str, model: str, *, token: str | None = None)
         )
         request.add_header("Accept", "application/json")
         request.add_header("Content-Type", "application/json")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), wire._RefuseRedirect)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), wire._RefuseRedirect, DeferredHTTPSHandler)
         try:
             with opener.open(request, timeout=float(STEP_SECONDS)) as response:
                 body = response.read(collaboration.MAX_RESPONSE_BYTES + 1)

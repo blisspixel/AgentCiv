@@ -7,8 +7,36 @@ and do not open a socket.
 
 from __future__ import annotations
 
+import functools
+import http.client
 import ipaddress
+import ssl
 import urllib.parse
+import urllib.request
+
+
+@functools.cache
+def _https_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
+class DeferredHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler that loads the system trust store only when an https URL is opened.
+
+    Since Python 3.12, `urllib.request.build_opener()` constructs a default
+    `HTTPSHandler`, and that constructor creates an SSL context and loads the
+    system trust store at once, even when the opener only ever sends http
+    requests. On Windows that reads the system certificate stores. The
+    examples build one opener per loopback request, so they pass this handler
+    instead: an http request never touches TLS, and an https request uses one
+    default verifying context per process.
+    """
+
+    def __init__(self) -> None:
+        urllib.request.AbstractHTTPHandler.__init__(self)
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(http.client.HTTPSConnection, req, context=_https_context())
 
 
 def require_loopback(url: str) -> None:

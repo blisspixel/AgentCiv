@@ -9,19 +9,26 @@ from __future__ import annotations
 import importlib.util
 import json
 import socket
+import ssl
 import sys
 import tempfile
 import threading
 import types
 import unittest
 import urllib.parse
+import urllib.request
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import collaboration  # noqa: E402
+import guide_arrival  # noqa: E402
+import local_encounter  # noqa: E402
 import local_participant  # noqa: E402
+import loopback  # noqa: E402
 import providers  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -521,6 +528,88 @@ class ProviderTests(unittest.TestCase):
             providers.deliver(request, opener=opener)
         with self.assertRaises(providers.SendRefused):
             providers.deliver(request, allow_send=True, opener=opener)
+
+
+
+class _Stop(Exception):
+    pass
+
+
+class TrustStoreTests(unittest.TestCase):
+    """Plain loopback HTTP must not load the TLS trust store.
+
+    Since Python 3.12 a default `urllib.request.build_opener()` loads the system
+    trust store when it is built. The examples build one opener per request, and
+    on Windows runners that load made the participant suite several times slower.
+    """
+
+    def serve(self) -> str:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                body = b'{"ok": true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop() -> None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(stop)
+        return str(HOST.http_origin(server.server_address))
+
+    def test_loopback_http_requests_never_load_the_trust_store(self) -> None:
+        origin = self.serve()
+        refused = AssertionError("the trust store was loaded for a plain http request")
+        with patch.object(ssl.SSLContext, "load_default_certs", side_effect=refused) as load:
+            for _ in range(3):
+                self.assertEqual(local_participant.exchange("GET", origin + "/events"), (200, b'{"ok": true}'))
+            self.assertEqual(collaboration.ollama_exchange(origin, "/api/tags", None, 30), {"ok": True})
+            self.assertEqual(local_encounter._http_json("GET", origin + "/events", expected_origin=origin),
+                             (200, {"ok": True}))
+        load.assert_not_called()
+
+    def test_every_loopback_opener_defers_the_https_handler(self) -> None:
+        calls: dict[str, Callable[[], object]] = {
+            "local_participant": lambda: local_participant.exchange("GET", "http://127.0.0.1:1/events"),
+            "collaboration": lambda: collaboration.ollama_exchange("http://127.0.0.1:1", "/api/tags", None, 1),
+            "local_encounter": lambda: local_encounter._http_json("GET", "http://127.0.0.1:1/events"),
+            "guide_arrival": lambda: guide_arrival.openai_compat_complete("http://127.0.0.1:1", "local")("prompt"),
+        }
+        for name, call in calls.items():
+            with self.subTest(module=name), patch.object(urllib.request, "build_opener", side_effect=_Stop) as build:
+                with self.assertRaises(_Stop):
+                    call()
+                self.assertIn(loopback.DeferredHTTPSHandler, build.call_args.args)
+                self.assertIsInstance(build.call_args.args[0], urllib.request.ProxyHandler)
+                self.assertEqual(build.call_args.args[0].proxies, {})
+
+    def test_https_still_verifies_with_one_context_loaded_on_first_use(self) -> None:
+        loopback._https_context.cache_clear()
+        self.addCleanup(loopback._https_context.cache_clear)
+        plain = self.serve()
+        https = "https://" + plain.removeprefix("http://")
+        real = ssl.SSLContext.load_default_certs
+        with patch.object(ssl.SSLContext, "load_default_certs", autospec=True, side_effect=real) as load:
+            for _ in range(2):
+                # The listener speaks plain HTTP, so the TLS handshake fails before any request is sent.
+                with self.assertRaises(local_participant.ParticipantError) as caught:
+                    local_participant.exchange("GET", https + "/events")
+                self.assertEqual(caught.exception.code, "unreachable")
+        self.assertEqual(load.call_count, 1)
+        context = loopback._https_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
 
 
 if __name__ == "__main__":

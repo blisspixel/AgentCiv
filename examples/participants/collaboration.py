@@ -13,7 +13,7 @@ from typing import Protocol
 
 import local_participant as wire
 import decision_loop as loop
-from loopback import loopback_origin
+from loopback import DeferredHTTPSHandler, loopback_origin
 
 JsonObject = dict[str, object]
 MAX_HISTORY_BYTES = 20_000
@@ -344,7 +344,7 @@ def ollama_exchange(origin: str, path: str, payload: JsonObject | None, timeout:
     request = urllib.request.Request(origin + path, method="GET" if payload is None else "POST",
                                      data=None if payload is None else json.dumps(payload).encode("utf-8"))
     request.add_header("Content-Type", "application/json")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), wire._RefuseRedirect)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), wire._RefuseRedirect, DeferredHTTPSHandler)
     try:
         with opener.open(request, timeout=timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
