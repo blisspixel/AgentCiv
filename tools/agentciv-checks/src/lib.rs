@@ -204,6 +204,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "archive-seal-policy.schema.json"
                         | "archive-seal-renewal.schema.json"
                         | "peer-list.schema.json"
+                        | "peer-view.schema.json"
                         | "file-seal.schema.json"
                         | "release-keys.schema.json"
                         | "release-key-statement.schema.json"
@@ -819,6 +820,7 @@ mod tests {
                 );
             } else if let Some(field) = match name {
                 "peer-list.schema.json" => Some("list_version"),
+                "peer-view.schema.json" => Some("format"),
                 "file-seal.schema.json" => Some("file_seal_version"),
                 "release-keys.schema.json" => Some("keyset_version"),
                 "release-key-statement.schema.json" => Some("statement_version"),

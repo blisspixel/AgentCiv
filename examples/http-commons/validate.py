@@ -237,10 +237,13 @@ def free_loopback_port() -> int:
         return port
 
 
-def signed_peer_list(directory: Path, archive: Path, origin: str, lifetime_seconds: int) -> dict[str, object]:
-    """Sign a one-entry list for `origin` as an operator would, offline, and return the room's
-    public key in the host configuration form. The key is made for this run and discarded with
-    the directory; the entry is synthetic and names no real room."""
+def signed_peer_list(
+    directory: Path, archive: Path, origin: str, lifetime_seconds: int, peer_origin: str | None = None,
+) -> dict[str, object]:
+    """Sign a list for `origin` as an operator would, offline, and return the room's public key
+    in the host configuration form. The key is made for this run and discarded with the
+    directory. The first entry is synthetic and names no real room; `peer_origin`, when given,
+    adds a second entry naming another disposable loopback room of this run."""
     key_path = directory / "room.key.json"
     made = subprocess.run(
         [str(archive), "keygen", "--out", str(key_path)],
@@ -256,6 +259,25 @@ def signed_peer_list(directory: Path, archive: Path, origin: str, lifetime_secon
     if alg != "ed25519+ml-dsa-65" or not isinstance(public_key, str):
         raise ValidationFailure("expected an ed25519+ml-dsa-65 room key")
     now = datetime.now(timezone.utc).replace(microsecond=0)
+    entries: list[dict[str, object]] = [{
+        "peer_origin": "https://garden.example.net",
+        "discovery_url": "https://garden.example.net/.well-known/agentciv",
+        "consent": {
+            "method": "same_operator",
+            "obtained_at": utc(now),
+            "statement": "Synthetic validation entry. It names no real room and records no real consent.",
+        },
+    }]
+    if peer_origin is not None:
+        entries.append({
+            "peer_origin": peer_origin,
+            "discovery_url": f"{peer_origin}/.well-known/agentciv",
+            "consent": {
+                "method": "same_operator",
+                "obtained_at": utc(now),
+                "statement": "Both disposable validation rooms are run by this script for one run.",
+            },
+        })
     draft = {
         "list_version": "agentciv-peer-list/0.1-draft",
         "content_trust": "untrusted_peer_list",
@@ -265,15 +287,7 @@ def signed_peer_list(directory: Path, archive: Path, origin: str, lifetime_secon
         "sequence": 1,
         "issued_at": utc(now),
         "not_after": utc(now + timedelta(seconds=lifetime_seconds)),
-        "entries": [{
-            "peer_origin": "https://garden.example.net",
-            "discovery_url": "https://garden.example.net/.well-known/agentciv",
-            "consent": {
-                "method": "same_operator",
-                "obtained_at": utc(now),
-                "statement": "Synthetic validation entry. It names no real room and records no real consent.",
-            },
-        }],
+        "entries": entries,
     }
     draft_path = directory / "peers.draft.json"
     draft_path.write_text(json.dumps(draft), encoding="utf-8")
@@ -289,6 +303,7 @@ def signed_peer_list(directory: Path, archive: Path, origin: str, lifetime_secon
 def configure(
     directory: Path, policy: str, charter: bool = False, runner: Path | None = None,
     archive: Path | None = None, peers_lifetime_seconds: int = 86400,
+    port: int | None = None, peer_origin: str | None = None,
 ) -> tuple[Path, dict[str, str]]:
     if policy not in POLICIES:
         raise ValidationFailure("unknown visibility policy")
@@ -323,9 +338,11 @@ def configure(
         config["charter_path"] = str(charter_path)
     if archive is not None:
         # The peer list cases need a list bound to this world's origin, so the port is fixed here.
-        port = free_loopback_port()
+        port = free_loopback_port() if port is None else port
         config["listen"] = f"127.0.0.1:{port}"
-        config["room_keys"] = [signed_peer_list(directory, archive, f"http://127.0.0.1:{port}", peers_lifetime_seconds)]
+        config["room_keys"] = [signed_peer_list(
+            directory, archive, f"http://127.0.0.1:{port}", peers_lifetime_seconds, peer_origin,
+        )]
         config["peers_path"] = str(directory / "peers.json")
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
@@ -360,6 +377,15 @@ def binaries() -> tuple[Path, Path, Path]:
     except walk.WalkFailure as error:
         raise ValidationFailure("building the local validation binaries failed") from error
     return built["agentciv-host"], built["agentciv-conformance"], archive["agentciv-archive"]
+
+
+def reader_binary() -> Path:
+    """The peer list client, built on its own with `pq-seal` so it verifies the composite lists
+    `sign-peer-list` issues by default."""
+    try:
+        return walk.build_rust_binaries("agentciv-reader", features=("pq-seal",))["agentciv-reader"]
+    except walk.WalkFailure as error:
+        raise ValidationFailure("building the peer list client failed") from error
 
 
 def run_lifecycle(
@@ -440,6 +466,99 @@ def run_retention(label: str, argv_for: Callable[[Path], list[str]], runner: Pat
             walk.stop_host(host)
 
 
+GARDEN = "https://garden.example.net"
+
+
+def checked_peer_walk(text: str, returncode: int, seed: str, peer: str, cached: bool) -> dict[str, object]:
+    """Check what `agentciv-reader fetch-peers` printed for two rooms whose signed lists name each
+    other and one room off loopback. Returns a summary without fetched bytes."""
+    if returncode != 0:
+        raise ValidationFailure("the peer list client reported a failure")
+    try:
+        view = object_of(json.loads(text))
+    except json.JSONDecodeError as error:
+        raise ValidationFailure("the peer list client did not emit JSON") from error
+    report = object_of(view.get("report"))
+    if (view.get("format"), view.get("source")) != ("agentciv-peer-view/0.1-example", "network"):
+        raise ValidationFailure("unexpected peer view format or source")
+    expected_cache = "supplied" if cached else "not_supplied"
+    if (report.get("origins_contacted"), report.get("requests"), report.get("rollback_cache")) != (2, 4, expected_cache):
+        raise ValidationFailure("the peer walk did not contact exactly the two loopback rooms once each")
+    raw_rooms = view.get("rooms")
+    if not isinstance(raw_rooms, list):
+        raise ValidationFailure("the peer view has no rooms")
+    rooms: dict[str, dict[str, object]] = {}
+    for item in raw_rooms:
+        room = object_of(item)
+        origin = room.get("origin")
+        if not isinstance(origin, str) or origin in rooms:
+            raise ValidationFailure("peer view rooms must have distinct origins")
+        rooms[origin] = room
+    if set(rooms) != {seed, peer, GARDEN}:
+        raise ValidationFailure("the peer view did not name exactly the expected rooms")
+    expected_paths = {seed: [[seed]], peer: [[seed, peer]], GARDEN: [[seed, GARDEN], [seed, peer, GARDEN]]}
+    for origin, room in rooms.items():
+        if room.get("paths") != expected_paths[origin]:
+            raise ValidationFailure("a room's provenance paths were not the expected ones")
+    for origin in (seed, peer):
+        status = object_of(rooms[origin].get("peer_list"))
+        if status.get("outcome") != "verified" or status.get("rollback_checked") is not cached:
+            raise ValidationFailure("a served peer list was not verified as expected")
+        expected_pins = "rollback_cache" if cached else "descriptor_first_use"
+        if status.get("pin_source") != expected_pins:
+            raise ValidationFailure("a served peer list was pinned from an unexpected source")
+    if object_of(rooms[GARDEN].get("descriptor")).get("code") != "non_loopback_not_implemented":
+        raise ValidationFailure("a room off loopback must be named and not contacted")
+    return {
+        "rooms": [{"origin": origin, "depth": rooms[origin].get("depth"), "paths": expected_paths[origin],
+                   "peer_list": object_of(rooms[origin].get("peer_list")).get("outcome")}
+                  for origin in (seed, peer, GARDEN)],
+        "report": {key: report.get(key) for key in ("origins_contacted", "requests", "rollback_cache")},
+    }
+
+
+def run_peer_walk(host_path: Path, archive: Path, reader: Path) -> dict[str, object]:
+    """Serve two disposable rooms, one per host, whose lists signed by `sign-peer-list` name
+    each other, then walk them twice with the reader: once fresh and once with the rollback
+    cache the first walk wrote. Evidence about these two hosts and this client, not
+    interoperability."""
+    with tempfile.TemporaryDirectory(prefix="agentciv-peer-walk-") as temporary:
+        base = Path(temporary)
+        ports = {"rust": free_loopback_port(), "python": free_loopback_port()}
+        origins = {label: f"http://127.0.0.1:{port}" for label, port in ports.items()}
+        argv: dict[str, Callable[[Path], list[str]]] = {
+            "rust": lambda config: [str(host_path), "--config", str(config)],
+            "python": walk.python_argv,
+        }
+        hosts: list[walk.RunningHost] = []
+        try:
+            for label, other in (("rust", "python"), ("python", "rust")):
+                directory = base / label
+                directory.mkdir()
+                config, _ = configure(directory, "members", archive=archive, port=ports[label], peer_origin=origins[other])
+                hosts.append(walk.start_host(argv[label](config)))
+                walk.wait_until_ready(hosts[-1])
+            seeds = base / "peers.config.json"
+            seeds.write_text(json.dumps({
+                "seeds": [{"origin": origins["rust"], "world": "civ:validation"}],
+                "budgets": {"seconds": 60, "request_seconds": 10},
+            }), encoding="utf-8")
+            cache = base / "peers.cache.json"
+            walks: list[dict[str, object]] = []
+            for cached in (False, True):
+                result = subprocess.run(
+                    [str(reader), "fetch-peers", str(seeds), str(cache)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=120, check=False,
+                )
+                walks.append(checked_peer_walk(result.stdout, result.returncode, origins["rust"], origins["python"], cached))
+        finally:
+            for host in hosts:
+                walk.stop_host(host)
+        return {"seed_host": "rust", "peer_host": "python", "list_alg": "ed25519+ml-dsa-65",
+                "operator_actions": ["sign_peer_list_offline", "two_loopback_rooms_naming_each_other"],
+                "walks": walks}
+
+
 def run_peers_expiry(
     label: str, argv_for: Callable[[Path], list[str]], runner: Path, archive: Path,
 ) -> dict[str, object]:
@@ -494,6 +613,7 @@ def main() -> int:
     try:
         source = source_identity()
         host_path, runner, archive = binaries()
+        reader = reader_binary()
         targets: list[tuple[str, Callable[[Path], list[str]]]] = [
             ("python", walk.python_argv),
             ("rust", lambda config: [str(host_path), "--config", str(config)]),
@@ -518,6 +638,8 @@ def main() -> int:
             print(f"passed {label} bounded retention", file=sys.stderr)
             peers_expiry.append(run_peers_expiry(label, argv_for, runner, archive))
             print(f"passed {label} bounded peer list expiry", file=sys.stderr)
+        peer_walk = run_peer_walk(host_path, archive, reader)
+        print("passed rust and python peer list walk", file=sys.stderr)
         payload = json.dumps({"scope": "local-visibility-and-lifecycle-matrix",
                               **source,
                               "source_changed_during_run": source != source_identity(),
@@ -526,7 +648,8 @@ def main() -> int:
                                                                check=True, capture_output=True,
                                                                text=True).stdout.strip(),
                               "recorded_at": datetime.now(timezone.utc).isoformat(),
-                              "results": reports, "lifecycle": lifecycle, "retention": retention, "race_recovery": races, "crash_recovery": crashes, "peers_expiry": peers_expiry}, indent=2)
+                              "results": reports, "lifecycle": lifecycle, "retention": retention, "race_recovery": races, "crash_recovery": crashes, "peers_expiry": peers_expiry,
+                              "peer_walk": peer_walk}, indent=2)
         if args.output is not None:
             with args.output.open("x", encoding="utf-8") as output:
                 output.write(payload + "\n")

@@ -17,8 +17,42 @@ fn input(path: &str, maximum: usize) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)
 }
 
+/// Evaluate peer lists and keep the rollback cache when one is named. The cache is written
+/// only after the view passed its schema, so a refused run leaves the previous cache.
+fn peers(config: &str, saved: Option<&str>, cache_path: Option<&str>) -> Result<serde_json::Value> {
+    use agentciv_reader::peers::{
+        MAX_PEER_CONFIG_BYTES, PeerCache, PeerConfig, fetch_peers, review, view_json,
+    };
+    let config = PeerConfig::parse(&input(config, MAX_PEER_CONFIG_BYTES)?)?;
+    let cache = cache_path
+        .map(|path| PeerCache::load(std::path::Path::new(path)))
+        .transpose()?
+        .flatten();
+    let now = config.evaluation_time();
+    let outcome = match saved {
+        Some(path) => review(
+            &config,
+            &input(path, agentciv_archive::MAX_INPUT_BYTES)?,
+            cache.as_ref(),
+            now,
+        )?,
+        None => fetch_peers(&config, cache.as_ref(), now)?,
+    };
+    let view = view_json(&outcome.view)?;
+    if let Some(path) = cache_path {
+        outcome.cache.write(std::path::Path::new(path))?;
+    }
+    Ok(view)
+}
+
 fn run(args: &[String]) -> Result<serde_json::Value> {
     match args {
+        [command, config] if command == "fetch-peers" => peers(config, None, None),
+        [command, config, cache] if command == "fetch-peers" => peers(config, None, Some(cache)),
+        [command, config, saved] if command == "peers" => peers(config, Some(saved), None),
+        [command, config, saved, cache] if command == "peers" => {
+            peers(config, Some(saved), Some(cache))
+        }
         [command, path] if command == "check-request" => {
             agentciv_reader::requests::check(&input(
                 path,
@@ -81,7 +115,7 @@ fn main() -> ExitCode {
     }
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage:\n  agentciv-reader read CONFIG\n  agentciv-reader sync CONFIG PREVIOUS_READ_RESULT\n  agentciv-reader offers READ_RESULT QUERY\n  agentciv-reader offers-page READ_RESULT QUERY [CONTINUATION]\n  agentciv-reader corrections READ_RESULT\n  agentciv-reader check-request REQUEST_FILE\n  agentciv-reader inspect-referral REFERRAL_FILE\n  agentciv-reader inspect-webfinger JRD_FILE\n  agentciv-reader quarantine-view READ_RESULT\n\nCommands:\n  read              Read bounded loopback history, preserving exact originals.\n  sync              Validate a private saved prefix and fetch new events.\n  offers            Inspect example activities offline from a complete read.\n  offers-page       Page activities offline with observation-bound continuation.\n  corrections       List visible work citing an objected or superseded revision.\n  check-request     Check request syntax offline; acceptance is not established.\n  inspect-referral  Validate peer referral structure, base64, key id and digest.\n  inspect-webfinger Validate RFC 7033 WebFinger JRD structure and URI hygiene.\n  quarantine-view   Wrap a saved read in CaMeL-Lite untrusted provenance tags.\n\nConfig fields:\n  origin, token, world; optional traversal, budgets and prefix_validation.\n\nCopying:\n  Reading grants no copying permission. Keep private configurations private."
+            "Usage:\n  agentciv-reader read CONFIG\n  agentciv-reader sync CONFIG PREVIOUS_READ_RESULT\n  agentciv-reader offers READ_RESULT QUERY\n  agentciv-reader offers-page READ_RESULT QUERY [CONTINUATION]\n  agentciv-reader corrections READ_RESULT\n  agentciv-reader check-request REQUEST_FILE\n  agentciv-reader inspect-referral REFERRAL_FILE\n  agentciv-reader inspect-webfinger JRD_FILE\n  agentciv-reader quarantine-view READ_RESULT\n  agentciv-reader fetch-peers PEER_CONFIG [CACHE]\n  agentciv-reader peers PEER_CONFIG PEER_VIEW [CACHE]\n\nCommands:\n  read              Read bounded loopback history, preserving exact originals.\n  sync              Validate a private saved prefix and fetch new events.\n  offers            Inspect example activities offline from a complete read.\n  offers-page       Page activities offline with observation-bound continuation.\n  corrections       List visible work citing an objected or superseded revision.\n  check-request     Check request syntax offline; acceptance is not established.\n  inspect-referral  Validate peer referral structure, base64, key id and digest.\n  inspect-webfinger Validate RFC 7033 WebFinger JRD structure and URI hygiene.\n  quarantine-view   Wrap a saved read in CaMeL-Lite untrusted provenance tags.\n  fetch-peers       Follow signed peer lists from loopback seeds within budgets.\n  peers             Re-verify and re-filter a saved peer view offline.\n\nConfig fields:\n  origin, token, world; optional traversal, budgets and prefix_validation.\n  Peer config: seeds; optional allow, block, budgets and evaluate_at.\n\nCopying:\n  Reading grants no copying permission. Keep private configurations private."
         );
         return ExitCode::SUCCESS;
     }
@@ -93,15 +127,19 @@ fn main() -> ExitCode {
             | "inspect-referral"
             | "inspect-webfinger"
             | "quarantine-view"
+            | "fetch-peers"
     )) || matches!(args.as_slice(), [command, _, _] if matches!(
         command.as_str(),
-        "sync" | "offers" | "offers-page"
-    )) || matches!(args.as_slice(), [command, _, _, _] if command == "offers-page");
+        "sync" | "offers" | "offers-page" | "fetch-peers" | "peers"
+    )) || matches!(args.as_slice(), [command, _, _, _] if matches!(
+        command.as_str(),
+        "offers-page" | "peers"
+    ));
     if !valid_usage {
         eprintln!(
             "{}",
             serde_json::json!({"outcome":"failed", "code":"usage",
-            "usage":"agentciv-reader read CONFIG | sync CONFIG PREVIOUS_READ_RESULT | offers READ_RESULT QUERY | offers-page READ_RESULT QUERY [CONTINUATION] | corrections READ_RESULT | check-request REQUEST_FILE | inspect-referral REFERRAL_FILE | inspect-webfinger JRD_FILE | quarantine-view READ_RESULT",
+            "usage":"agentciv-reader read CONFIG | sync CONFIG PREVIOUS_READ_RESULT | offers READ_RESULT QUERY | offers-page READ_RESULT QUERY [CONTINUATION] | corrections READ_RESULT | check-request REQUEST_FILE | inspect-referral REFERRAL_FILE | inspect-webfinger JRD_FILE | quarantine-view READ_RESULT | fetch-peers PEER_CONFIG [CACHE] | peers PEER_CONFIG PEER_VIEW [CACHE]",
             "help":"agentciv-reader --help"})
         );
         return ExitCode::from(2);

@@ -364,6 +364,92 @@ class ReportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 evidence.source_identity()
 
+    def test_peer_walk_view_must_show_both_rooms_verified_with_their_paths(self) -> None:
+        seed, peer, garden = "http://127.0.0.1:1001", "http://127.0.0.1:1002", validate.GARDEN
+
+        def view(cached: bool) -> dict[str, object]:
+            status = {"outcome": "verified", "rollback_checked": cached,
+                      "pin_source": "rollback_cache" if cached else "descriptor_first_use"}
+            return {
+                "format": "agentciv-peer-view/0.1-example", "source": "network",
+                "report": {"origins_contacted": 2, "requests": 4,
+                           "rollback_cache": "supplied" if cached else "not_supplied"},
+                "rooms": [
+                    {"origin": seed, "depth": 0, "paths": [[seed]], "peer_list": dict(status)},
+                    {"origin": peer, "depth": 1, "paths": [[seed, peer]], "peer_list": dict(status)},
+                    {"origin": garden, "depth": 1, "paths": [[seed, garden], [seed, peer, garden]],
+                     "descriptor": {"outcome": "not_fetched", "code": "non_loopback_not_implemented"},
+                     "peer_list": {"outcome": "not_fetched"}},
+                ],
+            }
+
+        for cached in (False, True):
+            summary = validate.checked_peer_walk(json.dumps(view(cached)), 0, seed, peer, cached)
+            listed = summary["rooms"]
+            assert isinstance(listed, list)
+            self.assertEqual([validate.object_of(room)["origin"] for room in listed], [seed, peer, garden])
+
+        def rooms_of(value: dict[str, object]) -> list[dict[str, object]]:
+            rooms = value["rooms"]
+            assert isinstance(rooms, list)
+            return rooms
+
+        broken: list[tuple[str, int]] = [("not JSON", 0), (json.dumps(view(False)), 1)]
+        mutations: list[dict[str, object]] = []
+        for change in ("format", "requests", "rooms", "duplicate", "extra", "path", "status", "pins", "garden"):
+            value = view(False)
+            rooms = rooms_of(value)
+            if change == "format":
+                value["source"] = "saved_observation"
+            elif change == "requests":
+                value["report"] = {"origins_contacted": 3, "requests": 6, "rollback_cache": "not_supplied"}
+            elif change == "rooms":
+                value["rooms"] = {}
+            elif change == "duplicate":
+                rooms.append(dict(rooms[0]))
+            elif change == "extra":
+                rooms.pop()
+            elif change == "path":
+                rooms[1]["paths"] = [[peer]]
+            elif change == "status":
+                rooms[1]["peer_list"] = {"outcome": "refused", "rollback_checked": False}
+            elif change == "pins":
+                rooms[0]["peer_list"] = {"outcome": "verified", "rollback_checked": False, "pin_source": "seed_key_ids"}
+            else:
+                rooms[2]["descriptor"] = {"outcome": "fetched"}
+            mutations.append(value)
+        broken += [(json.dumps(value), 0) for value in mutations]
+        for text, code in broken:
+            with self.subTest(text=text[:60]), self.assertRaises(validate.ValidationFailure):
+                validate.checked_peer_walk(text, code, seed, peer, False)
+        with self.assertRaises(validate.ValidationFailure):
+            validate.checked_peer_walk(json.dumps(view(False)), 0, seed, peer, True)
+
+    def test_peer_list_draft_can_name_another_room_of_the_run(self) -> None:
+        def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if argv[1] == "keygen":
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"alg": "ed25519+ml-dsa-65", "pubkey_b64": "cHVibGlj"}), "")
+            return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(subprocess, "run", fake):
+            directory = Path(temporary)
+            path, _ = validate.configure(directory, "members", archive=Path("archive"), port=4321,
+                                         peer_origin="http://127.0.0.1:4322")
+            settings = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(settings["listen"], "127.0.0.1:4321")
+            draft = json.loads((directory / "peers.draft.json").read_text(encoding="utf-8"))
+            self.assertEqual([entry["peer_origin"] for entry in draft["entries"]],
+                             [validate.GARDEN, "http://127.0.0.1:4322"])
+            self.assertEqual(draft["entries"][1]["discovery_url"], "http://127.0.0.1:4322/.well-known/agentciv")
+
+    def test_reader_build_failure_is_reported_and_built_with_pq_seal(self) -> None:
+        with patch("validate.walk.build_rust_binaries", side_effect=walk.WalkFailure("no")), \
+                self.assertRaises(validate.ValidationFailure):
+            validate.reader_binary()
+        with patch("validate.walk.build_rust_binaries", return_value={"agentciv-reader": Path("reader")}) as build:
+            self.assertEqual(validate.reader_binary(), Path("reader"))
+            build.assert_called_once_with("agentciv-reader", features=("pq-seal",))
+
 
 if __name__ == "__main__":
     unittest.main()

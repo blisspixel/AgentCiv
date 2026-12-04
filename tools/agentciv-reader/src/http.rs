@@ -74,7 +74,7 @@ impl Config {
     }
 }
 
-fn loopback_url(input: &str) -> Result<Url> {
+pub(crate) fn loopback_url(input: &str) -> Result<Url> {
     if input.len() > 8192 {
         return Err(Error::InvalidEndpoint);
     }
