@@ -17414,7 +17414,8 @@
       ],
       "embedded_in": [
         "reference/host/src/signature/self_test.rs",
-        "implementations/http-commons-python/host.py"
+        "implementations/http-commons-python/host.py",
+        "services/bulletin/src/cloudflare.rs"
       ],
       "release_binaries": [
         "agentciv-host"
@@ -17427,6 +17428,9 @@
           "byte_length": 2304,
           "sha256": "bcf0eebfbf80b54f83d26936593395e40c618782dfa183582b8e5c379563f328"
         }
+      ],
+      "deployed_artifacts": [
+        "agentciv Worker bundle (services/bulletin), not a release binary; the license text is in the Rust source comment above the inline JavaScript and in release/THIRD_PARTY_NOTICES.txt"
       ]
     }
   ],
