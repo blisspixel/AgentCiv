@@ -6,11 +6,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import sys
 import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
-from urllib.request import build_opener
+from urllib.error import URLError
+from urllib.request import ProxyHandler, build_opener
 
 from services.bulletin import probe_entry as probe
 
@@ -226,6 +231,93 @@ class ProbeTests(unittest.TestCase):
                 probe.origin_value(value)
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             probe.main([])
+
+
+class _Stop(Exception):
+    pass
+
+
+class _Ok(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+class _QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request: object, client_address: object) -> None:
+        pass
+
+
+class TrustStoreTests(unittest.TestCase):
+    """The probe builds one opener per request; plain HTTP must not load the TLS trust store.
+
+    Since Python 3.12 a default `build_opener()` loads the system trust store
+    when it is built. HTTPS must keep the stock urllib verification.
+    """
+
+    def serve(self, context: ssl.SSLContext | None = None) -> str:
+        server = _QuietServer(("127.0.0.1", 0), _Ok)
+        if context is not None:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        return f"127.0.0.1:{server.server_port}"
+
+    def test_plain_http_probe_never_loads_the_trust_store(self) -> None:
+        origin = "http://" + self.serve()
+        refused = AssertionError("the trust store was loaded for a plain http request")
+        with patch.object(ssl.SSLContext, "load_default_certs", side_effect=refused) as load:
+            results = probe.probe(origin)
+        self.assertGreater(len(results), len(probe.PUBLIC_PATHS))
+        self.assertTrue(all(item.error is None for item in results), results)
+        load.assert_not_called()
+
+    def test_every_probe_opener_defers_the_stock_https_handler(self) -> None:
+        with patch.object(probe, "build_opener", side_effect=_Stop) as build:
+            with self.assertRaises(_Stop):
+                probe.probe("http://127.0.0.1:1")
+        self.assertIn(probe.DeferredStockHTTPSHandler, build.call_args.args)
+
+    def test_https_uses_one_stock_handler_built_on_first_use(self) -> None:
+        probe._stock_https_handler.cache_clear()
+        self.addCleanup(probe._stock_https_handler.cache_clear)
+        https = "https://" + self.serve()
+        opener = build_opener(ProxyHandler({}), probe.NoRedirect(), probe.DeferredStockHTTPSHandler)
+        real = ssl.SSLContext.load_default_certs
+        with patch.object(ssl.SSLContext, "load_default_certs", autospec=True, side_effect=real) as load:
+            for _ in range(2):
+                # The listener speaks plain HTTP, so the TLS handshake fails before any request is sent.
+                with self.assertRaises(URLError):
+                    opener.open(https + "/", timeout=5)
+        self.assertEqual(probe._stock_https_handler.cache_info().misses, 1)
+        # Python 3.11 builds a default context per connection; 3.12 and later build it with the handler.
+        self.assertEqual(load.call_count, 1 if sys.version_info >= (3, 12) else 2)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is needed to make a self-signed certificate")
+    def test_https_refuses_an_untrusted_certificate(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="probe-tls-") as tmp:
+            cert, key = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+            subprocess.run(
+                [str(shutil.which("openssl")), "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                 "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "1",
+                 "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+                check=True, capture_output=True, timeout=60,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+        https = "https://" + self.serve(context)
+        opener = build_opener(ProxyHandler({}), probe.NoRedirect(), probe.DeferredStockHTTPSHandler)
+        with self.assertRaises(URLError) as caught:
+            opener.open(https + "/", timeout=5)
+        self.assertIsInstance(caught.exception.reason, ssl.SSLCertVerificationError)
 
 
 if __name__ == "__main__":

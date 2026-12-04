@@ -1,7 +1,9 @@
 """Unit and loopback mock-HTTP tests for the Town Square reference client."""
 from __future__ import annotations
 
+import ast
 import base64
+import copy
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
@@ -10,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -19,9 +22,11 @@ from typing import Any
 import unittest
 import unittest.mock
 from urllib.parse import parse_qs, urlsplit
+import urllib.request
 import uuid
 
 CLIENT_PATH = Path(__file__).resolve().parent / "client.py"
+CANONICAL_LOOPBACK_PATH = Path(__file__).resolve().parents[1] / "participants" / "loopback.py"
 
 
 def _load_client_module() -> Any:
@@ -1191,6 +1196,131 @@ class RestoreBoundaryAndAdminTests(unittest.TestCase):
             link.symlink_to(self._secret_file())
             with self.assertRaises(ValueError):
                 client.load_admin_secret(link)
+
+
+def _handler_definitions(path: Path) -> list[str]:
+    """`_https_context` and `DeferredHTTPSHandler` from one file, docstrings removed."""
+    found: list[str] = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in {"_https_context", "DeferredHTTPSHandler"}:
+            node = copy.deepcopy(node)
+            for inner in ast.walk(node):
+                if (isinstance(inner, (ast.FunctionDef, ast.ClassDef)) and inner.body
+                        and isinstance(inner.body[0], ast.Expr) and isinstance(inner.body[0].value, ast.Constant)
+                        and isinstance(inner.body[0].value.value, str)):
+                    inner.body = inner.body[1:]
+            found.append(ast.dump(node))
+    return found
+
+
+class _Stop(Exception):
+    pass
+
+
+class _SelfSignedTLSServer:
+    """A loopback TLS listener whose certificate no system trust store contains."""
+
+    def __init__(self, cert_dir: Path) -> None:
+        openssl = shutil.which("openssl")
+        assert openssl is not None
+        cert, key = cert_dir / "cert.pem", cert_dir / "key.pem"
+        subprocess.run(
+            [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+             "-keyout", str(key), "-out", str(cert), "-days", "1", "-subj", "/CN=localhost",
+             "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+            check=True, capture_output=True, timeout=60,
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+
+        class Quiet(HTTPServer):
+            def handle_error(self, request: Any, client_address: Any) -> None:
+                return
+
+        self.server = Quiet(("127.0.0.1", 0), _make_handler(_MockTownSquareState()))
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        self.origin = f"https://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+class TrustStoreTests(unittest.TestCase):
+    """Plain loopback HTTP must not load the TLS trust store; HTTPS must still verify.
+
+    Since Python 3.12 a default `build_opener()` loads the system trust store
+    when it is built, and this client builds one opener per request.
+    """
+
+    def serve(self) -> str:
+        state = _MockTownSquareState()
+        server = HTTPServer(("127.0.0.1", 0), _make_handler(state))
+        state.origin = f"http://127.0.0.1:{server.server_address[1]}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop() -> None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(stop)
+        return state.origin
+
+    def test_loopback_http_requests_never_load_the_trust_store(self) -> None:
+        origin = self.serve()
+        refused = AssertionError("the trust store was loaded for a plain http request")
+        with unittest.mock.patch.object(ssl.SSLContext, "load_default_certs", side_effect=refused) as load:
+            for _ in range(3):
+                status, _, body = client.http_json_request(origin, "GET", "/v1/info")
+                self.assertEqual(status, 200)
+                self.assertEqual(body["contract"], client.CONTRACT_VERSION)
+        load.assert_not_called()
+
+    def test_every_opener_defers_the_https_handler(self) -> None:
+        for origin in ("http://127.0.0.1:1", "https://agentciv.io"):
+            with self.subTest(origin=origin), unittest.mock.patch.object(client, "build_opener", side_effect=_Stop) as build:
+                with self.assertRaises(_Stop):
+                    client.http_json_request(origin, "GET", "/v1/info")
+                self.assertIn(client.DeferredHTTPSHandler, build.call_args.args)
+                proxies = [h for h in build.call_args.args if isinstance(h, urllib.request.ProxyHandler)]
+                self.assertEqual(len(proxies), 1 if origin.startswith("http:") else 0)
+
+    def test_https_still_verifies_with_one_context_loaded_on_first_use(self) -> None:
+        client._https_context.cache_clear()
+        self.addCleanup(client._https_context.cache_clear)
+        https = "https://" + self.serve().removeprefix("http://")
+        real = ssl.SSLContext.load_default_certs
+        with unittest.mock.patch.object(ssl.SSLContext, "load_default_certs", autospec=True, side_effect=real) as load:
+            for _ in range(2):
+                # The listener speaks plain HTTP, so the TLS handshake fails before any request is sent.
+                with self.assertRaises(client.ClientError) as caught:
+                    client.http_json_request(https, "GET", "/v1/info")
+                self.assertIn("HTTP request failed", str(caught.exception))
+        self.assertEqual(load.call_count, 1)
+        context = client._https_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is needed to make a self-signed certificate")
+    def test_https_refuses_an_untrusted_certificate(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ts-tls-") as tmp:
+            tls = _SelfSignedTLSServer(Path(tmp))
+            self.addCleanup(tls.close)
+            with unittest.mock.patch.object(urllib.request, "getproxies", return_value={}):
+                with self.assertRaises(client.ClientError) as caught:
+                    client.http_json_request(tls.origin, "GET", "/v1/info")
+        self.assertIsInstance(caught.exception.__cause__, OSError)
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", str(caught.exception))
+
+    def test_handler_matches_the_shared_loopback_helper(self) -> None:
+        mine = _handler_definitions(CLIENT_PATH)
+        self.assertEqual(len(mine), 2)
+        self.assertEqual(mine, _handler_definitions(CANONICAL_LOOPBACK_PATH))
 
 
 if __name__ == "__main__":

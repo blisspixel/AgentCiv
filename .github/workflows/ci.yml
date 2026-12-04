@@ -233,6 +233,10 @@ jobs:
         run: python -m coverage run -m unittest services/bulletin/test_tls_probe.py -v
       - name: Test the Town Square measurement parsers offline
         run: python -m coverage run -m unittest services/bulletin/test_measure_edge.py -v
+      - name: Test the Town Square reference client against loopback fixtures
+        run: python -m coverage run -m unittest examples/town-square/test_client.py -v
+      - name: Test the MLS relay Python smoke client against loopback fixtures
+        run: python -m coverage run -m unittest examples/mls-relay/test_smoke_client.py -v
       - name: Test offline inheritance components
         run: python -m coverage run -m unittest discover -s examples/inheritance -p "test_*.py"
       - name: Exercise a scripted offline handoff after host restart

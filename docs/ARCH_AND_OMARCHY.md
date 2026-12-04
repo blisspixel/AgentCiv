@@ -6,11 +6,11 @@ Status: a source checkout is tested on Arch Linux, the base of [Omarchy](https:/
 
 On 2026-10-09 the full local gates ran in the `archlinux:latest` container image (digest `sha256:4e77cf2ea5f410e6f8be5abf93ccf17ce2436e87a138c167208356711a405dbd`), with current packages from the Arch repositories, as an unprivileged user. The tested source was commit `ed49aee`, merged to main as `bf7ed66`.
 
-- Rust 1.98.1, installed by rustup from the repository's pinned toolchain: formatting, Clippy with warnings denied, the workspace tests, and the repository checker.
+- Rust 1.98.1, the toolchain `rust-toolchain.toml` pinned at that commit, installed by rustup: formatting, Clippy with warnings denied, the workspace tests, and the repository checker.
 - Arch's packaged Python 3.14.7 and mise's Python 3.15.0, each in its own virtual environment: strict mypy, the Python host tests, the participant, report adapter, and inheritance suites, the raw HTTP walk, the visibility and lifecycle matrix against both hosts, and the stock collaboration example.
 - The Unix installer's syntax checks, offline behavior tests, and ShellCheck.
 
-Every step passed. CI repeats the Python and native build steps in the same pinned image for both interpreters on each push, in the `Arch Linux (Omarchy base)` jobs. The image digest is fixed, but pacman installs current rolling packages, as an Omarchy machine would.
+Every step passed. CI repeats the Python and native build steps in the same pinned image for both interpreters on each push, in the `Arch Linux (Omarchy base)` jobs, with whatever toolchain the current `rust-toolchain.toml` pins. The 2026-10-09 local run above has not been repeated with that toolchain. The image digest is fixed, but pacman installs current rolling packages, as an Omarchy machine would.
 
 Not tested: a physical Omarchy installation, a Hyprland session, an active ufw firewall, a LUKS or Btrfs disk, an installed Ollama model, or the website's Wrangler tooling on Arch. Container results do not establish those.
 
