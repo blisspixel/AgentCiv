@@ -282,8 +282,16 @@ fn a_silent_room_times_out_and_the_run_deadline_ends_all_work() {
 #[test]
 fn a_closed_port_is_a_transport_failure_and_invalid_budgets_build_nothing() {
     let port = Server::bind().local_addr().unwrap().port();
+    // Windows retries a refused loopback connection for about two seconds before reporting
+    // it, so the request time here is long enough for the refusal to arrive first.
+    let patient = PeerBudgets {
+        request_seconds: 10,
+        ..PeerBudgets::default()
+    };
     assert_eq!(
-        fetcher().fetch(&format!("http://127.0.0.1:{port}/"), 1024),
+        HttpFetcher::new(&patient)
+            .unwrap()
+            .fetch(&format!("http://127.0.0.1:{port}/"), 1024),
         Err(FetchError::Transport)
     );
     let invalid = PeerBudgets {

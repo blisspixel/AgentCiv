@@ -44,7 +44,8 @@ fn an_unreachable_seed_is_reported_and_the_saved_view_reviews_offline() {
     let config = directory.path().join("peers.config.json");
     let cache = directory.path().join("peers.cache.json");
     let origin = closed_origin();
-    let budgets = json!({"seconds": 5, "request_seconds": 2});
+    // Windows reports a refused loopback connection only after about two seconds.
+    let budgets = json!({"seconds": 30, "request_seconds": 10});
     fs::write(
         &config,
         json!({"seeds": [{"origin": origin}], "budgets": budgets}).to_string(),
