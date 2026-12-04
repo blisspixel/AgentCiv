@@ -5,6 +5,7 @@ pub mod checkpoint;
 pub mod corrections;
 pub mod http;
 pub mod offers;
+pub mod peers;
 pub mod quarantine;
 pub mod referral;
 pub mod requests;
@@ -67,6 +68,9 @@ pub enum Error {
     InvalidReferral,
     InvalidQuarantineView,
     InvalidWebFinger,
+    InvalidPeerCache,
+    InvalidPeerObservation,
+    PeerCacheWrite,
 }
 
 impl Error {
@@ -114,6 +118,9 @@ impl Error {
             Self::InvalidReferral => "invalid_referral",
             Self::InvalidQuarantineView => "invalid_quarantine_view_input",
             Self::InvalidWebFinger => "invalid_webfinger",
+            Self::InvalidPeerCache => "invalid_peer_cache",
+            Self::InvalidPeerObservation => "invalid_peer_observation",
+            Self::PeerCacheWrite => "peer_cache_write_failed",
         }
     }
 }

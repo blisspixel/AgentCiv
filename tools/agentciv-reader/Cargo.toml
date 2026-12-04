@@ -7,6 +7,13 @@ license = "MIT"
 description = "Optional bounded read-only HTTP Commons history collector"
 publish = false
 
+[features]
+default = []
+# Opt-in post-quantum verification of peer lists (ML-DSA-65 and the RFC 10073 composite)
+# through the archive library's own verifier. Without it, `fetch-peers` and `peers` verify
+# Ed25519 lists and refuse others with `unsupported_algorithm`.
+pq-seal = ["agentciv-archive/pq-seal"]
+
 [dependencies]
 agentciv-archive = { path = "../agentciv-archive" }
 jsonschema = { version = "=0.63.1", default-features = false }

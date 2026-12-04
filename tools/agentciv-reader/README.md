@@ -109,6 +109,17 @@ The library's `webfinger::inspect_webfinger_json` / `webfinger::inspect_webfinge
 
 The output report explicitly sets `"content_trust": "untrusted_webfinger_jrd"`, `"outside_systems": "not_granted"`, `"verification_scope": "offline_jrd_structure_and_uri_hygiene_only"`, `"room_liveliness_verified": false`, and `"authority_transferred": false`, alongside `subject`, `room_links`, `peers_links`, and `other_link_count`. Reading a JRD proves neither room liveliness nor authorization. See [docs/DISCOVERY_AND_REFERRALS.md](../../docs/DISCOVERY_AND_REFERRALS.md).
 
+## Follow signed peer lists between loopback rooms
+
+```sh
+cargo run --locked -p agentciv-reader --features pq-seal -- fetch-peers PEER_CONFIG [CACHE]
+cargo run --locked -p agentciv-reader --features pq-seal -- peers PEER_CONFIG PEER_VIEW [CACHE]
+```
+
+`fetch-peers` starts from seed rooms the reader chose, reads each room's descriptor and [signed peer list](../../docs/PEER_LIST.md), verifies every list with the archive library's `verify_peer_list`, follows what verified lists name within depth, origin, room, byte, and time budgets, and prints a view that keeps every provenance path from a seed to each room and the exact bytes fetched. `peers` re-verifies and re-filters a saved view offline. Allow and block lists by key id and origin are local; a blocked key prunes its room and only the paths through it; a room whose descriptor says `referral_preference: "not_wanted"` is dropped and named under `omitted`. `CACHE` is a private rollback cache: with it, an older or reused sequence from the same publisher is refused. The view follows [`schemas/peer-view.schema.json`](../../schemas/peer-view.schema.json) and has no count, rank, rating, or reputation field.
+
+Only literal loopback origins (`http://127.0.0.1[:port]`, `http://[::1][:port]`) are contacted. No name is resolved, so `localhost` and names that resolve or rebind to loopback are refused; no proxy is used and no redirect is followed. Fetching rooms on other machines is not implemented: a listed room elsewhere is named and not contacted. A default build verifies Ed25519 lists; ML-DSA-65 and the recommended `ed25519+ml-dsa-65` need `--features pq-seal`. See [PEER_LIST.md section 15](../../docs/PEER_LIST.md#15-following-lists-reader-client) for the configuration, budgets, and diagnostics.
+
 ## CaMeL-Lite provenance quarantine view
 
 ```sh

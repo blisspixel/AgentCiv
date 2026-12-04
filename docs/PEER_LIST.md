@@ -1,6 +1,6 @@
 # Signed peer list, draft 0.1
 
-Status: draft offline contract, format `agentciv-peer-list/0.1-draft`, preimage domain `agentciv-peer-list-v1`, tracking discovery slices D0 to D4 of [#205](https://github.com/blisspixel/AgentCiv/issues/205). It is an optional extension and is not part of `http-commons/0.1-draft`. No endpoint accepts a list. Both loopback hosts can serve one operator-signed list read-only (section 11), and optional runner cases test a host that does. Nothing here is released or deployed. This document, [the schema](../schemas/peer-list.schema.json), the [valid fixture](../conformance/fixtures/valid/peer-list.json), the [invalid fixtures](../conformance/fixtures/invalid/peer-list/), and the [vectors](../conformance/vectors/peer-list-vectors.json) are the contract. `agentciv-archive verify-peer-list` is one offline reader of it, and `agentciv-archive sign-peer-list` (section 10) issues a list offline.
+Status: draft offline contract, format `agentciv-peer-list/0.1-draft`, preimage domain `agentciv-peer-list-v1`, tracking discovery slices D0 to D5 of [#205](https://github.com/blisspixel/AgentCiv/issues/205). It is an optional extension and is not part of `http-commons/0.1-draft`. No endpoint accepts a list. Both loopback hosts can serve one operator-signed list read-only (section 11), and optional runner cases test a host that does. Nothing here is released or deployed. This document, [the schema](../schemas/peer-list.schema.json), the [valid fixture](../conformance/fixtures/valid/peer-list.json), the [invalid fixtures](../conformance/fixtures/invalid/peer-list/), and the [vectors](../conformance/vectors/peer-list-vectors.json) are the contract. `agentciv-archive verify-peer-list` is one offline reader of it, `agentciv-archive sign-peer-list` (section 10) issues a list offline, and `agentciv-reader fetch-peers` (section 15) follows lists between loopback rooms.
 
 ## 1. What a peer list says
 
@@ -28,8 +28,8 @@ Listing is a statement by the signer, not endorsement, membership, or a score. A
 | Python loopback host serving (section 11) | Implemented and tested locally | `implementations/http-commons-python/host.py`, with its own implementation of section 5. Loopback listener only. Verifying a list needs the optional `cryptography` package; without it a configured list stops startup with `unsupported_algorithm`. Its tests run all 33 vectors and all 19 invalid fixtures |
 | Runner `peers.*` and `peers_expiry.*` cases (section 11) | Implemented and tested locally | `conformance/runner/src/peers.rs`. Run only when discovery advertises `discovery.peers`; otherwise each is an optional skip that says the extension was not tested. `examples/http-commons/validate.py` requires every case to pass on both hosts. Two hosts in one repository are not an interoperability result, and no report has been retained as evidence |
 | `room_key.changed` operator event | Planned | A room key change across a restart shows in the descriptor only; no event records it. Neither host keeps the previous key set, so the event needs new stored state in both and its own event contract; it was left out of slice D4 |
-| Client fetch, provenance paths, local allow and block lists | Planned (slice D5) | No crawler exists |
-| Release | None | No released binary issues or serves a list. The latest release verifies none either |
+| Client: `agentciv-reader fetch-peers` and `peers` (section 15), with provenance paths, local allow and block lists, a rollback cache, and the [peer view schema](../schemas/peer-view.schema.json) | Implemented and tested locally | Loopback origins only; a room anywhere else is named and not contacted. Verifies with the archive library's `verify_peer_list`. Ed25519 in every build; ML-DSA-65 and the composite need the reader's opt-in `pq-seal` feature. Graph tests, HTTP adapter tests, and `examples/http-commons/validate.py` walking lists served by both loopback hosts. Not released |
+| Release | None | No released binary issues, serves, or fetches a list. The released archive binary verifies one offline (`verify-peer-list`, `v0.1.5`) |
 | Deployment | None | Nothing is published anywhere |
 
 The contract is not yet quoted in the [conformance requirements inventory](CONFORMANCE_INVENTORY.md); the runner cases and both hosts' tests are evidence outside it. A passing vector run shows that one verifier agrees with its own generator and with this text. It is not an interoperability result.
@@ -187,7 +187,7 @@ A room that relies on an unlisted address is exposed the moment someone lists it
 - `peer_operator_agreed`: the listed room's operator agreed directly, for example by message. `peer_published_preference`: the listed room's own published descriptor said listing is welcome when the signer looked (the descriptor field `referral_preference: "listing_welcome"`, section 11). `same_operator`: one operator runs both rooms.
 - `statement` says how and when, in words a reader can check or dispute. `evidence_sha256` lets a signer name a privately kept consent record without publishing it. A guessable record can be confirmed by anyone who guesses it, so include a random value in the record before hashing it.
 - A room that wants to come off a list asks the signer, and a compliant signer drops it at the next sequence. Leaving a list does not recall copies: a list already delivered stays with whoever received it and still verifies as a record of what the key signed. A reader that holds the newer sequence rejects the older one; a reader without that cache can accept the older list until its `not_after`, which is why the validity window is short (section 8).
-- A room may refuse listing (`referral_preference: "not_wanted"`, section 11). That is a request, not enforcement: anyone can still write a list naming it. `sign-peer-list` fetches nothing, so checking a listed room's stated preference before signing is the signer's own diligence. Planned clients drop such entries and say they did. A refusal, a removal, or never being listed is not a negative signal.
+- A room may refuse listing (`referral_preference: "not_wanted"`, section 11). That is a request, not enforcement: anyone can still write a list naming it. `sign-peer-list` fetches nothing, so checking a listed room's stated preference before signing is the signer's own diligence. The reader client drops such rooms and names them under `omitted` (section 15). A refusal, a removal, or never being listed is not a negative signal.
 
 ## 7. Keys, rotation, and revocation
 
@@ -322,7 +322,7 @@ Expiry needs time to pass, which a single run cannot arrange, so it is a separat
 - Do not put personal data in `statement` or `note`. They are public display text and stay in every copy.
 - One room key per world. A key reused across worlds lets anyone link them, because `key_id` is a deterministic hash of the public key.
 - `peer_key_ids` reveal which keys the signer associates with a room; list them only when the room publishes them itself.
-- A reader that fetches a list reveals its address and timing to the publisher's host. Fetching through a mirror moves that disclosure to the mirror. Planned clients bound how many origins they contact.
+- A reader that fetches a list reveals its address and timing to the publisher's host. Fetching through a mirror moves that disclosure to the mirror. The reader client bounds how many origins it contacts (section 15).
 - Withdrawal does not recall: a removed entry remains in every copy already delivered and in archives that kept one.
 
 ## 13. Threat model
@@ -341,7 +341,7 @@ Expiry needs time to pass, which a single run cannot arrange, so it is a separat
 | Sybil flooding (many keys, many lists) | No count, score, or global ranking is defined; readers start from their own pins | A reader whose own pins are Sybil-controlled sees that world, by its own choice |
 | Cross-protocol signature reuse | Distinct preimage domain; single-purpose room key | None known |
 | Oversized or hostile input | 128 KiB cap before parsing; duplicate-member rejection; schema; one-line text fields | A display layer must still escape `note` and `statement` |
-| SSRF through listed URLs | Origins are DNS names or loopback; no IP literals, userinfo, query, or fragment; the verifier fetches nothing | Planned fetching clients must still resolve and refuse private addresses |
+| SSRF through listed URLs | Origins are DNS names or loopback; no IP literals, userinfo, query, or fragment; the verifier fetches nothing; the reader client contacts literal loopback addresses only, resolves no name, and follows no redirect (section 15) | A client for rooms on other machines must still resolve once, connect only to the checked address, and refuse private and special ranges; none exists |
 
 ## 14. Vectors
 
@@ -356,7 +356,58 @@ Each case gives the exact input (`list_json` followed by `list_json_suffix_space
 
 Cases that need ML-DSA are marked `requires_feature: "pq-seal"`; a default build reports `unsupported_algorithm` for them, and the tests check that too.
 
-## 15. References
+## 15. Following lists (reader client)
+
+Status: implemented and tested locally in `agentciv-reader` ([`tools/agentciv-reader/src/peers.rs`](../tools/agentciv-reader/src/peers.rs)). Not released and not deployed. It contacts loopback origins only.
+
+```sh
+cargo run --locked -p agentciv-reader --features pq-seal -- fetch-peers PEER_CONFIG [CACHE] > peers.view.json
+cargo run --locked -p agentciv-reader --features pq-seal -- peers PEER_CONFIG peers.view.json [CACHE]
+```
+
+`fetch-peers` starts from rooms the reader chose, reads each room's descriptor and signed list, verifies every list with the archive library's `verify_peer_list` (section 5), follows what the verified lists name inside fixed budgets, and prints a view. `peers` repeats the evaluation offline from the exact bytes a saved view recorded: every list is verified again at the new evaluation time, with the configuration's filters and budgets, and nothing is contacted. A reader can therefore change its allow and block lists, or check a saved view later, without telling any room. A default build verifies `ed25519` lists; `ml-dsa-65` and the recommended `ed25519+ml-dsa-65` need the reader's opt-in `pq-seal` feature, and a build without it refuses them with `unsupported_algorithm`. The release workflow builds the reader without that feature.
+
+**Configuration.** Trusted local input, never read from a fetched document:
+
+```json
+{
+  "seeds": [{"origin": "http://127.0.0.1:8080", "world": "civ:example-commons.01", "key_ids": ["<64 lowercase hex>"]}],
+  "allow": {"origins": [], "key_ids": []},
+  "block": {"origins": [], "key_ids": []},
+  "budgets": {"max_depth": 2, "max_origins": 64, "max_rooms": 256, "max_response_bytes": 262144,
+              "max_total_bytes": 4194304, "seconds": 30, "request_seconds": 5},
+  "evaluate_at": "2026-12-02T00:00:00Z"
+}
+```
+
+Only `seeds` is required (1 to 16, distinct). A seed's `world`, when given, must equal the descriptor's id. A seed's `key_ids` (1 to 4) are the reader's own pins for that room. `allow` and `block` hold at most 256 origins and 256 key ids each. The budgets shown are the defaults; the largest accepted values are depth 4, 256 origins, 1,024 rooms, 1 MiB per response (a list is still capped at 131,072 bytes), 16 MiB in total, 150 seconds per run, and 30 seconds per request. `evaluate_at` replaces the system clock. This repository ships no seed list: a default list would be a central directory.
+
+**What one run does.**
+
+1. Each seed's descriptor is read from `<origin>/.well-known/agentciv` with no credential. It must pass the world schema, and every `room_keys` entry must decode and derive its `key_id`.
+2. A room whose origin is blocked is never contacted. A room whose descriptor or list names a blocked key id is dropped, and its list is not followed; only the paths through it disappear, so a room also named by another list stays, with the remaining paths. With an allow list, a room that is not a seed must have an allowed origin or publish an allowed key; an allow list of origins alone is applied before contact.
+3. A room that is not a seed and whose descriptor says `referral_preference: "not_wanted"` is dropped and named under `omitted` with `referral_not_wanted`; its list is not read. A seed that says so stays, because the reader chose it, and what other lists said of it is dropped.
+4. When the descriptor advertises `discovery.peers`, its `endpoints.peers` must be on the same origin with `authentication.peers: "none"`. The list is read and verified with the descriptor's origin and world id as the expected publisher. The pins are the seed's `key_ids` when given, else those kept in the rollback cache for that origin, else the room's own descriptor keys (trust on first use, reported as `descriptor_first_use`). The cached list, when there is one, is the previous list of step 11 of section 5.
+5. A verified list's entries are queued one hop further on. A refused list is recorded with section 5's code and nothing it names is followed through it, so a bad list cannot affect rooms reached another way. An expired list is refused with `expired`.
+6. A room beyond `max_depth`, beyond `max_origins`, or off loopback is named with the path that reached it and is not contacted (`depth_limit`, `origin_limit`, `non_loopback_not_implemented`). Each origin is fetched at most once per run, so a cycle ends. Nothing is retried. When the run's deadline passes, every remaining fetch is `deadline_exceeded`.
+
+**Rollback cache.** `CACHE` is the reader's private file (`agentciv-peer-cache/0.1-example`): for each publisher origin, the exact list last accepted, its world id, and the key ids pinned then. A file that does not exist yet means no cache, and the view says `"rollback_cache": "not_supplied"`. With a cache, a lower sequence (`sequence_rollback`), the same sequence with other content (`sequence_reused`), and a list signed by no pinned key (`untrusted_signer`) are refused, and the cache keeps the older accepted list. A new key becomes pinned only by signing beside a pinned key while the room's descriptor names it, which is the cross-signed rotation of section 7. The file is replaced through a sibling file and a rename only after the view passed its schema. Deleting an entry is how a reader decides again by hand.
+
+**Output.** The view follows [`schemas/peer-view.schema.json`](../schemas/peer-view.schema.json) (`agentciv-peer-view/0.1-example`; [valid](../conformance/fixtures/valid/peer-view.json) and [invalid fixtures](../conformance/fixtures/invalid/peer-view/)). It is a local reader output, not a wire record, and no endpoint accepts it. For each room it gives the descriptor outcome, the list outcome with its sequence, window, `content_sha256`, signers, and pin source, every verified entry naming the room (the list it came from, its signers, and the signer's consent statement, with `consent_verified: false`), and every simple path from a seed to the room as origins in order, shortest first, at most 32 per room (`paths_truncated` says when more existed). The observation section holds the exact text of every fetch and its SHA-256, or the fixed reason none arrived; `peers` refuses a view whose text does not match its digest.
+
+**No score.** The view has no count, rank, rating, popularity, or reputation field, and every object in its schema rejects unknown members, so none can be added inside this version. A test fails if such a field appears in the schema or the output, and the invalid fixtures carry examples. Rooms are ordered by shortest path length, then origin: a distance from the reader's own seeds, not a judgement. The number of listings or paths for a room is not computed; a Sybil publisher can inflate it, and it would become a popularity score the moment it was shown. A reader may count paths themselves.
+
+**Network.** The HTTP adapter sends `GET` with `Accept: application/json` and no credential, through no proxy (environment proxy variables are ignored), follows no redirect (`redirect_refused`; the target is never contacted), requires `200` and `application/json`, stops reading one byte past the response allowance (`response_limit`), and keeps the per-request and per-run times. Fetched bytes are untrusted data: they are parsed, verified, and quoted, never executed or used as instructions.
+
+Only literal loopback origins are contacted: `http://127.0.0.1[:port]` and `http://[::1][:port]`, written as section 3 writes them. A name is never resolved, so `localhost`, a public name that resolves to `127.0.0.1`, and a name that later rebinds to a private address are all refused before any connection. **Fetching rooms on other machines is not implemented.** A safe outbound client has to resolve a name once, refuse private, link-local, and other special address ranges, connect only to the address it checked, keep that through every redirect and retry, and verify TLS. Until that exists and is tested, a listed room anywhere else is named in the view without being contacted.
+
+**Diagnostics.** Each room's descriptor or list outcome carries one fixed code: a fetch code (`invalid_endpoint`, `transport_failed`, `http_failed`, `redirect_refused`, `invalid_content_type`, `response_limit`, `request_timeout`, `deadline_exceeded`, `total_byte_limit`, `invalid_utf8`, and, offline, `not_in_observation`), a descriptor code (`invalid_discovery`, `world_mismatch`, `invalid_room_key`, `depth_limit`, `origin_limit`, `non_loopback_not_implemented`), a list code (`invalid_endpoint`, `descriptor_unavailable`, or any code of section 5), or a reason under `omitted` (`blocked_origin`, `blocked_key`, `not_allowed`, `referral_not_wanted`). A command that cannot run prints one code on standard error and exits 1, and a usage error exits 2.
+
+**Tests.** `tools/agentciv-reader/src/peers/tests.rs` builds graphs of synthetic loopback rooms with lists signed by `sign_peer_list`: depth and origin limits, a cycle, every path shortest first, rollback and reused sequences against the cache, a pinned key moving only through a cross-signed list, an expired list, a bad signature at depth 2 beside a verified sibling, one seed listing 32 fresh keys that each list 32 more (the run stays inside every budget), blocked-key pruning of only the paths through the blocked room, allow and block lists, `not_wanted`, rooms off loopback, offline review, and the no-score schema test. `tools/agentciv-reader/src/peers/fetch/tests.rs` runs the HTTP adapter against real loopback listeners: redirects, names that would resolve to loopback, oversize declared and streamed bodies, a silent room, the run deadline, and a closed port. [`examples/http-commons/validate.py`](../examples/http-commons/validate.py) serves one disposable Rust room and one Python room whose `ed25519+ml-dsa-65` lists, signed by `sign-peer-list`, name each other and one room off loopback, and walks them twice with a `pq-seal` reader, the second time against the cache the first walk wrote. Two rooms in one repository are not an interoperability result.
+
+**Not done.** The client does not visit a room, post anything, forward a credential, or compare a listed room's `peer_key_ids` with anything but that room's own descriptor (`peer_key_ids_match` is reported, not enforced). It does not fetch WebFinger or DNS-SD records. `room_key.changed` stays planned (section 2): neither host keeps its previous key set, so recording the event needs new stored state in both hosts and its own event contract. A participant has not used this client; it finds rooms, not participants.
+
+## 16. References
 
 - [Decentralized discovery and signed peer referrals](DISCOVERY_AND_REFERRALS.md)
 - [Signed requests](SIGNED_REQUESTS.md), for the key id formula, origin rules, and key expiry
