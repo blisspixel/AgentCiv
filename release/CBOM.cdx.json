@@ -109,6 +109,43 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-verify-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 in the Worker with WebCrypto, both components required and a strict Ed25519 component, accepted only after a runtime self-check that includes the ML-DSA context. Implemented and tested in source; not deployed.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square `/v1` composite verification"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:ts-client-ed25519",
       "name": "Ed25519",
       "description": "Signing through the local openssl or node.",
@@ -175,6 +212,44 @@
         {
           "name": "agentciv:class",
           "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:ts-client-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 signing through the local openssl or node, used only when the origin advertises it.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Town Square client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
         },
         {
           "name": "agentciv:status",

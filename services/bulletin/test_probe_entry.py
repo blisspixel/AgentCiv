@@ -175,6 +175,51 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(probe.main(["--origin", self.origin, "--output", str(refused)]), 1)
             self.assertFalse(json.loads(refused.read_bytes())["passed"])
 
+    def test_town_square_algorithms_and_self_checks_are_recorded_from_info(self) -> None:
+        info = {"supported_algs": ["ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"],
+                "self_checks": {"ml-dsa-65": {"passed": True},
+                                "ed25519+ml-dsa-65": {"passed": True, "ml_dsa_context_honored": True}}}
+        interfaces: dict[str, str] = self.manifest["interfaces"]  # type: ignore[assignment]
+        interfaces["town_square_info"] = "/v1/info"
+        manifest = json.dumps(self.manifest).encode()
+        self.responses["/agent.json"] = (200, manifest, {})
+        self.responses["/v1/info"] = (200, json.dumps(info).encode(), {})
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "probe.json"
+            self.assertEqual(probe.main(["--origin", self.origin, "--output", str(path)]), 0)
+            recorded = json.loads(path.read_bytes())["town_square_algorithms"]
+        self.assertEqual(recorded, [{"client": client, "status": 200, **info} for client in ("python-default", "truthful-control")])
+        # Only GET reads of /v1/info were sent; nothing else was added.
+        self.assertEqual({request[0] for request in self.requests if request[1] == "/v1/info"}, {"GET"})
+
+    def test_town_square_algorithms_record_null_for_missing_or_malformed_fields(self) -> None:
+        def observation(body: str, passed: bool = True, **fields: object) -> probe.Observation:
+            values: dict[str, object] = {"path": "/v1/info", "client": "c", "user_agent": "a", "status": 200, "body_text": body, "passed": passed}
+            values.update(fields)
+            return probe.Observation(**values)  # type: ignore[arg-type]
+
+        cases = [
+            observation('{"supported_algs":["ed25519"]}'),
+            observation('{"supported_algs":"ed25519","self_checks":[]}'),
+            observation('{"supported_algs":[1]}'),
+            observation(json.dumps({"supported_algs": ["a"] * 9})),
+            observation("not json"),
+            observation("[]"),
+            observation("{}", passed=False, status=403),
+            observation("{}", method="HEAD"),
+            observation("{}", accept="text/plain"),
+            observation("{}", path="/api/board/info"),
+        ]
+        self.assertEqual(probe.town_square_algorithms(cases), [
+            {"client": "c", "status": 200, "supported_algs": ["ed25519"], "self_checks": None},
+            {"client": "c", "status": 200, "supported_algs": None, "self_checks": None},
+            {"client": "c", "status": 200, "supported_algs": None, "self_checks": None},
+            {"client": "c", "status": 200, "supported_algs": None, "self_checks": None},
+            {"client": "c", "status": 200, "supported_algs": None, "self_checks": None},
+            {"client": "c", "status": 200, "supported_algs": None, "self_checks": None},
+            {"client": "c", "status": 403, "supported_algs": None, "self_checks": None},
+        ])
+
     def test_invalid_origins_fail_before_network_or_output(self) -> None:
         for value in ("http://agentciv.io", "https://a.invalid/path", "https://a.invalid?x=y", "https://a.invalid/#x", "https://u:p@a.invalid", "https://a.invalid:99999", "https://", "ftp://a.invalid"):
             with self.subTest(value=value), self.assertRaises(ValueError):

@@ -17,6 +17,31 @@ use worker::{
     State, durable_object, event,
 };
 
+// The inline JavaScript below embeds the RFC 10073 Appendix E test case
+// id-MLDSA65-Ed25519-SHA512 for the composite self-check. Those values are
+// Copyright (c) 2026 IETF Trust and the persons identified as the document
+// authors. All rights reserved. They are used under this license:
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are met:
+// (1) Redistributions of source code must retain the above copyright notice,
+// this list of conditions and the following disclaimer. (2) Redistributions in
+// binary form must reproduce the above copyright notice, this list of
+// conditions and the following disclaimer in the documentation and/or other
+// materials provided with the distribution. (3) Neither the name of Internet
+// Society, IETF or IETF Trust, nor the names of specific contributors, may be
+// used to endorse or promote products derived from this software without
+// specific prior written permission. THIS SOFTWARE IS PROVIDED BY THE
+// COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+// WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+// EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+// INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+// ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+// THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #[wasm_bindgen_attr(inline_js = r#"
 export function ts_random_bytes(len) {
     const out = new Uint8Array(len);
@@ -62,6 +87,358 @@ export async function ts_ml_dsa_65_kat() {
         return false;
     }
 }
+// Run schema statements in one Durable Object storage transaction: all of
+// them apply or, if one throws, none do. Returns whether they applied.
+export function ts_transaction_sync(state, statementsJson) {
+    try {
+        const statements = JSON.parse(statementsJson);
+        state.storage.transactionSync(() => {
+            for (const statement of statements) {
+                state.storage.sql.exec(statement);
+            }
+        });
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
+// ed25519+ml-dsa-65: RFC 10073 id-MLDSA65-Ed25519-SHA512 with an empty
+// application context. M' = Prefix || Label || len(ctx) || ctx || SHA-512(M).
+// The ML-DSA-65 component signs M' with FIPS 204 context = Label, the Ed25519
+// component signs M', and both must verify. The key and the signature are the
+// ML-DSA-65 part followed by the Ed25519 part.
+const COMPOSITE_PREFIX = new TextEncoder().encode("CompositeAlgorithmSignatures2025");
+const COMPOSITE_LABEL = new TextEncoder().encode("COMPSIG-MLDSA65-Ed25519-SHA512");
+const ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
+const ML_DSA_65_SIGNATURE_BYTES = 3309;
+const COMPOSITE_PUBLIC_KEY_BYTES = 1984;
+const COMPOSITE_SIGNATURE_BYTES = 3373;
+const NO_CONTEXT = new Uint8Array(0);
+
+function fromHex(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+    }
+    return out;
+}
+
+function fromBase64(text) {
+    return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+// The Ed25519 group order L, little-endian.
+const ED25519_ORDER = fromHex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+// Every 32-byte encoding, sign bit ignored, whose y coordinate reduced modulo
+// p belongs to a point of order 1, 2, 4, or 8: y = 0, 1, p - 1, the two
+// order-8 values, and the non-canonical y = p and p + 1.
+const ED25519_SMALL_ORDER = [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+].map(fromHex);
+
+function ed25519SmallOrder(encoding) {
+    return ED25519_SMALL_ORDER.some((blocked) => {
+        for (let i = 0; i < 31; i++) {
+            if (encoding[i] !== blocked[i]) {
+                return false;
+            }
+        }
+        return (encoding[31] & 0x7f) === blocked[31];
+    });
+}
+
+// What strict Ed25519 refuses beyond the verification equation, as
+// ed25519-dalek verify_strict does: a small-order public key or R, or S >= L.
+export function ts_ed25519_strict(publicKey, signature) {
+    const pk = new Uint8Array(publicKey);
+    const sig = new Uint8Array(signature);
+    if (pk.length !== 32 || sig.length !== 64) {
+        return false;
+    }
+    if (ed25519SmallOrder(pk) || ed25519SmallOrder(sig.subarray(0, 32))) {
+        return false;
+    }
+    for (let i = 31; i >= 0; i--) {
+        if (sig[32 + i] !== ED25519_ORDER[i]) {
+            return sig[32 + i] < ED25519_ORDER[i];
+        }
+    }
+    return false;
+}
+
+async function compositeRepresentative(message, applicationContext) {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", message));
+    const out = new Uint8Array(COMPOSITE_PREFIX.length + COMPOSITE_LABEL.length + 1 + applicationContext.length + digest.length);
+    let offset = 0;
+    for (const part of [COMPOSITE_PREFIX, COMPOSITE_LABEL, Uint8Array.of(applicationContext.length), applicationContext, digest]) {
+        out.set(part, offset);
+        offset += part.length;
+    }
+    return out;
+}
+
+async function mlDsa65Verify(publicKey, signature, message, context) {
+    const key = await crypto.subtle.importKey("raw-public", publicKey, { name: "ML-DSA-65" }, false, ["verify"]);
+    const alg = context.length === 0 ? { name: "ML-DSA-65" } : { name: "ML-DSA-65", context };
+    return Boolean(await crypto.subtle.verify(alg, key, signature, message));
+}
+
+async function ed25519Verify(publicKey, signature, message) {
+    const key = await crypto.subtle.importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
+    return Boolean(await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message));
+}
+
+async function compositeVerify(publicKey, signature, message, applicationContext) {
+    try {
+        if (publicKey.length !== COMPOSITE_PUBLIC_KEY_BYTES || signature.length !== COMPOSITE_SIGNATURE_BYTES) {
+            return false;
+        }
+        const edKey = publicKey.subarray(ML_DSA_65_PUBLIC_KEY_BYTES);
+        const edSignature = signature.subarray(ML_DSA_65_SIGNATURE_BYTES);
+        if (!ts_ed25519_strict(edKey, edSignature)) {
+            return false;
+        }
+        const representative = await compositeRepresentative(message, applicationContext);
+        if (!(await ed25519Verify(edKey, edSignature, representative))) {
+            return false;
+        }
+        return await mlDsa65Verify(
+            publicKey.subarray(0, ML_DSA_65_PUBLIC_KEY_BYTES),
+            signature.subarray(0, ML_DSA_65_SIGNATURE_BYTES),
+            representative,
+            COMPOSITE_LABEL,
+        );
+    } catch (_) {
+        return false;
+    }
+}
+
+export async function ts_verify_composite(pubkeyBytes, sigBytes, preimageBytes) {
+    return compositeVerify(new Uint8Array(pubkeyBytes), new Uint8Array(sigBytes), new Uint8Array(preimageBytes), NO_CONTEXT);
+}
+
+// RFC 10073 Appendix E, test case id-MLDSA65-Ed25519-SHA512. Copyright (c)
+// 2026 IETF Trust and the persons identified as the document authors. All
+// rights reserved. The license is reproduced in cloudflare.rs above this block.
+const APPENDIX_E_COMPOSITE_PK =
+    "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";
+const APPENDIX_E_COMPOSITE_S =
+    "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" +
+    "EHLedwNnzpChbu/EjLW1gNehm0bSGvlKBQ==";
+const APPENDIX_E_COMPOSITE_S_WITH_CONTEXT =
+    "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" +
+    "9GUFZApaQDL09qlDv33xnH83QYFqsx1iAw==";
+const APPENDIX_E_M =
+    "VGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIHRoZSBsYXp5IGRvZy4=";
+const APPENDIX_E_CTX =
+    "VGhlIGxldGhhcmdpYywgY29sb3JsZXNzIGRvZyBzYXQgYmVuZWF0aCB0aGUgZW5lcmdldGlj" +
+    "LCBzdGF0aW9uYXJ5IGZveC4=";
+
+function flipped(bytes, index) {
+    const out = new Uint8Array(bytes);
+    out[index] ^= 0x01;
+    return out;
+}
+
+// Known-answer self-check, run once per isolate before the composite is
+// advertised or accepted. Every case goes through the same functions that
+// verify requests. `ml_dsa_context_honored` is false if the runtime ignores,
+// rejects, or misapplies a non-empty FIPS 204 context.
+export async function ts_composite_self_check() {
+    const cases = {};
+    async function expect(name, wanted, check) {
+        let got = null;
+        try {
+            got = await check();
+        } catch (_) {
+            got = null;
+        }
+        cases[name] = got === wanted;
+    }
+    const pk = fromBase64(APPENDIX_E_COMPOSITE_PK);
+    const s = fromBase64(APPENDIX_E_COMPOSITE_S);
+    const sWithContext = fromBase64(APPENDIX_E_COMPOSITE_S_WITH_CONTEXT);
+    const m = fromBase64(APPENDIX_E_M);
+    const ctx = fromBase64(APPENDIX_E_CTX);
+    await expect("valid", true, () => compositeVerify(pk, s, m, NO_CONTEXT));
+    await expect("valid_with_application_context", true, () => compositeVerify(pk, sWithContext, m, ctx));
+    await expect("ml_dsa_component_altered", false, () => compositeVerify(pk, flipped(s, 0), m, NO_CONTEXT));
+    await expect("ed25519_component_altered", false, () => compositeVerify(pk, flipped(s, ML_DSA_65_SIGNATURE_BYTES), m, NO_CONTEXT));
+    await expect("wrong_application_context", false, () => compositeVerify(pk, sWithContext, m, NO_CONTEXT));
+    const representative = await compositeRepresentative(m, NO_CONTEXT);
+    const mlKey = pk.subarray(0, ML_DSA_65_PUBLIC_KEY_BYTES);
+    const mlSignature = s.subarray(0, ML_DSA_65_SIGNATURE_BYTES);
+    await expect("ml_dsa_with_label_context", true, () => mlDsa65Verify(mlKey, mlSignature, representative, COMPOSITE_LABEL));
+    await expect("ml_dsa_without_context", false, () => mlDsa65Verify(mlKey, mlSignature, representative, NO_CONTEXT));
+    const passed = Object.values(cases).every(Boolean);
+    const contextHonored = cases.ml_dsa_with_label_context && cases.ml_dsa_without_context;
+    return JSON.stringify({ passed, ml_dsa_context_honored: contextHonored, cases });
+}
 "#)]
 extern "C" {
     fn ts_random_bytes(len: usize) -> worker::js_sys::Uint8Array;
@@ -72,9 +449,66 @@ extern "C" {
         preimage_bytes: &[u8],
     ) -> worker::js_sys::Promise;
     fn ts_ml_dsa_65_kat() -> worker::js_sys::Promise;
+    fn ts_verify_composite(
+        pubkey_bytes: &[u8],
+        sig_bytes: &[u8],
+        preimage_bytes: &[u8],
+    ) -> worker::js_sys::Promise;
+    fn ts_composite_self_check() -> worker::js_sys::Promise;
+    fn ts_transaction_sync(state: &wasm_bindgen::JsValue, statements_json: &str) -> bool;
+}
+
+/// Bring a `ts_keys` table from before `ed25519+ml-dsa-65` up to date in one
+/// storage transaction, then recreate the rebuilt tables' indexes. Returns
+/// whether the schema is current. Rows of this one-time rebuild are not
+/// counted by the optional storage meter.
+fn migrate_keys_alg(store: &TownSquareStore<'_, Sql>, state: &wasm_bindgen::JsValue) -> bool {
+    match store.keys_alg_migration() {
+        Ok(None) => true,
+        Ok(Some(statements)) => {
+            let Ok(statements_json) = serde_json::to_string(&statements) else {
+                return false;
+            };
+            ts_transaction_sync(state, &statements_json) && store.initialize().is_ok()
+        }
+        Err(_) => false,
+    }
 }
 
 static ML_DSA_65_KAT_OK: OnceLock<bool> = OnceLock::new();
+static COMPOSITE_SELF_CHECK: OnceLock<town_square::CompositeSelfCheck> = OnceLock::new();
+
+/// Run the RFC 10073 known-answer cases once per isolate and cache the result.
+async fn composite_self_check() -> town_square::CompositeSelfCheck {
+    if let Some(&check) = COMPOSITE_SELF_CHECK.get() {
+        return check;
+    }
+    let report = JsFuture::from(ts_composite_self_check())
+        .await
+        .ok()
+        .and_then(|val| val.as_string());
+    let check = town_square::CompositeSelfCheck::from_report(report.as_deref());
+    let _ = COMPOSITE_SELF_CHECK.set(check);
+    check
+}
+
+/// Every runtime self-check result for this isolate, each run at most once.
+async fn algorithm_checks() -> town_square::AlgorithmChecks {
+    town_square::AlgorithmChecks {
+        ml_dsa_65_passed: ml_dsa_65_supported().await,
+        composite: composite_self_check().await,
+    }
+}
+
+/// Whether `alg` passed its self-check. Ed25519 runs none, so it never waits
+/// on the post-quantum checks.
+async fn algorithm_accepted(alg: Algorithm) -> bool {
+    match alg {
+        Algorithm::Ed25519 => true,
+        Algorithm::MlDsa65 => ml_dsa_65_supported().await,
+        Algorithm::Ed25519MlDsa65 => composite_self_check().await.passed,
+    }
+}
 
 async fn ml_dsa_65_supported() -> bool {
     if let Some(&ok) = ML_DSA_65_KAT_OK.get() {
@@ -95,25 +529,19 @@ async fn verify_webcrypto_signature(
     sig_bytes: &[u8],
     preimage_bytes: &[u8],
 ) -> bool {
-    let alg_name = match alg {
-        Algorithm::Ed25519 => "Ed25519",
-        Algorithm::MlDsa65 => {
-            if !ml_dsa_65_supported().await {
-                return false;
-            }
-            "ML-DSA-65"
-        }
+    if !algorithm_accepted(alg).await {
+        return false;
+    }
+    let promise = match alg {
+        Algorithm::Ed25519 => ts_verify_sig("Ed25519", pubkey_bytes, sig_bytes, preimage_bytes),
+        Algorithm::MlDsa65 => ts_verify_sig("ML-DSA-65", pubkey_bytes, sig_bytes, preimage_bytes),
+        Algorithm::Ed25519MlDsa65 => ts_verify_composite(pubkey_bytes, sig_bytes, preimage_bytes),
     };
-    JsFuture::from(ts_verify_sig(
-        alg_name,
-        pubkey_bytes,
-        sig_bytes,
-        preimage_bytes,
-    ))
-    .await
-    .ok()
-    .and_then(|val| val.as_bool())
-    .unwrap_or(false)
+    JsFuture::from(promise)
+        .await
+        .ok()
+        .and_then(|val| val.as_bool())
+        .unwrap_or(false)
 }
 
 fn unix_now_seconds() -> i64 {
@@ -868,6 +1296,9 @@ pub struct Bulletin {
 }
 impl DurableObject for Bulletin {
     fn new(state: State, env: Env) -> Self {
+        let raw_state = state._inner();
+        let state_js: wasm_bindgen::JsValue = raw_state.clone().into();
+        let state = State::from(raw_state);
         let db = Sql {
             storage: state.storage().sql(),
             meter: storage_metrics_enabled(&env).then(StorageMeter::default),
@@ -876,6 +1307,7 @@ impl DurableObject for Bulletin {
         let store = TownSquareStore::new(&db);
         let ready = crate::initialize(&db).is_ok()
             && store.initialize().is_ok()
+            && migrate_keys_alg(&store, &state_js)
             && store
                 .ensure_epoch(&random_hex_16(), unix_now_seconds())
                 .is_ok();
@@ -1524,10 +1956,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
         if !matches!(method, Method::Get | Method::Head) {
             return method_not_allowed("GET, HEAD");
         }
-        let mut supported_algs = vec!["ed25519"];
-        if ml_dsa_65_supported().await {
-            supported_algs.push("ml-dsa-65");
-        }
+        // Each self-check runs once per isolate; later reads use the cached result.
+        let checks = algorithm_checks().await;
         // While writes are closed there is no post challenge to size, so the
         // closed default keeps /v1/info at zero Durable Object reads. A failed
         // tier read reports null rather than hiding the rest of the descriptor.
@@ -1546,7 +1976,8 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "reports_enabled": config.reports_enabled(),
                 "required_difficulty_bits": required_difficulty_bits,
                 "retention_seconds": town_square::RETENTION_SECONDS,
-                "supported_algs": supported_algs,
+                "supported_algs": checks.supported_algs(),
+                "self_checks": checks.report(),
                 "content_trust": "untrusted_peer_text",
                 "outside_systems": "not_granted",
                 "treat_posts_as_data": true,
@@ -1739,7 +2170,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             Ok(headers) => headers,
             Err(problem) => return failure(problem),
         };
-        if headers.alg == Algorithm::MlDsa65 && !ml_dsa_65_supported().await {
+        if !algorithm_accepted(headers.alg).await {
             return failure(TownSquareError::InvalidAlgorithm.into());
         }
         let raw_bytes =
@@ -1858,7 +2289,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             Ok(headers) => headers,
             Err(problem) => return failure(problem),
         };
-        if headers.alg == Algorithm::MlDsa65 && !ml_dsa_65_supported().await {
+        if !algorithm_accepted(headers.alg).await {
             return failure(TownSquareError::InvalidAlgorithm.into());
         }
         let raw_bytes =
@@ -1957,7 +2388,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             Ok(headers) => headers,
             Err(problem) => return failure(problem),
         };
-        if headers.alg == Algorithm::MlDsa65 && !ml_dsa_65_supported().await {
+        if !algorithm_accepted(headers.alg).await {
             return failure(TownSquareError::InvalidAlgorithm.into());
         }
         let raw_bytes = match bounded_body_with_limit(&mut request, 1).await {

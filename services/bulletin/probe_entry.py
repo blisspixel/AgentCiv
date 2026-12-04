@@ -218,6 +218,36 @@ def probe(origin: str) -> list[Observation]:
     return results
 
 
+TOWN_SQUARE_INFO = "/v1/info"
+MAX_ALGORITHMS = 8
+
+
+def town_square_algorithms(results: list[Observation]) -> list[dict[str, Any]]:
+    """What each identity's `/v1/info` read advertised: `supported_algs` and,
+    when the Worker reports them, its runtime `self_checks`. Read from bodies
+    already fetched; this adds no request. A missing or malformed field is
+    recorded as null, never guessed."""
+    records: list[dict[str, Any]] = []
+    for result in results:
+        if result.path != TOWN_SQUARE_INFO or result.method != "GET" or result.accept is not None:
+            continue
+        record: dict[str, Any] = {"client": result.client, "status": result.status, "supported_algs": None, "self_checks": None}
+        records.append(record)
+        if not result.passed:
+            continue
+        try:
+            document = json.loads(result.body_text)
+        except (ValueError, RecursionError):
+            continue
+        algs = document.get("supported_algs") if isinstance(document, dict) else None
+        if isinstance(algs, list) and len(algs) <= MAX_ALGORITHMS and all(isinstance(alg, str) and len(alg) <= 64 for alg in algs):
+            record["supported_algs"] = algs
+        checks = document.get("self_checks") if isinstance(document, dict) else None
+        if isinstance(checks, dict) and len(checks) <= MAX_ALGORITHMS:
+            record["self_checks"] = checks
+    return records
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
@@ -232,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
                    "python_version": sys.version, "max_bytes_plus_sentinel": MAX_BYTES + 1,
                    "socket_timeout_seconds": TIMEOUT_SECONDS, "max_seconds": MAX_SECONDS,
                    "max_requests": MAX_REQUESTS, "descriptor_interfaces_limit": MAX_INTERFACES, "redirects": False, "retries": 0,
-                   "passed": passed, "observations": [asdict(result) for result in results]}, output, indent=2)
+                   "passed": passed, "town_square_algorithms": town_square_algorithms(results),
+                   "observations": [asdict(result) for result in results]}, output, indent=2)
         output.write("\n")
     return 0 if passed else 1
 

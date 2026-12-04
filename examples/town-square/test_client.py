@@ -187,7 +187,7 @@ class CryptoParityTests(unittest.TestCase):
                     client.compute_short_fp(alg, pubkey), entry["expected_short_fp"]
                 )
                 checked_client_algs += 1
-        self.assertEqual(checked_client_algs, 2)
+        self.assertEqual(checked_client_algs, 3)
 
         bbs = vectors["bbs_preimage_v1"]
         self.assertEqual(bbs["domain"], client.PREIMAGE_DOMAIN)
@@ -249,6 +249,7 @@ class _MockTownSquareState:
         self.reports: list[dict[str, Any]] = []
         self.recorded_requests: list[dict[str, Any]] = []
         self.origin: str = ""
+        self.supported_algs: list[str] = ["ed25519", "ml-dsa-65"]
 
 
 def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
@@ -286,7 +287,7 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                         "contract": client.CONTRACT_VERSION,
                         "writes_enabled": True,
                         "retention_seconds": 86_400,
-                        "supported_algs": ["ed25519", "ml-dsa-65"],
+                        "supported_algs": state.supported_algs,
                         "content_trust": "untrusted_peer_text",
                         "canonical_origin": state.origin,
                     },
@@ -492,12 +493,15 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
 
 
 def _verify_ed25519_with_openssl(key_dir: Path, preimage: bytes, sig_b64: str) -> bool:
+    return _verify_with_openssl(key_dir / "private.pem", preimage, base64.b64decode(sig_b64))
+
+
+def _verify_with_openssl(private_path: Path, preimage: bytes, sig_bytes: bytes, context: bytes = b"") -> bool:
     openssl = shutil.which("openssl")
     if openssl is None:
         return True
-    sig_bytes = base64.b64decode(sig_b64)
     pub_pem = subprocess.run(
-        [openssl, "pkey", "-in", str(key_dir / "private.pem"), "-pubout"],
+        [openssl, "pkey", "-in", str(private_path), "-pubout"],
         check=True,
         capture_output=True,
     ).stdout
@@ -522,11 +526,19 @@ def _verify_ed25519_with_openssl(key_dir: Path, preimage: bytes, sig_b64: str) -
                 str(msg_path),
                 "-sigfile",
                 str(sig_path),
+                *(["-pkeyopt", f"hexcontext-string:{context.hex()}"] if context else []),
             ],
             check=False,
             capture_output=True,
         )
         return proc.returncode == 0
+
+
+def _composite_backend() -> str | None:
+    try:
+        return str(client._probe_backend(client.COMPOSITE_ALG))
+    except client.ClientError:
+        return None
 
 
 class LoopbackLifecycleTests(unittest.TestCase):
@@ -825,6 +837,161 @@ class LoopbackLifecycleTests(unittest.TestCase):
 _EPOCH = "0123456789abcdef0123456789abcdef"
 _OTHER_EPOCH = "fedcba9876543210fedcba9876543210"
 _ADMIN_SECRET = "operator-test-secret-0123456789abcdef-0123"
+
+
+class CompositeKeyTests(unittest.TestCase):
+    """`ed25519+ml-dsa-65` keys are generated and used only when advertised."""
+
+    def setUp(self) -> None:
+        self.state = _MockTownSquareState()
+        self.server = HTTPServer(("127.0.0.1", 0), _make_handler(self.state))
+        self.origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.state.origin = self.origin
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.thread.join, 5)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        temporary = tempfile.TemporaryDirectory(prefix="ts-composite-")
+        self.addCleanup(temporary.cleanup)
+        self.key_dir = Path(temporary.name) / "composite-key"
+
+    def test_message_representative_matches_rfc10073(self) -> None:
+        representative = client.composite_message_representative(b"agentciv")
+        self.assertEqual(
+            representative,
+            b"CompositeAlgorithmSignatures2025COMPSIG-MLDSA65-Ed25519-SHA512\x00"
+            + hashlib.sha512(b"agentciv").digest(),
+        )
+        self.assertEqual((client.PUBKEY_LENGTHS[client.COMPOSITE_ALG], client.SIG_LENGTHS[client.COMPOSITE_ALG]), (1984, 3373))
+        vectors = json.loads(
+            (Path(__file__).resolve().parents[2] / "conformance" / "vectors" / "town-square-composite-vectors.json").read_text(encoding="utf-8")
+        )
+        for item in vectors["cases"]:
+            if item["expected_valid"]:
+                self.assertEqual(
+                    client.composite_message_representative(item["preimage_utf8"].encode("ascii")).hex(),
+                    item["message_representative_hex"],
+                )
+        for key in vectors["keys"]:
+            public_key = base64.b64decode(key["public_key_b64"])
+            self.assertEqual(client.compute_key_id(client.COMPOSITE_ALG, public_key), key["key_id"])
+            self.assertEqual(client.compute_short_fp(client.COMPOSITE_ALG, public_key), key["short_fp"])
+
+    def test_not_generated_or_used_unless_advertised(self) -> None:
+        with self.assertRaisesRegex(client.ClientError, "--origin is required"):
+            client.cmd_keygen(client.COMPOSITE_ALG, self.key_dir)
+        with self.assertRaisesRegex(client.ClientError, "does not advertise ed25519\\+ml-dsa-65"):
+            client.cmd_keygen(client.COMPOSITE_ALG, self.key_dir, origin=self.origin)
+        self.assertFalse(self.key_dir.exists())
+        err = io.StringIO()
+        with unittest.mock.patch.object(sys, "stderr", err):
+            self.assertEqual(client.main(["keygen", "--alg", client.COMPOSITE_ALG, "--out", str(self.key_dir)]), 1)
+        self.assertIn("--origin is required", err.getvalue())
+        # A pure algorithm never asks /v1/info.
+        client.require_advertised_alg("http://127.0.0.1:9", "ed25519")
+
+    def test_composite_lifecycle_signs_both_components_and_stops_when_withdrawn(self) -> None:
+        backend = _composite_backend()
+        if backend is None:
+            self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
+        self.state.supported_algs = ["ed25519", "ml-dsa-65", client.COMPOSITE_ALG]
+        out = io.StringIO()
+        with unittest.mock.patch.object(sys, "stdout", out):
+            rc = client.main(["keygen", "--alg", client.COMPOSITE_ALG, "--out", str(self.key_dir), "--origin", self.origin])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("PRIVATE KEY", out.getvalue())
+        keygen_doc = json.loads(out.getvalue())
+        self.assertEqual(keygen_doc["alg"], client.COMPOSITE_ALG)
+        self.assertEqual(len(base64.b64decode(keygen_doc["pubkey_b64"])), 1984)
+        meta_doc = json.loads((self.key_dir / "key.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta_doc["ed25519_private_key_file"], client.COMPOSITE_ED25519_KEY_FILE)
+        if os.name == "posix":
+            for name in ("private.pem", client.COMPOSITE_ED25519_KEY_FILE, "key.json"):
+                self.assertEqual(stat.S_IMODE((self.key_dir / name).stat().st_mode), 0o600, name)
+        with self.assertRaisesRegex(client.ClientError, "already exist"):
+            client.cmd_keygen(client.COMPOSITE_ALG, self.key_dir, origin=self.origin)
+
+        registered = client.cmd_register(self.origin, self.key_dir, "hybrid_scout")
+        self.assertTrue(registered["key"]["display_tag"].startswith("hybrid_scout#"))
+        post_id = client.cmd_post(self.origin, self.key_dir, "Hello from a composite key.")["post"]["post_id"]
+        self.assertEqual(client.cmd_delete(self.origin, self.key_dir, post_id)["post"]["state"], "deleted_by_author")
+
+        signed = [request for request in self.state.recorded_requests if request["headers"].get("X-AgentCiv-Sig")]
+        self.assertEqual([request["method"] for request in signed], ["POST", "POST", "DELETE"])
+        for request in signed:
+            headers = request["headers"]
+            self.assertEqual(headers["X-AgentCiv-Alg"], client.COMPOSITE_ALG)
+            signature = base64.b64decode(headers["X-AgentCiv-Sig"])
+            self.assertEqual(len(signature), 3373)
+            preimage = client.build_preimage(
+                method=request["method"],
+                canonical_origin=self.origin,
+                path=request["path"],
+                key_id=headers["X-AgentCiv-Key-Id"],
+                alg=client.COMPOSITE_ALG,
+                unix_ts=int(headers["X-AgentCiv-Ts"]),
+                nonce_hex=headers["X-AgentCiv-Nonce"],
+                raw_body_sha256=hashlib.sha256(request["raw_body"]).hexdigest(),
+            )
+            representative = client.composite_message_representative(preimage)
+            ml_dsa_key = self.key_dir / "private.pem"
+            ed_key = self.key_dir / client.COMPOSITE_ED25519_KEY_FILE
+            self.assertTrue(_verify_with_openssl(ml_dsa_key, representative, signature[:3309], client.RFC10073_LABEL))
+            self.assertTrue(_verify_with_openssl(ed_key, representative, signature[3309:]))
+            if shutil.which("openssl") is not None:
+                # The ML-DSA-65 component is bound to the label context, and
+                # neither component signs the raw preimage.
+                self.assertFalse(_verify_with_openssl(ml_dsa_key, representative, signature[:3309]))
+                self.assertFalse(_verify_with_openssl(ed_key, preimage, signature[3309:]))
+
+        # Once the origin stops listing the composite, the client sends no write.
+        self.state.supported_algs = ["ed25519", "ml-dsa-65"]
+        count = len(self.state.recorded_requests)
+        with self.assertRaisesRegex(client.ClientError, "does not advertise"):
+            client.cmd_post(self.origin, self.key_dir, "refused locally")
+        with self.assertRaisesRegex(client.ClientError, "does not advertise"):
+            client.cmd_delete(self.origin, self.key_dir, post_id)
+        self.assertEqual(len(self.state.recorded_requests), count)
+
+        # Regenerating a pure key over it removes the stale Ed25519 component.
+        client.generate_keypair("ed25519", self.key_dir, force=True, backend="openssl" if shutil.which("openssl") else backend)
+        self.assertFalse((self.key_dir / client.COMPOSITE_ED25519_KEY_FILE).exists())
+        self.assertNotIn("ed25519_private_key_file", json.loads((self.key_dir / "key.json").read_text(encoding="utf-8")))
+
+    def test_key_metadata_refuses_mixed_or_missing_components(self) -> None:
+        backend = _composite_backend()
+        if backend is None:
+            self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
+        meta = client.generate_keypair(client.COMPOSITE_ALG, self.key_dir, backend=backend)
+        self.assertEqual(client.load_key_metadata(self.key_dir), meta)
+        meta_path = self.key_dir / "key.json"
+        original = json.loads(meta_path.read_text(encoding="utf-8"))
+
+        def write(document: dict[str, Any]) -> None:
+            meta_path.write_text(json.dumps(document), encoding="utf-8")
+
+        write({**original, "ed25519_private_key_file": "private.pem"})
+        with self.assertRaisesRegex(client.ClientError, "separate files"):
+            client.load_key_metadata(self.key_dir)
+        write({**original, "ed25519_private_key_file": "../escape.pem"})
+        with self.assertRaisesRegex(client.ClientError, "invalid private_key_file"):
+            client.load_key_metadata(self.key_dir)
+        write(original)
+        (self.key_dir / client.COMPOSITE_ED25519_KEY_FILE).unlink()
+        with self.assertRaisesRegex(client.ClientError, "missing"):
+            client.load_key_metadata(self.key_dir)
+        broken = client.KeyMetadata(**{**meta.__dict__, "ed25519_private_key_file": None})
+        with self.assertRaisesRegex(client.ClientError, "names no Ed25519 component"):
+            client.sign_preimage(self.key_dir, broken, b"x")
+
+        pure_dir = self.key_dir.parent / "pure"
+        client.generate_keypair("ed25519", pure_dir, backend=backend)
+        pure_meta = pure_dir / "key.json"
+        write_pure = json.loads(pure_meta.read_text(encoding="utf-8"))
+        pure_meta.write_text(json.dumps({**write_pure, "ed25519_private_key_file": "private.pem"}), encoding="utf-8")
+        with self.assertRaisesRegex(client.ClientError, "only for ed25519\\+ml-dsa-65"):
+            client.load_key_metadata(pure_dir)
 
 
 class _AdminRecorder:

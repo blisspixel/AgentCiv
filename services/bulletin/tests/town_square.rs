@@ -1819,7 +1819,10 @@ fn cross_language_pq_preimage_vectors_match_byte_for_byte() {
         );
         checked_algs += 1;
     }
-    assert_eq!(checked_algs, 2, "must verify both ed25519 and ml-dsa-65");
+    assert_eq!(
+        checked_algs, 3,
+        "must verify ed25519, ml-dsa-65, and ed25519+ml-dsa-65"
+    );
 
     let bbs = &vectors["bbs_preimage_v1"];
     assert_eq!(bbs["domain"], PREIMAGE_DOMAIN);
@@ -2828,5 +2831,437 @@ fn live_post_feed_reads_through_the_partial_live_index() {
         plan.iter()
             .any(|step| step.contains("USING INDEX idx_ts_posts_live_seq")),
         "{plan:?}"
+    );
+}
+
+fn composite_vectors() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../conformance/vectors/town-square-composite-vectors.json"
+    ))
+    .expect("parse town-square-composite-vectors.json")
+}
+
+#[test]
+fn composite_tag_lengths_and_key_ids_match_the_shared_vectors() {
+    assert_eq!(
+        Algorithm::parse("ed25519+ml-dsa-65"),
+        Ok(Algorithm::Ed25519MlDsa65)
+    );
+    for near_miss in [
+        "ml-dsa-65+ed25519",
+        "ed25519+ml-dsa-65 ",
+        "ED25519+ML-DSA-65",
+    ] {
+        assert_eq!(
+            Algorithm::parse(near_miss),
+            Err(TownSquareError::InvalidAlgorithm)
+        );
+    }
+    assert_eq!(
+        Algorithm::ALL.map(Algorithm::as_str),
+        ["ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"]
+    );
+    assert_eq!(Algorithm::Ed25519MlDsa65.public_key_len(), 1_984);
+    assert_eq!(Algorithm::Ed25519MlDsa65.signature_len(), 3_373);
+    assert_eq!(
+        serde_json::to_value(Algorithm::Ed25519MlDsa65).unwrap(),
+        json!("ed25519+ml-dsa-65")
+    );
+
+    let vectors = composite_vectors();
+    assert_eq!(vectors["contract"], CONTRACT_VERSION);
+    assert_eq!(vectors["alg"], "ed25519+ml-dsa-65");
+    for key in vectors["keys"].as_array().expect("keys") {
+        let pubkey = validate_public_key_b64(
+            Algorithm::Ed25519MlDsa65,
+            key["public_key_b64"].as_str().expect("public_key_b64"),
+        )
+        .expect("composite public key");
+        assert_eq!(
+            derive_key_id(Algorithm::Ed25519MlDsa65, &pubkey),
+            key["key_id"].as_str().expect("key_id")
+        );
+        assert_eq!(
+            derive_short_fp(Algorithm::Ed25519MlDsa65, &pubkey),
+            key["short_fp"].as_str().expect("short_fp")
+        );
+        // A composite key never validates under one of its component tags.
+        assert_eq!(
+            validate_public_key_b64(Algorithm::MlDsa65, key["public_key_b64"].as_str().unwrap()),
+            Err(TownSquareError::InvalidPublicKeyLength)
+        );
+    }
+    let mut checked = 0;
+    for case in vectors["cases"].as_array().expect("cases") {
+        let alg = Algorithm::parse(case["verify_alg"].as_str().expect("verify_alg"))
+            .expect("known verify_alg");
+        let signature = case["signature_b64"].as_str().expect("signature_b64");
+        let preimage = case["preimage_utf8"].as_str().expect("preimage_utf8");
+        let lines: Vec<&str> = preimage.split('\n').collect();
+        assert_eq!(lines.len(), 9);
+        assert_eq!(lines[0], PREIMAGE_DOMAIN);
+        assert_eq!(lines[5], "ed25519+ml-dsa-65");
+        let rebuilt = build_preimage(&PreimageFields {
+            method: lines[1],
+            canonical_origin: lines[2],
+            path: lines[3],
+            key_id: lines[4],
+            alg: Algorithm::Ed25519MlDsa65,
+            unix_ts: lines[6].parse().expect("ts"),
+            nonce_hex: lines[7],
+            raw_body_sha256: lines[8],
+        })
+        .expect("vector preimage is valid for the Worker");
+        assert_eq!(rebuilt, preimage);
+        if case["transform"] == "truncate" {
+            assert_eq!(
+                validate_signature_b64(alg, signature),
+                Err(TownSquareError::InvalidSignatureLength)
+            );
+        } else {
+            validate_signature_b64(alg, signature).expect("signature length");
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 16);
+}
+
+#[test]
+fn self_check_reports_gate_each_algorithm_separately() {
+    assert_eq!(
+        CompositeSelfCheck::from_report(None),
+        CompositeSelfCheck::FAILED
+    );
+    for garbage in [
+        "",
+        "not json",
+        "{\"passed\":true}",
+        "{\"passed\":\"yes\",\"ml_dsa_context_honored\":true}",
+        "[true,true]",
+    ] {
+        assert_eq!(
+            CompositeSelfCheck::from_report(Some(garbage)),
+            CompositeSelfCheck::FAILED,
+            "{garbage}"
+        );
+    }
+    let passed = CompositeSelfCheck::from_report(Some(
+        "{\"passed\":true,\"ml_dsa_context_honored\":true,\"cases\":{\"valid\":true}}",
+    ));
+    assert_eq!(
+        passed,
+        CompositeSelfCheck {
+            passed: true,
+            ml_dsa_context_honored: true
+        }
+    );
+    let context_ignored = CompositeSelfCheck::from_report(Some(
+        "{\"passed\":false,\"ml_dsa_context_honored\":false}",
+    ));
+
+    let all = AlgorithmChecks {
+        ml_dsa_65_passed: true,
+        composite: passed,
+    };
+    assert_eq!(
+        all.supported_algs(),
+        vec!["ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"]
+    );
+    assert!(Algorithm::ALL.into_iter().all(|alg| all.accepts(alg)));
+    assert_eq!(
+        all.report(),
+        json!({
+            "ml-dsa-65": {"passed": true},
+            "ed25519+ml-dsa-65": {
+                "passed": true,
+                "ml_dsa_context_honored": true,
+                "known_answers": "RFC 10073 Appendix E id-MLDSA65-Ed25519-SHA512",
+            },
+        })
+    );
+
+    // A runtime that ignores the ML-DSA context fails only the composite.
+    let no_composite = AlgorithmChecks {
+        ml_dsa_65_passed: true,
+        composite: context_ignored,
+    };
+    assert_eq!(no_composite.supported_algs(), vec!["ed25519", "ml-dsa-65"]);
+    assert!(!no_composite.accepts(Algorithm::Ed25519MlDsa65));
+    assert_eq!(
+        no_composite.report()["ed25519+ml-dsa-65"]["ml_dsa_context_honored"],
+        false
+    );
+
+    // A failed ML-DSA-65 check does not withhold the composite, and Ed25519
+    // is never withheld.
+    let no_pure = AlgorithmChecks {
+        ml_dsa_65_passed: false,
+        composite: passed,
+    };
+    assert_eq!(
+        no_pure.supported_algs(),
+        vec!["ed25519", "ed25519+ml-dsa-65"]
+    );
+    let none = AlgorithmChecks {
+        ml_dsa_65_passed: false,
+        composite: CompositeSelfCheck::FAILED,
+    };
+    assert_eq!(none.supported_algs(), vec!["ed25519"]);
+    assert_eq!(none.report()["ml-dsa-65"]["passed"], false);
+}
+
+/// The `ts_keys` and `ts_posts` definitions shipped before the composite tag.
+const PRE_COMPOSITE_SCHEMA: &str = "
+    CREATE TABLE ts_keys (
+        key_id              TEXT PRIMARY KEY,
+        alg                 TEXT NOT NULL CHECK (alg IN ('ed25519', 'ml-dsa-65')),
+        pubkey_b64          TEXT NOT NULL,
+        handle              TEXT NOT NULL,
+        short_fp            TEXT NOT NULL,
+        registered_at       INTEGER NOT NULL,
+        last_active_at      INTEGER NOT NULL,
+        last_post_at        INTEGER NOT NULL DEFAULT 0,
+        posts_24h_count     INTEGER NOT NULL DEFAULT 0,
+        window_start        INTEGER NOT NULL DEFAULT 0,
+        deletes_24h_count   INTEGER NOT NULL DEFAULT 0,
+        delete_window_start INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE ts_posts (
+        seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+        post_id         TEXT NOT NULL UNIQUE,
+        parent_id       TEXT,
+        key_id          TEXT NOT NULL REFERENCES ts_keys(key_id),
+        display_tag     TEXT NOT NULL,
+        alg             TEXT NOT NULL,
+        body_text       TEXT,
+        body_sha256     TEXT NOT NULL,
+        raw_body_sha256 TEXT NOT NULL,
+        signed_ts       INTEGER NOT NULL,
+        signed_nonce    TEXT NOT NULL,
+        sig_b64         TEXT NOT NULL,
+        state           TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
+        created_at      INTEGER NOT NULL,
+        expires_at      INTEGER NOT NULL,
+        tombstoned_at   INTEGER
+    );
+";
+
+fn register_fixture(
+    store: &TownSquareStore<'_, CountingSql>,
+    alg: Algorithm,
+    pubkey: &[u8],
+    n: u64,
+    now: i64,
+) -> Result<KeyRecord, TownSquareError> {
+    store.register_key(
+        &RegisterKeyInput {
+            key_id: derive_key_id(alg, pubkey),
+            alg,
+            pubkey_b64: base64_encode(pubkey),
+            handle: format!("scout_{n}"),
+            signed_ts: now,
+            signed_nonce: nonce_hex(n),
+            challenge_salt_hex: salt_hex(n),
+            challenge_expires_at: now + 120,
+            challenge_difficulty_bits: 18,
+        },
+        now,
+    )
+}
+
+fn publish_fixture(
+    store: &TownSquareStore<'_, CountingSql>,
+    key: &KeyRecord,
+    alg: Algorithm,
+    n: u64,
+    now: i64,
+) -> Result<i64, TownSquareError> {
+    store
+        .publish_post(
+            &PublishPostInput {
+                post_id: uuid_v7(n),
+                parent_id: None,
+                key_id: key.key_id.clone(),
+                alg,
+                body_text: format!("post {n}"),
+                raw_body_sha256: sha256_hex(b"{}"),
+                signed_ts: now,
+                signed_nonce: nonce_hex(100 + n),
+                sig_b64: fake_sig_b64(alg, 1),
+                challenge_salt_hex: salt_hex(100 + n),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+            },
+            now,
+        )
+        .map(|post| post.seq)
+}
+
+fn text_rows(db: &CountingSql, sql: &str) -> Vec<String> {
+    db.conn
+        .prepare(sql)
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+const POST_ROWS: &str = "SELECT post_id || '|' || seq || '|' || key_id || '|' || state || '|' || sig_b64 FROM ts_posts ORDER BY seq";
+const KEY_ROWS: &str = "SELECT key_id || '|' || alg || '|' || handle || '|' || posts_24h_count || '|' || pubkey_b64 FROM ts_keys ORDER BY key_id";
+
+#[test]
+fn keys_alg_migration_keeps_rows_sequence_and_foreign_keys() {
+    let now = 1_795_651_200;
+    let db = CountingSql::in_memory();
+    // Durable Object storage enforces foreign keys; so does this connection.
+    db.conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    let store = TownSquareStore::new(&db);
+    // Before any table exists there is nothing to migrate.
+    assert_eq!(store.keys_alg_migration(), Ok(None));
+    db.conn.execute_batch(PRE_COMPOSITE_SCHEMA).unwrap();
+    store.initialize().unwrap();
+
+    let ed = register_fixture(
+        &store,
+        Algorithm::Ed25519,
+        &[5_u8; ED25519_PUBKEY_LEN],
+        1,
+        now,
+    )
+    .unwrap();
+    for n in 1..=3 {
+        publish_fixture(&store, &ed, Algorithm::Ed25519, n, now).unwrap();
+    }
+    // An alarm prune removed the newest post, so the high-water mark (3) is
+    // above every remaining sequence.
+    db.conn
+        .execute_batch("DELETE FROM ts_posts WHERE seq = 3")
+        .unwrap();
+    let composite_pk = vec![6_u8; COMPOSITE_PUBKEY_LEN];
+    assert_eq!(
+        register_fixture(&store, Algorithm::Ed25519MlDsa65, &composite_pk, 2, now),
+        Err(TownSquareError::StorageFailed),
+        "the old CHECK refuses the composite tag"
+    );
+    let posts_before = text_rows(&db, POST_ROWS);
+    let keys_before = text_rows(&db, KEY_ROWS);
+    assert_eq!(posts_before.len(), 2);
+
+    let statements = store
+        .keys_alg_migration()
+        .unwrap()
+        .expect("old schema needs migration");
+    db.conn.execute_batch("BEGIN").unwrap();
+    for statement in &statements {
+        db.conn.execute_batch(statement).unwrap();
+    }
+    db.conn.execute_batch("COMMIT").unwrap();
+    store.initialize().unwrap();
+    assert_eq!(store.keys_alg_migration(), Ok(None));
+
+    assert_eq!(text_rows(&db, POST_ROWS), posts_before);
+    assert_eq!(text_rows(&db, KEY_ROWS), keys_before);
+    assert!(
+        text_rows(
+            &db,
+            "SELECT name FROM sqlite_master WHERE name LIKE '%alg_v2%'"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        text_rows(
+            &db,
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('ts_keys', 'ts_posts') AND name LIKE 'idx_%' ORDER BY name"
+        ),
+        [
+            "idx_ts_keys_last_active",
+            "idx_ts_keys_registered",
+            "idx_ts_posts_created",
+            "idx_ts_posts_expires",
+            "idx_ts_posts_key_created",
+            "idx_ts_posts_live_seq",
+        ]
+    );
+    let foreign_key_problems: i64 = db
+        .conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(foreign_key_problems, 0);
+    assert!(
+        text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_posts'")[0]
+            .contains("REFERENCES \"ts_keys\"")
+    );
+
+    // The composite tag is now accepted, the pruned sequence is not reused,
+    // and the rebuilt reference still refuses an unknown key.
+    let composite =
+        register_fixture(&store, Algorithm::Ed25519MlDsa65, &composite_pk, 3, now).unwrap();
+    assert_eq!(composite.alg, "ed25519+ml-dsa-65");
+    assert_eq!(
+        publish_fixture(&store, &composite, Algorithm::Ed25519MlDsa65, 4, now),
+        Ok(4)
+    );
+    assert!(
+        db.conn
+            .execute_batch(
+                "INSERT INTO ts_posts (post_id, key_id, display_tag, alg, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at) VALUES ('x', 'unknown', 't', 'ed25519', 'h', 'h', 0, 'n', 's', 'live', 0, 0)"
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn keys_alg_migration_without_posts_and_on_a_current_store() {
+    let db = CountingSql::in_memory();
+    db.conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    let store = TownSquareStore::new(&db);
+    store.initialize().unwrap();
+    // A fresh store already has the current CHECK.
+    assert_eq!(store.keys_alg_migration(), Ok(None));
+    assert!(
+        text_rows(&db, "SELECT sql FROM sqlite_master WHERE name = 'ts_keys'")[0]
+            .contains(KEYS_ALG_CHECK_MARKER)
+    );
+
+    let old = CountingSql::in_memory();
+    old.conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    old.conn.execute_batch(PRE_COMPOSITE_SCHEMA).unwrap();
+    let old_store = TownSquareStore::new(&old);
+    old_store.initialize().unwrap();
+    let statements = old_store.keys_alg_migration().unwrap().unwrap();
+    // No post was ever stored, so there is no sequence to restore.
+    assert!(
+        !statements
+            .iter()
+            .any(|statement| statement.contains("sqlite_sequence"))
+    );
+    old.conn.execute_batch(&statements.join(";\n")).unwrap();
+    old_store.initialize().unwrap();
+    assert_eq!(old_store.keys_alg_migration(), Ok(None));
+    let composite_pk = vec![7_u8; COMPOSITE_PUBKEY_LEN];
+    register_fixture(
+        &old_store,
+        Algorithm::Ed25519MlDsa65,
+        &composite_pk,
+        1,
+        1_795_651_200,
+    )
+    .unwrap();
+}
+
+#[test]
+fn keys_alg_migration_reports_storage_failure() {
+    struct Broken;
+    impl Database for Broken {
+        fn query(&self, _: &str, _: Vec<Binding>) -> Result<Vec<Value>, Problem> {
+            Err(Problem::new(500, "storage_failed"))
+        }
+    }
+    assert_eq!(
+        TownSquareStore::new(&Broken).keys_alg_migration(),
+        Err(TownSquareError::StorageFailed)
     );
 }

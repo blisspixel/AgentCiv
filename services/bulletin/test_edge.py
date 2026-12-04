@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from typing import Any
+from typing import Any, Callable
 import unittest
 import uuid
 from urllib.error import HTTPError, URLError
@@ -1353,10 +1353,28 @@ def _node_supports_ml_dsa_65() -> bool:
     return probe_node.returncode == 0
 
 
+COMPOSITE_ALG = "ed25519+ml-dsa-65"
+ML_DSA_65_SIGNATURE_BYTES = 3309
+
+
 class _OpenSslKeypair:
+    """A Town Square signing key held by `openssl` or `node`.
+
+    An `ed25519+ml-dsa-65` key is an ML-DSA-65 key and an Ed25519 key that
+    sign the RFC 10073 message representative together.
+    """
+
     def __init__(self, workdir: Path, alg: str, backend: str = "openssl") -> None:
         self.alg = alg
         self.backend = backend
+        self.components: tuple[_OpenSslKeypair, _OpenSslKeypair] | None = None
+        self.pubkey_bytes: bytes
+        if alg == COMPOSITE_ALG:
+            self.components = (_OpenSslKeypair(workdir, "ml-dsa-65", backend), _OpenSslKeypair(workdir, "ed25519", backend))
+            self.pubkey_bytes = self.components[0].pubkey_bytes + self.components[1].pubkey_bytes
+            self.pubkey_b64 = base64.b64encode(self.pubkey_bytes).decode("ascii")
+            self.key_id = hashlib.sha256(f"{alg}:".encode("ascii") + self.pubkey_bytes).hexdigest()
+            return
         pk_len = 32 if alg == "ed25519" else 1952
         self.key_path = workdir / f"ts-{alg}-{backend}-{uuid.uuid4().hex}.pem"
         if backend == "openssl":
@@ -1397,13 +1415,19 @@ class _OpenSslKeypair:
         self.pubkey_b64 = base64.b64encode(self.pubkey_bytes).decode("ascii")
         self.key_id = hashlib.sha256(f"{alg}:".encode("ascii") + self.pubkey_bytes).hexdigest()
 
-    def sign(self, preimage: bytes) -> bytes:
+    def sign(self, preimage: bytes, context: bytes = b"") -> bytes:
+        """Sign `preimage`; `context` is the FIPS 204 context for an ML-DSA-65 key."""
+        if self.components is not None:
+            ml_dsa, ed = self.components
+            representative = _rfc10073_representative(preimage, b"")
+            return ml_dsa.sign(representative, RFC10073_LABEL) + ed.sign(representative)
         msg_path = self.key_path.with_suffix(".msg")
         msg_path.write_bytes(preimage)
         try:
             if self.backend == "openssl":
+                context_options = ["-pkeyopt", f"hexcontext-string:{context.hex()}"] if context else []
                 return subprocess.run(
-                    ["openssl", "pkeyutl", "-sign", "-inkey", str(self.key_path), "-rawin", "-in", str(msg_path)],
+                    ["openssl", "pkeyutl", "-sign", "-inkey", str(self.key_path), "-rawin", "-in", str(msg_path), *context_options],
                     check=True,
                     capture_output=True,
                 ).stdout
@@ -1413,13 +1437,14 @@ class _OpenSslKeypair:
             script = (
                 'const crypto = require("crypto");'
                 'const fs = require("fs");'
-                'const [keyPath, msgPath] = process.argv.slice(1);'
+                'const [keyPath, msgPath, contextHex] = process.argv.slice(1);'
                 'const key = crypto.createPrivateKey(fs.readFileSync(keyPath));'
-                'const sig = crypto.sign(null, fs.readFileSync(msgPath), key);'
+                'const options = contextHex ? { key, context: Buffer.from(contextHex, "hex") } : key;'
+                'const sig = crypto.sign(null, fs.readFileSync(msgPath), options);'
                 'process.stdout.write(sig);'
             )
             return subprocess.run(
-                [node, "-e", script, str(self.key_path), str(msg_path)],
+                [node, "-e", script, str(self.key_path), str(msg_path), context.hex()],
                 check=True,
                 capture_output=True,
             ).stdout
@@ -1435,22 +1460,27 @@ class _OpenSslKeypair:
         *,
         nonce_hex: str | None = None,
         flip_sig_bit: bool = False,
+        mutate: Callable[[bytes], bytes] | None = None,
+        alg: str | None = None,
     ) -> dict[str, str]:
+        """Signed headers; `mutate` changes the signature and `alg` the sent tag, after signing."""
         ts = str(int(time.time()))
         nonce = nonce_hex if nonce_hex is not None else os.urandom(16).hex()
         body_hash = hashlib.sha256(body).hexdigest()
+        sent_alg = self.alg if alg is None else alg
         preimage = "\n".join(
-            ["agentciv-bbs-v1", method, origin, path, self.key_id, self.alg, ts, nonce, body_hash]
+            ["agentciv-bbs-v1", method, origin, path, self.key_id, sent_alg, ts, nonce, body_hash]
         ).encode("ascii")
         sig = bytearray(self.sign(preimage))
         if flip_sig_bit:
             sig[0] ^= 0x01
+        signature = bytes(sig) if mutate is None else mutate(bytes(sig))
         return {
             "X-AgentCiv-Key-Id": self.key_id,
-            "X-AgentCiv-Alg": self.alg,
+            "X-AgentCiv-Alg": sent_alg,
             "X-AgentCiv-Ts": ts,
             "X-AgentCiv-Nonce": nonce,
-            "X-AgentCiv-Sig": base64.b64encode(bytes(sig)).decode("ascii"),
+            "X-AgentCiv-Sig": base64.b64encode(signature).decode("ascii"),
         }
 
 
@@ -2155,6 +2185,173 @@ class TownSquareEdgeTests(EdgeRuntime):
                 if backend != "node" and _node_supports_ml_dsa_65():
                     self._run_crypto_lifecycle("ml-dsa-65", "edge_pq_node", backend="node")
 
+    def _signed_post(self, kp: _OpenSslKeypair, text: str, **signing: Any) -> tuple[int, dict[str, str], Any]:
+        challenge = self.request("GET", "/v1/challenge?action=post")[2]
+        body = json.dumps(
+            {
+                "post_id": str(uuid.uuid4()),
+                "body_text": text,
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        headers = kp.sign_headers("POST", self.origin, "/v1/posts", body, **signing)
+        return self.request("POST", "/v1/posts", body, extra_headers=headers, raw_response=True)
+
+    def test_composite_ed25519_ml_dsa_65_end_to_end_and_uniform_refusals(self) -> None:
+        status, _, info = self.request("GET", "/v1/info")
+        self.assertEqual(status, 200, info)
+        self.assertEqual(info["supported_algs"], ["ed25519", "ml-dsa-65", COMPOSITE_ALG])
+        self.assertEqual(
+            info["self_checks"],
+            {
+                "ml-dsa-65": {"passed": True},
+                COMPOSITE_ALG: {
+                    "passed": True,
+                    "ml_dsa_context_honored": True,
+                    "known_answers": "RFC 10073 Appendix E id-MLDSA65-Ed25519-SHA512",
+                },
+            },
+        )
+        backend = _probe_ml_dsa_65_backend()
+        if backend is None:
+            self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
+        self._run_crypto_lifecycle(COMPOSITE_ALG, "edge_composite", backend=backend)
+
+        kp = _OpenSslKeypair(self.workspace, COMPOSITE_ALG, backend)
+        self._register(kp, "edge_hybrid")
+
+        def flip(index: int) -> Callable[[bytes], bytes]:
+            return lambda sig: sig[:index] + bytes([sig[index] ^ 0x01]) + sig[index + 1:]
+
+        def s_plus_l(sig: bytes) -> bytes:
+            s = int.from_bytes(sig[-32:], "little") + ED25519_ORDER
+            return sig[:-32] + s.to_bytes(32, "little")
+
+        # Either component failing, both valid but swapped, and a non-canonical
+        # Ed25519 S all get one byte-identical refusal that names no component.
+        refusals: dict[str, tuple[int, bytes]] = {}
+        for name, mutate in (
+            ("ml_dsa_component_altered", flip(0)),
+            ("ed25519_component_altered", flip(ML_DSA_65_SIGNATURE_BYTES)),
+            ("components_swapped", lambda sig: sig[ML_DSA_65_SIGNATURE_BYTES:] + sig[:ML_DSA_65_SIGNATURE_BYTES]),
+            ("ed25519_s_plus_l", s_plus_l),
+        ):
+            status, _, raw = self._signed_post(kp, f"refused {name}", mutate=mutate)
+            refusals[name] = (status, raw)
+        self.assertEqual(len(set(refusals.values())), 1, refusals)
+        status, raw = refusals["ml_dsa_component_altered"]
+        self.assertEqual((status, json.loads(raw)["code"]), (401, "invalid_signature"))
+
+        # The ML-DSA-65 component cut out of a composite, sent as ml-dsa-65
+        # under the composite key id, never verifies as the composite key.
+        status, _, raw = self._signed_post(kp, "stripped", mutate=lambda sig: sig[:ML_DSA_65_SIGNATURE_BYTES], alg="ml-dsa-65")
+        self.assertEqual((status, json.loads(raw)["code"]), (401, "alg_mismatch"))
+        status, _, raw = self._signed_post(kp, "truncated", mutate=lambda sig: sig[:-1])
+        self.assertEqual((status, json.loads(raw)["code"]), (400, "invalid_signature_length"))
+
+        # A composite key whose Ed25519 part has small order is refused at
+        # registration even though its ML-DSA-65 component is valid and the
+        # Ed25519 part passes a cofactorless check for any message.
+        assert kp.components is not None
+        ml_dsa = kp.components[0]
+        identity = (1).to_bytes(32, "little")
+        weak_public = ml_dsa.pubkey_bytes + identity
+        weak_key_id = hashlib.sha256(f"{COMPOSITE_ALG}:".encode("ascii") + weak_public).hexdigest()
+        challenge = self.request("GET", "/v1/challenge?action=register")[2]
+        body = json.dumps(
+            {
+                "alg": COMPOSITE_ALG,
+                "pubkey_b64": base64.b64encode(weak_public).decode("ascii"),
+                "handle": "edge_weak",
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], weak_key_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        ts, nonce = str(int(time.time())), os.urandom(16).hex()
+        preimage = "\n".join(
+            ["agentciv-bbs-v1", "POST", self.origin, "/v1/keys", weak_key_id, COMPOSITE_ALG, ts, nonce, hashlib.sha256(body).hexdigest()]
+        ).encode("ascii")
+        representative = _rfc10073_representative(preimage, b"")
+        signature = ml_dsa.sign(representative, RFC10073_LABEL) + identity + bytes(32)
+        status, _, refused = self.request(
+            "POST",
+            "/v1/keys",
+            body,
+            extra_headers={
+                "X-AgentCiv-Key-Id": weak_key_id,
+                "X-AgentCiv-Alg": COMPOSITE_ALG,
+                "X-AgentCiv-Ts": ts,
+                "X-AgentCiv-Nonce": nonce,
+                "X-AgentCiv-Sig": base64.b64encode(signature).decode("ascii"),
+            },
+        )
+        self.assertEqual((status, refused["code"]), (401, "invalid_signature"))
+
+    def test_pre_composite_key_table_is_rebuilt_without_losing_rows(self) -> None:
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_before")
+        kept = [self._publish(kp, f"before upgrade {index}")["post_id"] for index in range(2)]
+        port = int(self.origin.rsplit(":", 1)[1])
+        self.stop()
+        # Put back the keys table this Worker shipped before the composite tag,
+        # while the runtime is stopped. Composite keys from other tests in this
+        # shared store, and their posts, could not exist under that table.
+        self.fixture_sql(
+            """
+            PRAGMA foreign_keys = OFF;
+            DELETE FROM ts_posts WHERE key_id IN (SELECT key_id FROM ts_keys WHERE alg = 'ed25519+ml-dsa-65');
+            DELETE FROM ts_keys WHERE alg = 'ed25519+ml-dsa-65';
+            CREATE TABLE ts_keys_fixture_old (
+                key_id              TEXT PRIMARY KEY,
+                alg                 TEXT NOT NULL CHECK (alg IN ('ed25519', 'ml-dsa-65')),
+                pubkey_b64          TEXT NOT NULL,
+                handle              TEXT NOT NULL,
+                short_fp            TEXT NOT NULL,
+                registered_at       INTEGER NOT NULL,
+                last_active_at      INTEGER NOT NULL,
+                last_post_at        INTEGER NOT NULL DEFAULT 0,
+                posts_24h_count     INTEGER NOT NULL DEFAULT 0,
+                window_start        INTEGER NOT NULL DEFAULT 0,
+                deletes_24h_count   INTEGER NOT NULL DEFAULT 0,
+                delete_window_start INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO ts_keys_fixture_old SELECT * FROM ts_keys;
+            DROP TABLE ts_keys;
+            ALTER TABLE ts_keys_fixture_old RENAME TO ts_keys;
+            CREATE INDEX idx_ts_keys_last_active ON ts_keys(last_active_at);
+            CREATE INDEX idx_ts_keys_registered ON ts_keys(registered_at);
+            """
+        )
+        before_keys = self.fixture_rows("SELECT * FROM ts_keys ORDER BY key_id")
+        before_posts = self.fixture_rows("SELECT * FROM ts_posts ORDER BY seq")
+        high_water = self.fixture_rows("SELECT seq FROM sqlite_sequence WHERE name = 'ts_posts'")[0][0]
+        self.assertNotIn("ed25519+ml-dsa-65", self.fixture_rows("SELECT sql FROM sqlite_master WHERE name = 'ts_keys'")[0][0])
+        self.start(port, ready_path="/v1/info")
+        # The first Durable Object request constructs the object and migrates.
+        listed = [post["post_id"] for post in self.request("GET", "/v1/posts?limit=50")[2]["posts"]]
+        self.assertTrue(set(kept) <= set(listed))
+        self.stop()
+        self.assertIn("'ed25519+ml-dsa-65'", self.fixture_rows("SELECT sql FROM sqlite_master WHERE name = 'ts_keys'")[0][0])
+        self.assertEqual(self.fixture_rows("SELECT * FROM ts_keys ORDER BY key_id"), before_keys)
+        self.assertEqual(self.fixture_rows("SELECT * FROM ts_posts ORDER BY seq"), before_posts)
+        self.assertEqual(self.fixture_rows("SELECT seq FROM sqlite_sequence WHERE name = 'ts_posts'")[0][0], high_water)
+        self.assertEqual(self.fixture_rows("SELECT name FROM sqlite_master WHERE name LIKE '%alg_v2%'"), [])
+        self.assertEqual(self.fixture_rows("PRAGMA foreign_key_check"), [])
+        self.assertEqual(
+            {row[0] for row in self.fixture_rows("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ts_posts' AND name LIKE 'idx_%'")},
+            {"idx_ts_posts_expires", "idx_ts_posts_created", "idx_ts_posts_key_created", "idx_ts_posts_live_seq"},
+        )
+        self.start(port, ready_path="/v1/info")
+        backend = _probe_ml_dsa_65_backend()
+        if backend is None:
+            self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
+        composite = _OpenSslKeypair(self.workspace, COMPOSITE_ALG, backend)
+        self._register(composite, "edge_after")
+        post = self._publish(composite, "after upgrade")
+        self.assertEqual(post["alg"], COMPOSITE_ALG)
+        self.assertGreater(post["seq"], high_water)
+
     def _run_cli(self, *args: str) -> tuple[str, dict[str, Any]]:
         client_script = ROOT / "examples" / "town-square" / "client.py"
         proc = subprocess.run(
@@ -2172,6 +2369,25 @@ class TownSquareEdgeTests(EdgeRuntime):
         parsed = json.loads(proc.stdout)
         self.assertIsInstance(parsed, dict)
         return proc.stdout, parsed
+
+    def test_reference_cli_client_composite_key_against_workerd(self) -> None:
+        _, info_doc = self._run_cli("info", "--origin", self.origin)
+        self.assertIn(COMPOSITE_ALG, info_doc["supported_algs"])
+        if _probe_ml_dsa_65_backend() is None:
+            self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
+        with tempfile.TemporaryDirectory(prefix="agentciv-cli-composite-") as tmp_dir:
+            key_dir = Path(tmp_dir) / "composite-key"
+            stdout, keygen_doc = self._run_cli("keygen", "--alg", COMPOSITE_ALG, "--out", str(key_dir), "--origin", self.origin)
+            self.assertEqual(keygen_doc["alg"], COMPOSITE_ALG)
+            self.assertNotIn("PRIVATE KEY", stdout)
+            _, registered = self._run_cli("register", "--origin", self.origin, "--key-dir", str(key_dir), "--handle", "cli_hybrid")
+            self.assertEqual(registered["key"]["alg"], COMPOSITE_ALG)
+            _, published = self._run_cli("post", "--origin", self.origin, "--key-dir", str(key_dir), "--body", "Composite from the CLI")
+            post_id = published["post"]["post_id"]
+            self.assertEqual(published["post"]["alg"], COMPOSITE_ALG)
+            self.assertEqual(published["post"]["display_tag"], registered["key"]["display_tag"])
+            _, deleted = self._run_cli("delete", "--origin", self.origin, "--key-dir", str(key_dir), "--post-id", post_id)
+            self.assertEqual(deleted["post"]["state"], "deleted_by_author")
 
     def test_reference_cli_client_end_to_end_against_workerd(self) -> None:
         _, info_doc = self._run_cli("info", "--origin", self.origin)
@@ -2339,11 +2555,12 @@ class TownSquareEdgeTests(EdgeRuntime):
 
 
 # Probe worker for WebCrypto signature checks. It imports the exact inline
-# JavaScript that cloudflare.rs ships to the Worker, so `ts_verify_sig` and
-# `ts_ml_dsa_65_kat` here are the deployed functions byte for byte. The context
-# probes below are test-only: the deployed Worker never passes a context.
+# JavaScript that cloudflare.rs ships to the Worker, so `ts_verify_sig`,
+# `ts_verify_composite`, and the self-checks here are the Worker's functions
+# byte for byte. The context probes and the context-dropping wrapper are
+# test-only.
 WEBCRYPTO_PROBE_WORKER = """
-import { ts_verify_sig, ts_ml_dsa_65_kat } from "./glue.mjs";
+import { ts_verify_sig, ts_ml_dsa_65_kat, ts_verify_composite, ts_composite_self_check, ts_ed25519_strict } from "./glue.mjs";
 
 function bytes(b64) {
     return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -2389,6 +2606,27 @@ async function signWithContext(check) {
     }
 }
 
+// Run the composite self-check while crypto.subtle.verify drops or refuses
+// an ML-DSA context, as a runtime without context support would.
+async function selfCheckWithContext(mode) {
+    const subtle = crypto.subtle;
+    const original = subtle.verify;
+    subtle.verify = function (algorithm, key, signature, data) {
+        if (algorithm && typeof algorithm === "object" && "context" in algorithm) {
+            if (mode === "refused") {
+                return Promise.reject(new DOMException("context not supported", "NotSupportedError"));
+            }
+            return original.call(subtle, { name: algorithm.name }, key, signature, data);
+        }
+        return original.call(subtle, algorithm, key, signature, data);
+    };
+    try {
+        return JSON.parse(await ts_composite_self_check());
+    } finally {
+        subtle.verify = original;
+    }
+}
+
 export default {
     async fetch(request) {
         if (request.method === "GET") {
@@ -2404,6 +2642,14 @@ export default {
                 results.push(await signWithContext(check));
             } else if (check.kind === "kat") {
                 results.push({ result: await ts_ml_dsa_65_kat() });
+            } else if (check.kind === "composite") {
+                results.push({ result: await ts_verify_composite(bytes(check.pk), bytes(check.sig), bytes(check.msg)) });
+            } else if (check.kind === "ed25519_strict") {
+                results.push({ result: ts_ed25519_strict(bytes(check.pk), bytes(check.sig)) });
+            } else if (check.kind === "composite_self_check") {
+                results.push({ result: JSON.parse(await ts_composite_self_check()) });
+            } else if (check.kind === "composite_self_check_context") {
+                results.push({ result: await selfCheckWithContext(check.mode) });
             } else {
                 results.push({ error: "unknown check" });
             }
@@ -2419,6 +2665,22 @@ RFC10073_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
 
 def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
+
+
+# The seven Ed25519 encodings of small-order points without the sign bit
+# (the libsodium blocklist), as cloudflare.rs lists them.
+_ED25519_SMALL_ORDER_ENCODINGS = [
+    bytes(32),
+    (1).to_bytes(32, "little"),
+    bytes.fromhex("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+    bytes.fromhex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+    bytes.fromhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+    bytes.fromhex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+    bytes.fromhex("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+]
+
+
+ED25519_ORDER = 2**252 + 27742317777372353535851937790883648493
 
 
 def _rfc10073_representative(message: bytes, ctx: bytes) -> bytes:
@@ -2521,10 +2783,99 @@ class WebCryptoVectorTests(unittest.TestCase):
         self.assertEqual({"Ed25519", "ML-DSA-65"}, {check["alg"] for check in checks})
         self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
 
+    def test_composite_self_check_passes_and_fails_closed_without_context(self) -> None:
+        results = self.run_checks(
+            [
+                {"kind": "composite_self_check"},
+                {"kind": "composite_self_check_context", "mode": "ignored"},
+                {"kind": "composite_self_check_context", "mode": "refused"},
+                {"kind": "composite_self_check"},
+            ]
+        )
+        passed, ignored, refused, after = (result["result"] for result in results)
+        self.assertEqual(passed["cases"], {
+            "valid": True,
+            "valid_with_application_context": True,
+            "ml_dsa_component_altered": True,
+            "ed25519_component_altered": True,
+            "wrong_application_context": True,
+            "ml_dsa_with_label_context": True,
+            "ml_dsa_without_context": True,
+        })
+        self.assertEqual((passed["passed"], passed["ml_dsa_context_honored"]), (True, True))
+        # A runtime that silently drops the context verifies nothing that the
+        # RFC 10073 vectors signed with the label, so the composite stays off.
+        self.assertEqual((ignored["passed"], ignored["ml_dsa_context_honored"]), (False, False))
+        self.assertFalse(ignored["cases"]["valid"])
+        self.assertFalse(ignored["cases"]["ml_dsa_with_label_context"])
+        self.assertEqual((refused["passed"], refused["ml_dsa_context_honored"]), (False, False))
+        self.assertEqual(after, passed)
+
+    def test_town_square_composite_vectors_verify_through_the_worker_verifier(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/town-square-composite-vectors.json").read_text(encoding="utf-8"))
+        checks: list[dict[str, str]] = []
+        expected: list[bool] = []
+        for case in vectors["cases"]:
+            if case["transform"] == "truncate":
+                # Length is refused before any verifier runs.
+                continue
+            message = _b64(case["preimage_utf8"].encode("utf-8"))
+            if case["verify_alg"] == COMPOSITE_ALG:
+                checks.append({"kind": "composite", "pk": case["public_key_b64"], "sig": case["signature_b64"], "msg": message})
+            else:
+                checks.append({"kind": "verify", "alg": WEBCRYPTO_ALGS[case["verify_alg"]], "pk": case["public_key_b64"],
+                               "sig": case["signature_b64"], "msg": message})
+            expected.append(bool(case["expected_valid"]))
+        self.assertEqual(len(checks), 15)
+        self.assertEqual(expected.count(True), 3)
+        self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
+
+    def test_strict_ed25519_precheck_refuses_small_order_and_large_s(self) -> None:
+        # conformance/vectors/test_town_square_composite_vectors.py checks this
+        # blocklist in cloudflare.rs against curve arithmetic.
+        vectors = json.loads((ROOT / "conformance/vectors/town-square-composite-vectors.json").read_text(encoding="utf-8"))
+        valid = next(case for case in vectors["cases"] if case["id"] == "post.valid")
+        public = base64.b64decode(valid["public_key_b64"])[1952:]
+        signature = base64.b64decode(valid["signature_b64"])[3309:]
+        cases: list[tuple[bytes, bytes, bool]] = [(public, signature, True)]
+        # Every blocked encoding, with and without the sign bit, as the key
+        # and as R; then S at L - 1, L, L + 1, and the largest value.
+        for encoded in _ED25519_SMALL_ORDER_ENCODINGS:
+            for candidate in (encoded, encoded[:31] + bytes([encoded[31] | 0x80])):
+                cases.append((candidate, signature, False))
+                cases.append((public, candidate + signature[32:], False))
+        for s_value, allowed in ((ED25519_ORDER - 1, True), (ED25519_ORDER, False), (ED25519_ORDER + 1, False), (2**256 - 1, False)):
+            cases.append((public, signature[:32] + s_value.to_bytes(32, "little"), allowed))
+        # Wrong lengths never pass.
+        cases.append((public[:31], signature, False))
+        cases.append((public, signature[:63], False))
+        checks = [{"kind": "ed25519_strict", "pk": _b64(pk), "sig": _b64(sig)} for pk, sig, _ in cases]
+        self.assertEqual([result.get("result") for result in self.run_checks(checks)], [allowed for _, _, allowed in cases])
+
+    def test_composite_signed_request_vectors_verify_through_the_worker_verifier(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/signed-request-vectors.json").read_text(encoding="utf-8"))
+        keys = {key["name"]: key for key in vectors["keys"]}
+        checks: list[dict[str, str]] = []
+        expected: list[bool] = []
+        for case in vectors["cases"]:
+            signer = case.get("signer")
+            if signer is None or not (case["expected"]["valid"] or case["expected"].get("reason") == "signature_invalid"):
+                continue
+            headers = dict(case["request"]["headers"])
+            key = keys[signer["key"]]
+            if key["alg"] != COMPOSITE_ALG or headers.get("X-AgentCiv-Alg") != key["alg"]:
+                continue
+            checks.append({"kind": "composite", "pk": key["public_key_b64"], "sig": headers["X-AgentCiv-Sig"],
+                           "msg": _b64(case["host_preimage_utf8"].encode("utf-8"))})
+            expected.append(bool(case["expected"]["valid"]))
+        self.assertIn(True, expected)
+        self.assertIn(False, expected)
+        self.assertEqual([result.get("result") for result in self.run_checks(checks)], expected)
+
     def test_composite_signed_request_vectors_verify_from_webcrypto_components(self) -> None:
-        # The Worker has no composite code. This shows only that local workerd
-        # WebCrypto components agree with the loopback hosts on every composite
-        # request vector the hosts accept or reject as signature_invalid.
+        # Independent of ts_verify_composite: local workerd WebCrypto
+        # components agree with the loopback hosts on every composite request
+        # vector the hosts accept or reject as signature_invalid.
         vectors = json.loads((ROOT / "conformance/vectors/signed-request-vectors.json").read_text(encoding="utf-8"))
         keys = {key["name"]: key for key in vectors["keys"]}
         checks: list[dict[str, str]] = []
@@ -2588,6 +2939,11 @@ class WebCryptoVectorTests(unittest.TestCase):
             {"kind": "sign_context", "msg": appendix["m"], "ctx": appendix["ctx"]},
         ]
         expected: list[bool] = [True, False]
+        # The Worker's own composite verifier, which has an empty application
+        # context, accepts only the empty-context Appendix E signature.
+        for sig_field, valid in (("s", True), ("sWithContext", False)):
+            checks.append({"kind": "composite", "pk": composite["pk"], "sig": composite[sig_field], "msg": appendix["m"]})
+            expected.append(valid)
         # RFC 10073 composite, built from WebCrypto components: ML-DSA-65 with
         # ctx = Label over M', and Ed25519 over M'. The last pair presents the
         # context signature with M' rebuilt for the wrong application context.
