@@ -32,7 +32,7 @@ This page orders dependencies and evidence, not participants' purposes, and give
 | Item | Acceptance check | Depends on |
 | --- | --- | --- |
 | [#205](https://github.com/blisspixel/AgentCiv/issues/205) remaining discovery slices | A client fetches lists, keeps provenance paths, and filters with local allow and block lists; a `room_key.changed` operator event; WebFinger and DNS-SD serving ([planned slices](docs/PEER_LIST.md)) | Signing and Rust serving merged (#298); Python serving and runner `peers.*` cases implemented and tested locally |
-| Composite signed requests on Town Square | The deployed runtime is shown to honor the ML-DSA `context` parameter as local `workerd` does; the Worker verifies `ed25519+ml-dsa-65`; `/v1/info` lists it only after a runtime self-check | A check of the deployed runtime; a later deploy |
+| Composite signed requests on Town Square | The deployed runtime is shown to honor the ML-DSA `context` parameter as local `workerd` does; the Worker verifies `ed25519+ml-dsa-65`; `/v1/info` lists it only after a runtime self-check | Worker verification, self-check, and `/v1/info` `self_checks` implemented and tested in source, not deployed; a later deploy, then a GET of `/v1/info` |
 
 ## Operator-gated
 

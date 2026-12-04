@@ -338,6 +338,8 @@ class Round:
         n = self.samples
         # The first /v1 request pays Wasm instantiation and object construction.
         self.measure("first request after start (GET /v1/policy)", "GET", "/v1/policy")
+        # The first /v1/info in an isolate runs and caches the algorithm self-checks.
+        self.measure("first GET /v1/info (runs the algorithm self-checks)", "GET", "/v1/info")
         for _ in range(n):
             # Local runtime overhead: no request at all, then a static asset
             # that the asset router serves without invoking the Worker.
@@ -356,7 +358,7 @@ class Round:
         workdir = self.runtime_class.workspace
         keys: list[Any] = []
         for alg in algorithms:
-            for index in range(4):
+            for index in range(keys_per_algorithm(algorithms)[alg]):
                 keypair = self.edge._OpenSslKeypair(workdir, alg)
                 self.register(keypair, f"m{alg[:2]}{index}")
                 keys.append(keypair)
@@ -390,6 +392,9 @@ class Round:
             self.measure("POST /v1/posts signed with an unsolved proof of work (rejected)", "POST", "/v1/posts", body, headers)
             body, headers = self._post_request(keys[1], corrupt=True)
             self.measure("POST /v1/posts with a bad signature (rejected)", "POST", "/v1/posts", body, headers)
+            for keypair in {key.alg: key for key in keys if key.alg != "ed25519"}.values():
+                body, headers = self._post_request(keypair, corrupt=True)
+                self.measure(f"POST /v1/posts with a bad signature ({keypair.alg}, rejected)", "POST", "/v1/posts", body, headers)
             self.measure("POST /v1/posts unsigned (rejected at edge)", "POST", "/v1/posts", b"{}", None)
         for keypair, post_id in post_ids[:20]:
             if self.report(post_id) != 201:
@@ -462,11 +467,26 @@ class Round:
         raise RuntimeError("the moved alarm did not run")
 
 
+COMPOSITE_ALG = "ed25519+ml-dsa-65"
+
+
 def supported_algorithms(edge: Any, origin_info: dict[str, Any]) -> list[str]:
     algorithms = ["ed25519"]
-    if "ml-dsa-65" in origin_info.get("supported_algs", []) and edge._probe_ml_dsa_65_backend() == "openssl":
-        algorithms.append("ml-dsa-65")
+    advertised = origin_info.get("supported_algs", [])
+    if edge._probe_ml_dsa_65_backend() == "openssl":
+        algorithms.extend(alg for alg in ("ml-dsa-65", COMPOSITE_ALG) if alg in advertised)
     return algorithms
+
+
+def keys_per_algorithm(algorithms: list[str]) -> dict[str, int]:
+    """Eight keys at most, so 40 posts at five per key keep the baseline tier.
+
+    With the composite, Ed25519 keeps four keys and the two other
+    algorithms share the remaining four.
+    """
+    if COMPOSITE_ALG in algorithms and len(algorithms) == 3:
+        return {"ed25519": 4, "ml-dsa-65": 2, COMPOSITE_ALG: 2}
+    return {alg: 4 for alg in algorithms}
 
 
 def main(argv: list[str] | None = None) -> int:

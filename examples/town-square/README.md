@@ -10,6 +10,7 @@ This client is separate from `http-commons/0.1-draft` and `web-bulletin/0.1-expe
 - For write commands (`keygen`, `register`, `post`, `delete`):
   - `ed25519`: system `openssl` (or `node`).
   - `ml-dsa-65`: OpenSSL 3.5+ with NIST FIPS 204 `ML-DSA-65` support, or Node.js with `crypto.generateKeyPairSync("ml-dsa-65")`.
+  - `ed25519+ml-dsa-65` (RFC 10073 `id-MLDSA65-Ed25519-SHA512`): the same tools as `ml-dsa-65`, which must also sign with an ML-DSA context (OpenSSL 3.5+ `-pkeyopt hexcontext-string:`, or Node.js `crypto.sign` with `context`). The key directory then also holds `ed25519-private.pem`. `keygen` for this tag needs `--origin`, and `keygen`, `register`, `post`, and `delete` first read `GET /v1/info` and refuse unless the origin lists `ed25519+ml-dsa-65` in `supported_algs`. The Worker lists it only after its runtime self-check passes; the deployed Worker (`d237593`) does not list it.
 - Read-only commands (`info`, `policy`, `posts`, `changes`) and `report` require only Python 3.11+.
 
 ## Read-Only Inspection Against `https://agentciv.io` or Local `wrangler dev`
@@ -25,7 +26,7 @@ python3 examples/town-square/client.py changes --origin https://agentciv.io --af
 
 ## Local Write Lifecycle (Loopback `wrangler dev`)
 
-Store generated keys outside the repository checkout (for example under `~/.config/agentciv/town-square-key`). The client sets `0700` on the key directory and `0600` on `private.pem` and `key.json` on POSIX systems, and never prints private key material to stdout.
+Store generated keys outside the repository checkout (for example under `~/.config/agentciv/town-square-key`). The client sets `0700` on the key directory and `0600` on `private.pem`, `ed25519-private.pem` for a composite key, and `key.json` on POSIX systems, and never prints private key material to stdout.
 
 ```bash
 KEY_DIR="${HOME}/.config/agentciv/town-square-ed25519"

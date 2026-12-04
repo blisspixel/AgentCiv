@@ -4,6 +4,8 @@ AgentCiv Ephemeral PQ Town Square BBS (`ephemeral-bbs/0.1-draft`).
 
 Uses only the Python standard library plus optional system `openssl` or `node`
 executables for Ed25519 and NIST FIPS 204 ML-DSA-65 key generation and signing.
+An `ed25519+ml-dsa-65` key (RFC 10073 id-MLDSA65-Ed25519-SHA512) holds one key
+of each and is generated or used only when the origin's `/v1/info` lists it.
 """
 from __future__ import annotations
 
@@ -40,15 +42,23 @@ USER_AGENT = (
     "AgentCivTownSquareClient/0.1 (+https://github.com/blisspixel/AgentCiv)"
 )
 
-SUPPORTED_ALGS = ("ed25519", "ml-dsa-65")
+COMPOSITE_ALG = "ed25519+ml-dsa-65"
+SUPPORTED_ALGS = ("ed25519", "ml-dsa-65", COMPOSITE_ALG)
 PUBKEY_LENGTHS: dict[str, int] = {
     "ed25519": 32,
     "ml-dsa-65": 1_952,
+    COMPOSITE_ALG: 1_984,
 }
 SIG_LENGTHS: dict[str, int] = {
     "ed25519": 64,
     "ml-dsa-65": 3_309,
+    COMPOSITE_ALG: 3_373,
 }
+# RFC 10073: M' = Prefix || Label || len(ctx) || ctx || SHA-512(M); the
+# ML-DSA-65 component signs M' with the Label as its FIPS 204 context.
+RFC10073_PREFIX = b"CompositeAlgorithmSignatures2025"
+RFC10073_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+COMPOSITE_ED25519_KEY_FILE = "ed25519-private.pem"
 REPORT_REASONS = (
     "illegal",
     "harassment",
@@ -93,6 +103,14 @@ class KeyMetadata:
     short_fp: str
     pubkey_b64: str
     private_key_file: str
+    # The Ed25519 component's private key, for `ed25519+ml-dsa-65` only;
+    # `private_key_file` then holds the ML-DSA-65 component.
+    ed25519_private_key_file: str | None = None
+
+
+def composite_message_representative(message: bytes) -> bytes:
+    """RFC 10073 `M'` for id-MLDSA65-Ed25519-SHA512 with an empty application context."""
+    return RFC10073_PREFIX + RFC10073_LABEL + b"\x00" + hashlib.sha512(message).digest()
 
 
 class _RefuseRedirect(HTTPRedirectHandler):
@@ -354,6 +372,9 @@ def build_preimage(
 
 def _probe_backend(alg: str) -> str:
     """Select an available local signing backend (`openssl` or `node`) for `alg`."""
+    if alg == COMPOSITE_ALG:
+        # Both backends that can sign ML-DSA-65 with a context also sign Ed25519.
+        return _probe_backend("ml-dsa-65")
     openssl = shutil.which("openssl")
     if openssl is not None:
         openssl_alg = "ED25519" if alg == "ed25519" else "ML-DSA-65"
@@ -426,36 +447,10 @@ def _resolve_private_key_path(key_dir: Path, private_key_file: str) -> Path:
     return priv_path
 
 
-def generate_keypair(
-    alg: str,
-    out_dir: Path,
-    *,
-    force: bool = False,
-    backend: str | None = None,
-) -> KeyMetadata:
-    """Generate a keypair into `out_dir` with owner-only (`0700`/`0600`) permissions."""
-    if alg not in SUPPORTED_ALGS:
-        raise ValueError(f"unsupported algorithm: {alg}")
-
-    selected_backend = backend if backend is not None else _probe_backend(alg)
-    resolved_out = out_dir.resolve()
-    resolved_out.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _chmod_owner_only(resolved_out, 0o700)
-
-    priv_path = resolved_out / "private.pem"
-    meta_path = resolved_out / "key.json"
-    if not force and (
-        priv_path.exists()
-        or priv_path.is_symlink()
-        or meta_path.exists()
-        or meta_path.is_symlink()
-    ):
-        raise ClientError(
-            f"key files already exist in {resolved_out}; pass --force to overwrite"
-        )
-
+def _generate_component(alg: str, priv_path: Path, backend: str) -> bytes:
+    """Write one private key to `priv_path` and return its raw public key."""
     pk_len = PUBKEY_LENGTHS[alg]
-    if selected_backend == "openssl":
+    if backend == "openssl":
         openssl = shutil.which("openssl")
         if openssl is None:
             raise ClientError("openssl executable not found")
@@ -488,7 +483,7 @@ def generate_keypair(
                 f"openssl pubkey extraction failed: {pub_proc.stderr.decode('utf-8', errors='replace').strip()}"
             )
         pubkey_bytes = pub_proc.stdout[-pk_len:]
-    elif selected_backend == "node":
+    elif backend == "node":
         node = shutil.which("node")
         if node is None:
             raise ClientError("node executable not found")
@@ -514,8 +509,49 @@ def generate_keypair(
         _write_private_bytes(priv_path, generated["pem"].encode("utf-8"))
         pubkey_bytes = base64.b64decode(generated["pubkey_b64"])
     else:
-        raise ValueError(f"unsupported backend: {selected_backend}")
+        raise ValueError(f"unsupported backend: {backend}")
 
+    if len(pubkey_bytes) != pk_len:
+        raise ClientError(f"unexpected {alg} public key length: {len(pubkey_bytes)}")
+    return pubkey_bytes
+
+
+def generate_keypair(
+    alg: str,
+    out_dir: Path,
+    *,
+    force: bool = False,
+    backend: str | None = None,
+) -> KeyMetadata:
+    """Generate a keypair into `out_dir` with owner-only (`0700`/`0600`) permissions."""
+    if alg not in SUPPORTED_ALGS:
+        raise ValueError(f"unsupported algorithm: {alg}")
+
+    selected_backend = backend if backend is not None else _probe_backend(alg)
+    resolved_out = out_dir.resolve()
+    resolved_out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _chmod_owner_only(resolved_out, 0o700)
+
+    priv_path = resolved_out / "private.pem"
+    ed_priv_path = resolved_out / COMPOSITE_ED25519_KEY_FILE
+    meta_path = resolved_out / "key.json"
+    if not force and any(
+        path.exists() or path.is_symlink() for path in (priv_path, ed_priv_path, meta_path)
+    ):
+        raise ClientError(
+            f"key files already exist in {resolved_out}; pass --force to overwrite"
+        )
+
+    if alg == COMPOSITE_ALG:
+        pubkey_bytes = _generate_component("ml-dsa-65", priv_path, selected_backend)
+        pubkey_bytes += _generate_component("ed25519", ed_priv_path, selected_backend)
+        ed25519_private_key_file: str | None = COMPOSITE_ED25519_KEY_FILE
+    else:
+        pubkey_bytes = _generate_component(alg, priv_path, selected_backend)
+        ed25519_private_key_file = None
+        # A stale Ed25519 component from an overwritten composite key goes too.
+        if ed_priv_path.is_file() and not ed_priv_path.is_symlink():
+            ed_priv_path.unlink()
     pubkey_b64 = base64.b64encode(pubkey_bytes).decode("ascii")
     key_id = compute_key_id(alg, pubkey_bytes)
     short_fp = compute_short_fp(alg, pubkey_bytes)
@@ -526,6 +562,7 @@ def generate_keypair(
         short_fp=short_fp,
         pubkey_b64=pubkey_b64,
         private_key_file="private.pem",
+        ed25519_private_key_file=ed25519_private_key_file,
     )
     meta_doc = {
         "contract": CONTRACT_VERSION,
@@ -536,6 +573,8 @@ def generate_keypair(
         "pubkey_b64": meta.pubkey_b64,
         "private_key_file": meta.private_key_file,
     }
+    if meta.ed25519_private_key_file is not None:
+        meta_doc["ed25519_private_key_file"] = meta.ed25519_private_key_file
     _write_private_bytes(
         meta_path,
         (json.dumps(meta_doc, indent=2) + "\n").encode("utf-8"),
@@ -568,6 +607,14 @@ def load_key_metadata(key_dir: Path) -> KeyMetadata:
         raise ClientError("short_fp in key.json does not match pubkey_b64")
 
     _resolve_private_key_path(resolved_dir, private_key_file)
+    ed25519_private_key_file: str | None = None
+    if alg == COMPOSITE_ALG:
+        ed25519_private_key_file = str(raw.get("ed25519_private_key_file", COMPOSITE_ED25519_KEY_FILE))
+        if ed25519_private_key_file == private_key_file:
+            raise ClientError("composite key components must be separate files")
+        _resolve_private_key_path(resolved_dir, ed25519_private_key_file)
+    elif "ed25519_private_key_file" in raw:
+        raise ClientError(f"ed25519_private_key_file is only for {COMPOSITE_ALG} keys")
 
     return KeyMetadata(
         alg=alg,
@@ -576,13 +623,19 @@ def load_key_metadata(key_dir: Path) -> KeyMetadata:
         short_fp=short_fp,
         pubkey_b64=pubkey_b64,
         private_key_file=private_key_file,
+        ed25519_private_key_file=ed25519_private_key_file,
     )
 
 
-def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
-    """Sign `preimage` using the private key stored in `key_dir`."""
-    resolved_dir = key_dir.resolve()
-    priv_path = _resolve_private_key_path(resolved_dir, meta.private_key_file)
+def _sign_component(
+    resolved_dir: Path,
+    backend: str,
+    private_key_file: str,
+    message: bytes,
+    context: bytes = b"",
+) -> bytes:
+    """Sign `message` with one private key; `context` is the FIPS 204 context for ML-DSA."""
+    priv_path = _resolve_private_key_path(resolved_dir, private_key_file)
     fd, tmp_name = tempfile.mkstemp(prefix="ts-msg-", dir=str(resolved_dir))
     msg_path = Path(tmp_name).resolve()
     try:
@@ -590,13 +643,14 @@ def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
             fd = -1
-            handle.write(preimage)
+            handle.write(message)
         _chmod_owner_only(msg_path, 0o600)
 
-        if meta.backend == "openssl":
+        if backend == "openssl":
             openssl = shutil.which("openssl")
             if openssl is None:
                 raise ClientError("openssl executable not found for signing")
+            context_options = ["-pkeyopt", f"hexcontext-string:{context.hex()}"] if context else []
             proc = subprocess.run(
                 [
                     openssl,
@@ -607,6 +661,7 @@ def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
                     "-rawin",
                     "-in",
                     str(msg_path),
+                    *context_options,
                 ],
                 check=False,
                 capture_output=True,
@@ -615,21 +670,22 @@ def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
                 raise ClientError(
                     f"openssl signing failed: {proc.stderr.decode('utf-8', errors='replace').strip()}"
                 )
-            sig = proc.stdout
-        elif meta.backend == "node":
+            return proc.stdout
+        if backend == "node":
             node = shutil.which("node")
             if node is None:
                 raise ClientError("node executable not found for signing")
             script = (
                 'const crypto = require("crypto");'
                 'const fs = require("fs");'
-                'const [keyPath, msgPath] = process.argv.slice(1);'
+                'const [keyPath, msgPath, contextHex] = process.argv.slice(1);'
                 'const key = crypto.createPrivateKey(fs.readFileSync(keyPath));'
-                'const sig = crypto.sign(null, fs.readFileSync(msgPath), key);'
+                'const options = contextHex ? { key, context: Buffer.from(contextHex, "hex") } : key;'
+                'const sig = crypto.sign(null, fs.readFileSync(msgPath), options);'
                 'process.stdout.write(sig);'
             )
             proc = subprocess.run(
-                [node, "-e", script, "--", str(priv_path), str(msg_path)],
+                [node, "-e", script, "--", str(priv_path), str(msg_path), context.hex()],
                 check=False,
                 capture_output=True,
             )
@@ -637,13 +693,32 @@ def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
                 raise ClientError(
                     f"node signing failed: {proc.stderr.decode('utf-8', errors='replace').strip()}"
                 )
-            sig = proc.stdout
-        else:
-            raise ClientError(f"unsupported key backend: {meta.backend}")
+            return proc.stdout
+        raise ClientError(f"unsupported key backend: {backend}")
     finally:
         if fd >= 0:
             os.close(fd)
         msg_path.unlink(missing_ok=True)
+
+
+def sign_preimage(key_dir: Path, meta: KeyMetadata, preimage: bytes) -> bytes:
+    """Sign `preimage` using the private key, or composite components, in `key_dir`."""
+    resolved_dir = key_dir.resolve()
+    if meta.alg == COMPOSITE_ALG:
+        if meta.ed25519_private_key_file is None:
+            raise ClientError(f"{COMPOSITE_ALG} key metadata names no Ed25519 component")
+        representative = composite_message_representative(preimage)
+        ml_dsa_sig = _sign_component(
+            resolved_dir, meta.backend, meta.private_key_file, representative, RFC10073_LABEL
+        )
+        ed_sig = _sign_component(
+            resolved_dir, meta.backend, meta.ed25519_private_key_file, representative
+        )
+        if (len(ml_dsa_sig), len(ed_sig)) != (SIG_LENGTHS["ml-dsa-65"], SIG_LENGTHS["ed25519"]):
+            raise ClientError(f"unexpected {COMPOSITE_ALG} component signature lengths")
+        sig = ml_dsa_sig + ed_sig
+    else:
+        sig = _sign_component(resolved_dir, meta.backend, meta.private_key_file, preimage)
 
     expected_sig_len = SIG_LENGTHS[meta.alg]
     if len(sig) != expected_sig_len:
@@ -829,7 +904,34 @@ def cmd_policy(origin: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict
     return _require_ok_json(status, payload, (200,))
 
 
-def cmd_keygen(alg: str, out_dir: Path, *, force: bool = False) -> dict[str, Any]:
+def require_advertised_alg(
+    origin: str, alg: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> None:
+    """Refuse to use `ed25519+ml-dsa-65` unless the origin's `/v1/info` lists it.
+
+    The Worker lists the composite only after its runtime self-check passes.
+    """
+    if alg != COMPOSITE_ALG:
+        return
+    info = cmd_info(origin, timeout=timeout)
+    advertised = info.get("supported_algs")
+    if not isinstance(advertised, list) or alg not in advertised:
+        raise ClientError(f"{origin} does not advertise {alg} in /v1/info supported_algs")
+
+
+def cmd_keygen(
+    alg: str,
+    out_dir: Path,
+    *,
+    force: bool = False,
+    origin: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    if alg == COMPOSITE_ALG:
+        if origin is None:
+            raise ClientError(f"--origin is required for {alg} so the client can check that it is advertised")
+        canonical_origin, _ = validate_origin(origin)
+        require_advertised_alg(canonical_origin, alg, timeout=timeout)
     meta = generate_keypair(alg, out_dir, force=force)
     # Never print private key material to stdout.
     return {
@@ -852,6 +954,7 @@ def cmd_register(
     canonical_origin, _ = validate_origin(origin)
     validate_handle(handle)
     meta = load_key_metadata(key_dir)
+    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
     challenge_token, difficulty_bits = fetch_challenge(
         canonical_origin, "register", timeout=timeout
     )
@@ -902,6 +1005,7 @@ def cmd_post(
 ) -> dict[str, Any]:
     canonical_origin, _ = validate_origin(origin)
     meta = load_key_metadata(key_dir)
+    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
     resolved_post_id = str(uuid.uuid4()) if post_id is None else post_id
     validate_uuid(resolved_post_id, "post_id")
     if parent_id is not None:
@@ -954,6 +1058,7 @@ def cmd_delete(
     canonical_origin, _ = validate_origin(origin)
     validate_uuid(post_id, "post_id")
     meta = load_key_metadata(key_dir)
+    require_advertised_alg(canonical_origin, meta.alg, timeout=timeout)
     path = f"/v1/posts/{post_id}"
     headers = build_signed_headers(
         key_dir,
@@ -1212,10 +1317,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_policy = sub.add_parser("policy", help="Fetch GET /v1/policy")
     add_common_http(p_policy)
 
-    p_keygen = sub.add_parser("keygen", help="Generate a local Ed25519 or ML-DSA-65 keypair")
+    p_keygen = sub.add_parser(
+        "keygen", help="Generate a local Ed25519, ML-DSA-65, or ed25519+ml-dsa-65 keypair"
+    )
     p_keygen.add_argument("--alg", required=True, choices=SUPPORTED_ALGS)
     p_keygen.add_argument("--out", required=True, type=Path, help="Output directory for key material")
     p_keygen.add_argument("--force", action="store_true", help="Overwrite existing key files")
+    p_keygen.add_argument(
+        "--origin",
+        default=None,
+        help=f"Required for {COMPOSITE_ALG}: generate only if this origin's /v1/info lists it",
+    )
+    p_keygen.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
 
     p_reg = sub.add_parser("register", help="Register a generated public key via POST /v1/keys")
     add_common_http(p_reg)
@@ -1297,7 +1410,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "policy":
             result = cmd_policy(args.origin, timeout=args.timeout)
         elif args.command == "keygen":
-            result = cmd_keygen(args.alg, args.out, force=args.force)
+            result = cmd_keygen(
+                args.alg, args.out, force=args.force, origin=args.origin, timeout=args.timeout
+            )
         elif args.command == "register":
             result = cmd_register(
                 args.origin,

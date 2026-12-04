@@ -71,6 +71,9 @@ pub const ED25519_PUBKEY_LEN: usize = 32;
 pub const ED25519_SIG_LEN: usize = 64;
 pub const ML_DSA_65_PUBKEY_LEN: usize = 1_952;
 pub const ML_DSA_65_SIG_LEN: usize = 3_309;
+/// RFC 10073 `id-MLDSA65-Ed25519-SHA512`: the ML-DSA-65 part, then the Ed25519 part.
+pub const COMPOSITE_PUBKEY_LEN: usize = ML_DSA_65_PUBKEY_LEN + ED25519_PUBKEY_LEN;
+pub const COMPOSITE_SIG_LEN: usize = ML_DSA_65_SIG_LEN + ED25519_SIG_LEN;
 
 pub const RESERVED_HANDLES: &[&str] = &[
     "abuse",
@@ -293,28 +296,37 @@ pub enum Algorithm {
     Ed25519,
     #[serde(rename = "ml-dsa-65")]
     MlDsa65,
+    /// RFC 10073 composite `id-MLDSA65-Ed25519-SHA512` with an empty
+    /// application context. Both components must verify, and the Ed25519
+    /// component is checked strictly.
+    #[serde(rename = "ed25519+ml-dsa-65")]
+    Ed25519MlDsa65,
 }
 
 impl Algorithm {
+    /// Every algorithm tag this contract defines, in `supported_algs` order.
+    pub const ALL: [Self; 3] = [Self::Ed25519, Self::MlDsa65, Self::Ed25519MlDsa65];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ed25519 => "ed25519",
             Self::MlDsa65 => "ml-dsa-65",
+            Self::Ed25519MlDsa65 => "ed25519+ml-dsa-65",
         }
     }
 
     pub fn parse(raw: &str) -> Result<Self, TownSquareError> {
-        match raw {
-            "ed25519" => Ok(Self::Ed25519),
-            "ml-dsa-65" => Ok(Self::MlDsa65),
-            _ => Err(TownSquareError::InvalidAlgorithm),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|alg| alg.as_str() == raw)
+            .ok_or(TownSquareError::InvalidAlgorithm)
     }
 
     pub const fn public_key_len(self) -> usize {
         match self {
             Self::Ed25519 => ED25519_PUBKEY_LEN,
             Self::MlDsa65 => ML_DSA_65_PUBKEY_LEN,
+            Self::Ed25519MlDsa65 => COMPOSITE_PUBKEY_LEN,
         }
     }
 
@@ -322,7 +334,76 @@ impl Algorithm {
         match self {
             Self::Ed25519 => ED25519_SIG_LEN,
             Self::MlDsa65 => ML_DSA_65_SIG_LEN,
+            Self::Ed25519MlDsa65 => COMPOSITE_SIG_LEN,
         }
+    }
+}
+
+/// Outcome of the composite known-answer self-check, as the Worker's
+/// JavaScript reports it. Unknown members are ignored; missing ones fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct CompositeSelfCheck {
+    pub passed: bool,
+    pub ml_dsa_context_honored: bool,
+}
+
+impl CompositeSelfCheck {
+    /// The result for a self-check that could not run or did not report.
+    pub const FAILED: Self = Self {
+        passed: false,
+        ml_dsa_context_honored: false,
+    };
+
+    /// Parse the JSON object the self-check returns; anything else is a failure.
+    pub fn from_report(report: Option<&str>) -> Self {
+        report
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or(Self::FAILED)
+    }
+}
+
+/// Which algorithms passed their runtime self-check in this isolate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlgorithmChecks {
+    pub ml_dsa_65_passed: bool,
+    pub composite: CompositeSelfCheck,
+}
+
+impl AlgorithmChecks {
+    /// Whether `alg` may be advertised and accepted. Ed25519 has no runtime
+    /// self-check; each other algorithm needs its own, and a failure of one
+    /// never withholds another.
+    pub const fn accepts(self, alg: Algorithm) -> bool {
+        match alg {
+            Algorithm::Ed25519 => true,
+            Algorithm::MlDsa65 => self.ml_dsa_65_passed,
+            Algorithm::Ed25519MlDsa65 => self.composite.passed,
+        }
+    }
+
+    /// `supported_algs` for `GET /v1/info`.
+    pub fn supported_algs(self) -> Vec<&'static str> {
+        Algorithm::ALL
+            .into_iter()
+            .filter(|alg| self.accepts(*alg))
+            .map(Algorithm::as_str)
+            .collect()
+    }
+
+    /// `self_checks` for `GET /v1/info`: the cached outcome a GET-only probe
+    /// can record. `ml_dsa_context_honored` says whether this runtime honored
+    /// a non-empty FIPS 204 context in the RFC 10073 cases.
+    pub fn report(self) -> Value {
+        json!({
+            "ml-dsa-65": {"passed": self.ml_dsa_65_passed},
+            "ed25519+ml-dsa-65": {
+                "passed": self.composite.passed,
+                "ml_dsa_context_honored": self.composite.ml_dsa_context_honored,
+                "known_answers": "RFC 10073 Appendix E id-MLDSA65-Ed25519-SHA512",
+            },
+        })
     }
 }
 
@@ -1907,6 +1988,57 @@ where
     })
 }
 
+/// The algorithm literal whose presence in `ts_keys` marks the current schema.
+pub const KEYS_ALG_CHECK_MARKER: &str = "'ed25519+ml-dsa-65'";
+const KEYS_MIGRATION_TABLE: &str = "ts_keys_alg_v2";
+const POSTS_MIGRATION_TABLE: &str = "ts_posts_alg_v2";
+const KEYS_COLUMN_LIST: &str = "key_id, alg, pubkey_b64, handle, short_fp, registered_at, last_active_at, last_post_at, posts_24h_count, window_start, deletes_24h_count, delete_window_start";
+const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at";
+
+/// `CREATE TABLE IF NOT EXISTS` for the keys table under `name`.
+pub fn keys_table_sql(name: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {name} (
+                key_id              TEXT PRIMARY KEY,
+                alg                 TEXT NOT NULL CHECK (alg IN ('ed25519', 'ml-dsa-65', 'ed25519+ml-dsa-65')),
+                pubkey_b64          TEXT NOT NULL,
+                handle              TEXT NOT NULL,
+                short_fp            TEXT NOT NULL,
+                registered_at       INTEGER NOT NULL,
+                last_active_at      INTEGER NOT NULL,
+                last_post_at        INTEGER NOT NULL DEFAULT 0,
+                posts_24h_count     INTEGER NOT NULL DEFAULT 0,
+                window_start        INTEGER NOT NULL DEFAULT 0,
+                deletes_24h_count   INTEGER NOT NULL DEFAULT 0,
+                delete_window_start INTEGER NOT NULL DEFAULT 0
+            )"
+    )
+}
+
+/// `CREATE TABLE IF NOT EXISTS` for the posts table under `name`, referencing `keys`.
+pub fn posts_table_sql(name: &str, keys: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {name} (
+                seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_id         TEXT NOT NULL UNIQUE,
+                parent_id       TEXT,
+                key_id          TEXT NOT NULL REFERENCES {keys}(key_id),
+                display_tag     TEXT NOT NULL,
+                alg             TEXT NOT NULL,
+                body_text       TEXT,
+                body_sha256     TEXT NOT NULL,
+                raw_body_sha256 TEXT NOT NULL,
+                signed_ts       INTEGER NOT NULL,
+                signed_nonce    TEXT NOT NULL,
+                sig_b64         TEXT NOT NULL,
+                state           TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
+                created_at      INTEGER NOT NULL,
+                expires_at      INTEGER NOT NULL,
+                tombstoned_at   INTEGER
+            )"
+    )
+}
+
 /// Canonical SQLite store for `ephemeral-bbs/0.1-draft` over `crate::Database`.
 pub struct TownSquareStore<'a, D: Database> {
     db: &'a D,
@@ -1926,40 +2058,10 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
     /// Initialize isolated `ts_*` tables and indexes matching Section 2.3.
     pub fn initialize(&self) -> Result<(), TownSquareError> {
         for statement in [
-            "CREATE TABLE IF NOT EXISTS ts_keys (
-                key_id              TEXT PRIMARY KEY,
-                alg                 TEXT NOT NULL CHECK (alg IN ('ed25519', 'ml-dsa-65')),
-                pubkey_b64          TEXT NOT NULL,
-                handle              TEXT NOT NULL,
-                short_fp            TEXT NOT NULL,
-                registered_at       INTEGER NOT NULL,
-                last_active_at      INTEGER NOT NULL,
-                last_post_at        INTEGER NOT NULL DEFAULT 0,
-                posts_24h_count     INTEGER NOT NULL DEFAULT 0,
-                window_start        INTEGER NOT NULL DEFAULT 0,
-                deletes_24h_count   INTEGER NOT NULL DEFAULT 0,
-                delete_window_start INTEGER NOT NULL DEFAULT 0
-            )",
+            keys_table_sql("ts_keys").as_str(),
             "CREATE INDEX IF NOT EXISTS idx_ts_keys_last_active ON ts_keys(last_active_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_keys_registered ON ts_keys(registered_at)",
-            "CREATE TABLE IF NOT EXISTS ts_posts (
-                seq             INTEGER PRIMARY KEY AUTOINCREMENT,
-                post_id         TEXT NOT NULL UNIQUE,
-                parent_id       TEXT,
-                key_id          TEXT NOT NULL REFERENCES ts_keys(key_id),
-                display_tag     TEXT NOT NULL,
-                alg             TEXT NOT NULL,
-                body_text       TEXT,
-                body_sha256     TEXT NOT NULL,
-                raw_body_sha256 TEXT NOT NULL,
-                signed_ts       INTEGER NOT NULL,
-                signed_nonce    TEXT NOT NULL,
-                sig_b64         TEXT NOT NULL,
-                state           TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
-                created_at      INTEGER NOT NULL,
-                expires_at      INTEGER NOT NULL,
-                tombstoned_at   INTEGER
-            )",
+            posts_table_sql("ts_posts", "ts_keys").as_str(),
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_expires ON ts_posts(expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_created ON ts_posts(created_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_posts_key_created ON ts_posts(key_id, created_at)",
@@ -2005,6 +2107,61 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             self.exec(statement, vec![])?;
         }
         Ok(())
+    }
+
+    /// Statements that bring a `ts_keys` table created before
+    /// `ed25519+ml-dsa-65` up to the current algorithm `CHECK`, or `None` when
+    /// it is current. Reads `sqlite_master` and `sqlite_sequence`; writes nothing.
+    ///
+    /// SQLite cannot change a `CHECK` in place, and Durable Object storage
+    /// enforces foreign keys, so `ts_keys` cannot simply be dropped while
+    /// `ts_posts` references it. Both tables are rebuilt beside the live ones:
+    /// the new posts table references the new keys table, the old posts table
+    /// is dropped before the old keys table, and renaming the new keys table
+    /// rewrites the new posts table's reference. Every row, column value, and
+    /// post sequence is kept, and the `AUTOINCREMENT` high-water mark is
+    /// restored so a pruned sequence is never reused. Indexes on the rebuilt
+    /// tables are recreated by running [`Self::initialize`] again. The caller
+    /// must run the statements in one transaction.
+    pub fn keys_alg_migration(&self) -> Result<Option<Vec<String>>, TownSquareError> {
+        let rows = self.exec(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_keys'",
+            vec![],
+        )?;
+        let Some(sql) = rows.first().and_then(|row| row["sql"].as_str()) else {
+            return Ok(None);
+        };
+        if sql.contains(KEYS_ALG_CHECK_MARKER) {
+            return Ok(None);
+        }
+        let high_water = self
+            .exec(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'ts_posts'",
+                vec![],
+            )?
+            .first()
+            .and_then(|row| row["seq"].as_i64());
+        let mut statements = vec![
+            keys_table_sql(KEYS_MIGRATION_TABLE),
+            format!(
+                "INSERT INTO {KEYS_MIGRATION_TABLE} ({KEYS_COLUMN_LIST}) SELECT {KEYS_COLUMN_LIST} FROM ts_keys"
+            ),
+            posts_table_sql(POSTS_MIGRATION_TABLE, KEYS_MIGRATION_TABLE),
+            format!(
+                "INSERT INTO {POSTS_MIGRATION_TABLE} ({POSTS_COLUMN_LIST}) SELECT {POSTS_COLUMN_LIST} FROM ts_posts"
+            ),
+            "DROP TABLE ts_posts".to_owned(),
+            "DROP TABLE ts_keys".to_owned(),
+            format!("ALTER TABLE {KEYS_MIGRATION_TABLE} RENAME TO ts_keys"),
+            format!("ALTER TABLE {POSTS_MIGRATION_TABLE} RENAME TO ts_posts"),
+        ];
+        if let Some(high_water) = high_water {
+            statements.push("DELETE FROM sqlite_sequence WHERE name = 'ts_posts'".to_owned());
+            statements.push(format!(
+                "INSERT INTO sqlite_sequence (name, seq) VALUES ('ts_posts', {high_water})"
+            ));
+        }
+        Ok(Some(statements))
     }
 
     /// `Retry-After` seconds for one of the five `429` quota refusals, from a

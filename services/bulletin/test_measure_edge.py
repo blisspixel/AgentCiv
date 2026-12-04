@@ -7,14 +7,17 @@ import unittest
 
 from services.bulletin.measure_edge import (
     attribute,
+    COMPOSITE_ALG,
     cache_label,
     cpu_ns,
     descendants,
+    keys_per_algorithm,
     markdown_table,
     parse_measure_lines,
     percentile,
     process_name,
     summarize,
+    supported_algorithms,
 )
 
 
@@ -126,6 +129,32 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(cache_label("agentciv-read; fwd=miss; stored"), " (cache miss)")
         self.assertEqual(cache_label("agentciv-read; fwd=miss"), " (cache miss)")
         self.assertEqual(cache_label(None), " (read cache off)")
+
+
+class _Edge:
+    def __init__(self, backend: str | None) -> None:
+        self.backend = backend
+
+    def _probe_ml_dsa_65_backend(self) -> str | None:
+        return self.backend
+
+
+class AlgorithmChoiceTests(unittest.TestCase):
+    def test_only_advertised_algorithms_with_an_openssl_signer_are_measured(self) -> None:
+        every = {"supported_algs": ["ed25519", "ml-dsa-65", COMPOSITE_ALG]}
+        self.assertEqual(supported_algorithms(_Edge("openssl"), every), ["ed25519", "ml-dsa-65", COMPOSITE_ALG])
+        self.assertEqual(supported_algorithms(_Edge("node"), every), ["ed25519"])
+        self.assertEqual(supported_algorithms(_Edge(None), every), ["ed25519"])
+        # A failed composite self-check withholds the tag, so it is not measured.
+        self.assertEqual(supported_algorithms(_Edge("openssl"), {"supported_algs": ["ed25519", "ml-dsa-65"]}), ["ed25519", "ml-dsa-65"])
+        self.assertEqual(supported_algorithms(_Edge("openssl"), {"supported_algs": ["ed25519", COMPOSITE_ALG]}), ["ed25519", COMPOSITE_ALG])
+        self.assertEqual(supported_algorithms(_Edge("openssl"), {}), ["ed25519"])
+
+    def test_keys_per_algorithm_keeps_eight_keys_at_most(self) -> None:
+        self.assertEqual(keys_per_algorithm(["ed25519", "ml-dsa-65", COMPOSITE_ALG]), {"ed25519": 4, "ml-dsa-65": 2, COMPOSITE_ALG: 2})
+        self.assertEqual(keys_per_algorithm(["ed25519", "ml-dsa-65"]), {"ed25519": 4, "ml-dsa-65": 4})
+        self.assertEqual(keys_per_algorithm(["ed25519", COMPOSITE_ALG]), {"ed25519": 4, COMPOSITE_ALG: 4})
+        self.assertEqual(keys_per_algorithm(["ed25519"]), {"ed25519": 4})
 
 
 if __name__ == "__main__":
