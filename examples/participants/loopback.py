@@ -30,6 +30,10 @@ class DeferredHTTPSHandler(urllib.request.HTTPSHandler):
     examples build one opener per loopback request, so they pass this handler
     instead: an http request never touches TLS, and an https request uses one
     default verifying context per process.
+
+    The single-file standard-library clients `examples/town-square/client.py`
+    and `examples/mls-relay/smoke_client.py` cannot import this module, so
+    each carries a copy that its tests compare with this definition.
     """
 
     def __init__(self) -> None:

@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import functools
 import hashlib
+import http.client
 from http.client import HTTPException
 import json
 from pathlib import Path
@@ -17,7 +19,7 @@ import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import AbstractHTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 MAX_INTERFACES = 24
 MAX_PATHS = 30
@@ -34,6 +36,29 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req: Request, fp: Any, code: int, msg: str,
                          headers: Any, newurl: str) -> None:
         return None
+
+
+@functools.cache
+def _stock_https_handler() -> HTTPSHandler:
+    return HTTPSHandler()
+
+
+class DeferredStockHTTPSHandler(HTTPSHandler):
+    """Stock urllib HTTPS, built on the first https request instead of with every opener.
+
+    Since Python 3.12 a default `build_opener()` loads the system trust store
+    when it is built, and this probe builds one opener per request. The
+    `python-default` identity measures how an origin treats a stock urllib
+    client, so https requests go through one stock `HTTPSHandler` per process
+    and keep its default context, certificate and hostname checks, and ALPN.
+    A plain http request never loads the trust store.
+    """
+
+    def __init__(self) -> None:
+        AbstractHTTPHandler.__init__(self)
+
+    def https_open(self, req: Request) -> http.client.HTTPResponse:
+        return _stock_https_handler().https_open(req)
 
 
 @dataclass
@@ -140,7 +165,7 @@ def probe(origin: str) -> list[Observation]:
     discovered: set[str] = set()
 
     def fetch(path: str, client: str, agent: str | None, method: str = "GET", accept: str | None = None) -> Observation:
-        opener = build_opener(NoRedirect())
+        opener = build_opener(NoRedirect(), DeferredStockHTTPSHandler)
         actual_agent = dict(opener.addheaders)["User-agent"] if agent is None else agent
         result = Observation(path=path, client=client, user_agent=actual_agent, method=method, accept=accept)
         results.append(result)

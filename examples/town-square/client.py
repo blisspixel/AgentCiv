@@ -12,13 +12,16 @@ from __future__ import annotations
 import argparse
 import base64
 from dataclasses import dataclass
+import functools
 import hashlib
+import http.client
 from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -26,6 +29,7 @@ import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
+import urllib.request
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 import uuid
 
@@ -126,6 +130,30 @@ class _RefuseRedirect(HTTPRedirectHandler):
         newurl: str,
     ) -> None:
         return None
+
+
+@functools.cache
+def _https_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
+class DeferredHTTPSHandler(urllib.request.HTTPSHandler):
+    """HTTPS handler that loads the system trust store only when an https URL is opened.
+
+    Since Python 3.12, a default `build_opener()` builds an `HTTPSHandler`
+    whose constructor loads the system trust store at once, even for an
+    http-only opener. This client builds one opener per request, so it passes
+    this handler instead: an http request never touches TLS, and an https
+    request uses one default verifying context per process. This is a copy of
+    `examples/participants/loopback.py` kept here so the client stays one
+    standard-library file; the tests compare the two.
+    """
+
+    def __init__(self) -> None:
+        urllib.request.AbstractHTTPHandler.__init__(self)
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(http.client.HTTPSConnection, req, context=_https_context())
 
 
 def validate_origin(origin: str) -> tuple[str, bool]:
@@ -778,7 +806,7 @@ def http_json_request(
     """Perform a hardened HTTP request with redirect refusal, loopback proxy
     bypass, bounded response reads, and guaranteed socket cleanup."""
     canonical_origin, is_loopback = validate_origin(origin)
-    handlers: list[Any] = [_RefuseRedirect()]
+    handlers: list[Any] = [_RefuseRedirect(), DeferredHTTPSHandler]
     if is_loopback:
         handlers.append(ProxyHandler({}))
     opener = build_opener(*handlers)

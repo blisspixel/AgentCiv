@@ -2,24 +2,31 @@
 """Unit and live loopback integration tests for `examples/mls-relay/smoke_client.py`."""
 from __future__ import annotations
 
+import ast
 import contextlib
+import copy
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 from typing import Any
 import unittest
+from unittest import mock
+from urllib.error import URLError
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_client  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+CANONICAL_LOOPBACK_PATH = REPO_ROOT / "examples" / "participants" / "loopback.py"
 
 
 def _find_agentciv_host_binary() -> Path | None:
@@ -307,6 +314,85 @@ class LiveLoopbackRelayTests(unittest.TestCase):
                     proc.stdout.close()
                 if proc.stderr is not None:
                     proc.stderr.close()
+
+
+def _handler_definitions(path: Path) -> list[str]:
+    """`_https_context` and `DeferredHTTPSHandler` from one file, docstrings removed."""
+    found: list[str] = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in {"_https_context", "DeferredHTTPSHandler"}:
+            node = copy.deepcopy(node)
+            for inner in ast.walk(node):
+                if (isinstance(inner, (ast.FunctionDef, ast.ClassDef)) and inner.body
+                        and isinstance(inner.body[0], ast.Expr) and isinstance(inner.body[0].value, ast.Constant)
+                        and isinstance(inner.body[0].value.value, str)):
+                    inner.body = inner.body[1:]
+            found.append(ast.dump(node))
+    return found
+
+
+class _Stop(Exception):
+    pass
+
+
+class _InfoHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        body = b'{"ok":true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt: str, *args: object) -> None:
+        return
+
+
+class TrustStoreTests(unittest.TestCase):
+    """Loopback HTTP must not load the TLS trust store.
+
+    Since Python 3.12 a default `build_opener()` loads the system trust store
+    when it is built, and this client builds one opener per relay request.
+    """
+
+    def test_loopback_http_requests_never_load_the_trust_store(self) -> None:
+        refused = AssertionError("the trust store was loaded for a plain http request")
+        with _MockServer(_InfoHandler) as srv:
+            with mock.patch.object(ssl.SSLContext, "load_default_certs", side_effect=refused) as load:
+                for _ in range(3):
+                    res = smoke_client.http_json_request(srv.origin, "GET", "/mls/v1/info")
+                    self.assertEqual((res.status, res.body), (200, {"ok": True}))
+        load.assert_not_called()
+
+    def test_opener_defers_the_https_handler_and_bypasses_proxies(self) -> None:
+        with mock.patch.object(smoke_client, "build_opener", side_effect=_Stop) as build:
+            with self.assertRaises(_Stop):
+                smoke_client.http_json_request("http://127.0.0.1:1", "GET", "/mls/v1/info")
+        self.assertIn(smoke_client.DeferredHTTPSHandler, build.call_args.args)
+        self.assertIsInstance(build.call_args.args[0], urllib.request.ProxyHandler)
+        self.assertEqual(build.call_args.args[0].proxies, {})
+
+    def test_https_handler_still_verifies_with_one_context_loaded_on_first_use(self) -> None:
+        smoke_client._https_context.cache_clear()
+        self.addCleanup(smoke_client._https_context.cache_clear)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), smoke_client.DeferredHTTPSHandler)
+        real = ssl.SSLContext.load_default_certs
+        with _MockServer(_InfoHandler) as srv:
+            https = "https://" + srv.origin.removeprefix("http://")
+            with mock.patch.object(ssl.SSLContext, "load_default_certs", autospec=True, side_effect=real) as load:
+                for _ in range(2):
+                    # The listener speaks plain HTTP, so the TLS handshake fails before any request is sent.
+                    with self.assertRaises(URLError):
+                        opener.open(https + "/mls/v1/info", timeout=5)
+        self.assertEqual(load.call_count, 1)
+        context = smoke_client._https_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_handler_matches_the_shared_loopback_helper(self) -> None:
+        mine = _handler_definitions(Path(smoke_client.__file__))
+        self.assertEqual(len(mine), 2)
+        self.assertEqual(mine, _handler_definitions(CANONICAL_LOOPBACK_PATH))
 
 
 if __name__ == "__main__":
