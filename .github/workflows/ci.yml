@@ -404,8 +404,11 @@ jobs:
         env:
           AGENTCIV_SKIP_RUNNER: "1"
         run: python -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
+      - name: Test the per-test timing runner
+        run: python -m unittest discover -s .github/scripts -p "test_timed_unittest.py"
+      # One duration line per test, and every thread's stack if one test stalls.
       - name: Test the scripted loopback participant
-        run: python -m unittest discover -s examples/participants -p "test_*.py"
+        run: python .github/scripts/timed_unittest.py discover -s examples/participants -p "test_*.py"
       - name: Test the public report operator adapter
         run: python -m unittest examples/http-commons/test_validate.py
       - name: Test language-neutral wire vectors against the Python host

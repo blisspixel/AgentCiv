@@ -87,6 +87,8 @@ Intermittent CI failures in the loopback tests between December 1 and December 3
 
 Rules for new loopback tests: close every response and socket in the helper that opened it. Stop a server before its storage directory is removed, by registering the directory cleanup first. Do not retry a request whose single delivery, refusal, or status is what the test observes, and never let a retry replace one HTTP status with another. Do not assert elapsed time unless the product promises it. These failures were observed on hosted Windows and Arch Linux runners and were not reproduced locally; repeated local runs show only that the changed tests still pass.
 
+The participant suite in the Python platform matrix runs through [.github/scripts/timed_unittest.py](../.github/scripts/timed_unittest.py), which performs the same discovery as `python -m unittest discover`. It writes one line per test with its duration, its outcome, and the number of child processes the test started directly, reports time spent in class fixtures between tests, and lists the slowest tests at the end. A watchdog re-armed at every test boundary bounds one test or fixture gap at 600 seconds; when it fires it writes every thread's stack and fails the step instead of letting it hang. The bound is a hang guard, not a performance budget. On Python 3.12 on `windows-latest` that step took 19 to 34 minutes in each of 57 successful runs from December 2 to 4, 2026, against 11 to 19 minutes for Python 3.13 to 3.15 and 7 to 12 minutes for Python 3.11 on the same image, so it is a steady slowdown rather than an intermittent stall; the per-test lines are there to name where that time goes.
+
 ## Default Python website entry
 
 `python -m unittest services/bulletin/test_probe_entry.py -v` exercises the
