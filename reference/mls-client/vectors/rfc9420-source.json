@@ -1,0 +1,28 @@
+{
+  "description": "Pinned source of the IETF MLS working group RFC 9420 passive-client test vectors used by reference/mls-client/tests/rfc9420_vectors.rs. The vector files are not redistributed here because the upstream repository states no license; fetch_rfc9420_vectors.py downloads them at test time and checks each original file's size and SHA-256 before use.",
+  "upstream_repository": "https://github.com/mlswg/mls-implementations",
+  "upstream_commit": "66e31c515528f7e69c4ad440fcedb733f4b0bf33",
+  "upstream_commit_date": "2026-11-24T15:07:11Z",
+  "format_reference": "https://github.com/mlswg/mls-implementations/blob/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors.md#passive-client-scenarios",
+  "license_note": "At the pinned commit the upstream repository has no LICENSE, CONTRIBUTING, or copyright notice. It is an IETF MLS working group repository.",
+  "cipher_suite": 1,
+  "filter": "Keep the array elements whose cipher_suite equals 1, in upstream order; no case is edited.",
+  "files": [
+    {
+      "name": "passive-client-welcome.json",
+      "url": "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/passive-client-welcome.json",
+      "sha256": "92ebb04b67b1aca4290965ae363650921842ceebe275bd79a2733414078d849c",
+      "bytes": 719346,
+      "cases": 56,
+      "suite_cases": 8
+    },
+    {
+      "name": "passive-client-handling-commit.json",
+      "url": "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/passive-client-handling-commit.json",
+      "sha256": "b24949fdf857bf79d511f57504a8bdc7ce3247eb199684745e439c11b1a1da21",
+      "bytes": 1285850,
+      "cases": 91,
+      "suite_cases": 13
+    }
+  ]
+}
