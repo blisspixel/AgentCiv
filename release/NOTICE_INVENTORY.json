@@ -17595,5 +17595,22 @@
     "packages_without_selected_notice_files": [],
     "rustsec_review": "No new registry packages. Compared with the previous lock, the normal dependency set of agentciv-host gains only rand_core 0.10.1, and that of agentciv-conformance gains only getrandom 0.4.3 and rand_core 0.10.1 (both through the archive library's getrandom sys_rng requirement for key generation). Both packages were already locked and inventoried with their notices and are already in the dependency graph of the agentciv-archive release binary built from this source; cargo deny check advisories is the CI gate.",
     "release_scope": "agentciv-host and agentciv-conformance are native release tools. Each now links the agentciv-archive library, a workspace package excluded from the third-party inventory, built with default features, so neither gains ml-dsa signing features, fips205, or any package outside the two named above. The archive binary is still built with pq-seal and is unchanged by these edges. Not released: native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_04_reader_pq_seal": {
+    "reviewed": "2026-12-04",
+    "reason": "The release and native audit workflows now build and test agentciv-reader with its optional pq-seal feature, each in its own cargo invocation like the archive (#283), so the released reader verifies ML-DSA-65 and the recommended composite ed25519+ml-dsa-65 peer lists instead of refusing them with unsupported_algorithm. The reader's pq-seal feature only enables agentciv-archive/pq-seal. Cargo.lock, rust-toolchain.toml, THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
+    "current_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
+    "previous_notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "linked_crypto": {
+      "method": "cargo tree --locked -e normal --target all -p agentciv-reader with and without --features pq-seal on this lock. This describes dependency graphs, not a per-symbol reading of the linked binaries.",
+      "agentciv-reader": "Built with --features pq-seal by the release and native audit workflows from the next release after v0.1.5. Compared with the default-feature graph, the reader gains ml-dsa 0.1.2 (alloc, rand_core, zeroize) with module-lattice 0.2.4, shake 0.1.0, keccak 0.2.2, sponge-cursor 0.1.0, ctutils 0.4.8 and cmov 0.5.4; fips205 0.5.0 (slh-dsa-sha2-128s only) with sha2 0.10.9, sha3 0.10.9, keccak 0.1.6, digest 0.10.7, block-buffer 0.10.4, crypto-common 0.1.7, generic-array 0.14.7, cpufeatures 0.2.17 and rand_core 0.6.4; and the zeroize_derive 1.5.0 proc macro. Every one is already in the graph of the agentciv-archive release binary built with pq-seal, already locked, and already inventoried with its notices. The reader uses them to verify peer list signatures; it has no command that generates keys or issues seals.",
+      "unchanged": "agentciv-host and agentciv-conformance are still built in their own invocations at the default archive library features."
+    },
+    "included_in_native_windows_metadata": "Unchanged for every entry. As recorded in dependency_review_2026_12_02_fips205, that flag follows default-feature metadata, so sha2 0.10.9, sha3 0.10.9, keccak 0.1.6 and fips205 0.5.0 stay false although the archive and now the reader release binaries link them.",
+    "rustsec_review": "No new registry packages. The maintenance_v0_1_5 review reported no advisory for ml-dsa 0.1.2 or fips205 0.5.0; cargo deny check advisories is the CI gate.",
+    "release_scope": "Release build enabled on main; it ships with the next release after v0.1.5. The v0.1.5 reader binary was built without pq-seal and still refuses ml-dsa-65 and ed25519+ml-dsa-65 room keys with unsupported_algorithm. Native audit, candidate build products and publication remain separate gates."
   }
 }

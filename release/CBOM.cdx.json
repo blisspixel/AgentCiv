@@ -2158,7 +2158,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:peer-list-reader-ml-dsa-65",
       "name": "ML-DSA-65",
-      "description": "Behind the reader's opt-in pq-seal feature.",
+      "description": "Behind the reader's pq-seal feature: opt-in for source builds; release build enabled on main, ships with the next release after v0.1.5.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2197,7 +2197,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:peer-list-reader-composite",
       "name": "ML-DSA-65-Ed25519-SHA-512",
-      "description": "The contract's recommended room key, behind the reader's opt-in pq-seal feature.",
+      "description": "The contract's recommended room key, behind the reader's pq-seal feature: opt-in for source builds; release build enabled on main, ships with the next release after v0.1.5.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {

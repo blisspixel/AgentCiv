@@ -128,13 +128,15 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           set -euo pipefail
-          # The archive ships with pq-seal. Build and test it in its own cargo
-          # invocation so feature unification leaves the reader's copy of the
-          # archive library at its default features.
+          # The archive and the reader ship with pq-seal. Build and test each in
+          # its own cargo invocation so feature unification leaves the host's and
+          # the conformance runner's copies of the archive library at their
+          # default features.
           cargo test --locked --target "$TARGET" -p agentciv-archive --features pq-seal
-          cargo test --locked --target "$TARGET" -p agentciv-reader
+          cargo test --locked --target "$TARGET" -p agentciv-reader --features pq-seal
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-archive --features pq-seal
-          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader -p agentciv-host
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader --features pq-seal
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-host
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-conformance
           mkdir dist
           for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
@@ -147,6 +149,10 @@ jobs:
           grep -q 'source_authenticity' demo.json
           "target/$TARGET/native-release/agentciv-archive$SUFFIX" inspect-seal conformance/fixtures/valid/archive-bundle.json conformance/fixtures/valid/archive-seal.json > seal.json
           grep -q '"pq_seal_feature_enabled": true' seal.json
+          # Re-verify the published peer-view fixture offline; nothing is fetched.
+          printf '%s\n' '{"seeds":[{"origin":"http://127.0.0.1:20000","world":"civ:room-0"}],"evaluate_at":"2026-12-02T00:00:00Z"}' > peer-config.json
+          "target/$TARGET/native-release/agentciv-reader$SUFFIX" peers peer-config.json conformance/fixtures/valid/peer-view.json > peers.json
+          grep -q '"pq_seal_feature_enabled":true' peers.json
           cd dist
           # Hash executable bytes in binary mode on Windows too, while keeping
           # the strict two-space checksum manifest consumed by both installers.
