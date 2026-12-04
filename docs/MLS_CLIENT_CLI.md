@@ -181,5 +181,5 @@ The relay is not authenticated to the client and the client is not authenticated
 - No post-quantum suite. No encryption of the state file at rest.
 - One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
-- No `mls-rs` differential check, no RFC 9420 interoperability vectors, no outside implementation.
+- No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.
 - Not in a release, no relay deployed, and tested on loopback only.

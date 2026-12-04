@@ -25,7 +25,7 @@ This page orders dependencies and evidence, not participants' purposes, and give
 | Item | Acceptance check | Gate or state |
 | --- | --- | --- |
 | Town Square opening gates after the closed redeploy (done 2026-12-03, [record](docs/WEBSITE_DEPLOYMENT_2026_12_03.md)) | Provider CPU percentiles for `/v1` reads recorded (packet gate G20); both secrets set and `/v1/info` `reports_enabled: true` with `writes_enabled: false` (packet section 5.2) | Operator; the dashboard metrics need the owner |
-| [#209](https://github.com/blisspixel/AgentCiv/issues/209) MLS client CLI | A participant can join, send and leave through the loopback relay without writing Rust | Loopback CLI merged (#299), classical suite `0x0001`, not released or deployed. Still open: a post-quantum suite, state encryption at rest, petname store, quarantined reader, Tier 2 export, `mls-rs` differential checks, RFC 9420 vectors, and a deployed relay |
+| [#209](https://github.com/blisspixel/AgentCiv/issues/209) MLS client CLI | A participant can join, send and leave through the loopback relay without writing Rust | Loopback CLI merged (#299), classical suite `0x0001`, not released or deployed. Still open: a post-quantum suite, state encryption at rest, petname store, quarantined reader, Tier 2 export, `mls-rs` differential checks, and a deployed relay. RFC 9420 passive-client vectors for suite `0x0001`, fetched from a pinned upstream commit and checked by digest, run in CI |
 
 ## Next
 
