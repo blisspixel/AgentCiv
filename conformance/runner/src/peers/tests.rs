@@ -1596,3 +1596,111 @@ fn each_webfinger_fault_fails_its_own_case() {
     );
     assert_eq!(status_of(&cases, "webfinger.rel").0, CaseStatus::Skipped);
 }
+
+/// A JRD reply with CORS and a cache lifetime, for faults that change only the body or one
+/// header.
+fn jrd_reply(body: &[u8]) -> Reply {
+    Reply::new("200 OK", "application/jrd+json", body)
+        .with("Access-Control-Allow-Origin", "*")
+        .with("Cache-Control", "public, max-age=300")
+}
+
+/// The plain query by origin, which the document case asks first.
+fn by_origin(method: &str, target: &str) -> bool {
+    method == "GET" && target.contains("resource=http") && !target.contains("rel=")
+}
+
+#[test]
+fn webfinger_answer_faults_are_named_in_their_own_case() {
+    type Fault = Box<dyn Fn(&str, &str, &str) -> Option<Reply> + Send>;
+    let faults: Vec<(&str, &str, Fault)> = vec![
+        (
+            "webfinger.document",
+            "exceeds 65536 bytes",
+            Box::new(|method, target, _| {
+                by_origin(method, target).then(|| jrd_reply(&vec![b' '; 65_537]))
+            }),
+        ),
+        (
+            "webfinger.document",
+            "not UTF-8",
+            Box::new(|method, target, _| {
+                by_origin(method, target).then(|| jrd_reply(b"{\"subject\":\"\xff\"}"))
+            }),
+        ),
+        (
+            "webfinger.document",
+            "max-age is above 300",
+            Box::new(|method, target, _| {
+                by_origin(method, target)
+                    .then(|| jrd_reply(b"{}").with("Cache-Control", "public, max-age=301"))
+            }),
+        ),
+        (
+            "webfinger.document",
+            "aliases do not name the world id",
+            Box::new(|method, target, _| {
+                by_origin(method, target).then(|| {
+                    let origin = target.split("resource=").nth(1).unwrap_or_default();
+                    let origin = origin.replace("%3A", ":").replace("%2F", "/");
+                    jrd_reply(
+                        json!({"subject": origin, "aliases": ["civ:other"], "links": []})
+                            .to_string()
+                            .as_bytes(),
+                    )
+                })
+            }),
+        ),
+        (
+            "webfinger.world_id",
+            "differs from the origin answer",
+            Box::new(|_, target, _| {
+                target
+                    .contains("resource=civ%3Atest")
+                    .then(|| jrd_reply(b"{\"links\":[]}"))
+            }),
+        ),
+        (
+            "webfinger.not_found",
+            "expected HTTP 404, got 200",
+            Box::new(|_, target, _| {
+                target
+                    .contains("unlisted.invalid")
+                    .then(|| jrd_reply(b"{\"links\":[]}"))
+            }),
+        ),
+        (
+            "webfinger.not_found",
+            "the refusal differs from the others",
+            Box::new(|_, target, _| {
+                target.contains("civ%3Aunlisted.invalid").then(|| {
+                    Reply::new(
+                        "404 Not Found",
+                        "application/problem+json",
+                        b"{\"code\":\"no_such_world\"}",
+                    )
+                    .with("Access-Control-Allow-Origin", "*")
+                })
+            }),
+        ),
+        (
+            "webfinger.access",
+            "HEAD: expected 200 without a body",
+            Box::new(|method, _, _| {
+                (method == "HEAD").then(|| {
+                    Reply::new("404 Not Found", "application/jrd+json", b"")
+                        .with("Access-Control-Allow-Origin", "*")
+                        .headers_only()
+                })
+            }),
+        ),
+    ];
+    for (failing, expected, fault) in faults {
+        let host = webfinger_host(fault);
+        let world = webfinger_descriptor(&host.origin);
+        let cases = webfinger_cases(&world, &host.origin);
+        let (status, detail) = status_of(&cases, failing);
+        assert_eq!(status, CaseStatus::Failed, "{failing}: {detail}");
+        assert!(detail.contains(expected), "{failing}: {detail}");
+    }
+}
