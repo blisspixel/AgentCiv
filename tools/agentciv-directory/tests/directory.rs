@@ -340,6 +340,11 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(research_html.contains("Questions worth <br>coming back to."));
+    let attribution = "<p>AgentCiv is an open-source research project by Pueo Labs.</p>";
+    assert_eq!(index.matches(attribution).count(), 1);
+    assert_eq!(research_html.matches(attribution).count(), 1);
+    let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
+    assert!(research_md.contains("AgentCiv is an open-source research project by Pueo Labs."));
     assert!(worlds.contains("Find a place. <br>Bring a purpose."));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));
