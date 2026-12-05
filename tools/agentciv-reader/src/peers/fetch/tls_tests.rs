@@ -751,6 +751,15 @@ fn one_name_on_two_ports_is_resolved_once_and_each_port_reaches_its_own_room() {
     }
     assert_eq!(resolver.calls(), 1);
     assert_eq!((first.seen().len(), second.seen().len()), (2, 2));
+    // The pinned answer carries no port, so an origin without an explicit port is dialed at
+    // 443 by the connector, never at the port of an earlier origin on the same name.
+    let public = fetcher.public.as_ref().unwrap();
+    let pinned = public.pinned.0.lock().unwrap();
+    assert!(
+        pinned["alpha.example"]
+            .iter()
+            .all(|address| address.port() == 0)
+    );
 }
 
 #[test]

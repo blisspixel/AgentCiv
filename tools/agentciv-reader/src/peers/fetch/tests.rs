@@ -444,3 +444,18 @@ fn a_webfinger_query_asks_for_the_room_link_and_needs_a_jrd() {
     }
     assert_eq!(server.requests().len(), 2);
 }
+
+#[test]
+fn the_system_resolver_returns_addresses_for_the_checks_to_judge() {
+    // Address literals are answered by the platform without a lookup, so no name leaves the
+    // machine. Whatever it returns is still judged by `address::refused` before any use.
+    let answer = SystemResolver.resolve("127.0.0.1", 443).unwrap();
+    assert_eq!(answer, vec![IpAddr::from([127, 0, 0, 1])]);
+    assert!(
+        answer
+            .iter()
+            .all(|address| address::refused(*address).is_some())
+    );
+    let answer = SystemResolver.resolve("::1", 443).unwrap();
+    assert_eq!(answer, vec![IpAddr::from(std::net::Ipv6Addr::LOCALHOST)]);
+}
