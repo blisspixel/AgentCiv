@@ -3373,6 +3373,24 @@ class WebFingerHttpTests(unittest.TestCase):
         status, headers, _ = self.exchange(server, "POST", host.WEBFINGER_PATH)
         self.assertEqual((status, headers["allow"]), (405, "GET, HEAD"))
 
+    def test_unescaped_bytes_in_a_query_are_judged_as_their_utf8_text(self) -> None:
+        # The Rust host reads the query as UTF-8 bytes; this host must count and decode the
+        # same bytes, not the Latin-1 text the request line was read as.
+        server = self.start(replace(config(self.directory), webfinger=True))
+
+        def status_of(query: bytes) -> bytes:
+            request = b"GET " + host.WEBFINGER_PATH.encode("ascii") + b"?" + query + b" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            return raw_exchange(server, request).split(b"\r\n", 1)[0]
+
+        # 200 two-byte characters are 400 bytes of resource: inside the limit, not this world.
+        self.assertIn(b" 404 ", status_of(b"resource=" + "é".encode("utf-8") * 200))
+        # 300 of them are 600 bytes: over the limit.
+        self.assertIn(b" 400 ", status_of(b"resource=" + "é".encode("utf-8") * 300))
+        # A byte that is not UTF-8 is a malformed query.
+        self.assertIn(b" 400 ", status_of(b"resource=\xff"))
+        # The world id written with raw bytes that are valid UTF-8 still names this world.
+        self.assertIn(b" 200 ", status_of(b"resource=civ:local"))
+
 
 if __name__ == "__main__":
     unittest.main()
