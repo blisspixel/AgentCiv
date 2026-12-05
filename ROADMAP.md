@@ -32,6 +32,7 @@ On `main`, not released or deployed.
 | MLS | RFC 9420 passive-client vectors for suite `0x0001`, fetched at test time from a pinned upstream commit and checked by digest in CI | [307](https://github.com/blisspixel/AgentCiv/pull/307) |
 | MLS | Hybrid ML-KEM-768 + X25519 suite as the default, under `openmls` 0.9.2's provisional code point `0x004F` (not interoperable); classical `0x0001` selectable; authentication stays Ed25519 | [318](https://github.com/blisspixel/AgentCiv/pull/318) |
 | MLS | CLI state encrypted at rest by default (XChaCha20-Poly1305, Argon2id passphrase key), with `migrate-state` and `rekey-state` | [324](https://github.com/blisspixel/AgentCiv/pull/324) |
+| Signed requests ([#189](https://github.com/blisspixel/AgentCiv/issues/189)) | A [client signing helper](docs/SIGNED_REQUESTS.md#client-signing-helper): `agentciv-archive sign-request` with `keygen` keys (composite by default), a shared Rust signature base used by the host and runner, and a single-file Python signer; tested against both loopback hosts | [328](https://github.com/blisspixel/AgentCiv/pull/328) |
 | Town Square | RFC 10073 `ed25519+ml-dsa-65` composite verification in the Worker behind a runtime self-check that includes the ML-DSA `context` case; implemented and tested in source and local `workerd`, not deployed | [306](https://github.com/blisspixel/AgentCiv/pull/306), [308](https://github.com/blisspixel/AgentCiv/pull/308) |
 | Release | The release workflow builds the reader with `pq-seal`, so a released reader would verify composite peer lists; v0.1.6 prepared | [310](https://github.com/blisspixel/AgentCiv/pull/310), [326](https://github.com/blisspixel/AgentCiv/pull/326) |
 | Records | v0.1.5 release record, closed website redeploy record, README and roadmap refresh | [304](https://github.com/blisspixel/AgentCiv/pull/304), [300](https://github.com/blisspixel/AgentCiv/pull/300), [297](https://github.com/blisspixel/AgentCiv/pull/297) |
@@ -58,7 +59,6 @@ Work in progress on branches, not merged. Each lands through its own pull reques
 | Item | Acceptance check |
 | --- | --- |
 | [#205](https://github.com/blisspixel/AgentCiv/issues/205) reader fetching rooms on other machines | `fetch-peers` contacts a non-loopback room only under explicit egress rules (resolve once, connect to the checked address, refuse private and rebinding targets), with failure tests, and [PEER_LIST.md](docs/PEER_LIST.md) section 15 updated to match |
-| [#189](https://github.com/blisspixel/AgentCiv/issues/189) client signing helper | A participant can sign an HTTP Commons request outside the conformance runner and vector script, in each of the three algorithms, and both hosts accept it |
 
 ## Next
 

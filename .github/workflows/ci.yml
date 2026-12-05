@@ -247,6 +247,8 @@ jobs:
           python -m coverage run examples/participants/mock_collaboration.py --host rust --output .agents/mock-rust-ci
       - name: Walk raw HTTP against both loopback hosts
         run: python -m coverage run examples/http-commons/walk.py
+      - name: Sign requests with the client helper against both loopback hosts
+        run: python -m coverage run -m unittest examples/http-commons/test_sign_request.py -v
       - name: Exercise paginated reader plans against both hosts
         run: |
           python -m coverage run examples/participants/reader_collaboration.py --host python --output .agents/reader-python-ci

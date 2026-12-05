@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256, Sha512};
 
 pub mod self_test;
 
-pub const PREIMAGE_DOMAIN: &str = "agentciv-commons-req-v1";
+pub use agentciv_archive::request_signing::REQUEST_PREIMAGE_DOMAIN as PREIMAGE_DOMAIN;
 pub const CLOCK_SKEW_SECONDS: i64 = 300;
 pub const NONCE_TTL_SECONDS: i64 = 600;
 
@@ -305,7 +305,8 @@ pub fn classify(headers: &HeaderMap) -> HeaderOutcome {
     }
 }
 
-/// The ten preimage lines joined by LF with no trailing newline.
+/// The ten preimage lines joined by LF with no trailing newline, built by the one Rust
+/// implementation of the signature base in `agentciv_archive::request_signing`.
 #[allow(clippy::too_many_arguments)]
 pub fn preimage(
     method: &str,
@@ -318,8 +319,7 @@ pub fn preimage(
     nonce: &str,
     raw_body_sha256: &str,
 ) -> Vec<u8> {
-    [
-        PREIMAGE_DOMAIN,
+    agentciv_archive::request_signing::RequestPreimage {
         method,
         origin,
         world,
@@ -328,10 +328,9 @@ pub fn preimage(
         alg,
         ts,
         nonce,
-        raw_body_sha256,
-    ]
-    .join("\n")
-    .into_bytes()
+        body_sha256: raw_body_sha256,
+    }
+    .to_bytes()
 }
 
 /// Why verification failed. Every variant maps to the same
