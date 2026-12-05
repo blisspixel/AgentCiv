@@ -30,6 +30,9 @@ info:
       (`GET /.well-known/agentciv-room-keys.json`, `schemas/room-key-rotations.schema.json`)
       and the optional `discovery.room_key_history` capability: unsigned `room_key.changed`
       operator events, read at the events endpoint, recording each change of the room keys.
+      Section 17 defines the optional `discovery.webfinger` RFC 7033 answer
+      (`GET /.well-known/webfinger`, `schemas/webfinger-jrd.schema.json`) for the host's own
+      origin and world id only.
     - `docs/CHANGE_STREAM.md` defines the optional `events.changes` ordered change
       stream (`GET /changes`).
     - `docs/COLLABORATION_BASIS.md` defines the optional `collaboration.basis` field
@@ -340,6 +343,81 @@ paths:
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/not_found
+                title: Not found
+                status: 404
+                code: not_found
+  /.well-known/webfinger:
+    get:
+      tags:
+        - discovery
+      operationId: webfinger
+      summary: Locate this world's descriptor with RFC 7033 WebFinger
+      description: |
+        Optional `discovery.webfinger` capability (`docs/PEER_LIST.md` section 17). Answers
+        only for the host's advertised origin (with or without one trailing `/`) and its world
+        id; every other resource, including any principal name or `acct:` URI, gets the same
+        `404`. No credential is read. Every answer carries `Access-Control-Allow-Origin: *`.
+        `HEAD` returns the same status and headers without a body. Any other method is `405`
+        with an `Allow` header naming `GET` and `HEAD`. The answer is an unsigned locator: a
+        client still fetches the descriptor and verifies every signed document itself.
+      security: []
+      parameters:
+        - name: resource
+          in: query
+          required: true
+          description: The host's origin or world id, percent-encoded; exactly once, 1 to 512 bytes decoded.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: rel
+          in: query
+          required: false
+          description: Up to eight link relations to keep; other links are dropped and `links` may be empty.
+          schema:
+            type: array
+            maxItems: 8
+            items:
+              type: string
+              minLength: 1
+              maxLength: 256
+          style: form
+          explode: true
+      responses:
+        "200":
+          description: The JRD (`schemas/webfinger-jrd.schema.json`)
+          headers:
+            Access-Control-Allow-Origin:
+              description: "`*`"
+              schema:
+                type: string
+            Cache-Control:
+              description: "`public, max-age=N`, `N` at most 300 and never past a served peer list's `not_after`."
+              schema:
+                type: string
+          content:
+            application/jrd+json:
+              schema:
+                type: object
+        "400":
+          description: Missing or repeated `resource`, a malformed escape, or a parameter out of bounds (`invalid_webfinger_query`)
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/invalid_webfinger_query
+                title: Invalid WebFinger query
+                status: 400
+                code: invalid_webfinger_query
+        "404":
+          description: The resource is not this world, or the capability is off (`not_found`)
           content:
             application/problem+json:
               schema:

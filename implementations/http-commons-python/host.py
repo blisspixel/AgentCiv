@@ -798,6 +798,96 @@ MAX_PEER_LIST_SEQUENCE = 2**53 - 1
 MAX_ROOM_KEYS = 4
 MAX_PEER_CACHE_SECONDS = 3600
 REFERRAL_PREFERENCES = ("listing_welcome", "not_wanted")
+
+# Optional `discovery.webfinger` (docs/PEER_LIST.md section 17): an RFC 7033 answer naming
+# where this world's descriptor and signed discovery documents live. It answers for exactly
+# the advertised origin and the world id; every other resource gets one identical `404`, so no
+# principal or credential can be looked up through it. The answer is a locator, not trust.
+WEBFINGER_PATH = "/.well-known/webfinger"
+REL_ROOM = "https://agentciv.io/rel/room"
+REL_PEERS = "https://agentciv.io/rel/peers"
+REL_ROOM_KEYS = "https://agentciv.io/rel/room-keys"
+MAX_WEBFINGER_QUERY_BYTES = 2048
+MAX_WEBFINGER_RESOURCE_BYTES = 512
+MAX_WEBFINGER_RELS = 8
+MAX_WEBFINGER_CACHE_SECONDS = 300
+HEX_DIGITS = "0123456789abcdefABCDEF"
+
+
+def percent_decode(text: str) -> str | None:
+    """RFC 3986 percent-decoding into UTF-8; `+` stays `+`. A truncated or non-hex escape, or
+    a result that is not UTF-8, is malformed."""
+    raw = text.encode("utf-8")
+    decoded = bytearray()
+    index = 0
+    while index < len(raw):
+        if raw[index] == 0x25:
+            pair = raw[index + 1 : index + 3]
+            if len(pair) != 2 or any(chr(byte) not in HEX_DIGITS for byte in pair):
+                return None
+            decoded.append(int(pair, 16))
+            index += 3
+        else:
+            decoded.append(raw[index])
+            index += 1
+    try:
+        return decoded.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def parse_webfinger_query(raw: str) -> tuple[str, list[str]] | None:
+    """The `resource` and requested `rel` values, or None for a bad request: no query, an
+    oversized one, a malformed escape, no `resource` or more than one, an empty or oversized
+    `resource`, or too many or oversized `rel` values. Other parameters are ignored."""
+    if not raw or len(raw.encode("utf-8")) > MAX_WEBFINGER_QUERY_BYTES:
+        return None
+    resource: str | None = None
+    rels: list[str] = []
+    for pair in raw.split("&"):
+        if not pair:
+            continue
+        name_text, _, value_text = pair.partition("=")
+        name = percent_decode(name_text)
+        value = percent_decode(value_text)
+        if name is None or value is None:
+            return None
+        if name == "resource":
+            if resource is not None or not value or len(value.encode("utf-8")) > MAX_WEBFINGER_RESOURCE_BYTES:
+                return None
+            resource = value
+        elif name == "rel":
+            if not value or len(value.encode("utf-8")) > 256 or len(rels) == MAX_WEBFINGER_RELS:
+                return None
+            rels.append(value)
+    if resource is None:
+        return None
+    return resource, rels
+
+
+def names_world(resource: str, origin: str, world_id: str) -> bool:
+    """The advertised origin, with or without one trailing `/`, or the world id; exactly."""
+    return resource == world_id or resource.removesuffix("/") == origin
+
+
+def webfinger_document(
+    origin: str, world_id: str, peers: bool, room_keys: bool, rels: list[str]
+) -> JsonObject:
+    links: list[JsonObject] = [
+        {"rel": REL_ROOM, "type": "application/json", "href": f"{origin}/.well-known/agentciv"}
+    ]
+    if peers:
+        links.append({"rel": REL_PEERS, "type": "application/json", "href": f"{origin}{PEERS_PATH}"})
+    if room_keys:
+        links.append({"rel": REL_ROOM_KEYS, "type": "application/json", "href": f"{origin}{ROOM_KEYS_PATH}"})
+    if rels:
+        links = [link for link in links if link["rel"] in rels]
+    return {
+        "subject": origin,
+        "aliases": [world_id],
+        "properties": {"https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"},
+        "links": links,
+    }
 CONSENT_METHODS = ("peer_operator_agreed", "peer_published_preference", "same_operator")
 # The patterns of schemas/peer-list.schema.json without their anchors; each is matched whole.
 # A test compares them with the schema file.
@@ -1762,6 +1852,8 @@ class HostConfig:
     # Optional `discovery.room_key_rotations`: the operator's signed rotation chain, verified at
     # startup against `room_keys`. It is the record of the room's previous key sets.
     room_key_rotations_path: Path | None = None
+    # Optional `discovery.webfinger`: answer `/.well-known/webfinger` for this world only.
+    webfinger: bool = False
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -1933,6 +2025,8 @@ def load_config(path: Path) -> HostConfig:
             raise ConfigError("configuration file is not valid JSON")
         if not isinstance(file.get("room_key_rotations_path", ""), (str, type(None))):
             raise ConfigError("configuration file is not valid JSON")
+        if not isinstance(file.get("webfinger", False), bool):
+            raise ConfigError("configuration file is not valid JSON")
         rotations_path = file.get("room_key_rotations_path")
         config = HostConfig(
             world_id=file["world_id"],
@@ -1951,6 +2045,7 @@ def load_config(path: Path) -> HostConfig:
             room_keys=tuple(room_keys),
             referral_preference=file.get("referral_preference"),
             room_key_rotations_path=None if rotations_path is None else Path(rotations_path),
+            webfinger=file.get("webfinger", False),
         )
     except ConfigError:
         raise
@@ -3671,6 +3766,14 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("discovery.peers")
                 endpoints["peers"] = f"{self.origin}{PEERS_PATH}"
                 authentication["peers"] = "none"
+        if self.config.webfinger:
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("discovery.webfinger")
+                endpoints["webfinger"] = f"{self.origin}{WEBFINGER_PATH}"
+                authentication["webfinger"] = "none"
         # The rotation chain has no expiry, so it is advertised whenever one was loaded.
         if self.rotations is not None:
             capabilities = described["capabilities"]
@@ -3736,6 +3839,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == ROOM_KEYS_PATH:
             self._rotations(with_body=True)
             return
+        if path.path == WEBFINGER_PATH:
+            self._webfinger(path.query, with_body=True)
+            return
         if path.path == "/events":
             self._events(path.query)
             return
@@ -3755,6 +3861,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if target == ROOM_KEYS_PATH:
             self._rotations(with_body=False)
+            return
+        if target == WEBFINGER_PATH:
+            self._webfinger(urllib.parse.urlsplit(self.path).query, with_body=False)
             return
         self._unsupported_method()
 
@@ -3777,7 +3886,7 @@ class Handler(BaseHTTPRequestHandler):
     def _other_method(self) -> None:
         """A method that only the discovery statement paths answer, with `405` and `Allow`."""
         self.close_connection = True
-        if urllib.parse.urlsplit(self.path).path in (PEERS_PATH, ROOM_KEYS_PATH):
+        if urllib.parse.urlsplit(self.path).path in (PEERS_PATH, ROOM_KEYS_PATH, WEBFINGER_PATH):
             self._peers_method_not_allowed()
             return
         self._unsupported_method()
@@ -3831,10 +3940,44 @@ class Handler(BaseHTTPRequestHandler):
         if with_body:
             self.wfile.write(served.body)
 
+    def _webfinger(self, query: str, with_body: bool) -> None:
+        """An RFC 7033 answer for this world's origin or id only; every other resource gets
+        the same `404`. No credential is read, and every answer allows any origin to read it."""
+        server = self._commons()
+        if not server.config.webfinger:
+            self._problem(404, "not_found", "Not found", with_body=with_body)
+            return
+        cors = [("Access-Control-Allow-Origin", "*")]
+        parsed = parse_webfinger_query(query)
+        if parsed is None:
+            body = json.dumps(problem(400, "invalid_webfinger_query", "Invalid WebFinger query"))
+            self._bytes(400, body.encode("utf-8"), "application/problem+json", cors, with_body)
+            return
+        resource, rels = parsed
+        if not names_world(resource, server.origin, server.config.world_id):
+            body = json.dumps(problem(404, "not_found", "Not found"))
+            self._bytes(404, body.encode("utf-8"), "application/problem+json", cors, with_body)
+            return
+        live = server.live_peers()
+        document = webfinger_document(
+            server.origin, server.config.world_id, live is not None, server.rotations is not None, rels
+        )
+        payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        max_age = MAX_WEBFINGER_CACHE_SECONDS if live is None else min(live[1], MAX_WEBFINGER_CACHE_SECONDS)
+        self.send_response(200, "OK")
+        self.send_header("Content-Type", "application/jrd+json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", f"public, max-age={max_age}")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if with_body:
+            self.wfile.write(payload)
+
     def do_POST(self) -> None:
         self.close_connection = True
         path = urllib.parse.urlsplit(self.path)
-        if path.path in (PEERS_PATH, ROOM_KEYS_PATH):
+        if path.path in (PEERS_PATH, ROOM_KEYS_PATH, WEBFINGER_PATH):
             self._peers_method_not_allowed()
             return
         if path.path == "/submit":

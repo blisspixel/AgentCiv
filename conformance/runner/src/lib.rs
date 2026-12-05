@@ -1096,6 +1096,7 @@ fn run_extended_cases(
     };
     peers::run(&peers_input, cases);
     peers::run_rotations(&peers_input, cases);
+    peers::run_webfinger(&peers_input, cases);
 }
 
 /// An operator event the host appends for its own configuration: `charter.changed`
@@ -2441,7 +2442,7 @@ mod retention;
 mod signature;
 pub use peers::{
     PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES,
-    run_peers_expiry,
+    WEBFINGER_CASES, run_peers_expiry,
 };
 pub use retention::run_retention;
 pub use signature::{EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds};

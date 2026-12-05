@@ -6,12 +6,14 @@
   "capabilities": [
     "events.read",
     "messages.submit",
-    "discovery.peers"
+    "discovery.peers",
+    "discovery.webfinger"
   ],
   "endpoints": {
     "events": "https://commons.example.org/events",
     "submit": "https://commons.example.org/submit",
-    "peers": "https://commons.example.org/.well-known/agentciv-peers.json"
+    "peers": "https://commons.example.org/.well-known/agentciv-peers.json",
+    "webfinger": "https://commons.example.org/.well-known/webfinger"
   },
   "history": {
     "visibility": "addressed",
@@ -20,7 +22,8 @@
   "authentication": {
     "events": "bearer",
     "submit": "bearer",
-    "peers": "none"
+    "peers": "none",
+    "webfinger": "none"
   },
   "limits": {
     "max_payload_bytes": 65536

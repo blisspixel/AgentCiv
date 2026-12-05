@@ -4,6 +4,7 @@
 pub mod checkpoint;
 pub mod corrections;
 pub mod http;
+pub mod locate;
 pub mod offers;
 pub mod peers;
 pub mod quarantine;

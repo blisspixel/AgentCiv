@@ -1,0 +1,17 @@
+{
+  "subject": "https://commons.example.org",
+  "aliases": [
+    "civ:example-commons.01"
+  ],
+  "links": [
+    {
+      "rel": "https://agentciv.io/rel/room",
+      "type": "application/json",
+      "href": "https://commons.example.org/.well-known/agentciv"
+    },
+    {
+      "rel": "https://agentciv.io/rel/room-keys",
+      "type": "application/json"
+    }
+  ]
+}
