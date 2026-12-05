@@ -44,7 +44,7 @@ jobs:
     env:
       RELEASE_TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
       - name: Require the exact published immutable release
@@ -217,7 +217,7 @@ jobs:
           if ([IO.File]::ReadAllText((Join-Path $releasePrefix 'unowned.txt')) -cne 'unowned evidence remains') { throw 'unowned file changed' }
           if (Test-Path -LiteralPath (Join-Path $releasePrefix 'bin/agentciv-archive.cmd')) { throw 'owned shim retained' }
           'Actual HTTPS release install, reinstall, versions, help, demo and ownership-preserving removal passed.' | Set-Content -LiteralPath evidence/result.txt
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: published-${{ matrix.target }}
@@ -251,7 +251,7 @@ jobs:
           done
           gh attestation verify downloads/SHA256SUMS --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$release_source" --source-ref refs/heads/main --deny-self-hosted-runners --format json > evidence/manifest-provenance.json
           printf 'RELEASE_SOURCE=%s\n' "$release_source" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.RELEASE_SOURCE }}
           path: source
@@ -273,15 +273,15 @@ jobs:
             printf 'SEAL_REQUIRED=true\n' >> "$GITHUB_ENV"
           fi
       # The release commit can predate the installer script, so it comes from this workflow's
-      # revision. It installs the toolchain pinned by the release commit's rust-toolchain.toml.
+      # revision. It installs the toolchain named by the release commit's rust-toolchain.toml.
       - name: Check out the toolchain installer from this workflow's revision
         if: env.SEAL_REQUIRED == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tooling
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - name: Install the Rust toolchain pinned at the release commit
+      - name: Install the Rust toolchain named at the release commit
         if: env.SEAL_REQUIRED == 'true'
         shell: bash
         working-directory: source
@@ -321,7 +321,7 @@ jobs:
           "downloads/$published" verify-file-seal-set downloads/SHA256SUMS --keys "$keyset" "${members[@]}" > evidence/published-binary-verdict.json
           cmp evidence/source-built-verdict.json evidence/published-binary-verdict.json
           printf '%s\n' "sealed: every active release key recorded at $RELEASE_SOURCE has a valid seal over SHA256SUMS; the source-built and published verifiers agree" | tee evidence/result.txt >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: published-release-seal

@@ -246,6 +246,8 @@ struct Library {
     name: String,
     version: String,
     purl: String,
+    /// CycloneDX `scope: excluded`: locked in Cargo.lock but linked by no build.
+    excluded: bool,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -392,6 +394,7 @@ fn read_assets(cbom: &Value) -> (Vec<Asset>, Vec<Library>) {
                 name: text(component, "name"),
                 version: text(component, "version"),
                 purl: text(component, "purl"),
+                excluded: component["scope"] == "excluded",
             });
             continue;
         }
@@ -507,11 +510,16 @@ fn check_references(assets: &[Asset], libraries: &[Library], cbom: &Value) -> Ve
         }
     }
     for library in libraries {
-        if !provided_by.contains(&library.reference) {
-            issues.push(format!(
+        match (library.excluded, provided_by.contains(&library.reference)) {
+            (false, false) => issues.push(format!(
                 "{CBOM}: library `{}` has no dependencies entry saying which assets it provides",
                 library.reference
-            ));
+            )),
+            (true, true) => issues.push(format!(
+                "{CBOM}: library `{}` has scope `excluded`, so it cannot provide assets in a dependencies entry",
+                library.reference
+            )),
+            _ => {}
         }
     }
     let mut oids: BTreeMap<&str, BTreeSet<Option<&str>>> = BTreeMap::new();
@@ -1197,6 +1205,45 @@ version = \"1.0.229\"
             "library `pkg:cargo/sha2@0.11.1` has no dependencies entry",
         );
         assert_one(&issues, "components named `Ed25519` disagree on their oid");
+    }
+
+    #[test]
+    fn an_excluded_library_is_listed_without_providing_assets() {
+        let mut repo = Repo::default();
+        let mut excluded = library("sha2", "0.10.9");
+        excluded["scope"] = json!("excluded");
+        excluded["description"] =
+            json!("Locked only as an optional dependency that no build enables.");
+        repo.cbom["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(excluded);
+        repo.lock
+            .push_str("\n[[package]]\nname = \"sha2\"\nversion = \"0.10.9\"\n");
+        let issues = repo.issues();
+        assert!(issues.is_empty(), "{issues:?}");
+
+        repo.cbom["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"ref": "pkg:cargo/sha2@0.10.9", "provides": ["crypto:site-tls"]}));
+        let issues = repo.issues();
+        assert_one(
+            &issues,
+            "library `pkg:cargo/sha2@0.10.9` has scope `excluded`, so it cannot provide assets",
+        );
+
+        let mut undescribed = Repo::default();
+        let mut bare = library("sha2", "0.10.9");
+        bare["scope"] = json!("excluded");
+        undescribed.cbom["components"]
+            .as_array_mut()
+            .unwrap()
+            .push(bare);
+        undescribed
+            .lock
+            .push_str("\n[[package]]\nname = \"sha2\"\nversion = \"0.10.9\"\n");
+        assert!(!undescribed.issues().is_empty());
     }
 
     #[test]

@@ -1,0 +1,47 @@
+# Keep every dependency at its latest release. Dependabot is a free GitHub
+# service. Updates are grouped so each ecosystem opens at most one pull request
+# for minor and patch releases a day; a major release still opens its own pull
+# request because it can need code changes.
+#
+# Cargo pull requests change Cargo.lock, so release/NOTICE_INVENTORY.json,
+# release/THIRD_PARTY_NOTICES.txt and the CBOM libraries must follow. The
+# keep-current workflow refreshes them on a Dependabot pull request when the
+# KEEP_CURRENT_TOKEN secret exists; see docs/KEEP_CURRENT.md.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: daily
+    versioning-strategy: increase
+    open-pull-requests-limit: 10
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: daily
+    versioning-strategy: increase
+    groups:
+      python-dev-tools:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directories:
+      - /examples/http-commons/go-smoke
+      - /examples/mls-relay/go-smoke
+    schedule:
+      interval: daily
+    groups:
+      go-modules:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    groups:
+      github-actions:
+        patterns: ["*"]

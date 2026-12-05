@@ -1,0 +1,131 @@
+name: Keep current
+
+# Keeps Cargo.lock at the latest compatible release of every crate and the
+# release notice inventory, notices file and CBOM libraries in step with the
+# lock and the current stable Rust toolchain.
+#
+# Both jobs need the KEEP_CURRENT_TOKEN secret: a fine-grained personal access
+# token, or a GitHub App installation token, for this repository only, with
+# Contents and Pull requests read and write. A push or pull request made with
+# the built-in GITHUB_TOKEN would not start CI, so the result could never be
+# checked. Without the secret every job reports that it is inert and succeeds.
+# For Dependabot pull requests the secret must also be added as a Dependabot
+# secret, because Dependabot-triggered runs read only Dependabot secrets.
+# See docs/KEEP_CURRENT.md.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  pull_request:
+
+concurrency:
+  group: keep-current-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  # Daily: cargo update, refresh the notice records, and open or update one pull request.
+  refresh-lock:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    env:
+      TOKEN_PRESENT: ${{ secrets.KEEP_CURRENT_TOKEN != '' }}
+    steps:
+      - name: Report an inert run without the token
+        if: env.TOKEN_PRESENT != 'true'
+        run: echo '::notice::KEEP_CURRENT_TOKEN is not set; the daily lock refresh is inert. See docs/KEEP_CURRENT.md.'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.TOKEN_PRESENT == 'true'
+        with:
+          ref: main
+          token: ${{ secrets.KEEP_CURRENT_TOKEN }}
+      - name: Install the current stable Rust toolchain
+        if: env.TOKEN_PRESENT == 'true'
+        shell: bash
+        run: bash .github/scripts/install-rust-toolchain.sh
+      - name: Update the lock and refresh the notice records
+        if: env.TOKEN_PRESENT == 'true'
+        run: |
+          set -euo pipefail
+          cargo update
+          python3 release/refresh_notices.py
+      - name: Open or update the keep-current pull request
+        if: env.TOKEN_PRESENT == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.KEEP_CURRENT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo 'Lock, toolchain notices and CBOM are already current.'
+            exit 0
+          fi
+          branch=automation/keep-current
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$branch"
+          git add Cargo.lock release/NOTICE_INVENTORY.json release/THIRD_PARTY_NOTICES.txt release/CBOM.cdx.json
+          git commit -m 'chore(deps): refresh Cargo.lock and notice records to latest' \
+            -m 'cargo update and release/refresh_notices.py from the scheduled keep-current workflow.'
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" \
+              --title 'chore(deps): refresh Cargo.lock and notice records to latest' \
+              --body 'Scheduled keep-current refresh: `cargo update` for every crate, then `release/refresh_notices.py` for the notice inventory, notices file, compiler notices and CBOM libraries. CI decides whether the update builds; a failure needs a code change, not a pin.'
+          fi
+
+  # Dependabot cargo pull requests: append the notice records for the new lock to the pull request.
+  dependabot-notices:
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    env:
+      TOKEN_PRESENT: ${{ secrets.KEEP_CURRENT_TOKEN != '' }}
+    steps:
+      - name: Report an inert run without the token
+        if: env.TOKEN_PRESENT != 'true'
+        run: echo '::notice::KEEP_CURRENT_TOKEN is not set as a Dependabot secret; notice records are not refreshed on this pull request. See docs/KEEP_CURRENT.md.'
+      # The refresh script and toolchain installer come from the base branch, not
+      # from the pull request, so the pull request cannot change the code that
+      # runs with the token. The script reads crate archives; it does not build
+      # or run them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.TOKEN_PRESENT == 'true'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.TOKEN_PRESENT == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          path: source
+          token: ${{ secrets.KEEP_CURRENT_TOKEN }}
+      - name: Install the current stable Rust toolchain
+        if: env.TOKEN_PRESENT == 'true'
+        shell: bash
+        working-directory: source
+        run: bash ../tooling/.github/scripts/install-rust-toolchain.sh
+      - name: Refresh the notice records and push them to the pull request
+        if: env.TOKEN_PRESENT == 'true'
+        working-directory: source
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          python3 ../tooling/release/refresh_notices.py --root "$PWD"
+          if git diff --quiet; then
+            echo 'Notice records already match this pull request.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add release/NOTICE_INVENTORY.json release/THIRD_PARTY_NOTICES.txt release/CBOM.cdx.json
+          git commit -m 'chore(deps): refresh notice records for the updated lock' \
+            -m 'release/refresh_notices.py from the keep-current workflow.'
+          git push origin "HEAD:refs/heads/$HEAD_REF"

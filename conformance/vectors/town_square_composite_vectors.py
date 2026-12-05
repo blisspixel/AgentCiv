@@ -1,7 +1,7 @@
 """Generate and check the Town Square composite signature vectors.
 
 This is a development tool, not part of any host or Worker. It needs the
-`cryptography` package pinned in requirements-dev.txt. The contract it
+`cryptography` package listed in requirements-dev.txt. The contract it
 exercises is the `ed25519+ml-dsa-65` algorithm of `ephemeral-bbs/0.1-draft`
 (docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md section 3.1).
 

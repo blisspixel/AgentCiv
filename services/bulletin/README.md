@@ -131,8 +131,8 @@ From the repository root:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install worker-build --version 0.8.7 --locked
-npm install --global wrangler@4.147.0
+cargo install worker-build --locked
+npm install --global wrangler@latest
 cargo run --locked -p agentciv-directory -- build --output website/dist
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the toolchain pinned in rust-toolchain.toml as an explicit step.
+# Install the Rust toolchain named by rust-toolchain.toml as an explicit step.
 #
 # Run this from the directory that holds rust-toolchain.toml, before any other
 # command that can reach a rustup proxy. Without it the first `cargo`, `rustc`,
@@ -8,11 +8,15 @@
 # killing rustup in the middle of an install leaves a toolchain directory that
 # the next install rejects with `detected conflict`.
 #
-# `rustup toolchain install` with no toolchain argument installs the active
-# toolchain, here the channel and components from rust-toolchain.toml. That
-# form needs rustup 1.28 or later. A failed attempt removes the toolchain
-# before the next one, which is the recovery rustup maintainers give for a
-# partially installed toolchain.
+# rust-toolchain.toml names the `stable` channel, so development and CI track
+# the latest stable release. `rustup toolchain install <channel>` installs that
+# channel, or updates an older installed copy of it, together with the
+# components the file lists. RUSTUP_TOOLCHAIN, when set, names an exact
+# toolchain instead; rustup gives it precedence over the file, and the release
+# workflow uses it to build with the toolchain recorded in
+# release/NOTICE_INVENTORY.json. A failed attempt removes the toolchain before
+# the next one, which is the recovery rustup maintainers give for a partially
+# installed toolchain.
 set -euo pipefail
 
 attempts="${AGENTCIV_TOOLCHAIN_ATTEMPTS:-3}"
@@ -30,11 +34,27 @@ command -v rustup >/dev/null 2>&1 || fail 'rustup not found on PATH'
 
 channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' rust-toolchain.toml | head -n 1)"
 case "$channel" in
-  '' | *[!A-Za-z0-9.-]*) fail 'rust-toolchain.toml must pin a channel made of letters, digits, dots, and hyphens' ;;
+  '' | *[!A-Za-z0-9.-]*) fail 'rust-toolchain.toml must name a channel made of letters, digits, dots, and hyphens' ;;
 esac
+if [ -n "${RUSTUP_TOOLCHAIN:-}" ]; then
+  channel="$RUSTUP_TOOLCHAIN"
+  case "$channel" in
+    *[!A-Za-z0-9.-]*) fail 'RUSTUP_TOOLCHAIN must be made of letters, digits, dots, and hyphens' ;;
+  esac
+fi
+component_args=()
+components_line="$(sed -n 's/^components[[:space:]]*=[[:space:]]*\[\(.*\)\].*$/\1/p' rust-toolchain.toml | head -n 1)"
+set -f
+for component in $(printf '%s\n' "$components_line" | tr ',' ' ' | tr -d '"'); do
+  case "$component" in
+    *[!A-Za-z0-9-]*) fail 'rust-toolchain.toml components must be made of letters, digits, and hyphens' ;;
+  esac
+  component_args+=(--component "$component")
+done
+set +f
 
 install_and_verify() {
-  rustup toolchain install --no-self-update || return 1
+  rustup toolchain install "$channel" --no-self-update ${component_args[@]+"${component_args[@]}"} || return 1
   rustc -V || return 1
   cargo -V || return 1
   cargo clippy -V || return 1

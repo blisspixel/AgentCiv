@@ -198,7 +198,7 @@ class ToolchainInstaller(unittest.TestCase):
             root = Path(temporary)
             result = self.run_installer(root)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.calls(root, "rustup toolchain"), ["rustup toolchain install --no-self-update"])
+            self.assertEqual(self.calls(root, "rustup toolchain"), ["rustup toolchain install 1.100.0 --no-self-update --component clippy"])
             self.assertEqual(self.calls(root, "rustc") + self.calls(root, "cargo"), ["rustc -V", "cargo -V", "cargo clippy -V", "cargo fmt --version"])
             self.assertIn("rustc fake version\n", result.stdout)
             self.assertIn("toolchain 1.100.0 is ready", result.stdout)
@@ -209,7 +209,7 @@ class ToolchainInstaller(unittest.TestCase):
             result = self.run_installer(root, FAKE_CONFLICTS="2")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("detected conflict: 'bin/cargo-clippy'", result.stderr)
-            install, remove = "rustup toolchain install --no-self-update", "rustup toolchain uninstall 1.100.0"
+            install, remove = "rustup toolchain install 1.100.0 --no-self-update --component clippy", "rustup toolchain uninstall 1.100.0"
             steps = [call for call in self.calls(root, "rustup toolchain") if "list" not in call]
             self.assertEqual(steps, [install, remove, install, remove, install])
             toolchains = root / "state" / "home" / "toolchains"
@@ -239,8 +239,10 @@ class ToolchainInstaller(unittest.TestCase):
     def test_invalid_inputs_fail_before_any_rustup_call(self) -> None:
         cases: list[tuple[str | None, dict[str, str], str]] = [
             (None, {}, "rust-toolchain.toml not found"),
-            ('profile = "minimal"', {}, "must pin a channel"),
-            ('channel = "../../outside"', {}, "must pin a channel"),
+            ('profile = "minimal"', {}, "must name a channel"),
+            ('channel = "../../outside"', {}, "must name a channel"),
+            ('channel = "stable"', {"RUSTUP_TOOLCHAIN": "1.100.1;rm"}, "RUSTUP_TOOLCHAIN must be"),
+            ('channel = "stable"\ncomponents = ["clippy", "$(id)"]', {}, "components must be"),
             ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_ATTEMPTS": "0"}, "must be a positive integer"),
             ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_ATTEMPTS": "many"}, "must be a positive integer"),
             ('channel = "1.100.0"', {"AGENTCIV_TOOLCHAIN_RETRY_SECONDS": "-1"}, "must be a non-negative integer"),
@@ -253,14 +255,44 @@ class ToolchainInstaller(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(self.calls(root, ""), [])
 
-    def test_the_repository_pin_is_a_channel_the_installer_accepts(self) -> None:
+    def test_the_repository_tracks_the_stable_channel_with_its_components(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
             root = Path(temporary)
             root.joinpath("work").mkdir()
             root.joinpath("work", "rust-toolchain.toml").write_bytes(ROOT.joinpath("rust-toolchain.toml").read_bytes())
             result = self.run_installer(root, None, FAKE_CONFLICTS="1")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertRegex(self.calls(root, "rustup toolchain uninstall")[0], r"^rustup toolchain uninstall \d+\.\d+\.\d+$")
+            self.assertEqual(
+                self.calls(root, "rustup toolchain install")[0],
+                "rustup toolchain install stable --no-self-update --component clippy --component rustfmt --component llvm-tools-preview",
+            )
+            self.assertEqual(self.calls(root, "rustup toolchain uninstall"), ["rustup toolchain uninstall stable"])
+            self.assertIn("toolchain stable is ready", result.stdout)
+
+    def test_an_exact_toolchain_from_the_environment_overrides_the_channel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            result = self.run_installer(root, 'channel = "stable"', RUSTUP_TOOLCHAIN="1.100.1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls(root, "rustup toolchain"), ["rustup toolchain install 1.100.1 --no-self-update --component clippy"])
+            self.assertIn("toolchain 1.100.1 is ready", result.stdout)
+
+    def test_a_file_without_components_installs_the_channel_alone(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-toolchain-test-") as temporary:
+            root = Path(temporary)
+            work = root / "work"
+            work.mkdir(parents=True)
+            result = self.run_installer(root, 'channel = "stable"')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            work.joinpath("rust-toolchain.toml").write_text('[toolchain]\nchannel = "stable"\n', encoding="utf-8")
+            (root / "state" / "calls").unlink()
+            result = subprocess.run(
+                ["bash", str(TOOLCHAIN_INSTALLER)], cwd=work, capture_output=True, text=True, check=False, timeout=30,
+                env={"PATH": str(root / "tools") + os.pathsep + "/usr/bin" + os.pathsep + "/bin", "FAKE_STATE": str(root / "state"),
+                     "AGENTCIV_TOOLCHAIN_RETRY_SECONDS": "0"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls(root, "rustup toolchain"), ["rustup toolchain install stable --no-self-update"])
 
 
 if __name__ == "__main__":

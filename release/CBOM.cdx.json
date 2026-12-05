@@ -2789,7 +2789,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-state-xchacha20-poly1305",
       "name": "XChaCha20-Poly1305",
-      "description": "MLS client state at rest: 256-bit data key with a random 192-bit nonce per save, and the passphrase key wrapping it (chacha20poly1305 0.10.1).",
+      "description": "MLS client state at rest: 256-bit data key with a random 192-bit nonce per save, and the passphrase key wrapping it (chacha20poly1305 0.11.0).",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -3445,7 +3445,16 @@
       "bom-ref": "pkg:cargo/chacha20poly1305@0.10.1",
       "name": "chacha20poly1305",
       "version": "0.10.1",
-      "purl": "pkg:cargo/chacha20poly1305@0.10.1"
+      "purl": "pkg:cargo/chacha20poly1305@0.10.1",
+      "scope": "excluded",
+      "description": "Locked only as a dependency of hpke-rs-rust-crypto 0.7.0, an optional hpke-rs backend that the mls-client build does not enable. No workspace build links it."
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/chacha20poly1305@0.11.0",
+      "name": "chacha20poly1305",
+      "version": "0.11.0",
+      "purl": "pkg:cargo/chacha20poly1305@0.11.0"
     },
     {
       "type": "library",
@@ -3477,24 +3486,24 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/sha2@0.11.1",
+      "bom-ref": "pkg:cargo/sha2@0.11.3",
       "name": "sha2",
-      "version": "0.11.1",
-      "purl": "pkg:cargo/sha2@0.11.1"
+      "version": "0.11.3",
+      "purl": "pkg:cargo/sha2@0.11.3"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/rustls@0.23.46",
+      "bom-ref": "pkg:cargo/rustls@0.23.48",
       "name": "rustls",
-      "version": "0.23.46",
-      "purl": "pkg:cargo/rustls@0.23.46"
+      "version": "0.23.48",
+      "purl": "pkg:cargo/rustls@0.23.48"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/aws-lc-rs@1.18.1",
+      "bom-ref": "pkg:cargo/aws-lc-rs@1.19.0",
       "name": "aws-lc-rs",
-      "version": "1.18.1",
-      "purl": "pkg:cargo/aws-lc-rs@1.18.1"
+      "version": "1.19.0",
+      "purl": "pkg:cargo/aws-lc-rs@1.19.0"
     },
     {
       "type": "library",
@@ -3600,7 +3609,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/sha2@0.11.1",
+      "ref": "pkg:cargo/sha2@0.11.3",
       "provides": [
         "crypto:ts-challenge-hmac-sha-256",
         "crypto:ts-pow-sha-256",
@@ -3611,13 +3620,13 @@
       ]
     },
     {
-      "ref": "pkg:cargo/rustls@0.23.46",
+      "ref": "pkg:cargo/rustls@0.23.48",
       "provides": [
         "crypto:rust-tls-protocol"
       ]
     },
     {
-      "ref": "pkg:cargo/aws-lc-rs@1.18.1",
+      "ref": "pkg:cargo/aws-lc-rs@1.19.0",
       "provides": [
         "crypto:rust-tls-x25519",
         "crypto:rust-tls-x25519mlkem768"
@@ -3649,7 +3658,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/chacha20poly1305@0.10.1",
+      "ref": "pkg:cargo/chacha20poly1305@0.11.0",
       "provides": [
         "crypto:mls-state-xchacha20-poly1305"
       ]

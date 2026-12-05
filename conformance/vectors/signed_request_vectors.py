@@ -1,7 +1,7 @@
 """Generate and check the signed-request test vectors for HTTP Commons rooms.
 
 This is a development tool, not part of any host. It needs the `cryptography`
-package pinned in requirements-dev.txt. The contract it exercises is described
+package listed in requirements-dev.txt. The contract it exercises is described
 in docs/SIGNED_REQUESTS.md.
 
 Usage:
@@ -860,7 +860,7 @@ def generate(previous: Mapping[str, Any] | None) -> dict[str, Any]:
             "from its own configuration and the request, and the expected outcome. The reason field is a test label, "
             "not a wire field.",
             "Regenerate or check with conformance/vectors/signed_request_vectors.py (needs the cryptography package "
-            "pinned in requirements-dev.txt).",
+            "listed in requirements-dev.txt).",
         ],
         "descriptor_example": descriptor_example(),
         "host": {

@@ -26,6 +26,8 @@ files = [
     ".github/scripts/test_timed_unittest.py",
     "release/seal_release.py",
     "release/test_seal_release.py",
+    "release/refresh_notices.py",
+    "release/test_refresh_notices.py",
     "conformance/vectors",
     "reference/mls-client/vectors",
 ]

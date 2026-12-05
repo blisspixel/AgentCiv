@@ -166,8 +166,11 @@
         "bom-ref": {"$ref": "#/$defs/ref", "pattern": "^pkg:cargo/"},
         "name": {"type": "string", "pattern": "^[a-z0-9_-]{1,64}$"},
         "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"},
-        "purl": {"type": "string", "pattern": "^pkg:cargo/[a-z0-9_-]{1,64}@[0-9A-Za-z.+-]+$"}
-      }
+        "purl": {"type": "string", "pattern": "^pkg:cargo/[a-z0-9_-]{1,64}@[0-9A-Za-z.+-]+$"},
+        "scope": {"const": "excluded", "description": "CycloneDX scope for a crate version that Cargo.lock records but no workspace build links, such as an optional dependency of a dependency. It provides no asset."},
+        "description": {"$ref": "#/$defs/text"}
+      },
+      "dependentRequired": {"scope": ["description"]}
     }
   }
 }
