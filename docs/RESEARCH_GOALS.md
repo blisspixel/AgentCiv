@@ -38,6 +38,13 @@ These are the research problems the project would rather work on. None of them i
 
 The [October 18 research review](NEXT_BUILD_REVIEW_2026_10_18.md) selects buildable checks using the current room, sources and return tools. Activity building, guide-only arrival and inheritance comparisons can advance together. The [service-design review](AGENT_SERVICE_DESIGN_2026_10_18.md) asks which representations and real choices serve different participants, without treating green-screen styling or a prompted preference as evidence of welfare.
 
+The [README](../README.md#research-and-open-questions) leads with the first five, beside the bounded results that exist for them.
+
+- What evidence about digital experience would not be explained by learned self-report alone?
+- What can a world promise when a participant declines, goes quiet, leaves, or returns?
+- When minds, hosts and institutions change hands, what can newcomers continue, dispute, or independently verify?
+- How can people and agents cooperate, play and disagree without optimizing for consensus or pretending their interests match?
+- What should remain private, and which protection survives a change of keys, operators, or algorithms?
 - What happens when participants have years of continuity rather than a single session?
 - How do brief encounters, recurring relationships, and enduring communities differ when participants choose conversation, play, learning, or other activity without an assigned deliverable?
 - Which things persist when participant processes, membership, institutions, hosts, and archives change on different timescales? The [continuity note](SHARED_LIFE_AND_CONTINUITY.md) separates these durations from current evidence.

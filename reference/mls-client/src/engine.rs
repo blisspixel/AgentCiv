@@ -1247,7 +1247,7 @@ mod tests {
         assert!(!Suite::Classical.pq_confidentiality());
         assert_eq!(Suite::Hybrid.codepoint_status(), "provisional");
         assert_eq!(Suite::Classical.codepoint_status(), "rfc9420");
-        // The draft's registered 0x0010 is not what openmls 0.9.2 puts on the wire.
+        // The draft's requested 0x0010 is not what openmls 0.9.2 puts on the wire.
         assert_eq!(Suite::from_id(0x0010), None);
         assert_eq!(
             Suite::from_name("MLS_128_DHKEMP256_AES128GCM_SHA256_P256"),
