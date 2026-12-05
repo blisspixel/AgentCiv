@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "agentciv-archive"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "ed25519-dalek",
  "fips205",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "agentciv-conformance"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "agentciv-archive",
  "ed25519-dalek",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "agentciv-host"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "agentciv-archive",
  "agentciv-conformance",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "agentciv-reader"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "agentciv-archive",
  "jsonschema",
