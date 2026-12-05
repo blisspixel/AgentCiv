@@ -61,6 +61,27 @@ impl<'de> Deserialize<'de> for UniqueJson {
     }
 }
 
+/// The deepest nesting a submitted record may use, counting the record object as level 1.
+///
+/// A stored record is served inside an event (two more levels), an event page (two more), or
+/// a change page (three more). serde_json, like other strict readers, refuses input nested
+/// past 128 levels, so a record that parsed at 127 levels made every later page holding it
+/// unreadable, and this host's own read path failed with `500`. 64 leaves room for every
+/// wrapper.
+pub const MAX_RECORD_DEPTH: usize = 64;
+
+/// Whether `value` nests at most `limit` levels, counting `value` itself as level 1 when it is
+/// an array or object. Scalars add no level.
+pub fn within_depth(value: &Value, limit: usize) -> bool {
+    match value {
+        Value::Array(items) => limit > 0 && items.iter().all(|item| within_depth(item, limit - 1)),
+        Value::Object(fields) => {
+            limit > 0 && fields.values().all(|item| within_depth(item, limit - 1))
+        }
+        _ => true,
+    }
+}
+
 /// Parse UTF-8 JSON while rejecting duplicate object keys at any depth (RFC 7493 I-JSON).
 pub fn parse_unique_json(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice::<UniqueJson>(bytes)

@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use agentciv_host::listener::{BoundedListener, DEFAULT_LIMITS};
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, PROFILE_ID, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
 use agentciv_host::{load_config, serve};
@@ -209,6 +210,7 @@ async fn serve_mls_relay(
     println!("{readiness}");
     let _ = std::io::stdout().flush();
 
+    let listener = BoundedListener::new(listener, DEFAULT_LIMITS);
     axum::serve(listener, mls_relay_http::router(state))
         .with_graceful_shutdown(std::future::pending::<()>())
         .await

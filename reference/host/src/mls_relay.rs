@@ -275,12 +275,9 @@ impl MlsRelayStore {
     /// Open (or create) a SQLite-backed relay store at `path`.
     pub fn open(path: &Path, config: RelayConfig) -> Result<Self, RelayError> {
         validate_config(config)?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| RelayError::Storage(format!("create_dir_all failed: {err}")))?;
-        }
+        crate::store::private::prepare_database_path(path).map_err(|err| {
+            RelayError::Storage(format!("preparing the database path failed: {err}"))
+        })?;
         let conn = Connection::open(path)
             .map_err(|err| RelayError::Storage(format!("open sqlite failed: {err}")))?;
         Self::from_connection(conn, config)

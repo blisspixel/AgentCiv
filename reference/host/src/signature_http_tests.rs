@@ -1147,3 +1147,41 @@ async fn a_key_file_signed_request_is_accepted_once() {
     .await
     .expect("exercise");
 }
+
+/// A signature binds the method. The router answers `HEAD` with the `GET` handlers, so each
+/// read endpoint must verify against the method actually received: a `GET` signature does not
+/// authorize a `HEAD`, and a `HEAD` signature authorizes only a `HEAD`.
+#[tokio::test]
+async fn a_read_signature_binds_the_method_actually_received() {
+    let dir = tempdir().expect("temp");
+    let host = start_test_host(signed_config(dir.path()))
+        .await
+        .expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || {
+        let http = client();
+        let origin = discovery
+            .trim_end_matches("/.well-known/agentciv")
+            .to_owned();
+        for target in ["/events", "/changes", "/checkpoint"] {
+            let url = format!("{origin}{target}");
+            let as_get = Signing::new(&ED, "GET", &origin, target, b"").headers();
+            let response = with_headers(http.head(&url), &as_get).send().expect("head");
+            assert_eq!(response.status().as_u16(), 401, "{target}");
+            let as_head = Signing::new(&ED, "HEAD", &origin, target, b"").headers();
+            let response = with_headers(http.head(&url), &as_head)
+                .send()
+                .expect("head");
+            assert_eq!(response.status().as_u16(), 200, "{target}");
+            let as_head = Signing::new(&ED, "HEAD", &origin, target, b"").headers();
+            let (status, problem) = get(&http, &url, &as_head);
+            assert_eq!(
+                (status, problem["code"].as_str()),
+                (401, Some("authentication_required")),
+                "{target}"
+            );
+        }
+    })
+    .await
+    .expect("exercise");
+}

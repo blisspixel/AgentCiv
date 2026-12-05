@@ -607,7 +607,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // HTTP tests run them against a served list. It configures no room key, so the
     // `peers.room_key_history` case is an optional skip as well, and so are the
     // seven `webfinger.*` cases, which the WebFinger HTTP tests and validate.py run.
-    assert_eq!(report.cases.len(), 139, "{report:?}");
+    assert_eq!(report.cases.len(), 140, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",

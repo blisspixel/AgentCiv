@@ -119,6 +119,7 @@
 {"id":"fixture:prefix-page","kind":"schema_fixture","path":"conformance/fixtures/valid/prefix-page.json","anchor":"prefix-view/0.1-experimental"},
 {"id":"case:submit.failure_precedence","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"submit.failure_precedence\""},
 {"id":"case:submit.content_is_data","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"submit.content_is_data\""},
+{"id":"case:submit.nesting_readable","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"submit.nesting_readable\""},
 {"id":"case:collaborate.failure_precedence","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"collaborate.failure_precedence\""},
 {"id":"case:collaborate.retry_namespace","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"collaborate.retry_namespace\""},
 {"id":"case:collaborate.note_boundaries","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"collaborate.note_boundaries\""},
