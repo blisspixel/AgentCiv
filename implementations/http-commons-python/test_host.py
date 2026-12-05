@@ -1528,13 +1528,14 @@ class PublicRunnerTest(unittest.TestCase):
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
         # No signing keys are registered and no peer list is served here, so the 16
-        # signed-request cases, the 8 peer list cases, and the 4 room key rotation cases are
-        # optional skips that say the extension was not tested; validate.py runs them.
-        self.assertEqual(summary["skipped"], 39)
+        # signed-request cases, the 8 peer list cases, the 4 room key rotation cases, and the
+        # room key history case are optional skips that say the extension was not tested;
+        # validate.py runs them.
+        self.assertEqual(summary["skipped"], 40)
         self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 131)
+        self.assertEqual(len(ids), 132)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1560,7 +1561,8 @@ class PublicRunnerTest(unittest.TestCase):
                 self.assertIn("not tested", expect_str(case["detail"]))
         hidden_ids |= signature_ids
         peers_ids = {case_id for case_id in ids if case_id.startswith("peers.")}
-        self.assertEqual(len(peers_ids), 12)
+        # Eight list cases, four rotation cases, and the room key history case.
+        self.assertEqual(len(peers_ids), 13)
         for case in cases:
             if case["id"] in peers_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
