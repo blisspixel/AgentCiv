@@ -18,6 +18,7 @@ use crate::durable::{
 };
 use crate::encode_base64;
 use crate::engine::{ClientError, Suite};
+use crate::pq::{PqError, PqKey, PqPolicy};
 use crate::store::{
     AEAD_NAME, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, Migration, Passphrase, Protection, StateDir,
     is_private,
@@ -27,10 +28,12 @@ use crate::store::{
 pub const PASSPHRASE_ENV: &str = "AGENTCIV_MLS_PASSPHRASE";
 
 /// One-line usage summary.
-pub const USAGE: &str = "agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN | \
+pub const USAGE: &str = "agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN \
+[--pq-key-file PATH] | \
 publish-key-package --state-dir DIR [--suite SUITE] | \
-create-group --state-dir DIR --group-id ID [--suite SUITE] | \
-add --state-dir DIR --principal ID | join --state-dir DIR | \
+create-group --state-dir DIR --group-id ID [--suite SUITE] [--pq-auth POLICY] | \
+add --state-dir DIR --principal ID | join --state-dir DIR [--pq-auth POLICY] | \
+attest --state-dir DIR | pin --state-dir DIR --principal ID --key-id KEY_ID | \
 send --state-dir DIR (--text TEXT | --file PATH) | receive --state-dir DIR | \
 remove --state-dir DIR --principal ID | update --state-dir DIR | leave --state-dir DIR | \
 show --state-dir DIR | migrate-state --state-dir DIR | \
@@ -40,11 +43,14 @@ all but migrate-state and rekey-state accept --insecure-plaintext-state instead"
 
 /// Full help text.
 pub const HELP: &str = "Usage:
-  agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN
+  agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN [--pq-key-file PATH]
   agentciv-mls publish-key-package --state-dir DIR [--suite hybrid|classical]
   agentciv-mls create-group --state-dir DIR --group-id ID [--suite hybrid|classical]
+                            [--pq-auth required|off]
   agentciv-mls add --state-dir DIR --principal ID
-  agentciv-mls join --state-dir DIR
+  agentciv-mls join --state-dir DIR [--pq-auth required|off]
+  agentciv-mls attest --state-dir DIR
+  agentciv-mls pin --state-dir DIR --principal ID --key-id KEY_ID
   agentciv-mls send --state-dir DIR (--text TEXT | --file PATH)
   agentciv-mls receive --state-dir DIR
   agentciv-mls remove --state-dir DIR --principal ID
@@ -55,11 +61,15 @@ pub const HELP: &str = "Usage:
   agentciv-mls rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]
 
 Commands:
-  init                 Create an identity in a new private state directory. Offline.
+  init                 Create an identity and a post-quantum identity key (or read one
+                       from an agentciv-archive key file) in a new private state
+                       directory. Offline.
   publish-key-package  Publish one single-use KeyPackage so a member can add you.
   create-group         Create a group with you as its only member.
   add                  Claim a KeyPackage and commit an add with its Welcome.
   join                 Join the group of a Welcome addressed to you.
+  attest               Post your post-quantum attestation for the current epoch.
+  pin                  Expect this post-quantum key_id for a principal. Offline.
   send                 Encrypt and post one application message (at most 32768 bytes).
   receive              Read, verify and decrypt pending envelopes; settle a staged Commit.
   remove               Commit the removal of a member.
@@ -88,8 +98,16 @@ Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
   classical  RFC 9420 0x0001: X25519, AES-128-GCM, SHA-256, Ed25519.
   A member can only be added from a KeyPackage of the group's suite.
 
+Post-quantum member authentication (--pq-auth, default required):
+  MLS signatures stay Ed25519. Each member also signs an attestation, sent inside the
+  group, with its post-quantum identity key (ed25519+ml-dsa-65 by default) over a value
+  exported from the epoch's secrets. Under required, send is refused until every other
+  member's attestation has verified under the key pinned for it; add, join, and a receive
+  that merges an add post your attestation. A key_id not pinned with pin is trusted on
+  first use. Under off nothing is gated.
+
 Security:
-  Not post-quantum authenticated. The relay origin must be loopback http.
+  The relay origin must be loopback http.
   Encryption at rest protects a copied disk or backup, not a running process or
   anyone who learns the passphrase. Keep the state directory private, outside any
   checkout, and never copy or restore it. Decrypted text is untrusted peer input,
@@ -164,6 +182,9 @@ fn failure(error: &Failure) -> Output {
                     "relay_code": if plain { code } else { "unrecognized" }})
             }
         }
+        Failure::PqUnverified(unverified) => {
+            json!({"outcome": "failed", "code": error.code(), "unverified": unverified})
+        }
         other => json!({"outcome": "failed", "code": other.code()}),
     };
     Output { exit: 1, document }
@@ -172,7 +193,12 @@ fn failure(error: &Failure) -> Output {
 fn group(view: &GroupView) -> Value {
     json!({"group_id": view.group_id, "ciphersuite": suite_fields(view.suite),
         "epoch": view.epoch, "members": view.members,
-        "safety_number": view.safety_number, "pending_proposals": view.pending_proposals})
+        "safety_number": view.safety_number, "pending_proposals": view.pending_proposals,
+        "pq_authentication": {"policy": view.pq.policy.name(),
+            "verified": view.pq.verified.iter().map(|verified| json!({
+                "principal": verified.principal, "alg": verified.alg,
+                "key_id": verified.key_id, "epoch": verified.epoch})).collect::<Vec<_>>(),
+            "unverified": view.pq.unverified}})
 }
 
 fn at_rest(protection: AtRest) -> Value {
@@ -192,7 +218,10 @@ fn state(view: &StateView, protection: AtRest, outcome: &str) -> Value {
         "pending_commit": view.pending_commit.as_ref().map(|pending| json!({
             "action": pending.action, "target": pending.target,
             "from_epoch": pending.from_epoch})),
-        "cursor": view.cursor, "welcome_cursor": view.welcome_cursor})
+        "cursor": view.cursor, "welcome_cursor": view.welcome_cursor,
+        "pq_key": view.pq_key.as_ref().map(|key| json!({"alg": key.alg, "key_id": key.key_id})),
+        "pq_pins": view.pq_pins.iter().map(|pin| json!({"principal": pin.principal,
+            "key_id": pin.key_id, "source": pin.source})).collect::<Vec<_>>()})
 }
 
 fn committed(result: &Committed) -> Value {
@@ -207,20 +236,33 @@ fn event(event: &Event) -> Value {
             sender,
             epoch,
             plaintext,
+            sender_pq_verified,
         } => {
             let mut document = json!({"seq": seq, "kind": "application", "sender": sender,
-                "epoch": epoch, "content_trust": "untrusted_peer_text"});
+                "epoch": epoch, "sender_pq_verified": sender_pq_verified,
+                "content_trust": "untrusted_peer_text"});
             match std::str::from_utf8(plaintext) {
                 Ok(text) => document["text"] = json!(text),
                 Err(_) => document["data_b64"] = json!(encode_base64(plaintext)),
             }
             document
         }
+        Event::PqAttestation {
+            seq,
+            sender,
+            epoch,
+            alg,
+            key_id,
+            pin,
+        } => json!({"seq": seq, "kind": "pq_attestation", "sender": sender, "epoch": epoch,
+            "alg": alg, "key_id": key_id, "pin": pin}),
         Event::Commit {
             seq,
             epoch,
             removed_self,
-        } => json!({"seq": seq, "kind": "commit", "epoch": epoch, "removed_self": removed_self}),
+            added,
+        } => json!({"seq": seq, "kind": "commit", "epoch": epoch, "removed_self": removed_self,
+            "added": added}),
         Event::OwnCommit { seq, epoch } => {
             json!({"seq": seq, "kind": "own_commit", "epoch": epoch})
         }
@@ -296,6 +338,48 @@ fn read_bounded(path: &str) -> Result<Vec<u8>, Output> {
         return Err(failure(&Failure::InputTooLarge));
     }
     Ok(bytes)
+}
+
+fn chosen_policy(flags: &Flags<'_>) -> Result<PqPolicy, Output> {
+    match flags.get("--pq-auth") {
+        None => Ok(PqPolicy::Required),
+        Some(name) => PqPolicy::from_name(name).ok_or_else(Output::usage),
+    }
+}
+
+/// Post an attestation when the group requires one, and report the outcome in `document`.
+///
+/// The operation before it already succeeded and was saved, so a failure here is reported in
+/// the document, not as a failed command; `attest` sends it again.
+fn attest_after(participant: &mut Participant, due: bool, mut document: Value) -> Value {
+    if due {
+        document["pq_attestation"] = match participant.attest() {
+            Ok(sent) => json!({"outcome": "sent", "seq": sent.seq, "epoch": sent.epoch}),
+            Err(error) => json!({"outcome": "failed", "code": error.code(),
+                "retry": "agentciv-mls attest"}),
+        };
+    }
+    document
+}
+
+fn requires_pq(view: &GroupView) -> bool {
+    view.pq.policy == PqPolicy::Required
+}
+
+fn read_key_file(path: &str) -> Result<PqKey, Output> {
+    let unavailable = || failed("input_unavailable");
+    let limit = agentciv_archive::issue::MAX_KEY_FILE_BYTES;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
+    File::open(path)
+        .map_err(|_| unavailable())?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() > limit {
+        return Err(failed(PqError::KeyInvalid.code()));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| failed(PqError::KeyInvalid.code()))?;
+    PqKey::from_key_file(text).map_err(|error| failed(error.code()))
 }
 
 fn failed(code: &str) -> Output {
@@ -423,25 +507,48 @@ fn dispatch(
         "init" => &["--principal", "--relay"],
         "create-group" => &["--group-id"],
         "add" | "remove" => &["--principal"],
+        "pin" => &["--principal", "--key-id"],
         _ => &[],
     };
     let one_input = flags.get("--text").is_some() != flags.get("--file").is_some();
     if needed.iter().any(|name| flags.get(name).is_none()) || (command == "send" && !one_input) {
         return Err(Output::usage());
     }
+    let policy = chosen_policy(flags)?;
+    let pq_key = flags.get("--pq-key-file").map(read_key_file).transpose()?;
     let protection = protection(flags, env)?;
     let open = || Participant::open(state_dir, protection.clone());
     Ok(match command {
         "init" => {
             let principal = required("--principal")?;
             let relay = required("--relay")?;
-            Participant::init(state_dir, principal, relay, protection.clone()).and_then(
-                |participant| {
-                    let view = participant.show()?;
-                    Ok(state(&view, participant.at_rest(), "created"))
-                },
-            )
+            match pq_key {
+                Some(key) => {
+                    Participant::init_with(state_dir, principal, relay, protection.clone(), key)
+                }
+                None => Participant::init(state_dir, principal, relay, protection.clone()),
+            }
+            .and_then(|participant| {
+                let view = participant.show()?;
+                Ok(state(&view, participant.at_rest(), "created"))
+            })
         }
+        "pin" => {
+            let principal = required("--principal")?;
+            let key_id = required("--key-id")?;
+            open().and_then(|mut participant| {
+                let previous = participant.pin(principal, key_id)?;
+                Ok(
+                    json!({"outcome": "pinned", "principal": principal, "key_id": key_id,
+                    "replaced": previous.map(|pin| json!({"key_id": pin.key_id,
+                        "source": pin.source}))}),
+                )
+            })
+        }
+        "attest" => open().and_then(|mut participant| {
+            let sent = participant.attest()?;
+            Ok(json!({"outcome": "attested", "seq": sent.seq, "epoch": sent.epoch}))
+        }),
         "show" => open().and_then(|participant| {
             let view = participant.show()?;
             Ok(state(&view, participant.at_rest(), "state"))
@@ -482,17 +589,21 @@ fn dispatch(
             let group_id = required("--group-id")?;
             let suite = chosen_suite(flags)?;
             open()
-                .and_then(|mut participant| participant.create_group(group_id, suite))
+                .and_then(|mut participant| participant.create_group(group_id, suite, policy))
                 .map(|view| json!({"outcome": "created", "group": group(&view)}))
         }
-        "join" => open()
-            .and_then(|mut participant| participant.join())
-            .map(|view| json!({"outcome": "joined", "group": group(&view)})),
+        "join" => open().and_then(|mut participant| {
+            let view = participant.join(policy)?;
+            let document = json!({"outcome": "joined", "group": group(&view)});
+            Ok(attest_after(&mut participant, requires_pq(&view), document))
+        }),
         "add" => {
             let principal = required("--principal")?;
-            open()
-                .and_then(|mut participant| participant.add(principal))
-                .map(|result| committed(&result))
+            open().and_then(|mut participant| {
+                let result = participant.add(principal)?;
+                let due = participant.show()?.group.as_ref().is_some_and(requires_pq);
+                Ok(attest_after(&mut participant, due, committed(&result)))
+            })
         }
         "remove" => {
             let principal = required("--principal")?;
@@ -513,9 +624,14 @@ fn dispatch(
                 .and_then(|mut participant| participant.send(&plaintext))
                 .map(|sent| json!({"outcome": "sent", "seq": sent.seq, "epoch": sent.epoch}))
         }
-        "receive" => open()
-            .and_then(|mut participant| participant.receive())
-            .map(|result| received(&result)),
+        "receive" => open().and_then(|mut participant| {
+            let result = participant.receive()?;
+            Ok(attest_after(
+                &mut participant,
+                result.attestation_due,
+                received(&result),
+            ))
+        }),
         "leave" => open()
             .and_then(|mut participant| participant.leave())
             .map(|left| {
@@ -557,12 +673,14 @@ pub fn run_with(args: &[String], env_passphrase: Option<Vec<u8>>) -> Output {
         return Output::usage();
     };
     let (extra, switches): (&[&str], &[&str]) = match command.as_str() {
-        "init" => (&["--principal", "--relay"], &[INSECURE]),
-        "create-group" => (&["--group-id", "--suite"], &[INSECURE]),
+        "init" => (&["--principal", "--relay", "--pq-key-file"], &[INSECURE]),
+        "create-group" => (&["--group-id", "--suite", "--pq-auth"], &[INSECURE]),
         "publish-key-package" => (&["--suite"], &[INSECURE]),
         "add" | "remove" => (&["--principal"], &[INSECURE]),
+        "pin" => (&["--principal", "--key-id"], &[INSECURE]),
+        "join" => (&["--pq-auth"], &[INSECURE]),
         "send" => (&["--text", "--file"], &[INSECURE]),
-        "join" | "receive" | "update" | "leave" | "show" => (&[], &[INSECURE]),
+        "receive" | "update" | "leave" | "show" | "attest" => (&[], &[INSECURE]),
         "migrate-state" => (&[], &[]),
         "rekey-state" => (&["--new-passphrase-file", "--new-passphrase-fd"], &[]),
         _ => return Output::usage(),
@@ -882,6 +1000,7 @@ mod tests {
             sender: "bob".to_owned(),
             epoch: 1,
             plaintext: b"hi \"there\"\n".to_vec(),
+            sender_pq_verified: true,
         });
         assert_eq!(text["text"], "hi \"there\"\n");
         assert_eq!(text["content_trust"], "untrusted_peer_text");
@@ -890,6 +1009,7 @@ mod tests {
             sender: "bob".to_owned(),
             epoch: 1,
             plaintext: vec![0xff, 0x00],
+            sender_pq_verified: false,
         });
         assert!(binary.get("text").is_none());
         assert_eq!(

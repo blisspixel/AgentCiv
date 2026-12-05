@@ -13,11 +13,13 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use agentciv_archive::{SealAlgorithm, SealKey};
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
 use agentciv_mls_client::durable::{Event, Failure, MAX_PLAINTEXT_BYTES, Participant, Settlement};
+use agentciv_mls_client::pq::{self, Binding, PqKey, PqPolicy};
 use agentciv_mls_client::store::{Passphrase, Protection, SavedState, StateDir, StoreError};
-use agentciv_mls_client::{ClientError, RelayClient, Suite, decode_base64};
+use agentciv_mls_client::{ClientError, Member, RelayClient, Suite, decode_base64};
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -366,7 +368,14 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
     assert_eq!(created["relay"], relay.origin);
     assert_eq!(created["group"], Value::Null);
     assert_eq!(created["key_id"].as_str().expect("key id").len(), 64);
-    bob.init(&relay);
+    // Each identity also gets a post-quantum identity key, the archive's recommended composite.
+    assert_eq!(created["pq_key"]["alg"], "ed25519+ml-dsa-65");
+    assert_eq!(created["pq_pins"], json!([]));
+    let alice_pq = created["pq_key"]["key_id"].as_str().expect("pq").to_owned();
+    let bob_pq = bob.init(&relay)["pq_key"]["key_id"]
+        .as_str()
+        .expect("pq")
+        .to_owned();
     carol.init(&relay);
 
     // An existing identity is never overwritten.
@@ -404,6 +413,10 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
     assert_eq!(group["group"]["ciphersuite"], hybrid_suite());
     assert_eq!(group["group"]["epoch"], 0);
     assert_eq!(group["group"]["members"], json!(["alice"]));
+    assert_eq!(
+        group["group"]["pq_authentication"],
+        json!({"policy": "required", "verified": [], "unverified": []})
+    );
     alice.fails(
         "create-group",
         &["--group-id", "second"],
@@ -416,17 +429,44 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
     assert_eq!(refused["relay_code"], "not_found");
     assert_eq!(alice.ok("show", &[])["pending_commit"], Value::Null);
 
+    // Adding posts the adder's post-quantum attestation for the new epoch.
     let added = alice.ok("add", &["--principal", "bob"]);
     assert_eq!(
         added,
-        json!({"outcome": "committed", "action": "add", "target": "bob", "epoch": 1})
+        json!({"outcome": "committed", "action": "add", "target": "bob", "epoch": 1,
+            "pq_attestation": {"outcome": "sent", "seq": 3, "epoch": 1}})
     );
+    // Until Bob attests, Alice cannot tell Bob from someone holding a KeyPackage in his name.
+    let blocked = alice.fails("send", &["--text", "too soon"], "pq_unverified_members");
+    assert_eq!(blocked["unverified"], json!(["bob"]));
     let joined = bob.ok("join", &[]);
     assert_eq!(joined["outcome"], "joined");
     assert_eq!(joined["group"]["group_id"], GROUP);
     assert_eq!(joined["group"]["epoch"], 1);
     assert_eq!(joined["group"]["members"], json!(["alice", "bob"]));
+    assert_eq!(joined["pq_attestation"]["outcome"], "sent");
+    // Nor can Bob tell who built the group from the Welcome alone.
+    assert_eq!(
+        joined["group"]["pq_authentication"]["unverified"],
+        json!(["alice"])
+    );
+    bob.fails("send", &["--text", "too soon"], "pq_unverified_members");
     bob.fails("join", &[], "already_in_group");
+    let received = alice.ok("receive", &[]);
+    assert_eq!(Actor::kinds(&received), vec!["pq_attestation"]);
+    assert_eq!(
+        received["events"][0],
+        json!({"seq": 4, "kind": "pq_attestation", "sender": "bob", "epoch": 1,
+            "alg": "ed25519+ml-dsa-65", "key_id": bob_pq, "pin": "first_seen"})
+    );
+    assert_eq!(
+        received["group"]["pq_authentication"]["unverified"],
+        json!([])
+    );
+    assert_eq!(
+        alice.ok("show", &[])["pq_pins"],
+        json!([{"principal": "bob", "key_id": bob_pq, "source": "first_seen"}])
+    );
     // Adding a member twice is refused before a KeyPackage is spent, and a member cannot
     // commit its own removal.
     bob.ok("publish-key-package", &[]);
@@ -451,6 +491,17 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
         assert_eq!(sent["epoch"], 1);
     }
     let received = bob.ok("receive", &[]);
+    assert_eq!(
+        Actor::kinds(&received),
+        vec![
+            "pq_attestation",
+            "application",
+            "application",
+            "application"
+        ]
+    );
+    assert_eq!(received["events"][0]["key_id"], alice_pq);
+    assert_eq!(received["events"][1]["sender_pq_verified"], true);
     assert_eq!(
         Actor::texts(&received),
         vec![
@@ -481,13 +532,25 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
         vec![pair("bob", "hello alice")]
     );
 
-    // Third member. Bob learns of the add from the relay; Carol joins from her Welcome.
+    // Third member. Bob learns of the add from the relay and attests for the new epoch, so
+    // Carol can verify him; Carol joins from her Welcome.
     assert_eq!(alice.ok("add", &["--principal", "carol"])["epoch"], 2);
     let received = bob.ok("receive", &[]);
-    assert_eq!(Actor::kinds(&received), vec!["commit"]);
+    assert_eq!(Actor::kinds(&received), vec!["commit", "pq_attestation"]);
+    assert_eq!(received["events"][0]["added"], json!(["carol"]));
     assert_eq!(received["group"]["epoch"], 2);
+    assert_eq!(
+        received["group"]["pq_authentication"]["unverified"],
+        json!(["carol"])
+    );
+    assert_eq!(received["pq_attestation"]["outcome"], "sent");
     let joined = carol.ok("join", &[]);
     assert_eq!(joined["group"]["members"], json!(["alice", "bob", "carol"]));
+    let received = carol.ok("receive", &[]);
+    assert_eq!(
+        Actor::kinds(&received),
+        vec!["pq_attestation", "pq_attestation"]
+    );
     carol.ok("send", &["--text", "carol here"]);
     assert_eq!(
         Actor::texts(&alice.ok("receive", &[])),
@@ -556,11 +619,17 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
 
     // A removed member can come back only through a new Welcome. The KeyPackage Bob published
     // while he was still a member was never claimed, and its key is still in his state.
+    // Bob's earlier verification ended with his removal: he attests again, under the key
+    // Alice saw first.
     assert_eq!(alice.ok("add", &["--principal", "bob"])["epoch"], 6);
+    alice.fails("send", &["--text", "not yet"], "pq_unverified_members");
     assert_eq!(
         bob.ok("join", &[])["group"]["members"],
         json!(["alice", "bob"])
     );
+    let received = alice.ok("receive", &[]);
+    assert_eq!(received["events"][0]["pin"], "first_seen");
+    assert_eq!(received["events"][0]["key_id"], bob_pq);
     alice.ok("send", &["--text", "welcome back"]);
     assert_eq!(
         Actor::texts(&bob.ok("receive", &[])),
@@ -628,6 +697,12 @@ fn the_suite_is_chosen_per_group_and_never_mixed() {
     alice.ok("add", &["--principal", "bob"]);
     let joined = bob.ok("join", &[]);
     assert_eq!(joined["group"]["ciphersuite"], classical_suite());
+    // Attestations run under either suite; only the hybrid suite keeps the exported value from
+    // a quantum attacker.
+    assert_eq!(
+        Actor::kinds(&alice.ok("receive", &[])),
+        vec!["pq_attestation"]
+    );
     alice.ok("send", &["--text", "classical hello"]);
     assert_eq!(
         Actor::texts(&bob.ok("receive", &[])),
@@ -883,7 +958,7 @@ fn oversize_input_and_an_unreachable_or_read_only_relay_fail_with_fixed_codes() 
             .expect("help");
         let text = String::from_utf8_lossy(&help.stdout).into_owned();
         assert!(help.status.success());
-        assert!(text.contains("Not post-quantum authenticated"));
+        assert!(text.contains("Post-quantum member authentication (--pq-auth, default required)"));
         assert!(text.contains("Provisional code point 0x004f"));
         assert!(text.contains("loopback"));
     }
@@ -915,9 +990,11 @@ fn two_members(root: &Path, relay: &Relay) -> (PathBuf, PathBuf) {
         Participant::init(&alice_dir, "alice", &relay.origin, protection()).expect("alice");
     let mut bob = Participant::init(&bob_dir, "bob", &relay.origin, protection()).expect("bob");
     bob.publish_key_package(Suite::DEFAULT).expect("publish");
-    alice.create_group(GROUP, Suite::DEFAULT).expect("create");
+    alice
+        .create_group(GROUP, Suite::DEFAULT, PqPolicy::Off)
+        .expect("create");
     alice.add("bob").expect("add");
-    assert_eq!(bob.join().expect("join").epoch, 1);
+    assert_eq!(bob.join(PqPolicy::Off).expect("join").epoch, 1);
     (alice_dir, bob_dir)
 }
 
@@ -1090,7 +1167,7 @@ fn a_commit_staged_before_the_process_died_is_offered_again() {
         json!(["alice", "bob", "carol"])
     );
 
-    assert_eq!(open(&carol_dir).join().expect("join").epoch, 2);
+    assert_eq!(open(&carol_dir).join(PqPolicy::Off).expect("join").epoch, 2);
     let received = open(&bob_dir).receive().expect("receive");
     assert!(matches!(
         received.events.as_slice(),
@@ -1403,7 +1480,7 @@ fn a_lying_relay_cannot_keep_a_commit_staged_forever_or_misfile_a_welcome() {
 
     // The Welcome is real, but the relay filed it under another group: it is not adopted.
     assert_eq!(
-        open(&carol_dir).join().map(|_| ()),
+        open(&carol_dir).join(PqPolicy::Off).map(|_| ()),
         Err(Failure::WelcomeGroupMismatch)
     );
     let carol = open(&carol_dir);
@@ -1711,6 +1788,7 @@ fn plaintext_state_is_migrated_on_request_and_then_runs_encrypted_across_process
     alice.ok("add", &["--principal", "bob"]);
     let (status, _) = bob.bare("join", &["--insecure-plaintext-state"]);
     assert_eq!(status, 0);
+    alice.ok("receive", &[]);
     alice.ok("send", &["--text", "before migration"]);
 
     // Once a passphrase is given, the plaintext is refused until it is migrated.
@@ -1767,4 +1845,253 @@ fn plaintext_state_is_migrated_on_request_and_then_runs_encrypted_across_process
         actor.assert_nothing_private_was_printed();
         actor.assert_printed_no_passphrase(&[PASSPHRASE]);
     }
+}
+
+/// An `agentciv-archive keygen`-style key file for `alg`, written privately.
+fn archive_key_file(dir: &Path, name: &str, alg: SealAlgorithm) -> (PathBuf, String) {
+    let key = SealKey::generate(alg, "2026-12-05T00:00:00Z").expect("key");
+    let path = dir.join(name);
+    private_file(&path, key.to_key_file().as_bytes());
+    (path, key.key_id().to_owned())
+}
+
+/// Each event's kind, with its rejection code or its pin source.
+fn event_codes(received: &Value) -> Vec<(String, String)> {
+    received["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|event| {
+            let detail = if event["kind"] == "rejected" {
+                &event["code"]
+            } else {
+                &event["pin"]
+            };
+            (
+                event["kind"].as_str().expect("kind").to_owned(),
+                detail.as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn pinned_post_quantum_keys_refuse_a_substituted_member_and_a_forged_attestation() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    // Mallory publishes a KeyPackage under Bob's name: the relay does not authenticate
+    // principals, and a quantum attacker who recovers Bob's Ed25519 key could sign it as Bob.
+    let mut mallory = Actor::new(root.path(), "mallory");
+
+    // Alice brings a key file made by agentciv-archive keygen, so the key that signs her seals
+    // or Town Square posts also anchors her group membership.
+    let (key_file, alice_pq) = archive_key_file(root.path(), "alice.key", SealAlgorithm::MlDsa65);
+    let created = alice.ok(
+        "init",
+        &[
+            "--principal",
+            "alice",
+            "--relay",
+            &relay.origin,
+            "--pq-key-file",
+            key_file.to_str().expect("path"),
+        ],
+    );
+    assert_eq!(
+        created["pq_key"],
+        json!({"alg": "ml-dsa-65", "key_id": alice_pq})
+    );
+    let bob_pq = bob.init(&relay)["pq_key"]["key_id"]
+        .as_str()
+        .expect("pq")
+        .to_owned();
+    mallory.ok("init", &["--principal", "bob", "--relay", &relay.origin]);
+
+    // Bob's key_id reached Alice out of band; she pins it before adding him.
+    alice.fails(
+        "pin",
+        &["--principal", "bob", "--key-id", "ABC"],
+        "pq_key_id_invalid",
+    );
+    let pinned = alice.ok("pin", &["--principal", "bob", "--key-id", &bob_pq]);
+    assert_eq!(pinned["replaced"], Value::Null);
+    let (status, usage) = alice.run("create-group", &["--group-id", GROUP, "--pq-auth", "maybe"]);
+    assert_eq!((status, &usage["code"]), (2, &json!("usage")));
+
+    alice.ok("create-group", &["--group-id", GROUP]);
+    mallory.ok("publish-key-package", &[]);
+    alice.ok("add", &["--principal", "bob"]);
+    mallory.ok("join", &[]);
+    let received = alice.ok("receive", &[]);
+    assert_eq!(
+        event_codes(&received),
+        vec![pair("rejected", "pq_key_mismatch")]
+    );
+    let blocked = alice.fails("send", &["--text", "for bob only"], "pq_unverified_members");
+    assert_eq!(blocked["unverified"], json!(["bob"]));
+    // The impostor is removed; the real Bob is added and verifies under the pinned key.
+    alice.ok("remove", &["--principal", "bob"]);
+    bob.ok("publish-key-package", &[]);
+    alice.ok("add", &["--principal", "bob"]);
+    bob.ok("join", &[]);
+    let received = alice.ok("receive", &[]);
+    assert_eq!(
+        event_codes(&received),
+        vec![pair("pq_attestation", "expected")]
+    );
+    alice.ok("send", &["--text", "for bob only"]);
+    let received = bob.ok("receive", &[]);
+    assert_eq!(
+        event_codes(&received),
+        vec![
+            pair("pq_attestation", "first_seen"),
+            pair("application", "")
+        ]
+    );
+    assert_eq!(received["events"][0]["key_id"], alice_pq);
+    assert_eq!(received["events"][1]["sender_pq_verified"], true);
+
+    // Application bytes cannot pass for an attestation, and attest can be repeated.
+    let disguised = root.path().join("disguised.bin");
+    fs::write(&disguised, b"\0agentciv-mls-pq-attestation/1\n{}").expect("file");
+    bob.fails(
+        "send",
+        &["--file", disguised.to_str().expect("path")],
+        "reserved_prefix",
+    );
+    let attested = bob.ok("attest", &[]);
+    assert_eq!(attested["outcome"], "attested");
+    assert_eq!(
+        event_codes(&alice.ok("receive", &[])),
+        vec![pair("pq_attestation", "expected")]
+    );
+
+    // An attestation signed for another epoch, injected from inside the group (a copy of
+    // Alice's state stands in for an attacker who can forge her Ed25519 signatures), is refused.
+    let state = alice.state_file();
+    let entries = state["storage"]
+        .as_array()
+        .expect("storage")
+        .iter()
+        .map(|entry| {
+            (
+                decode_base64(entry[0].as_str().expect("key")).expect("b64"),
+                decode_base64(entry[1].as_str().expect("value")).expect("b64"),
+            )
+        })
+        .collect();
+    let seed: [u8; 32] = decode_base64(state["seed_b64"].as_str().expect("seed"))
+        .expect("b64")
+        .try_into()
+        .expect("seed length");
+    let mut copy = Member::restore("alice", seed, entries, Some(GROUP)).expect("restore");
+    let epoch = copy.epoch().expect("epoch");
+    let exported = copy
+        .export_secret(pq::EXPORTER_LABEL, pq::EXPORTER_BYTES)
+        .expect("export");
+    let signature_key = copy.identity().public_key();
+    let alice_key =
+        PqKey::from_key_file(&fs::read_to_string(&key_file).expect("key file")).expect("key");
+    let forged = pq::attest(
+        &alice_key,
+        &Binding {
+            group_id: GROUP,
+            suite: Suite::DEFAULT.id(),
+            epoch: epoch + 1,
+            principal: "alice",
+            mls_signature_key: &signature_key,
+            exported: &exported,
+        },
+    )
+    .expect("attest");
+    let message = copy.encrypt(&forged).expect("encrypt");
+    relay
+        .client()
+        .submit_message(GROUP, epoch, &message)
+        .expect("post");
+    assert_eq!(
+        event_codes(&bob.ok("receive", &[])),
+        vec![pair("rejected", "pq_attestation_invalid")]
+    );
+
+    // Pinning another key for Bob drops his verification at once.
+    let repinned = alice.ok("pin", &["--principal", "bob", "--key-id", &alice_pq]);
+    assert_eq!(
+        repinned["replaced"],
+        json!({"key_id": bob_pq, "source": "expected"})
+    );
+    alice.fails("send", &["--text", "again"], "pq_unverified_members");
+    for actor in [&alice, &bob, &mallory] {
+        actor.assert_nothing_private_was_printed();
+    }
+}
+
+#[test]
+fn a_classical_or_missing_post_quantum_key_cannot_meet_a_required_policy() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    let mut carol = Actor::new(root.path(), "carol");
+
+    // A classical archive key, a damaged file, and a missing file are refused at init.
+    let (classical, _) = archive_key_file(root.path(), "ed.key", SealAlgorithm::Ed25519);
+    let damaged = root.path().join("damaged.key");
+    fs::write(&damaged, b"{\"key_file_version\":").expect("file");
+    for (path, code) in [
+        (classical.to_str().expect("path"), "pq_key_classical"),
+        (damaged.to_str().expect("path"), "pq_key_invalid"),
+        ("/nonexistent/agentciv.key", "input_unavailable"),
+    ] {
+        alice.fails(
+            "init",
+            &[
+                "--principal",
+                "alice",
+                "--relay",
+                &relay.origin,
+                "--pq-key-file",
+                path,
+            ],
+            code,
+        );
+    }
+    assert!(!alice.dir.exists());
+    alice.init(&relay);
+    bob.init(&relay);
+
+    // Bob joins without post-quantum authentication: he never attests, so Alice's group, which
+    // requires it, refuses to send to him. Bob may send; Alice sees him as unverified.
+    alice.ok("create-group", &["--group-id", GROUP]);
+    bob.ok("publish-key-package", &[]);
+    alice.ok("add", &["--principal", "bob"]);
+    let joined = bob.ok("join", &["--pq-auth", "off"]);
+    assert_eq!(joined["pq_attestation"], Value::Null);
+    assert_eq!(joined["group"]["pq_authentication"]["policy"], "off");
+    bob.ok("send", &["--text", "classical only"]);
+    let received = alice.ok("receive", &[]);
+    assert_eq!(Actor::kinds(&received), vec!["application"]);
+    assert_eq!(received["events"][0]["sender_pq_verified"], false);
+    alice.fails("send", &["--text", "reply"], "pq_unverified_members");
+
+    // State from before post-quantum keys has none: it can only use groups without the policy.
+    carol.init(&relay);
+    let mut state = carol.state_file();
+    state.as_object_mut().expect("state").remove("pq_key_file");
+    write_state(&carol.dir, &state);
+    assert_eq!(carol.ok("show", &[])["pq_key"], Value::Null);
+    carol.fails(
+        "create-group",
+        &["--group-id", "room.carol"],
+        "pq_key_missing",
+    );
+    carol.fails("join", &[], "pq_key_missing");
+    let created = carol.ok(
+        "create-group",
+        &["--group-id", "room.carol", "--pq-auth", "off"],
+    );
+    assert_eq!(created["group"]["pq_authentication"]["policy"], "off");
+    carol.fails("attest", &[], "pq_key_missing");
 }

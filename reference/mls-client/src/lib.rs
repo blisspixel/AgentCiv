@@ -12,7 +12,8 @@
 //!   0.9.2 uses; `draft-ietf-mls-pq-ciphersuites` assigns this suite `0x0010`, so the wire bytes
 //!   interoperate with no other implementation and will change. RFC 9420 `0x0001`
 //!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, classical) remains selectable. A group
-//!   uses exactly one suite. Authentication is classical Ed25519 in both.
+//!   uses exactly one suite. MLS signatures are classical Ed25519 in both; [`pq`] adds
+//!   post-quantum member authentication above MLS with epoch attestations.
 //! - Credentials are RFC 9420 basic credentials whose identity is the relay `principal_id`,
 //!   signed with an Ed25519 key held by `ed25519-dalek`.
 //! - [`relay::RelayClient`] speaks the relay HTTP contract.
@@ -31,6 +32,7 @@
 pub mod cli;
 pub mod durable;
 pub mod engine;
+pub mod pq;
 pub mod relay;
 pub mod session;
 pub mod store;
