@@ -1136,6 +1136,27 @@ fn the_cache_file_round_trips_and_refuses_what_it_cannot_trust() {
         cache.write(Path::new("/")).err(),
         Some(Error::PeerCacheWrite)
     );
+    // A link planted at the temporary name is not followed: the file it names keeps its bytes.
+    #[cfg(unix)]
+    {
+        let victim = directory.path().join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let temporary = directory
+            .path()
+            .join(format!("peers.cache.json.tmp-{}", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &temporary).unwrap();
+        cache.write(&path).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        assert!(
+            !std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(std::fs::symlink_metadata(&temporary).is_err());
+        assert_eq!(PeerCache::load(&path).unwrap(), Some(cache.clone()));
+        std::fs::remove_file(&victim).unwrap();
+    }
     std::fs::write(&path, [0xff]).unwrap();
     assert_eq!(PeerCache::load(&path).err(), Some(Error::InvalidUtf8));
     assert_eq!(
