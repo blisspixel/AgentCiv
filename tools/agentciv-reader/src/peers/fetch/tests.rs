@@ -302,7 +302,11 @@ fn a_closed_port_is_a_transport_failure_and_invalid_budgets_build_nothing() {
 }
 
 /// A served room's descriptor, naming its own peer list endpoint and one Ed25519 room key.
-fn served_descriptor(origin: &str, world: &str, key: &agentciv_archive::issue::SealKey) -> String {
+pub(super) fn served_descriptor(
+    origin: &str,
+    world: &str,
+    key: &agentciv_archive::issue::SealKey,
+) -> String {
     json!({
         "protocol_version": "0.1-draft", "type": "world", "profile": "http-commons/0.1-draft",
         "id": world, "capabilities": ["events.read", "messages.submit", "discovery.peers"],
@@ -316,7 +320,7 @@ fn served_descriptor(origin: &str, world: &str, key: &agentciv_archive::issue::S
     .to_string()
 }
 
-fn served_list(
+pub(super) fn served_list(
     origin: &str,
     world: &str,
     peer: &str,

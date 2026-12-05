@@ -2782,7 +2782,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:rust-tls-protocol",
       "name": "TLS",
-      "description": "rustls client in the conformance runner and MLS client, and in host dev-dependencies.",
+      "description": "rustls client in the conformance runner, the MLS client, and the reader's opt-in public peer list fetching, and in host dev-dependencies.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {

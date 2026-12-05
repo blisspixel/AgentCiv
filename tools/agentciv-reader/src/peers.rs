@@ -49,8 +49,11 @@ const ROTATION_CAPABILITY: &str = "discovery.room_key_rotations";
 const SCHEMA: &str = include_str!("../../../schemas/peer-view.schema.json");
 
 /// Failure codes a fetch may record. A saved observation may hold no other code.
-const FETCH_CODES: [&str; 11] = [
+const FETCH_CODES: [&str; 14] = [
     "invalid_endpoint",
+    "resolution_failed",
+    "address_refused",
+    "tls_failed",
     "transport_failed",
     "http_failed",
     "redirect_refused",
@@ -67,6 +70,12 @@ const FETCH_CODES: [&str; 11] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FetchError {
     InvalidEndpoint,
+    /// A public room's name did not resolve.
+    Resolution,
+    /// A public room's name resolved to an address the reader never contacts.
+    AddressRefused,
+    /// A public room's TLS handshake or certificate did not verify.
+    Tls,
     Transport,
     Http,
     Redirect,
@@ -83,6 +92,9 @@ impl FetchError {
     pub const fn code(self) -> &'static str {
         match self {
             Self::InvalidEndpoint => "invalid_endpoint",
+            Self::Resolution => "resolution_failed",
+            Self::AddressRefused => "address_refused",
+            Self::Tls => "tls_failed",
             Self::Transport => "transport_failed",
             Self::Http => "http_failed",
             Self::Redirect => "redirect_refused",
@@ -169,11 +181,48 @@ impl PeerBudgets {
     }
 }
 
+/// The operator's opt-in to reading rooms on other machines over HTTPS. Absent or empty, it
+/// is off, and only loopback rooms are contacted.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PublicHttps {
+    /// Public HTTPS origins that may be contacted, written as section 3 writes them.
+    pub origins: Vec<String>,
+    /// Any public HTTPS origin may be contacted, within the allow and block lists and budgets.
+    pub any_public_origin: bool,
+}
+
+impl PublicHttps {
+    pub fn enabled(&self) -> bool {
+        self.any_public_origin || !self.origins.is_empty()
+    }
+
+    /// Whether this policy lets `origin` be contacted over HTTPS.
+    pub fn permits(&self, origin: &str) -> bool {
+        fetch::address::public_origin(origin).is_some()
+            && (self.any_public_origin || self.origins.iter().any(|item| item == origin))
+    }
+
+    /// The report's `non_loopback_fetching` value.
+    pub const fn mode(&self) -> &'static str {
+        if self.any_public_origin {
+            "https_any_public_origin"
+        } else if self.origins.is_empty() {
+            "off"
+        } else {
+            "https_listed_origins"
+        }
+    }
+}
+
 /// Trusted operator input. Nothing in it is read from a fetched document.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerConfig {
     pub seeds: Vec<Seed>,
+    /// Off unless the operator turns it on.
+    #[serde(default)]
+    pub public_https: PublicHttps,
     #[serde(default)]
     pub allow: Filter,
     #[serde(default)]
@@ -254,7 +303,7 @@ pub(crate) fn loopback_origin(origin: &str) -> bool {
 fn on_origin(url: &str, origin: &str) -> bool {
     url.strip_prefix(origin)
         .is_some_and(|rest| rest.starts_with('/') && !rest.contains(['?', '#']))
-        && crate::http::loopback_url(url).is_ok()
+        && (crate::http::loopback_url(url).is_ok() || fetch::on_public_origin(url, origin))
 }
 
 impl PeerConfig {
@@ -273,8 +322,18 @@ impl PeerConfig {
         if self.seeds.is_empty() || self.seeds.len() > MAX_SEEDS {
             return Err(Error::Configuration);
         }
+        let public = &self.public_https;
+        if public.origins.len() > MAX_FILTER_ITEMS
+            || !public
+                .origins
+                .iter()
+                .all(|origin| fetch::address::public_origin(origin).is_some())
+            || !distinct(&public.origins)
+        {
+            return Err(Error::InvalidOrigin);
+        }
         for seed in &self.seeds {
-            if !loopback_origin(&seed.origin) {
+            if !loopback_origin(&seed.origin) && !public.permits(&seed.origin) {
                 return Err(Error::InvalidOrigin);
             }
             if seed
@@ -727,6 +786,8 @@ struct Node {
     listed_by: Vec<Listing>,
     key_ids: Vec<String>,
     not_wanted: bool,
+    /// Whether a verified list from a loopback room named this room.
+    loopback_parent: bool,
     omitted: Option<&'static str>,
 }
 
@@ -817,8 +878,23 @@ impl<F: Fetcher> Crawl<'_, F> {
 
     /// Why this room is not contacted, when a local rule or budget says so.
     fn not_contacted(&self, node: &Node) -> Option<&'static str> {
-        if !loopback_origin(&node.origin) || !on_origin(&node.discovery_url, &node.origin) {
-            Some("non_loopback_not_implemented")
+        let public = &self.config.public_https;
+        if loopback_origin(&node.origin) {
+            // A list from another machine cannot point the reader at its own loopback
+            // services: a loopback room is contacted only as a seed or when a loopback room's
+            // list named it.
+            if node.seed.is_none() && !node.loopback_parent {
+                return Some("loopback_named_remotely");
+            }
+        } else if !public.enabled() {
+            return Some("non_loopback_not_enabled");
+        } else if fetch::address::public_origin(&node.origin).is_none() {
+            return Some("special_use_name");
+        } else if !public.permits(&node.origin) {
+            return Some("public_origin_not_listed");
+        }
+        if !on_origin(&node.discovery_url, &node.origin) {
+            Some("invalid_endpoint")
         } else if node.depth > self.config.budgets.max_depth {
             Some("depth_limit")
         } else if self.contacted == self.config.budgets.max_origins {
@@ -864,6 +940,16 @@ impl<F: Fetcher> Crawl<'_, F> {
             .is_some_and(|world| world != world_id)
         {
             node.descriptor = Descriptor::without("refused", "world_mismatch");
+            return;
+        }
+        // A public room that declares the origin it signs requests for must be the origin it
+        // was read from. Loopback rooms often declare their public name, so they are not held
+        // to it.
+        let declared = descriptor["authentication"]["signature"]["canonical_origin"].as_str();
+        if !loopback_origin(&node.origin)
+            && declared.is_some_and(|declared| declared != node.origin)
+        {
+            node.descriptor = Descriptor::without("refused", "origin_mismatch");
             return;
         }
         let Some(key_ids) = room_key_ids(&descriptor) else {
@@ -1097,6 +1183,7 @@ impl<F: Fetcher> Crawl<'_, F> {
             room_key_rotations: rotation_status,
         };
         let list = parse_peer_list(list_text).expect("a verified list parses");
+        let publisher_loopback = loopback_origin(&node.origin);
         for entry in list.entries {
             let target = entry.peer_origin.clone();
             if self.config.block.origins.contains(&target) {
@@ -1130,6 +1217,7 @@ impl<F: Fetcher> Crawl<'_, F> {
                         listed_by: Vec::new(),
                         key_ids: Vec::new(),
                         not_wanted: false,
+                        loopback_parent: false,
                         omitted: None,
                     },
                 );
@@ -1152,6 +1240,7 @@ impl<F: Fetcher> Crawl<'_, F> {
             // A list cannot name its own publisher, so the target is always another room.
             if let Some(target) = self.nodes.get_mut(&target) {
                 target.listed_by.push(listing);
+                target.loopback_parent |= publisher_loopback;
             }
         }
     }
@@ -1253,6 +1342,7 @@ pub fn crawl<F: Fetcher>(
                 listed_by: Vec::new(),
                 key_ids: Vec::new(),
                 not_wanted: false,
+                loopback_parent: false,
                 omitted: None,
             },
         );
@@ -1361,7 +1451,7 @@ pub fn crawl<F: Fetcher>(
             pq_seal_feature_enabled: PQ_SEAL_ENABLED,
             verification_scope: "pinned_signatures_binding_sequence_and_expiry",
             ordering: "shortest_path_length_then_origin",
-            non_loopback_fetching: "not_implemented",
+            non_loopback_fetching: config.public_https.mode(),
             listing_is_endorsement: false,
             consent_verified: false,
             authority_transferred: false,
@@ -1377,9 +1467,24 @@ pub fn crawl<F: Fetcher>(
     })
 }
 
-/// Fetch from the configured loopback seeds over HTTP and evaluate at `now`.
+/// Fetch from the configured seeds and evaluate at `now`: loopback rooms over HTTP, and rooms
+/// on other machines over HTTPS only when `public_https` allows them.
 pub fn fetch_peers(config: &PeerConfig, cache: Option<&PeerCache>, now: i64) -> Result<Outcome> {
-    let mut fetcher = fetch::HttpFetcher::new(&config.budgets)?;
+    let mut fetcher = fetch::HttpFetcher::with_public(
+        &config.budgets,
+        &config.public_https,
+        std::sync::Arc::new(fetch::SystemResolver),
+    )?;
+    fetch_peers_with(config, cache, now, &mut fetcher)
+}
+
+/// [`fetch_peers`] with a fetcher the caller built, such as one with its own resolver.
+pub fn fetch_peers_with(
+    config: &PeerConfig,
+    cache: Option<&PeerCache>,
+    now: i64,
+    fetcher: &mut fetch::HttpFetcher,
+) -> Result<Outcome> {
     let observed_at = utc(system_time());
     crawl(
         config,
@@ -1390,7 +1495,7 @@ pub fn fetch_peers(config: &PeerConfig, cache: Option<&PeerCache>, now: i64) -> 
             observed_at: &observed_at,
             cache_supplied: cache.is_some(),
         },
-        &mut fetcher,
+        fetcher,
     )
 }
 

@@ -51,7 +51,7 @@
     },
     "consent_verified": false,
     "listing_is_endorsement": false,
-    "non_loopback_fetching": "not_implemented",
+    "non_loopback_fetching": "off",
     "ordering": "shortest_path_length_then_origin",
     "origins_contacted": 3,
     "pq_seal_feature_enabled": false,
@@ -147,7 +147,7 @@
     {
       "depth": 1,
       "descriptor": {
-        "code": "non_loopback_not_implemented",
+        "code": "non_loopback_not_enabled",
         "outcome": "not_fetched"
       },
       "discovery_url": "https://garden.example.net/.well-known/agentciv",

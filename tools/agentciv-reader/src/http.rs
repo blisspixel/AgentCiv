@@ -2,9 +2,9 @@
 
 use crate::{Budgets, Error, ReadResult, Result, Traversal, collect_until, reflected, validators};
 use agentciv_archive::parse_unique;
+use reqwest::Url;
 use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
-use reqwest::{Url, redirect};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::net::IpAddr;
@@ -299,12 +299,7 @@ fn read_inner(
 ) -> Result<ReadResult> {
     let origin = config.validate()?;
     let deadline = Instant::now() + Duration::from_secs(config.budgets.seconds);
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(redirect::Policy::none())
-        .timeout(Duration::from_secs(config.budgets.seconds))
-        .build()
-        .map_err(|_| Error::Transport)?;
+    let client = crate::peers::fetch::loopback_client(Duration::from_secs(config.budgets.seconds))?;
     let discovery_url = origin
         .join("/.well-known/agentciv")
         .map_err(|_| Error::InvalidOrigin)?;

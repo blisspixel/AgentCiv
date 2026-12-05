@@ -91,7 +91,10 @@
         "pq_seal_feature_enabled": {"type": "boolean"},
         "verification_scope": {"const": "pinned_signatures_binding_sequence_and_expiry"},
         "ordering": {"const": "shortest_path_length_then_origin"},
-        "non_loopback_fetching": {"const": "not_implemented"},
+        "non_loopback_fetching": {
+          "enum": ["off", "https_listed_origins", "https_any_public_origin", "not_implemented"],
+          "description": "Whether the run's configuration let it read rooms on other machines over HTTPS (docs/PEER_LIST.md section 15): off, only the listed origins, or any public origin. not_implemented is what views written before that mode existed recorded."
+        },
         "listing_is_endorsement": {"const": false},
         "consent_verified": {"const": false},
         "authority_transferred": {"const": false}
@@ -129,6 +132,9 @@
                   "code": {
                     "enum": [
                       "invalid_endpoint",
+                      "resolution_failed",
+                      "address_refused",
+                      "tls_failed",
                       "transport_failed",
                       "http_failed",
                       "redirect_refused",
