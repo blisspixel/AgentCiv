@@ -641,7 +641,10 @@ fn the_public_runner_watches_a_list_expire_on_this_host() {
     use agentciv_conformance::{CaseStatus, PEERS_EXPIRY_CASES, run_peers_expiry};
     let directory = tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let host = start_loopback(&runtime, directory.path(), 5);
+    // The list is signed before the host starts, and a loaded Windows runner has taken more than
+    // five seconds from signing to the first fetch. Twenty seconds keeps the observation inside
+    // the runner's 60 second bound with room for a slow start.
+    let host = start_loopback(&runtime, directory.path(), 20);
     let report = run_peers_expiry(&host.discovery);
     drop(host);
     assert_eq!(report.scope, "bounded-peers-expiry");
