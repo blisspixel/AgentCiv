@@ -24,6 +24,11 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+const JSON: &str = "application/json";
+/// The RFC 7033 JRD media type, the only one a WebFinger answer may carry.
+const JRD: &str = "application/jrd+json";
+const WEBFINGER_PATH: &str = "/.well-known/webfinger";
+
 /// Most addresses kept from one name's answer.
 const MAX_ADDRESSES: usize = 16;
 
@@ -294,6 +299,19 @@ impl HttpFetcher {
         allowance: usize,
     ) -> std::result::Result<Vec<u8>, FetchError> {
         let (origin, host, port, parsed) = public_url(url).ok_or(FetchError::InvalidEndpoint)?;
+        self.get_public(origin, host, parsed, port, allowance, JSON)
+    }
+
+    /// One `GET` of `parsed` on a public origin the policy permits, at a checked address.
+    fn get_public(
+        &mut self,
+        origin: &str,
+        host: &str,
+        parsed: Url,
+        port: u16,
+        allowance: usize,
+        media: &str,
+    ) -> std::result::Result<Vec<u8>, FetchError> {
         let permitted = self
             .public
             .as_ref()
@@ -315,7 +333,7 @@ impl HttpFetcher {
         let started = Instant::now();
         let response = client
             .get(parsed)
-            .header(ACCEPT, "application/json")
+            .header(ACCEPT, media)
             .timeout(timeout)
             .send()
             .map_err(|error| self.send_failure(&error))?;
@@ -326,7 +344,46 @@ impl HttpFetcher {
         {
             return Err(FetchError::AddressRefused);
         }
-        self.read(response, allowance, started, timeout)
+        self.read(response, allowance, started, timeout, media)
+    }
+
+    /// One RFC 7033 WebFinger query to `origin` for `resource`, asking for the room link.
+    /// `origin` is a canonical loopback origin or a public HTTPS origin the policy permits,
+    /// under the same rules as any other fetch; the answer must be `application/jrd+json`.
+    pub fn fetch_webfinger(
+        &mut self,
+        origin: &str,
+        resource: &str,
+        allowance: usize,
+    ) -> std::result::Result<Vec<u8>, FetchError> {
+        let mut url = Url::parse(&format!("{origin}{WEBFINGER_PATH}"))
+            .map_err(|_| FetchError::InvalidEndpoint)?;
+        url.query_pairs_mut()
+            .append_pair("resource", resource)
+            .append_pair("rel", crate::webfinger::REL_ROOM);
+        if super::loopback_origin(origin) {
+            return self.get_loopback(url, allowance, JRD);
+        }
+        let (host, port) = address::public_origin(origin).ok_or(FetchError::InvalidEndpoint)?;
+        self.get_public(origin, host, url, port, allowance, JRD)
+    }
+
+    fn get_loopback(
+        &self,
+        url: Url,
+        allowance: usize,
+        media: &str,
+    ) -> std::result::Result<Vec<u8>, FetchError> {
+        let timeout = self.remaining()?.min(self.request_timeout);
+        let started = Instant::now();
+        let response = self
+            .client
+            .get(url)
+            .header(ACCEPT, media)
+            .timeout(timeout)
+            .send()
+            .map_err(|error| self.failure(error.is_timeout()))?;
+        self.read(response, allowance, started, timeout, media)
     }
 
     fn read(
@@ -335,6 +392,7 @@ impl HttpFetcher {
         allowance: usize,
         started: Instant,
         timeout: Duration,
+        media: &str,
     ) -> std::result::Result<Vec<u8>, FetchError> {
         match response.status().as_u16() {
             200 => {}
@@ -346,7 +404,7 @@ impl HttpFetcher {
             .get(CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.split(';').next())
-            .is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json"));
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case(media));
         if !json {
             return Err(FetchError::ContentType);
         }
@@ -380,16 +438,7 @@ impl Fetcher for HttpFetcher {
         let Ok(url) = crate::http::loopback_url(url) else {
             return self.fetch_public(url, allowance);
         };
-        let timeout = self.remaining()?.min(self.request_timeout);
-        let started = Instant::now();
-        let response = self
-            .client
-            .get(url)
-            .header(ACCEPT, "application/json")
-            .timeout(timeout)
-            .send()
-            .map_err(|error| self.failure(error.is_timeout()))?;
-        self.read(response, allowance, started, timeout)
+        self.get_loopback(url, allowance, JSON)
     }
 }
 

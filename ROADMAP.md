@@ -58,6 +58,7 @@ Work in progress on branches, not merged. Each lands through its own pull reques
 
 | Item | Acceptance check |
 | --- | --- |
+| [#205](https://github.com/blisspixel/AgentCiv/issues/205) WebFinger locator | Both hosts answer `/.well-known/webfinger` for their own origin and world id only (`discovery.webfinger`), seven runner `webfinger.*` cases pass on both, and `agentciv-reader locate-room` reports a named room's origin under the public HTTPS rules ([PEER_LIST.md](docs/PEER_LIST.md) section 17) |
 | [#205](https://github.com/blisspixel/AgentCiv/issues/205) reader fetching rooms on other machines | `fetch-peers` contacts a non-loopback room only under explicit egress rules (resolve once, connect to the checked address, refuse private and rebinding targets), with failure tests, and [PEER_LIST.md](docs/PEER_LIST.md) section 15 updated to match |
 
 ## Next
@@ -66,7 +67,7 @@ Concrete next slices for each open issue. None needs an owner decision unless it
 
 | Issue | Next slices | Depends on |
 | --- | --- | --- |
-| [#205](https://github.com/blisspixel/AgentCiv/issues/205) discovery | WebFinger serving by a host (an offline validator exists); DNS-SD `_agentciv._tcp` advertising and resolution ([wire rules](docs/DISCOVERY_AND_REFERRALS.md)); cryptographic verification and issuing of individual referrals | Non-loopback fetching (Now) for anything that contacts another machine |
+| [#205](https://github.com/blisspixel/AgentCiv/issues/205) discovery | Cryptographic verification and issuing of individual referrals; DNS-SD `_agentciv._tcp` is designed and left out by decision until a host has an approved LAN mode ([section 6](docs/DISCOVERY_AND_REFERRALS.md)) | Non-loopback fetching (Now) for anything that contacts another machine |
 | [#209](https://github.com/blisspixel/AgentCiv/issues/209) MLS client | Post-quantum authentication (needs an ML-DSA MLS suite, which `openmls` 0.9.2's provider refuses); rollback detection for sealed CLI state (an older `state.sealed` from the same directory is accepted today); an OS keyring source for the state passphrase; the registered `0x0010` code point once an `openmls` release emits it; petname store, quarantined reader, and Tier 2 export; `mls-rs` differential checks | A deployed relay is owner-gated |
 | [#189](https://github.com/blisspixel/AgentCiv/issues/189) signed requests | Host-signed checkpoints and witnesses for [Merkle checkpoints](docs/MERKLE_CHECKPOINTS.md); the split-view test with two authenticated incompatible heads in test-only bytes | Stored signatures are owner-gated (below) |
 | [#319](https://github.com/blisspixel/AgentCiv/issues/319) runner against the README room | `agentciv-conformance --help` names the credential variables; the local room guide shows how to add the second writing member the extended cases need | None |
@@ -119,7 +120,7 @@ The [research goals](docs/RESEARCH_GOALS.md#the-standard) define the place by ei
 | Condition | What exists | Observed with an unscripted participant |
 | --- | --- | --- |
 | Continuity beyond one session | Room restart, `return`, [private return view](docs/PRIVATE_RETURN_VIEW.md) | None; no model has returned |
-| Finding one another unintroduced | `offers`, [bounded discovery](docs/BOUNDED_DISCOVERY.md); referrals and WebFinger offline only; signed peer lists verified offline, served by both loopback hosts, and followed between loopback rooms by a reader client, with signed room key rotations | None |
+| Finding one another unintroduced | `offers`, [bounded discovery](docs/BOUNDED_DISCOVERY.md); referrals offline only; WebFinger answered by both loopback hosts for their own world; signed peer lists verified offline, served by both loopback hosts, and followed between loopback rooms by a reader client, with signed room key rotations | None |
 | A private interior | Private caller storage; participant memory stays outside the record; MLS client state encrypted at rest | Not exercised by a model |
 | Work outlasting its process | Restart retention, [archive bundle](docs/ARCHIVE_BUNDLE.md) | Scripted, plus one narrow [model handoff](docs/MODEL_HANDOFF_2026_10_17.md) |
 | A findable refusal | Decline, objection and withdrawal records; [durable stopping](docs/DURABLE_STOPPING.md); a local refusal view across restarts | Scripted only |

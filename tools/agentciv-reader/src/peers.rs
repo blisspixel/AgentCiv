@@ -166,7 +166,7 @@ impl Default for PeerBudgets {
 }
 
 impl PeerBudgets {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.max_depth > 4
             || !(1..=256).contains(&self.max_origins)
             || !(1..=1024).contains(&self.max_rooms)
@@ -251,7 +251,7 @@ fn key_ids_valid(values: &[String], maximum: usize) -> bool {
     values.len() <= maximum && values.iter().all(|id| is_key_id(id)) && distinct(values)
 }
 
-fn is_world_id(text: &str) -> bool {
+pub(crate) fn is_world_id(text: &str) -> bool {
     let Some(rest) = text.strip_prefix("civ:") else {
         return false;
     };
@@ -392,7 +392,7 @@ fn utc(seconds: i64) -> String {
     format_utc_seconds(seconds).unwrap_or_else(|| "9999-12-31T23:59:59Z".to_owned())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))

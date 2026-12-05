@@ -403,3 +403,44 @@ fn two_served_rooms_that_name_each_other_are_walked_once_each() {
         "rollback_cache"
     );
 }
+
+#[test]
+fn a_webfinger_query_asks_for_the_room_link_and_needs_a_jrd() {
+    let server = Server::start(Server::bind(), |path| {
+        if path.contains("resource=civ%3Aa") {
+            response("200 OK", "application/jrd+json", b"{\"links\":[]}")
+        } else {
+            response("200 OK", "application/json", b"{}")
+        }
+    });
+    let body = fetcher()
+        .fetch_webfinger(&server.origin, "civ:a", 1024)
+        .unwrap();
+    assert_eq!(body, b"{\"links\":[]}");
+    let head = server.requests()[0].to_ascii_lowercase();
+    assert!(head.starts_with(
+        "get /.well-known/webfinger?resource=civ%3aa&rel=https%3a%2f%2fagentciv.io%2frel%2froom http/1.1"
+    ));
+    assert!(head.contains("accept: application/jrd+json"));
+    assert!(!head.contains("authorization"));
+    // An answer that is not `application/jrd+json` is refused.
+    assert_eq!(
+        fetcher().fetch_webfinger(&server.origin, "civ:b", 1024),
+        Err(FetchError::ContentType)
+    );
+    // Only canonical loopback origins or permitted public ones are asked; nothing else.
+    let port = server.origin.rsplit(':').next().unwrap().to_owned();
+    for origin in [
+        format!("http://localhost:{port}"),
+        format!("http://127.0.0.1:{port}/"),
+        "https://example.org".to_owned(),
+        "not an origin".to_owned(),
+    ] {
+        assert_eq!(
+            fetcher().fetch_webfinger(&origin, "civ:a", 1024),
+            Err(FetchError::InvalidEndpoint),
+            "{origin}"
+        );
+    }
+    assert_eq!(server.requests().len(), 2);
+}

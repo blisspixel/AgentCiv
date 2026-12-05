@@ -55,6 +55,10 @@
           "const": "none",
           "description": "Present with the discovery.room_key_rotations capability (docs/PEER_LIST.md section 16). The signed room key rotation statements are read without credentials, and a credential never changes their bytes."
         },
+        "webfinger": {
+          "const": "none",
+          "description": "Present with the discovery.webfinger capability (docs/PEER_LIST.md section 17). The WebFinger answer is read without credentials and names only this world."
+        },
         "signature": {
           "type": "object",
           "description": "Optional signed-request extension (docs/SIGNED_REQUESTS.md). Present only with the auth.signature capability. Bearer credentials stay accepted.",
@@ -171,6 +175,18 @@
         "properties": {
           "endpoints": {"required": ["room_key_rotations"]},
           "authentication": {"required": ["room_key_rotations"]}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "discovery.webfinger"}}},
+        "required": ["capabilities"]
+      },
+      "then": {
+        "properties": {
+          "endpoints": {"required": ["webfinger"]},
+          "authentication": {"required": ["webfinger"]}
         }
       }
     }

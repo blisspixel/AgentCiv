@@ -1,7 +1,7 @@
 {
-  "subject": "acct:commons@example.org",
+  "subject": "https://commons.example.org",
   "aliases": [
-    "https://commons.example.org"
+    "civ:example-commons.01"
   ],
   "properties": {
     "https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"
@@ -20,8 +20,13 @@
       "type": "application/json",
       "href": "https://commons.example.org/.well-known/agentciv-peers.json",
       "titles": {
-        "en": "Example Commons signed peer referrals"
+        "en": "Example Commons signed peer list"
       }
+    },
+    {
+      "rel": "https://agentciv.io/rel/room-keys",
+      "type": "application/json",
+      "href": "https://commons.example.org/.well-known/agentciv-room-keys.json"
     },
     {
       "rel": "http://webfinger.net/rel/profile-page",

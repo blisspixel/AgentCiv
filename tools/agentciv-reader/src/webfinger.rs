@@ -21,6 +21,10 @@ pub const REL_ROOM: &str = "https://agentciv.io/rel/room";
 /// AgentCiv WebFinger link relation for a signed peer referral list (`/.well-known/agentciv-peers.json`).
 pub const REL_PEERS: &str = "https://agentciv.io/rel/peers";
 
+/// AgentCiv WebFinger link relation for signed room key rotation statements
+/// (`/.well-known/agentciv-room-keys.json`).
+pub const REL_ROOM_KEYS: &str = "https://agentciv.io/rel/room-keys";
+
 const SCHEMA: &str = include_str!("../../../schemas/webfinger-jrd.schema.json");
 
 fn validator() -> &'static jsonschema::Validator {
@@ -250,7 +254,7 @@ pub fn inspect_webfinger_json(raw: &str) -> Result<Value> {
     }
 
     let subject = value["subject"].as_str().ok_or(Error::InvalidWebFinger)?;
-    if subject.starts_with("https://") && !validate_agentciv_url(subject) {
+    if subject.starts_with("http") && !validate_agentciv_url(subject) {
         return Err(Error::InvalidWebFinger);
     }
 
@@ -266,6 +270,7 @@ pub fn inspect_webfinger_json(raw: &str) -> Result<Value> {
     let links = value["links"].as_array().ok_or(Error::InvalidWebFinger)?;
     let mut room_links = Vec::new();
     let mut peers_links = Vec::new();
+    let mut room_keys_links = Vec::new();
     let mut other_link_count: usize = 0;
 
     for link in links {
@@ -285,6 +290,13 @@ pub fn inspect_webfinger_json(raw: &str) -> Result<Value> {
                     return Err(Error::InvalidWebFinger);
                 }
                 peers_links.push(target.to_owned());
+            }
+            REL_ROOM_KEYS => {
+                let target = href.ok_or(Error::InvalidWebFinger)?;
+                if !validate_agentciv_url(target) {
+                    return Err(Error::InvalidWebFinger);
+                }
+                room_keys_links.push(target.to_owned());
             }
             _ => {
                 if let Some(target) = href
@@ -307,6 +319,7 @@ pub fn inspect_webfinger_json(raw: &str) -> Result<Value> {
         "subject": subject,
         "room_links": room_links,
         "peers_links": peers_links,
+        "room_keys_links": room_keys_links,
         "other_link_count": other_link_count,
     }))
 }

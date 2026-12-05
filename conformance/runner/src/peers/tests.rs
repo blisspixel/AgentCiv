@@ -1354,3 +1354,245 @@ fn each_rotation_fault_fails_its_own_case() {
         assert_eq!(found, detail, "{id}");
     }
 }
+
+const WEBFINGER: &str = "/.well-known/webfinger";
+
+fn webfinger_descriptor(origin: &str) -> Value {
+    let mut world = descriptor(origin, json!([]));
+    world["capabilities"] = json!(["events.read", "messages.submit", "discovery.webfinger"]);
+    world["endpoints"].as_object_mut().unwrap().remove("peers");
+    world["authentication"]
+        .as_object_mut()
+        .unwrap()
+        .remove("peers");
+    world["endpoints"]["webfinger"] = json!(format!("{origin}{WEBFINGER}"));
+    world["authentication"]["webfinger"] = json!("none");
+    world
+}
+
+/// What a correct host answers on the WebFinger path for `origin`.
+fn correct_webfinger(origin: &str, method: &str, target: &str) -> Reply {
+    if method != "GET" && method != "HEAD" {
+        return Reply::new("405 Method Not Allowed", "text/plain", b"").with("Allow", "GET, HEAD");
+    }
+    let url = Url::parse(&format!("{origin}{target}")).unwrap();
+    let query = url.query().unwrap_or_default();
+    let resources: Vec<String> = url
+        .query_pairs()
+        .filter(|(name, _)| name == "resource")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    let rels: Vec<String> = url
+        .query_pairs()
+        .filter(|(name, _)| name == "rel")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    let reply = if resources.len() != 1 || query.contains("%zz") {
+        Reply::new(
+            "400 Bad Request",
+            "application/problem+json",
+            b"{\"code\":\"bad\"}",
+        )
+    } else if resources[0] == origin || resources[0] == WORLD {
+        let mut links = vec![json!({"rel": "https://agentciv.io/rel/room",
+            "type": "application/json", "href": format!("{origin}/.well-known/agentciv")})];
+        if !rels.is_empty() {
+            links.retain(|link| rels.iter().any(|rel| link["rel"] == rel.as_str()));
+        }
+        let body = json!({"subject": origin, "aliases": [WORLD], "links": links}).to_string();
+        Reply::new("200 OK", "application/jrd+json", body.as_bytes())
+            .with("Cache-Control", "public, max-age=300")
+    } else {
+        Reply::new(
+            "404 Not Found",
+            "application/problem+json",
+            b"{\"code\":\"not_found\"}",
+        )
+    };
+    let reply = reply.with("Access-Control-Allow-Origin", "*");
+    if method == "HEAD" {
+        reply.headers_only()
+    } else {
+        reply
+    }
+}
+
+/// A host whose WebFinger answers are correct unless `change` replaces one.
+fn webfinger_host(change: impl Fn(&str, &str, &str) -> Option<Reply> + Send + 'static) -> Mock {
+    let slot: Arc<std::sync::OnceLock<String>> = Arc::new(std::sync::OnceLock::new());
+    let origin = Arc::clone(&slot);
+    let host = mock(move |method, target, head| {
+        change(method, target, head)
+            .unwrap_or_else(|| correct_webfinger(origin.get().expect("origin set"), method, target))
+    });
+    slot.set(host.origin.clone()).unwrap();
+    host
+}
+
+fn webfinger_cases(world: &Value, origin: &str) -> Vec<Case> {
+    let discovery = Url::parse(&format!("{origin}/.well-known/agentciv")).unwrap();
+    let client = client();
+    let mut cases = Vec::new();
+    run_webfinger(
+        &PeersInput {
+            client: &client,
+            world,
+            discovery: &discovery,
+            writer: Party {
+                principal: "agent:writer",
+                token: "token-writer",
+            },
+            reader: Party {
+                principal: "agent:reader",
+                token: "token-reader",
+            },
+            seeds: None,
+        },
+        &mut cases,
+    );
+    assert_eq!(
+        cases.iter().map(|case| case.id).collect::<Vec<_>>(),
+        WEBFINGER_CASES
+    );
+    cases
+}
+
+#[test]
+fn a_host_without_webfinger_is_skipped_as_untested() {
+    // Port 9 answers nothing: a request here would fail the case instead of skipping it.
+    let world = descriptor("http://127.0.0.1:9", json!([]));
+    for case in webfinger_cases(&world, "http://127.0.0.1:9") {
+        assert_eq!(case.status, CaseStatus::Skipped);
+        assert!(!case.required);
+        assert!(case.detail.ends_with("the WebFinger answer was not tested"));
+    }
+}
+
+#[test]
+fn a_correct_webfinger_host_passes_every_case() {
+    let host = webfinger_host(|_, _, _| None);
+    let world = webfinger_descriptor(&host.origin);
+    let cases = webfinger_cases(&world, &host.origin);
+    for case in &cases {
+        assert_eq!(
+            case.status,
+            CaseStatus::Passed,
+            "{}: {}",
+            case.id,
+            case.detail
+        );
+    }
+}
+
+#[test]
+fn each_webfinger_fault_fails_its_own_case() {
+    // A descriptor fault fails discovery and skips the rest.
+    let host = webfinger_host(|_, _, _| None);
+    let mut world = webfinger_descriptor(&host.origin);
+    world["authentication"]["webfinger"] = json!("bearer");
+    let cases = webfinger_cases(&world, &host.origin);
+    assert_eq!(
+        status_of(&cases, "webfinger.discovery").0,
+        CaseStatus::Failed
+    );
+    assert_eq!(status_of(&cases, "webfinger.access").0, CaseStatus::Skipped);
+    world = webfinger_descriptor(&host.origin);
+    world["endpoints"]["webfinger"] = json!(format!("{}/finger", host.origin));
+    let cases = webfinger_cases(&world, &host.origin);
+    assert_eq!(
+        status_of(&cases, "webfinger.discovery").0,
+        CaseStatus::Failed
+    );
+
+    type Fault = Box<dyn Fn(&str, &str, &str) -> Option<Reply> + Send>;
+    let faults: Vec<(&str, Fault)> = vec![
+        (
+            "webfinger.document",
+            Box::new(|method, target, _| {
+                (method == "GET" && target.contains("resource=http"))
+                    .then(|| Reply::new("200 OK", "application/json", b"{}"))
+            }),
+        ),
+        (
+            "webfinger.world_id",
+            Box::new(|_, target, _| {
+                target.contains("resource=civ%3Atest").then(|| {
+                    Reply::new("404 Not Found", "application/problem+json", b"{}")
+                        .with("Access-Control-Allow-Origin", "*")
+                })
+            }),
+        ),
+        (
+            "webfinger.rel",
+            Box::new(|_, target, _| {
+                target.contains("rel=").then(|| {
+                    Reply::new(
+                        "200 OK",
+                        "application/jrd+json",
+                        b"{\"subject\":\"x\",\"links\":[]}",
+                    )
+                    .with("Access-Control-Allow-Origin", "*")
+                    .with("Cache-Control", "public, max-age=300")
+                })
+            }),
+        ),
+        (
+            "webfinger.not_found",
+            Box::new(|_, target, _| {
+                target.contains("agent%3Awriter").then(|| {
+                    Reply::new(
+                        "404 Not Found",
+                        "application/problem+json",
+                        b"{\"who\":\"agent:writer\"}",
+                    )
+                    .with("Access-Control-Allow-Origin", "*")
+                })
+            }),
+        ),
+        (
+            "webfinger.bad_request",
+            Box::new(|_, target, _| {
+                (!target.contains("resource="))
+                    .then(|| Reply::new("400 Bad Request", "application/problem+json", b"{}"))
+            }),
+        ),
+        (
+            "webfinger.access",
+            Box::new(|method, _, head| {
+                (method == "GET" && head.contains("authorization: bearer token-reader"))
+                    .then(|| Reply::new("401 Unauthorized", "application/problem+json", b"{}"))
+            }),
+        ),
+    ];
+    for (failing, fault) in faults {
+        let host = webfinger_host(fault);
+        let world = webfinger_descriptor(&host.origin);
+        let cases = webfinger_cases(&world, &host.origin);
+        let (status, detail) = status_of(&cases, failing);
+        assert_eq!(status, CaseStatus::Failed, "{failing}: {detail}");
+    }
+
+    // A link the descriptor does not advertise fails the document case.
+    let host = webfinger_host(|method, target, _| {
+        (method == "GET" && target.contains("resource=http") && !target.contains("rel=")).then(
+            || {
+                let body = json!({"subject": "x", "aliases": [WORLD], "links": [
+                {"rel": "https://agentciv.io/rel/peers", "href": "https://a.example/p"}]});
+                Reply::new(
+                    "200 OK",
+                    "application/jrd+json",
+                    body.to_string().as_bytes(),
+                )
+                .with("Access-Control-Allow-Origin", "*")
+                .with("Cache-Control", "public, max-age=300")
+            },
+        )
+    });
+    let world = webfinger_descriptor(&host.origin);
+    let cases = webfinger_cases(&world, &host.origin);
+    assert_eq!(
+        status_of(&cases, "webfinger.document").0,
+        CaseStatus::Failed
+    );
+    assert_eq!(status_of(&cases, "webfinger.rel").0, CaseStatus::Skipped);
+}

@@ -10,6 +10,7 @@ pub mod runtime;
 pub mod signature;
 mod store;
 mod validate;
+pub mod webfinger;
 
 #[cfg(test)]
 mod tests;
@@ -138,6 +139,8 @@ struct ConfigFile {
     room_key_rotations_path: Option<PathBuf>,
     #[serde(default)]
     referral_preference: Option<String>,
+    #[serde(default)]
+    webfinger: bool,
 }
 
 #[derive(Deserialize)]
@@ -250,6 +253,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             room_keys,
             room_key_rotations_path: file.room_key_rotations_path,
             referral_preference,
+            webfinger: file.webfinger,
         },
     })
 }
@@ -550,6 +554,7 @@ async fn bind(
         signing_keys: Arc::from(config.signing_keys),
         room_keys: Arc::from(config.discovery.room_keys),
         referral_preference: config.discovery.referral_preference,
+        webfinger: config.discovery.webfinger,
         peers: served_peers.map(Arc::new),
         room_key_rotations: served_rotations.map(Arc::new),
         room_key_history,
@@ -652,3 +657,5 @@ mod room_key_history_tests;
 mod rotations_http_tests;
 #[cfg(test)]
 mod signature_http_tests;
+#[cfg(test)]
+mod webfinger_http_tests;

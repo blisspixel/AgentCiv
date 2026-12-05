@@ -41,6 +41,7 @@ fn settings(directory: &Path, list: &[u8], room_keys: Vec<RoomKey>) -> HostConfi
         room_keys,
         referral_preference: Some(ReferralPreference::ListingWelcome),
         room_key_rotations_path: None,
+        webfinger: false,
     };
     settings
 }
@@ -257,6 +258,7 @@ async fn room_keys_and_a_preference_stand_without_a_list() {
         room_keys: vec![key.clone()],
         referral_preference: Some(ReferralPreference::NotWanted),
         room_key_rotations_path: None,
+        webfinger: false,
     };
     let host = start_host(settings, &[], movable(NOW).0).await.unwrap();
     let base = base_of(&host);
@@ -498,6 +500,7 @@ fn loopback_settings(directory: &Path, lifetime: i64) -> HostConfig {
         room_keys: current.iter().map(room_key).collect(),
         referral_preference: Some(ReferralPreference::ListingWelcome),
         room_key_rotations_path: Some(rotations),
+        webfinger: false,
     };
     settings.credentials.push(crate::Credential {
         principal: "agent:peer".to_owned(),

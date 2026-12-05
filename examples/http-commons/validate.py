@@ -66,6 +66,13 @@ ROTATION_CASES = {
     "peers.rotations_discovery", "peers.rotations_fetch", "peers.rotations_chain", "peers.rotations_access",
     "peers.room_key_history",
 }
+# WebFinger cases (docs/PEER_LIST.md section 17). Each world turns on `webfinger`, so both
+# hosts must answer for their own origin and world id, link the peer list and rotation document
+# they serve, and refuse every other resource alike.
+WEBFINGER_CASES = {
+    "webfinger.discovery", "webfinger.document", "webfinger.world_id", "webfinger.rel",
+    "webfinger.not_found", "webfinger.bad_request", "webfinger.access",
+}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -145,7 +152,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
-    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES
+    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -405,6 +412,7 @@ def configure(
         config["room_keys"] = [room_key]
         config["peers_path"] = str(directory / "peers.json")
         config["room_key_rotations_path"] = str(directory / "room-keys.json")
+        config["webfinger"] = True
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return path, environment

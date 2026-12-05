@@ -1529,13 +1529,13 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(summary["failed"], 0)
         # No signing keys are registered and no peer list is served here, so the 16
         # signed-request cases, the 8 peer list cases, the 4 room key rotation cases, and the
-        # room key history case are optional skips that say the extension was not tested;
-        # validate.py runs them.
-        self.assertEqual(summary["skipped"], 40)
+        # room key history case are optional skips that say the extension was not tested,
+        # and so are the 7 WebFinger cases; validate.py runs them.
+        self.assertEqual(summary["skipped"], 47)
         self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 132)
+        self.assertEqual(len(ids), 139)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1567,6 +1567,12 @@ class PublicRunnerTest(unittest.TestCase):
             if case["id"] in peers_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
         hidden_ids |= peers_ids
+        webfinger_ids = {case_id for case_id in ids if case_id.startswith("webfinger.")}
+        self.assertEqual(len(webfinger_ids), 7)
+        for case in cases:
+            if case["id"] in webfinger_ids:
+                self.assertIn("not tested", expect_str(case["detail"]))
+        hidden_ids |= webfinger_ids
         self.assertEqual(
             {case["id"] for case in cases if case["status"] == "skipped"},
             hidden_ids,
@@ -3205,6 +3211,167 @@ class RoomKeyHistoryTests(HostDirectoryCase):
             with mock.patch.object(host.Store, "sync_room_keys", side_effect=host.StorageFailure):
                 with self.assertRaises(host.StorageFailure):
                     host.CommonsServer(settings, store)
+
+
+class WebFingerTests(unittest.TestCase):
+    """`discovery.webfinger` (docs/PEER_LIST.md section 17)."""
+
+    def test_query_parsing_is_strict(self) -> None:
+        self.assertEqual(host.percent_decode("https%3A%2F%2Fa.example"), "https://a.example")
+        self.assertEqual(host.percent_decode("a+b"), "a+b")
+        for malformed in ("%", "%4", "%zz", "%4g", "%ff"):
+            self.assertIsNone(host.percent_decode(malformed), malformed)
+        self.assertEqual(
+            host.parse_webfinger_query("resource=civ%3Alocal&rel=x&rel=y&other=1&&"),
+            ("civ:local", ["x", "y"]),
+        )
+        refused = [
+            "", "rel=x", "resource=", "resource", "resource=a&resource=a", "resource=%zz",
+            "re%zzsource=a", "resource=a&rel=", "resource=" + "a" * 513,
+            "resource=a&x=" + "b" * 2048, "resource=a" + "&rel=x" * 9, "resource=a&rel=" + "x" * 257,
+        ]
+        for query in refused:
+            self.assertIsNone(host.parse_webfinger_query(query), query[:40])
+        self.assertIsNotNone(host.parse_webfinger_query("resource=a" + "&rel=x" * 8))
+
+    def test_only_the_origin_and_world_id_are_named(self) -> None:
+        origin = "https://commons.example.org"
+        for named in (origin, origin + "/", "civ:commons"):
+            self.assertTrue(host.names_world(named, origin, "civ:commons"), named)
+        for other in (origin + "//", "HTTPS://commons.example.org", origin + "/events",
+                      "acct:agent@commons.example.org", "agent:writer", "civ:other"):
+            self.assertFalse(host.names_world(other, origin, "civ:commons"), other)
+        document = host.webfinger_document(origin, "civ:a", True, True, [])
+        self.assertEqual([link["rel"] for link in dicts(document["links"])],
+                         [host.REL_ROOM, host.REL_PEERS, host.REL_ROOM_KEYS])
+        filtered = host.webfinger_document(origin, "civ:a", True, False, [host.REL_PEERS])
+        self.assertEqual([link["rel"] for link in dicts(filtered["links"])], [host.REL_PEERS])
+        self.assertEqual(host.webfinger_document(origin, "civ:a", False, False, ["urn:x"])["links"], [])
+
+    def test_the_configuration_file_turns_it_on(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            path = directory / "host.json"
+            file: dict[str, object] = {
+                "world_id": "civ:local", "title": "Local", "database_path": str(directory / "w.sqlite"),
+                "listen": "127.0.0.1:0", "visibility": "members", "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:a", "token": "t", "read": True, "write": True}],
+            }
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertFalse(host.load_config(path).webfinger)
+            file["webfinger"] = True
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertTrue(host.load_config(path).webfinger)
+            file["webfinger"] = "yes"
+            path.write_text(json.dumps(file), encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.load_config(path)
+
+
+class WebFingerHttpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+
+    def start(self, cfg: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(cfg)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def exchange(
+        self, server: host.CommonsServer, method: str, target: str, headers: list[tuple[str, str]] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        address = host.listen_pair(server.server_address)
+        connection = http.client.HTTPConnection(address[0], address[1], timeout=REQUEST_TIMEOUT_SECONDS)
+        try:
+            connection.putrequest(method, target, skip_accept_encoding=True)
+            for name, value in headers or []:
+                connection.putheader(name, value)
+            connection.putheader("Content-Length", "0")
+            connection.endheaders()
+            response = connection.getresponse()
+            return response.status, {key.lower(): value for key, value in response.getheaders()}, response.read()
+        finally:
+            connection.close()
+
+    def test_the_world_is_answered_by_origin_and_id_and_nothing_else(self) -> None:
+        server = self.start(replace(config(self.directory), webfinger=True))
+        origin = server.origin
+        status, _, payload = self.exchange(server, "GET", "/.well-known/agentciv")
+        described = json_body(payload)
+        self.assertIn("discovery.webfinger", expect_list(described["capabilities"]))
+        self.assertEqual(at(described, "endpoints", "webfinger"), origin + host.WEBFINGER_PATH)
+        self.assertEqual(at(described, "authentication", "webfinger"), "none")
+        target = host.WEBFINGER_PATH + "?resource=" + urllib.parse.quote(origin, safe="")
+        status, headers, by_origin = self.exchange(server, "GET", target)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["content-type"], "application/jrd+json")
+        self.assertEqual(headers["access-control-allow-origin"], "*")
+        self.assertEqual(headers["cache-control"], "public, max-age=300")
+        self.assertEqual(json.loads(by_origin), {
+            "subject": origin, "aliases": ["civ:local"],
+            "properties": {"https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"},
+            "links": [{"rel": host.REL_ROOM, "type": "application/json",
+                       "href": origin + "/.well-known/agentciv"}],
+        })
+        for query in ("?resource=civ%3Alocal", "?resource=civ:local", "?resource=" + origin + "/"):
+            status, _, payload = self.exchange(server, "GET", host.WEBFINGER_PATH + query)
+            self.assertEqual((status, payload), (200, by_origin), query)
+        for token in ("writer-token-value", "unknown"):
+            status, _, payload = self.exchange(server, "GET", target, [("Authorization", f"Bearer {token}")])
+            self.assertEqual((status, payload), (200, by_origin))
+        status, _, payload = self.exchange(server, "GET", target + "&rel=urn%3Aother")
+        self.assertEqual(json.loads(payload)["links"], [])
+        refusals = []
+        for resource in ("acct%3Aagent%3Aabc123%40127.0.0.1", "agent%3Aabc123", "civ%3Aother",
+                         "https%3A%2F%2Fother.example.org"):
+            status, headers, payload = self.exchange(server, "GET", host.WEBFINGER_PATH + "?resource=" + resource)
+            self.assertEqual(status, 404, resource)
+            self.assertEqual(headers["access-control-allow-origin"], "*")
+            refusals.append(payload)
+        self.assertEqual(len(set(refusals)), 1)
+        self.assertNotIn(b"abc123", refusals[0])
+        for query in ("", "?", "?rel=x", "?resource=a&resource=a", "?resource=%zz"):
+            status, headers, payload = self.exchange(server, "GET", host.WEBFINGER_PATH + query)
+            self.assertEqual(status, 400, query)
+            self.assertEqual(headers["access-control-allow-origin"], "*")
+            self.assertEqual(json_body(payload)["code"], "invalid_webfinger_query")
+        status, headers, payload = self.exchange(server, "HEAD", target)
+        self.assertEqual((status, payload), (200, b""))
+        self.assertEqual(headers["content-type"], "application/jrd+json")
+        status, _, payload = self.exchange(server, "HEAD", host.WEBFINGER_PATH)
+        self.assertEqual((status, payload), (400, b""))
+        for method in ("POST", "PUT", "DELETE"):
+            status, headers, _ = self.exchange(server, method, target)
+            self.assertEqual(status, 405, method)
+            self.assertEqual(headers["allow"], "GET, HEAD")
+
+    def test_served_documents_are_linked_and_the_cache_follows_the_list(self) -> None:
+        server = self.start(replace(config(self.directory), webfinger=True))
+        target = host.WEBFINGER_PATH + "?resource=civ:local"
+        served = object()
+        with mock.patch.object(host.CommonsServer, "live_peers", return_value=(served, 10)):
+            with mock.patch.object(server, "rotations", object()):
+                status, headers, payload = self.exchange(server, "GET", target)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["cache-control"], "public, max-age=10")
+        self.assertEqual([link["rel"] for link in dicts(json.loads(payload)["links"])],
+                         [host.REL_ROOM, host.REL_PEERS, host.REL_ROOM_KEYS])
+
+    def test_without_the_setting_nothing_is_answered_or_advertised(self) -> None:
+        server = self.start(config(self.directory))
+        _, _, payload = self.exchange(server, "GET", "/.well-known/agentciv")
+        described = json_body(payload)
+        self.assertNotIn("discovery.webfinger", expect_list(described["capabilities"]))
+        self.assertNotIn("webfinger", expect_dict(described["endpoints"]))
+        status, headers, _ = self.exchange(server, "GET", host.WEBFINGER_PATH + "?resource=civ:local")
+        self.assertEqual(status, 404)
+        self.assertNotIn("access-control-allow-origin", headers)
+        status, headers, _ = self.exchange(server, "POST", host.WEBFINGER_PATH)
+        self.assertEqual((status, headers["allow"]), (405, "GET, HEAD"))
 
 
 if __name__ == "__main__":

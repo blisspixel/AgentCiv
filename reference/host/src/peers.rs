@@ -105,6 +105,8 @@ pub struct DiscoveryConfig {
     /// operator's record of the room's earlier key sets. Needs at least one room key.
     pub room_key_rotations_path: Option<PathBuf>,
     pub referral_preference: Option<ReferralPreference>,
+    /// Answer `/.well-known/webfinger` for this world's origin and id (`discovery.webfinger`).
+    pub webfinger: bool,
 }
 
 /// Seconds since the Unix epoch. Tests replace it to move time.
