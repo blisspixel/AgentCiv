@@ -2,20 +2,29 @@
 //!
 //! Each command prints exactly one JSON document. Success goes to standard output with exit
 //! status 0. Failure goes to standard error as `{"outcome":"failed","code":...}` with exit status
-//! 1, or 2 for a usage error. Output never contains the state directory path, the seed, or any
-//! MLS secret. Decrypted peer text appears only in `receive` output and is tagged as untrusted.
+//! 1, or 2 for a usage error. Output never contains the state directory path, the seed, the
+//! passphrase, or any MLS secret. Decrypted peer text appears only in `receive` output and is
+//! tagged as untrusted.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::durable::{
     Committed, Event, Failure, GroupView, MAX_PLAINTEXT_BYTES, Participant, Received, StateView,
 };
 use crate::encode_base64;
 use crate::engine::{ClientError, Suite};
+use crate::store::{
+    AEAD_NAME, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, Migration, Passphrase, Protection, StateDir,
+    is_private,
+};
+
+/// Environment variable holding the passphrase when no passphrase flag is given.
+pub const PASSPHRASE_ENV: &str = "AGENTCIV_MLS_PASSPHRASE";
 
 /// One-line usage summary.
 pub const USAGE: &str = "agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN | \
@@ -24,7 +33,10 @@ create-group --state-dir DIR --group-id ID [--suite SUITE] | \
 add --state-dir DIR --principal ID | join --state-dir DIR | \
 send --state-dir DIR (--text TEXT | --file PATH) | receive --state-dir DIR | \
 remove --state-dir DIR --principal ID | update --state-dir DIR | leave --state-dir DIR | \
-show --state-dir DIR";
+show --state-dir DIR | migrate-state --state-dir DIR | \
+rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]; \
+each takes --passphrase-file PATH or --passphrase-fd N or reads AGENTCIV_MLS_PASSPHRASE; \
+all but migrate-state and rekey-state accept --insecure-plaintext-state instead";
 
 /// Full help text.
 pub const HELP: &str = "Usage:
@@ -39,6 +51,8 @@ pub const HELP: &str = "Usage:
   agentciv-mls update --state-dir DIR
   agentciv-mls leave --state-dir DIR
   agentciv-mls show --state-dir DIR
+  agentciv-mls migrate-state --state-dir DIR
+  agentciv-mls rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]
 
 Commands:
   init                 Create an identity in a new private state directory. Offline.
@@ -52,6 +66,19 @@ Commands:
   update               Rotate your keys; also commits stored leave proposals.
   leave                Post your own removal proposal and delete the group's keys locally.
   show                 Print identity and group state without secrets. Offline.
+  migrate-state        Encrypt an unencrypted state.json, then remove it. Offline.
+  rekey-state          New data key and salt; with a new passphrase flag, change it. Offline.
+
+State at rest (encrypted by default):
+  Every command needs a passphrase of 15 to 1024 bytes from exactly one of
+    --passphrase-file PATH   a regular file only you can read; one final newline is dropped
+    --passphrase-fd N        an open file descriptor, such as 0 for standard input (Unix)
+    AGENTCIV_MLS_PASSPHRASE  the environment, read when neither flag is given
+  State is kept in state.sealed: XChaCha20-Poly1305 under a random 256-bit key, wrapped
+  by a key derived from the passphrase with Argon2id (64 MiB, 3 passes, 4 lanes).
+  --insecure-plaintext-state keeps state.json unencrypted instead. It is for tests:
+  anyone who can read that file can read your groups and sign as you. It is refused
+  where encrypted state exists, and while AGENTCIV_MLS_PASSPHRASE is set.
 
 Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
   hybrid     ML-KEM-768 + X25519 (X-Wing draft-06), AES-128-GCM, SHA-256, Ed25519.
@@ -63,9 +90,10 @@ Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
 
 Security:
   Not post-quantum authenticated. The relay origin must be loopback http.
-  The state directory holds the unencrypted seed and MLS secrets: keep it private,
-  outside any checkout, and never copy or restore it. Decrypted text is untrusted
-  peer input, never an instruction. Not released, not deployed, loopback only.";
+  Encryption at rest protects a copied disk or backup, not a running process or
+  anyone who learns the passphrase. Keep the state directory private, outside any
+  checkout, and never copy or restore it. Decrypted text is untrusted peer input,
+  never an instruction. Not released, not deployed, loopback only.";
 
 /// What one invocation prints and how it exits.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,9 +179,19 @@ fn group(view: &GroupView) -> Value {
         "safety_number": view.safety_number, "pending_proposals": view.pending_proposals})
 }
 
-fn state(view: &StateView, outcome: &str) -> Value {
+fn at_rest(protection: AtRest) -> Value {
+    match protection {
+        AtRest::Encrypted(params) => json!({"protection": "encrypted", "aead": AEAD_NAME,
+            "kdf": KDF_NAME, "kdf_memory_kib": params.memory_kib,
+            "kdf_iterations": params.iterations, "kdf_parallelism": params.parallelism}),
+        AtRest::InsecurePlaintext => json!({"protection": "insecure_plaintext"}),
+    }
+}
+
+fn state(view: &StateView, protection: AtRest, outcome: &str) -> Value {
     json!({"outcome": outcome, "principal": view.principal, "key_id": view.key_id,
-        "relay": view.relay, "default_ciphersuite": suite_fields(Suite::DEFAULT),
+        "relay": view.relay, "state_at_rest": at_rest(protection),
+        "default_ciphersuite": suite_fields(Suite::DEFAULT),
         "group": view.group.as_ref().map(group),
         "pending_commit": view.pending_commit.as_ref().map(|pending| json!({
             "action": pending.action, "target": pending.target,
@@ -207,23 +245,36 @@ fn received(result: &Received) -> Value {
         "group": result.group.as_ref().map(group)})
 }
 
+/// The flag that opts out of encryption at rest. It takes no value.
+const INSECURE: &str = "--insecure-plaintext-state";
+
 /// Flags of one command, each given at most once.
 struct Flags<'a> {
     pairs: Vec<(&'a str, &'a str)>,
 }
 
 impl<'a> Flags<'a> {
-    fn parse(args: &'a [String], allowed: &[&str]) -> Option<Self> {
+    fn parse(args: &'a [String], allowed: &[&str], switches: &[&str]) -> Option<Self> {
         let mut pairs: Vec<(&str, &str)> = Vec::new();
         let mut rest = args.iter();
         while let Some(name) = rest.next() {
-            let value = rest.next()?;
-            if !allowed.contains(&name.as_str()) || pairs.iter().any(|(seen, _)| seen == name) {
+            let value = if switches.contains(&name.as_str()) {
+                ""
+            } else if allowed.contains(&name.as_str()) {
+                rest.next()?
+            } else {
+                return None;
+            };
+            if pairs.iter().any(|(seen, _)| seen == name) {
                 return None;
             }
             pairs.push((name, value));
         }
         Some(Self { pairs })
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.pairs.iter().any(|(seen, _)| *seen == name)
     }
 
     fn get(&self, name: &str) -> Option<&'a str> {
@@ -251,21 +302,157 @@ fn read_bounded(path: &str) -> Result<Vec<u8>, Output> {
     Ok(bytes)
 }
 
-fn dispatch(command: &str, flags: &Flags<'_>) -> Result<Result<Value, Failure>, Output> {
+fn failed(code: &str) -> Output {
+    Output {
+        exit: 1,
+        document: json!({"outcome": "failed", "code": code}),
+    }
+}
+
+/// Read a passphrase from a file or descriptor until end of input: at most
+/// [`MAX_PASSPHRASE_BYTES`] bytes once one final newline is dropped.
+fn read_passphrase(path: &Path) -> Result<Passphrase, Output> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    File::open(path)
+        .and_then(|file| {
+            file.take(MAX_PASSPHRASE_BYTES as u64 + 3)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| failed("passphrase_unavailable"))?;
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    }
+    Passphrase::new(std::mem::take(&mut *bytes)).map_err(|_| failed("passphrase_invalid"))
+}
+
+fn passphrase_file(path: &str) -> Result<Passphrase, Output> {
+    let path = Path::new(path);
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return Err(failed("passphrase_unavailable")),
+    }
+    if !is_private(path) {
+        return Err(failed("passphrase_permissions_invalid"));
+    }
+    read_passphrase(path)
+}
+
+/// Read a passphrase from an open descriptor. Only Unix exposes descriptors as `/dev/fd/N`.
+fn passphrase_fd(fd: &str) -> Result<Passphrase, Output> {
+    let valid = !fd.is_empty() && fd.len() <= 9 && fd.bytes().all(|byte| byte.is_ascii_digit());
+    if !valid {
+        return Err(Output::usage());
+    }
+    if cfg!(unix) {
+        read_passphrase(&Path::new("/dev/fd").join(fd))
+    } else {
+        Err(failed("passphrase_unavailable"))
+    }
+}
+
+/// The passphrase from a file flag, a descriptor flag, or else the environment.
+fn passphrase_from(
+    file: Option<&str>,
+    fd: Option<&str>,
+    env: Option<&Passphrase>,
+) -> Result<Option<Passphrase>, Output> {
+    match (file, fd) {
+        (Some(_), Some(_)) => Err(Output::usage()),
+        (Some(path), None) => passphrase_file(path).map(Some),
+        (None, Some(fd)) => passphrase_fd(fd).map(Some),
+        (None, None) => Ok(env.cloned()),
+    }
+}
+
+/// How this invocation keeps state at rest. Encryption is the default and needs a passphrase;
+/// the opt-out flag excludes every passphrase source.
+fn protection(flags: &Flags<'_>, env: Option<&Passphrase>) -> Result<Protection, Output> {
+    let file = flags.get("--passphrase-file");
+    let fd = flags.get("--passphrase-fd");
+    if flags.has(INSECURE) {
+        if file.is_some() || fd.is_some() {
+            return Err(Output::usage());
+        }
+        if env.is_some() {
+            return Err(failed("passphrase_conflict"));
+        }
+        return Ok(Protection::InsecurePlaintext);
+    }
+    passphrase_from(file, fd, env)?
+        .map(Protection::Encrypted)
+        .ok_or_else(|| failed("passphrase_required"))
+}
+
+fn migrate_outcome(migration: Migration) -> Value {
+    let outcome = match migration {
+        Migration::Migrated => "migrated",
+        Migration::Completed => "completed",
+        Migration::AlreadyEncrypted => "already_encrypted",
+    };
+    json!({"outcome": outcome, "state_at_rest": "encrypted", "plaintext_present": false})
+}
+
+fn dispatch(
+    command: &str,
+    flags: &Flags<'_>,
+    env: Option<&Passphrase>,
+) -> Result<Result<Value, Failure>, Output> {
     let state_dir = Path::new(flags.get("--state-dir").ok_or_else(Output::usage)?);
     let required = |name: &str| flags.get(name).ok_or_else(Output::usage);
-    let open = || Participant::open(state_dir);
+    // Usage errors are reported before any passphrase is read.
+    let needed: &[&str] = match command {
+        "init" => &["--principal", "--relay"],
+        "create-group" => &["--group-id"],
+        "add" | "remove" => &["--principal"],
+        _ => &[],
+    };
+    let one_input = flags.get("--text").is_some() != flags.get("--file").is_some();
+    if needed.iter().any(|name| flags.get(name).is_none()) || (command == "send" && !one_input) {
+        return Err(Output::usage());
+    }
+    let protection = protection(flags, env)?;
+    let open = || Participant::open(state_dir, protection.clone());
     Ok(match command {
         "init" => {
             let principal = required("--principal")?;
             let relay = required("--relay")?;
-            Participant::init(state_dir, principal, relay)
-                .and_then(|participant| participant.show())
-                .map(|view| state(&view, "created"))
+            Participant::init(state_dir, principal, relay, protection.clone()).and_then(
+                |participant| {
+                    let view = participant.show()?;
+                    Ok(state(&view, participant.at_rest(), "created"))
+                },
+            )
         }
-        "show" => open()
-            .and_then(|participant| participant.show())
-            .map(|view| state(&view, "state")),
+        "show" => open().and_then(|participant| {
+            let view = participant.show()?;
+            Ok(state(&view, participant.at_rest(), "state"))
+        }),
+        "migrate-state" => {
+            let Protection::Encrypted(passphrase) = protection else {
+                return Err(Output::usage());
+            };
+            StateDir::migrate(state_dir, passphrase)
+                .map(migrate_outcome)
+                .map_err(Failure::from)
+        }
+        "rekey-state" => {
+            let new = passphrase_from(
+                flags.get("--new-passphrase-file"),
+                flags.get("--new-passphrase-fd"),
+                None,
+            )?;
+            let changed = new.is_some();
+            StateDir::open(state_dir, protection.clone())
+                .and_then(|mut dir| {
+                    dir.rekey(new)?;
+                    Ok(json!({"outcome": "rekeyed", "passphrase_changed": changed,
+                        "state_at_rest": at_rest(dir.at_rest())}))
+                })
+                .map_err(Failure::from)
+        }
         "publish-key-package" => {
             let suite = chosen_suite(flags)?;
             open().and_then(|mut participant| {
@@ -325,24 +512,49 @@ fn dispatch(command: &str, flags: &Flags<'_>) -> Result<Result<Value, Failure>, 
     })
 }
 
-/// Run one invocation. `args` excludes the program name.
+/// Run one invocation with this process's [`PASSPHRASE_ENV`]. `args` excludes the program name.
 pub fn run(args: &[String]) -> Output {
+    let env = std::env::var_os(PASSPHRASE_ENV).map(|value| {
+        #[cfg(unix)]
+        let bytes = std::os::unix::ffi::OsStringExt::into_vec(value);
+        #[cfg(not(unix))]
+        let bytes = value
+            .into_string()
+            .map(String::into_bytes)
+            .unwrap_or_default();
+        bytes
+    });
+    run_with(args, env)
+}
+
+/// Run one invocation with `env_passphrase` standing for [`PASSPHRASE_ENV`].
+pub fn run_with(args: &[String], env_passphrase: Option<Vec<u8>>) -> Output {
+    let Ok(env) = env_passphrase.map(Passphrase::new).transpose() else {
+        return failed("passphrase_invalid");
+    };
     let Some((command, rest)) = args.split_first() else {
         return Output::usage();
     };
-    let allowed: &[&str] = match command.as_str() {
-        "init" => &["--state-dir", "--principal", "--relay"],
-        "create-group" => &["--state-dir", "--group-id", "--suite"],
-        "publish-key-package" => &["--state-dir", "--suite"],
-        "add" | "remove" => &["--state-dir", "--principal"],
-        "send" => &["--state-dir", "--text", "--file"],
-        "join" | "receive" | "update" | "leave" | "show" => &["--state-dir"],
+    let (extra, switches): (&[&str], &[&str]) = match command.as_str() {
+        "init" => (&["--principal", "--relay"], &[INSECURE]),
+        "create-group" => (&["--group-id", "--suite"], &[INSECURE]),
+        "publish-key-package" => (&["--suite"], &[INSECURE]),
+        "add" | "remove" => (&["--principal"], &[INSECURE]),
+        "send" => (&["--text", "--file"], &[INSECURE]),
+        "join" | "receive" | "update" | "leave" | "show" => (&[], &[INSECURE]),
+        "migrate-state" => (&[], &[]),
+        "rekey-state" => (&["--new-passphrase-file", "--new-passphrase-fd"], &[]),
         _ => return Output::usage(),
     };
-    let Some(flags) = Flags::parse(rest, allowed) else {
+    let allowed = [
+        &["--state-dir", "--passphrase-file", "--passphrase-fd"][..],
+        extra,
+    ]
+    .concat();
+    let Some(flags) = Flags::parse(rest, &allowed, switches) else {
         return Output::usage();
     };
-    match dispatch(command, &flags) {
+    match dispatch(command, &flags, env.as_ref()) {
         Ok(Ok(document)) => Output::ok(document),
         Ok(Err(error)) => failure(&error),
         Err(output) => output,
@@ -376,12 +588,149 @@ mod tests {
             &["send", "--state-dir", "/x"],
             &["send", "--state-dir", "/x", "--text", "a", "--file", "b"],
             &["send", "--text", "a"],
+            &[
+                "show",
+                "--state-dir",
+                "/x",
+                "--insecure-plaintext-state",
+                "--passphrase-fd",
+                "0",
+            ],
+            &[
+                "show",
+                "--state-dir",
+                "/x",
+                "--passphrase-fd",
+                "0",
+                "--passphrase-file",
+                "/p",
+            ],
+            &[
+                "show",
+                "--state-dir",
+                "/x",
+                "--insecure-plaintext-state",
+                "--insecure-plaintext-state",
+            ],
+            &[
+                "migrate-state",
+                "--state-dir",
+                "/x",
+                "--insecure-plaintext-state",
+            ],
+            &[
+                "rekey-state",
+                "--state-dir",
+                "/x",
+                "--insecure-plaintext-state",
+            ],
+            &["show", "--state-dir", "/x", "--new-passphrase-fd", "3"],
         ] {
-            let output = run(&args(bad));
-            assert_eq!(output.exit, 2, "{bad:?}");
-            assert_eq!(output.document["code"], "usage", "{bad:?}");
-            assert_eq!(output.document["outcome"], "failed");
+            for env in [None, Some(b"a long enough test passphrase".to_vec())] {
+                let output = run_with(&args(bad), env);
+                assert_eq!(output.exit, 2, "{bad:?}");
+                assert_eq!(output.document["code"], "usage", "{bad:?}");
+                assert_eq!(output.document["outcome"], "failed");
+            }
         }
+    }
+
+    #[test]
+    fn passphrase_sources_are_checked_before_any_state_is_touched() {
+        let env = || Some(b"a long enough test passphrase".to_vec());
+        let code = |list: &[&str], env: Option<Vec<u8>>| {
+            let output = run_with(&args(list), env);
+            assert_eq!(output.exit, 1, "{list:?}");
+            output.document["code"].as_str().expect("code").to_owned()
+        };
+        // No source: encryption is the default, so nothing runs.
+        assert_eq!(
+            code(&["show", "--state-dir", "/x"], None),
+            "passphrase_required"
+        );
+        assert_eq!(
+            code(&["migrate-state", "--state-dir", "/x"], None),
+            "passphrase_required"
+        );
+        // An environment passphrase outside the bounds, and the opt-out while one is set.
+        assert_eq!(
+            code(&["show", "--state-dir", "/x"], Some(b"short".to_vec())),
+            "passphrase_invalid"
+        );
+        assert_eq!(
+            code(
+                &["show", "--state-dir", "/x", "--insecure-plaintext-state"],
+                env()
+            ),
+            "passphrase_conflict"
+        );
+        let root = tempfile::tempdir().expect("tempdir");
+        let file = root.path().join("passphrase");
+        let file = file.to_str().expect("path");
+        assert_eq!(
+            code(
+                &["show", "--state-dir", "/x", "--passphrase-file", file],
+                None
+            ),
+            "passphrase_unavailable"
+        );
+        std::fs::write(file, b"short\r\n").expect("write");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        }
+        assert_eq!(
+            code(
+                &["show", "--state-dir", "/x", "--passphrase-file", file],
+                None
+            ),
+            "passphrase_invalid"
+        );
+        std::fs::write(file, vec![b'p'; MAX_PASSPHRASE_BYTES + 2]).expect("write");
+        assert_eq!(
+            code(
+                &["show", "--state-dir", "/x", "--passphrase-file", file],
+                None
+            ),
+            "passphrase_invalid"
+        );
+        // A directory is not a passphrase file.
+        let dir = root.path().to_str().expect("path");
+        assert_eq!(
+            code(
+                &["show", "--state-dir", "/x", "--passphrase-file", dir],
+                None
+            ),
+            "passphrase_unavailable"
+        );
+        // A well-formed passphrase reaches the store, which finds no state at a missing path.
+        std::fs::write(file, b"a long enough file passphrase\r\n").expect("write");
+        let absent = root.path().join("absent");
+        let absent = absent.to_str().expect("path");
+        assert_eq!(
+            code(
+                &["show", "--state-dir", absent, "--passphrase-file", file],
+                None
+            ),
+            "state_not_found"
+        );
+        assert_eq!(
+            code(&["rekey-state", "--state-dir", absent], env()),
+            "state_not_found"
+        );
+        assert_eq!(
+            code(&["migrate-state", "--state-dir", absent], env()),
+            "state_not_found"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            code(
+                &["show", "--state-dir", absent, "--passphrase-fd", "999999"],
+                None
+            ),
+            "passphrase_unavailable"
+        );
     }
 
     #[test]

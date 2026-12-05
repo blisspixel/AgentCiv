@@ -4,7 +4,7 @@
   "serialNumber": "urn:uuid:f8882174-7a34-4a52-8648-0a67dfc88bfd",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-03T00:00:00Z",
+    "timestamp": "2026-12-04T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "agentciv",
@@ -2626,6 +2626,78 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-state-xchacha20-poly1305",
+      "name": "XChaCha20-Poly1305",
+      "description": "MLS client state at rest: 256-bit data key with a random 192-bit nonce per save, and the passphrase key wrapping it (chacha20poly1305 0.10.1).",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client state at rest"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-state-argon2id",
+      "name": "Argon2id",
+      "description": "MLS client state at rest: RFC 9106 Argon2id v0x13 passphrase key derivation, 64 MiB, 3 passes, 4 lanes, 16-byte salt, 32-byte output (argon2 0.6.0).",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keyderive"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client state at rest"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:rust-tls-x25519mlkem768",
       "name": "X25519MLKEM768",
       "description": "RFC 10024 hybrid group, sent first by the v0.1.5 runner with the rustls prefer-post-quantum feature; the v0.1.4 runner offers it last.",
@@ -3202,6 +3274,20 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/argon2@0.6.0",
+      "name": "argon2",
+      "version": "0.6.0",
+      "purl": "pkg:cargo/argon2@0.6.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/chacha20poly1305@0.10.1",
+      "name": "chacha20poly1305",
+      "version": "0.10.1",
+      "purl": "pkg:cargo/chacha20poly1305@0.10.1"
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/ed25519-dalek@3.0.0",
       "name": "ed25519-dalek",
       "version": "3.0.0",
@@ -3387,6 +3473,18 @@
         "crypto:mls-sha-256",
         "crypto:mls-suite-0x0001",
         "crypto:mls-suite-0x004f"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/argon2@0.6.0",
+      "provides": [
+        "crypto:mls-state-argon2id"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/chacha20poly1305@0.10.1",
+      "provides": [
+        "crypto:mls-state-xchacha20-poly1305"
       ]
     }
   ]

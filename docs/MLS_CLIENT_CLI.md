@@ -45,12 +45,16 @@ cargo run --locked -p agentciv-host -- mls-relay \
   --host 127.0.0.1 --port 8788 --writes-enabled
 ```
 
-Then, in other terminals, with each participant's state under a private directory outside the checkout:
+Then, in other terminals, with each participant's state under a private directory outside the checkout. State is encrypted at rest by default, so each command needs a passphrase. Here a random one is kept in a file only its owner can read and exported to the environment for brevity; `--passphrase-file` or `--passphrase-fd` keep it out of the environment ([State on disk](#state-on-disk)):
 
 ```bash
 A="$HOME/.local/state/agentciv-mls/alice"
 B="$HOME/.local/state/agentciv-mls/bob"
 R=http://127.0.0.1:8788
+
+umask 077
+head -c 32 /dev/urandom | base64 > "$HOME/.config/agentciv-mls-passphrase"
+export AGENTCIV_MLS_PASSPHRASE="$(cat "$HOME/.config/agentciv-mls-passphrase")"
 
 agentciv-mls init --state-dir "$A" --principal alice --relay "$R"
 agentciv-mls init --state-dir "$B" --principal bob --relay "$R"
@@ -82,20 +86,26 @@ agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
 | `remove` | `--state-dir DIR --principal ID` | Yes | Commits the removal of a member. |
 | `update` | `--state-dir DIR` | Yes | Rotates your leaf keys with a Commit. The same Commit covers stored leave proposals. |
 | `leave` | `--state-dir DIR` | Yes | Posts a proposal removing yourself and deletes the group's keys from your state. |
-| `show` | `--state-dir DIR` | No | Prints identity, relay, group, roster, safety number, and any staged Commit. No secret is printed. |
+| `show` | `--state-dir DIR` | No | Prints identity, relay, how state is kept at rest, group, roster, safety number, and any staged Commit. No secret is printed. |
+| `migrate-state` | `--state-dir DIR` | No | Encrypts an unencrypted `state.json` into `state.sealed`, then removes `state.json`. Finishes an interrupted migration. |
+| `rekey-state` | `--state-dir DIR [--new-passphrase-file PATH \| --new-passphrase-fd N]` | No | Re-encrypts the state under a new data key and salt; with a new passphrase flag, also changes the passphrase. |
 
-`--help` and `--version` print text. Every other invocation prints exactly one JSON document on one line: on standard output with exit status 0 for success, or on standard error as `{"outcome":"failed","code":"..."}` with exit status 1. A usage error exits 2 with code `usage`. Output never contains the state directory path, the seed, or any MLS secret.
+Every command also takes one passphrase source, `--passphrase-file PATH` or `--passphrase-fd N`, or else reads `AGENTCIV_MLS_PASSPHRASE`. Every command except `migrate-state` and `rekey-state` instead accepts `--insecure-plaintext-state`, which keeps state unencrypted (see [State on disk](#state-on-disk)).
+
+`--help` and `--version` print text. Every other invocation prints exactly one JSON document on one line: on standard output with exit status 0 for success, or on standard error as `{"outcome":"failed","code":"..."}` with exit status 1. A usage error exits 2 with code `usage`. Output never contains the state directory path, the seed, the passphrase, or any MLS secret.
 
 A state directory holds one identity and at most one group. Use one directory per group you want to be in at once.
 
 ### Output shapes
 
 - A suite report is an object: `name` (the relay tag), `id` (for example `"0x004f"`), `pq_confidentiality`, `pq_authentication` (always `false`), and `codepoint` (`"provisional"` or `"rfc9420"`).
-- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `default_ciphersuite` (the suite `create-group` and `publish-key-package` use without `--suite`), `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
+- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `state_at_rest` (`{"protection":"encrypted","aead":"XChaCha20-Poly1305","kdf":"Argon2id","kdf_memory_kib":65536,"kdf_iterations":3,"kdf_parallelism":4}` with the file's own KDF parameters, or `{"protection":"insecure_plaintext"}`), `default_ciphersuite` (the suite `create-group` and `publish-key-package` use without `--suite`), `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
 - `publish-key-package`: `outcome` (`published`), `kp_id`, `principal`, `ciphersuite`.
 - `group`: `group_id`, `ciphersuite` (the group's suite), `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`.
 - `add`, `remove`, `update`: `{"outcome":"committed","action":...,"target":...,"epoch":...}`.
 - `send`: `{"outcome":"sent","seq":...,"epoch":...}`.
+- `migrate-state`: `{"outcome":"migrated"|"completed"|"already_encrypted","state_at_rest":"encrypted","plaintext_present":false}`.
+- `rekey-state`: `{"outcome":"rekeyed","passphrase_changed":bool,"state_at_rest":{...}}`.
 - `leave`: `{"outcome":"left","group_id":...,"proposal_seq":...,"local_keys":"deleted","roster":"unchanged_until_a_member_commits"}`.
 - `receive`: `{"outcome":"received","events":[...],"more":bool,"pending_commit":null|"committed"|"discarded"|"kept","group":...}`. Each event has `seq` and `kind`:
   - `application`: `sender`, `epoch`, `content_trust: "untrusted_peer_text"`, and `text` when the bytes are UTF-8 or `data_b64` when they are not.
@@ -114,7 +124,14 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | `state_dir_invalid`, `state_dir_in_checkout`, `state_dir_not_empty` | The path is relative, a link, not a directory, inside a version-control checkout, or holds other files. |
 | `identity_exists` | `init` found an identity and did not touch it. |
 | `state_not_found`, `state_locked`, `state_lock_unavailable`, `state_permissions_invalid` | No identity there, another process holds it, the lock could not be taken, or group or others can reach it. |
-| `state_unreadable`, `state_too_large`, `state_corrupt`, `state_write_failed`, `state_error` | The state file could not be read, parsed, written, or matched to its identity. |
+| `state_unreadable`, `state_too_large`, `state_corrupt`, `state_write_failed`, `state_error` | The state file could not be read, parsed, written, or matched to its identity. `state_corrupt` also covers an encrypted file too short to hold its header, with an unknown layout, or with KDF parameters outside the accepted bounds. |
+| `passphrase_required` | Encryption is on (the default) and no passphrase source was given. Nothing was read or written. |
+| `passphrase_invalid`, `passphrase_unavailable`, `passphrase_permissions_invalid` | The passphrase is not 15 to 1,024 bytes, its file or descriptor could not be read, or its file is not a regular file that only its owner can read. |
+| `passphrase_conflict` | `--insecure-plaintext-state` was given while `AGENTCIV_MLS_PASSPHRASE` is set. |
+| `state_decrypt_failed` | The encrypted state did not authenticate: a wrong passphrase, or a file that was altered, truncated past its header, or swapped. Encryption cannot tell these apart. |
+| `state_plaintext_refused` | A passphrase was given and the directory holds an unencrypted `state.json`, or `state.sealed` holds plaintext. Nothing was read from it. Run `migrate-state` for a `state.json` you made. |
+| `state_encrypted` | `--insecure-plaintext-state` was given for a directory holding encrypted state. |
+| `state_files_conflict` | `migrate-state` found both files and they hold different state; neither was removed. |
 | `invalid_principal`, `invalid_group_id`, `input_too_large`, `input_unavailable` | An argument or input was refused before anything was sent. |
 | `invalid_relay_origin`, `relay_origin_not_loopback` | The relay origin is malformed or not loopback `http`. |
 | `relay_unreachable`, `relay_response_too_large`, `invalid_relay_response`, `invalid_blob`, `blob_digest_mismatch`, `unexpected_ciphersuite`, `non_monotonic_sequence` | The relay did not answer, or answered with something this client refuses. |
@@ -137,13 +154,39 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | Application message | 32,768 bytes; the ciphertext must fit the relay's 65,536-byte blob limit |
 | Envelopes per `receive` | 200, then `"more": true` |
 | Welcomes examined per `join` | 200 |
-| State file | 8 MiB |
+| State document | 8 MiB before encryption |
+| Passphrase | 15 to 1,024 bytes, after one final newline (`\n` or `\r\n`) is dropped from a file or descriptor |
+| Argon2id parameters accepted in a file | 19 MiB to 1 GiB, 2 to 10 passes, 1 to 16 lanes; new files use 64 MiB, 3 passes, 4 lanes |
 
 ## State on disk
 
-`init` creates the state directory with mode `0700` and the files in it with mode `0600` on Unix, and later commands refuse a directory or state file that group or others can reach. On Windows the directory inherits its parent's access control, so put it under your user profile. A path inside a version-control checkout is refused. The directory holds `state.json` and an empty `lock` file. One process at a time may use it; a second gets `state_locked`.
+`init` creates the state directory with mode `0700` and the files in it with mode `0600` on Unix, and later commands refuse a directory or state file that group or others can reach. On Windows the directory inherits its parent's access control, so put it under your user profile. A path inside a version-control checkout is refused. The directory holds `state.sealed` and an empty `lock` file. One process at a time may use it; a second gets `state_locked`.
 
-`state.json` holds the Ed25519 seed and every MLS secret the participant has, **unencrypted**. Whoever can read it can read the group's messages and send as you. It never holds decrypted message text.
+The state holds the Ed25519 seed and every MLS secret the participant has. Whoever can read it in clear can read the group's messages and send as you. It never holds decrypted message text.
+
+### Encrypted at rest by default
+
+`state.sealed` is the state encrypted with XChaCha20-Poly1305 under a random 256-bit data key, with a fresh 192-bit nonce on every save. The data key is wrapped, in the same file, under a key derived from your passphrase with Argon2id (RFC 9106; 64 MiB, 3 passes, 4 lanes, 16-byte random salt). The header, both nonces, and the wrapped key are authenticated. The [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md#62-client-state-at-rest-implemented-and-loopback-tested) gives the layout, the threat model, and the reasons for each choice.
+
+It protects a copy of the directory that leaves your control: a stolen or discarded disk, a backup, a snapshot, a sync folder, an archive in which file modes were lost. It does not protect against a process running as you, or root, while the client runs, or against anyone who learns the passphrase.
+
+The passphrase is 15 to 1,024 bytes from exactly one source per command:
+
+| Source | Notes |
+| --- | --- |
+| `--passphrase-file PATH` | A regular file (not a link) that group and others cannot read. One final newline is dropped. |
+| `--passphrase-fd N` | Unix only. Read to end of input. `0` is standard input: `printf %s "$P" \| agentciv-mls show --state-dir "$A" --passphrase-fd 0`, or at a terminal `read -rs P` first. `rekey-state` can read the current and the new passphrase from two different descriptors. |
+| `AGENTCIV_MLS_PASSPHRASE` | Read only when neither flag is given. Child processes inherit it, and the same user can read it from `/proc/PID/environ`; prefer a file or descriptor where you can. |
+
+There is no interactive prompt and no OS keyring source. A keyring helper can feed the descriptor, for example `--passphrase-fd 3 3< <(secret-tool lookup service agentciv-mls)`.
+
+With no source, every command fails with `passphrase_required` and writes nothing. Losing the passphrase loses the identity: nothing can decrypt the state without it. Make a new identity and be added again.
+
+**Changing the passphrase or the key.** `rekey-state` writes the state under a new data key, salt, and key id in one atomic replace. Add `--new-passphrase-file PATH` or `--new-passphrase-fd N` to change the passphrase in the same step. Copies of the old file, wherever they are, still open with the old passphrase.
+
+**The opt-out.** `--insecure-plaintext-state` keeps the earlier unencrypted `state.json`. It exists for tests and for state made before encryption. It is refused for a directory that holds `state.sealed`, so it cannot rewrite encrypted state as plaintext, and refused while `AGENTCIV_MLS_PASSPHRASE` is set.
+
+**Migrating unencrypted state.** A directory made before this change, or with the opt-out, holds `state.json`. Every command given a passphrase refuses it with `state_plaintext_refused` until you run `migrate-state` with the passphrase you want. It writes and syncs `state.sealed`, then removes `state.json`. If the process dies in between, run it again: it removes the leftover `state.json` only if it holds exactly the state in `state.sealed`, and otherwise stops with `state_files_conflict`. Removing a file does not erase its blocks, so if the disk is not itself encrypted, treat the old plaintext as exposed and run `update` in your group afterwards so the leaf keys it held stop opening new epochs. Plaintext JSON found in `state.sealed` is refused the same way. There is no command that turns encrypted state back into plaintext.
 
 ### How state survives a process that dies
 
@@ -166,13 +209,13 @@ A relay answer of `4xx`, or `503` with writes disabled, is taken as "not stored"
 
 MLS deletes old keys so that a later compromise does not expose earlier messages. Keeping state in a file weakens that in ways this CLI does not fix:
 
-- **Old versions of the file may survive.** A save replaces the file by rename. The replaced file's blocks are not overwritten, and overwriting would not help on flash storage, copy-on-write filesystems, or journals. A backup, snapshot, sync client, or forensic read of free blocks can hold an earlier `state.json`, and that copy decrypts everything its epoch and ratchet positions could. Forward secrecy holds only as far as old copies are really gone.
+- **Old versions of the file may survive.** A save replaces the file by rename. The replaced file's blocks are not overwritten, and overwriting would not help on flash storage, copy-on-write filesystems, or journals. A backup, snapshot, sync client, or forensic read of free blocks can hold an earlier `state.sealed`, and anyone with that copy and the passphrase current when it was written can decrypt everything its epoch and ratchet positions could. Encryption narrows who can use an old copy; it does not delete it. Forward secrecy holds only as far as old copies are really gone or their passphrase is unknown.
 - **A copy of the current file reads forward.** A stolen copy reads new messages in the current epoch and follows other members' Commits, because those Commits are encrypted to keys the copy holds. It stops following only after you run `update` from the real state, which replaces your leaf keys, or after you are removed. A stolen seed lets the thief sign as you until members remove that key.
 - **Within an epoch, a few skipped keys are kept.** The MLS library keeps up to five skipped message keys per sender to tolerate reordering, and they are in the file.
 - **Never copy or restore a state directory.** Running from an older copy reuses ratchet positions that were already used, which can encrypt two different messages under one key. It also forks your view of the group. If state is lost, make a new identity and be added again.
-- **Leaving deletes keys from the current file only.** `leave` and a removal Commit delete the group's keys from `state.json`; they cannot reach older copies.
+- **Leaving deletes keys from the current file only.** `leave` and a removal Commit delete the group's keys from the state; they cannot reach older copies.
 
-Put the state directory on an encrypted disk, keep it out of backups and cloud sync, and delete the directory when you are done.
+File encryption is not a substitute for an encrypted disk: put the state directory on one, keep it out of backups and cloud sync, and delete the directory when you are done.
 
 ## Leaving, removal, and what does not change
 
@@ -204,11 +247,17 @@ The relay is not authenticated to the client and the client is not authenticated
 - replayed ciphertext, a message from a past epoch, garbage, a truncated message, and a replayed Commit are rejected without stalling the reader;
 - a process that dies after staging a Commit, one that dies after the relay accepted it, one that loses the epoch to another member, a relay that goes away mid-Commit and returns, and a relay that returns with writes disabled;
 - refusal of non-loopback origins, wrong, damaged, locked, or loosely permissioned state directories, a path inside a checkout, oversize input, and overwriting an identity;
-- no command output contains the seed, a stored secret, or the state path, and no state file contains message text.
+- no command output contains the seed, a stored secret, the passphrase, or the state path, and no state file contains message text;
+- every one of those processes reads and writes encrypted state, and the file on disk holds neither the seed, a stored secret, nor the principal in readable form;
+- each passphrase source (file, standard input as a descriptor, environment), the missing, short, unreadable, and loosely permissioned cases, a wrong passphrase, a flipped byte, a truncated file, plaintext planted in place of or beside the encrypted file, and the opt-out refused on encrypted state;
+- `rekey-state` with and without a new passphrase, after which the old passphrase is refused;
+- a member made with `--insecure-plaintext-state` who joins a group, is refused once a passphrase is given, runs `migrate-state`, finishes an interrupted migration, and then receives, sends, and updates from encrypted state.
+
+[`store.rs`](../reference/mls-client/src/store.rs) unit tests add a flipped bit in every header field, KDF parameters out of bounds, the key and state roles swapped, a file from another directory, a file swapped after opening, a conflicting leftover after migration, and damaged plaintext.
 
 ## Not done
 
-- No registered post-quantum code point and no post-quantum authentication: the hybrid suite uses `openmls` 0.9.2's provisional `0x004F` and Ed25519. No encryption of the state file at rest.
+- No registered post-quantum code point and no post-quantum authentication: the hybrid suite uses `openmls` 0.9.2's provisional `0x004F` and Ed25519. No OS keyring, hardware-backed, or interactive passphrase source, and no detection of a rolled-back state file.
 - One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
 - No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.

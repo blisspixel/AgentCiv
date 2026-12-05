@@ -102,7 +102,7 @@
                   "additionalProperties": false,
                   "required": ["primitive", "executionEnvironment", "implementationPlatform", "cryptoFunctions"],
                   "properties": {
-                    "primitive": {"enum": ["signature", "hash", "mac", "key-agree", "kem", "ae", "combiner"]},
+                    "primitive": {"enum": ["signature", "hash", "mac", "key-agree", "kem", "ae", "combiner", "kdf"]},
                     "algorithmFamily": {"enum": ["EdDSA", "ECDSA", "ECDH", "ML-DSA", "Composite-ML-DSA", "SLH-DSA", "ML-KEM", "SHA-2", "HMAC", "AES"]},
                     "parameterSetIdentifier": {"type": "string", "minLength": 1, "maxLength": 16},
                     "executionEnvironment": {"enum": ["software-plain-ram", "other", "unknown"]},
@@ -111,7 +111,7 @@
                       "type": "array",
                       "minItems": 1,
                       "uniqueItems": true,
-                      "items": {"enum": ["keygen", "sign", "verify", "digest", "tag", "encrypt", "decrypt", "encapsulate", "decapsulate", "other"]}
+                      "items": {"enum": ["keygen", "sign", "verify", "digest", "tag", "encrypt", "decrypt", "encapsulate", "decapsulate", "keyderive", "other"]}
                     },
                     "nistQuantumSecurityLevel": {"type": "integer", "minimum": 0, "maximum": 6}
                   }

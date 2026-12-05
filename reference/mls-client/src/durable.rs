@@ -21,16 +21,22 @@
 //!   always has its private key on disk.
 //!
 //! Decrypted application bytes are untrusted peer input and are never written to the state file.
+//!
+//! The state file is encrypted at rest unless [`Protection::InsecurePlaintext`] is chosen; see
+//! [`crate::store`].
 
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize as _;
 
 use crate::engine::{ClientError, Incoming, Member, PendingCommit, Suite, validate_principal};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
-use crate::store::{STATE_FORMAT, SavedCommit, SavedState, SavedWelcome, StateDir, StoreError};
+use crate::store::{
+    AtRest, Protection, STATE_FORMAT, SavedCommit, SavedState, SavedWelcome, StateDir, StoreError,
+};
 use crate::{decode_base64, encode_base64};
 
 /// Largest application message accepted for sending.
@@ -285,12 +291,24 @@ pub struct Participant {
     pending: Option<SavedCommit>,
 }
 
+impl Drop for Participant {
+    /// Overwrite the seed copy this struct holds. `openmls` keeps its own copies of key material.
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
 impl Participant {
     /// Create a new identity in a new private state directory. Nothing is sent to the relay.
-    pub fn init(path: &Path, principal: &str, relay: &str) -> Result<Self, Failure> {
+    pub fn init(
+        path: &Path,
+        principal: &str,
+        relay: &str,
+        protection: Protection,
+    ) -> Result<Self, Failure> {
         validate_principal(principal)?;
         let relay = RelayClient::loopback(relay, RELAY_TIMEOUT)?;
-        let dir = StateDir::create(path)?;
+        let dir = StateDir::create(path, protection)?;
         let seed = crate::engine::generate_seed()?;
         let participant = Self {
             dir,
@@ -308,9 +326,15 @@ impl Participant {
     }
 
     /// Load an identity saved by an earlier process run.
-    pub fn open(path: &Path) -> Result<Self, Failure> {
-        let dir = StateDir::open(path)?;
-        let saved = dir.load()?;
+    pub fn open(path: &Path, protection: Protection) -> Result<Self, Failure> {
+        let dir = StateDir::open(path, protection)?;
+        let mut saved = dir.load()?;
+        let restored = Self::restore(dir, &saved);
+        saved.wipe();
+        restored
+    }
+
+    fn restore(dir: StateDir, saved: &SavedState) -> Result<Self, Failure> {
         let seed: [u8; 32] = decode_base64(&saved.seed_b64)
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or(StoreError::Corrupt)?;
@@ -336,11 +360,11 @@ impl Participant {
             seed,
             member,
             relay,
-            group_id: saved.group_id,
+            group_id: saved.group_id.clone(),
             cursor: saved.cursor,
             welcome_cursor: saved.welcome_cursor,
-            own_digests: saved.own_digests,
-            pending: saved.pending_commit,
+            own_digests: saved.own_digests.clone(),
+            pending: saved.pending_commit.clone(),
         })
     }
 
@@ -351,7 +375,7 @@ impl Participant {
             .iter()
             .map(|(key, value)| (encode_base64(key), encode_base64(value)))
             .collect();
-        self.dir.save(&SavedState {
+        let mut state = SavedState {
             format: STATE_FORMAT.to_owned(),
             principal: self.member.principal().to_owned(),
             seed_b64: encode_base64(&self.seed),
@@ -362,8 +386,16 @@ impl Participant {
             own_digests: self.own_digests.clone(),
             pending_commit: self.pending.clone(),
             storage,
-        })?;
+        };
+        let saved = self.dir.save(&state);
+        state.wipe();
+        saved?;
         Ok(())
+    }
+
+    /// What protects this participant's state at rest.
+    pub fn at_rest(&self) -> AtRest {
+        self.dir.at_rest()
     }
 
     fn remember_own(&mut self, digest: String) {
