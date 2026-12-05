@@ -14,7 +14,7 @@
 //! The KDF parameters are read from the header before anything is authenticated, so a reader
 //! honours only a window around the defaults (32 to 128 MiB, 2 to 4 passes, 1 to 4 lanes) and
 //! refuses anything else as corrupt before deriving. A planted header can make one open cost at
-//! most about twice the default.
+//! most twice the default memory and under three times the default work.
 //!
 //! The wrapped data key travels in the same file as the state, so one rename replaces both: a
 //! passphrase change or a key rotation ([`StateDir::rekey`]) is as atomic as an ordinary save.
@@ -72,8 +72,8 @@ pub const KDF_NAME: &str = "Argon2id";
 // The Argon2id parameters a layout version 1 file may name: a window around the defaults
 // (RFC 9106 section 4, second option: 64 MiB, 3 passes, 4 lanes). They are read from the header
 // and honoured before anything is authenticated, so whoever can write the state directory chooses
-// the cost of the next open. The window keeps that to at most twice the default memory and about
-// twice the default time (128 MiB, 4 passes), against 1 GiB and 10 passes before, and its floor
+// the cost of the next open. The window keeps that to at most twice the default memory and under
+// three times the default work (128 MiB and 4 passes), against 1 GiB and 10 passes before; its floor
 // (32 MiB, 2 passes) stays above the OWASP minimum for Argon2id (19 MiB, 2 passes). Every file
 // this crate writes uses the defaults. New defaults outside the window would need a new layout
 // [`VERSION`] with its own window, read next to version 1 and written by the next rekey.
@@ -88,6 +88,17 @@ const MAX_KDF_ITERATIONS: u32 = 4;
 /// Most Argon2id lanes a version 1 file may name. This build computes lanes in turn, so more
 /// lanes would add no protection, only overhead.
 const MAX_KDF_PARALLELISM: u32 = 4;
+// The defaults sit inside the window, and its most expensive corner costs at most about three
+// times the default work (128 MiB times 4 passes against 64 MiB times 3).
+const _: () = assert!(
+    MIN_KDF_MEMORY_KIB <= KDF_MEMORY_KIB
+        && KDF_MEMORY_KIB <= MAX_KDF_MEMORY_KIB
+        && MAX_KDF_MEMORY_KIB == 2 * KDF_MEMORY_KIB
+        && MIN_KDF_ITERATIONS <= KDF_ITERATIONS
+        && KDF_ITERATIONS <= MAX_KDF_ITERATIONS
+        && KDF_PARALLELISM <= MAX_KDF_PARALLELISM
+        && MAX_KDF_ITERATIONS * MAX_KDF_MEMORY_KIB <= 3 * KDF_ITERATIONS * KDF_MEMORY_KIB
+);
 
 const PLAIN_FILE: &str = "state.json";
 const PLAIN_TEMP: &str = "state.json.tmp";
@@ -1301,10 +1312,6 @@ mod tests {
         assert!(!at(KDF_MEMORY_KIB, MAX_KDF_ITERATIONS + 1, KDF_PARALLELISM));
         assert!(!at(KDF_MEMORY_KIB, KDF_ITERATIONS, 0));
         assert!(!at(KDF_MEMORY_KIB, KDF_ITERATIONS, MAX_KDF_PARALLELISM + 1));
-        // The window is at most twice the default memory and passes.
-        assert_eq!(MAX_KDF_MEMORY_KIB, 2 * KDF_MEMORY_KIB);
-        assert_eq!(MIN_KDF_MEMORY_KIB * 2, KDF_MEMORY_KIB);
-        assert!(MAX_KDF_ITERATIONS * MAX_KDF_MEMORY_KIB <= 3 * KDF_ITERATIONS * KDF_MEMORY_KIB);
     }
 
     #[test]
