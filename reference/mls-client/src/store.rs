@@ -536,9 +536,9 @@ fn encrypt(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Result<Vec<u8>, StoreError> {
-    XChaCha20Poly1305::new(Key::from_slice(key))
+    XChaCha20Poly1305::new(<&Key>::from(key))
         .encrypt(
-            XNonce::from_slice(nonce),
+            <&XNonce>::from(nonce),
             Payload {
                 msg: plaintext,
                 aad,
@@ -553,9 +553,10 @@ fn decrypt(
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, StoreError> {
-    XChaCha20Poly1305::new(Key::from_slice(key))
+    let nonce = <&XNonce>::try_from(nonce).map_err(|_| StoreError::DecryptFailed)?;
+    XChaCha20Poly1305::new(<&Key>::from(key))
         .decrypt(
-            XNonce::from_slice(nonce),
+            nonce,
             Payload {
                 msg: ciphertext,
                 aad,

@@ -98,7 +98,7 @@ class EdgeRuntime(unittest.TestCase):
     def start(cls, port: int, ready_path: str = "/api/board/info") -> None:
         executable = os.environ.get("AGENTCIV_WRANGLER") or shutil.which("wrangler")
         if executable is None:
-            raise RuntimeError("Install wrangler 4.147.0 or set AGENTCIV_WRANGLER to its executable")
+            raise RuntimeError("Install the latest wrangler or set AGENTCIV_WRANGLER to its executable")
         # There are only disposable fixture tokens in this process, never production grants.
         with (cls.workspace / "runtime.log").open("ab") as log:
             cls.process = subprocess.Popen([executable, "dev", "--local", "--ip", "127.0.0.1", "--port", str(port), "--config", str(cls.config), "--persist-to", str(cls.workspace / "state")], cwd=SERVICE, stdout=log, stderr=subprocess.STDOUT)
@@ -2782,7 +2782,7 @@ class WebCryptoVectorTests(unittest.TestCase):
         executable = os.environ.get("AGENTCIV_WRANGLER") or shutil.which("wrangler")
         if executable is None:
             cls.temporary.cleanup()
-            raise RuntimeError("Install wrangler 4.147.0 or set AGENTCIV_WRANGLER to its executable")
+            raise RuntimeError("Install the latest wrangler or set AGENTCIV_WRANGLER to its executable")
         with socket.socket() as allocation:
             allocation.bind(("127.0.0.1", 0))
             port = allocation.getsockname()[1]

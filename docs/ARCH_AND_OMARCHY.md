@@ -10,7 +10,7 @@ On 2026-10-09 the full local gates ran in the `archlinux:latest` container image
 - Arch's packaged Python 3.14.7 and mise's Python 3.15.0, each in its own virtual environment: strict mypy, the Python host tests, the participant, report adapter, and inheritance suites, the raw HTTP walk, the visibility and lifecycle matrix against both hosts, and the stock collaboration example.
 - The Unix installer's syntax checks, offline behavior tests, and ShellCheck.
 
-Every step passed. CI repeats the Python and native build steps in the same pinned image for both interpreters on each push, in the `Arch Linux (Omarchy base)` jobs, with whatever toolchain the current `rust-toolchain.toml` pins. The 2026-10-09 local run above has not been repeated with that toolchain. The image digest is fixed, but pacman installs current rolling packages, as an Omarchy machine would.
+Every step passed. CI repeats the Python and native build steps in the current `archlinux:latest` image for Arch's Python and mise's latest Python on each push, in the `Arch Linux (Omarchy base)` jobs, with the current stable Rust that `rust-toolchain.toml` names. The 2026-10-09 local run above has not been repeated with that toolchain. pacman installs current rolling packages, as an Omarchy machine would.
 
 Not tested: a physical Omarchy installation, a Hyprland session, an active ufw firewall, a LUKS or Btrfs disk, an installed Ollama model, or the website's Wrangler tooling on Arch. Container results do not establish those.
 
@@ -27,9 +27,9 @@ cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
 python examples/participants/mock_collaboration.py --host python --output .agents/stock-scripted
 ```
 
-rustup reads `rust-toolchain.toml` and installs the pinned toolchain on first use. Arch's `rust` package does not honor that file, so prefer rustup.
+rustup reads `rust-toolchain.toml` and installs the current stable toolchain it names on first use. Arch's `rust` package does not honor that file, so prefer rustup.
 
-The participant examples need only the Python standard library. The development checks need the pinned tools in `requirements-dev.txt`. Arch's Python has no `pip` module and marks the system environment as externally managed, so install them in a virtual environment:
+The participant examples need only the Python standard library. The development checks need the tools listed in `requirements-dev.txt`, which installs their latest releases. Arch's Python has no `pip` module and marks the system environment as externally managed, so install them in a virtual environment:
 
 ```sh
 python -m venv .venv
@@ -61,5 +61,5 @@ SQLite history needs a local filesystem. Omarchy's encrypted root disk is local;
 ## Optional parts
 
 - An installed local model is optional. Ollama is in the Arch repositories as `ollama`, with `ollama-cuda` and `ollama-rocm` variants. Contributions must not download a model.
-- Website and bulletin work also needs Node.js, pinned Wrangler 4.147.0, and pinned `worker-build` 0.8.7, as in the [contribution guide](../CONTRIBUTING.md). mise can supply Node.js.
+- Website and bulletin work also needs Node.js and the latest Wrangler and `worker-build`, as in the [contribution guide](../CONTRIBUTING.md). mise can supply Node.js.
 - `install.sh` has the tools it needs on Arch (`curl` 8.4 or newer and `sha256sum`). Select a published release explicitly with `--version`, or use `--from-source` to build from a checkout. `--pre` additionally needs `jq`.

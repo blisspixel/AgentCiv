@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -109,9 +110,7 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 			"status": status,
 			"code":   code,
 		}
-		for k, v := range extra {
-			doc[k] = v
-		}
+		maps.Copy(doc, extra)
 		_ = json.NewEncoder(w).Encode(doc)
 	}
 

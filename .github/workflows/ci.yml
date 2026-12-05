@@ -18,23 +18,27 @@ jobs:
     name: Agent website and local Cloudflare bulletin
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26'
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+          node-version: 'latest'
+          check-latest: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
-      - name: Install pinned edge tooling
+      # Latest releases, not pins: worker-build and Wrangler move with the worker crate.
+      - name: Install the latest edge tooling
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo install worker-build --version 0.8.7 --locked
-          npm install --global wrangler@4.147.0
+          cargo install worker-build --locked
+          npm install --global wrangler@latest
+          worker-build --version
+          wrangler --version
       - name: Validate catalog and build public assets
         run: |
           cargo run --locked -p agentciv-directory -- check
@@ -64,7 +68,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
         run: wrangler deploy --dry-run --keep-vars --outdir "${{ runner.temp }}/agentciv-dry-run"
       - name: Preserve the deployable website and Worker
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agentciv-website
           path: ${{ runner.temp }}/agentciv-extracted/
@@ -80,13 +84,13 @@ jobs:
       matrix:
         os: [ubuntu-26.04, macos-26]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
       - name: Check native shell syntax and offline behavior
@@ -99,12 +103,13 @@ jobs:
           sh -n .githooks/commit-msg
           sh installers/test-install.sh
           python -m unittest discover -s installers -p 'test_release_workflows.py' -v
-      - name: Install pinned Linux coverage and check shell lint
+      - name: Install Linux coverage and check shell lint
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends kcov=43+dfsg-2 shellcheck
-          shellcheck --version | grep -Fx 'version: 0.11.0'
+          sudo apt-get install --no-install-recommends kcov shellcheck
+          kcov --version
+          shellcheck --version
           shellcheck --shell=sh install.sh installers/test-install.sh installers/smoke-install.sh .githooks/commit-msg
           shellcheck --shell=bash .github/scripts/install-rust-toolchain.sh
       - name: Install and remove real tools from the clean checkout
@@ -147,7 +152,7 @@ jobs:
     name: Windows PowerShell installer
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Native lint, tests, and 80 percent command coverage
@@ -155,14 +160,27 @@ jobs:
         run: |
           $testModules = Join-Path $env:RUNNER_TEMP 'installer-test-modules'
           [void][IO.Directory]::CreateDirectory($testModules)
-          Save-Module Pester -RequiredVersion 4.10.1 -Path $testModules -Force
-          Save-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Path $testModules -Force
-          Import-Module (Join-Path $testModules 'Pester/4.10.1/Pester.psd1') -Force
-          Import-Module (Join-Path $testModules 'PSScriptAnalyzer/1.24.0/PSScriptAnalyzer.psd1') -Force
+          # Latest releases of Pester and PSScriptAnalyzer, not pinned versions.
+          Save-Module Pester -Path $testModules -Force
+          Save-Module PSScriptAnalyzer -Path $testModules -Force
+          foreach ($name in 'Pester', 'PSScriptAnalyzer') {
+            $saved = @(Get-ChildItem -LiteralPath (Join-Path $testModules $name) -Directory | Sort-Object { [version]$_.Name } -Descending)
+            if ($saved.Count -ne 1) { throw "expected one saved $name version" }
+            Import-Module (Join-Path $saved[0].FullName "$name.psd1") -Force
+            Write-Output "$name $((Get-Module $name).Version)"
+          }
           $issues = @(Invoke-ScriptAnalyzer -Path install.ps1 -Severity Warning,Error)
           if ($issues.Count) { $issues | Format-Table; throw 'installer lint failed' }
-          $result = Invoke-Pester -Script installers/test-install.ps1 -CodeCoverage install.ps1 -PassThru
-          if ($result.FailedCount -or !$result.CodeCoverage.NumberOfCommandsAnalyzed -or ($result.CodeCoverage.NumberOfCommandsExecuted / $result.CodeCoverage.NumberOfCommandsAnalyzed) -lt 0.80) {
+          $configuration = New-PesterConfiguration
+          $configuration.Run.Path = 'installers/test-install.ps1'
+          $configuration.Run.PassThru = $true
+          $configuration.CodeCoverage.Enabled = $true
+          $configuration.CodeCoverage.Path = 'install.ps1'
+          $configuration.CodeCoverage.OutputPath = Join-Path $env:RUNNER_TEMP 'installer-coverage.xml'
+          $configuration.Output.Verbosity = 'Detailed'
+          $result = Invoke-Pester -Configuration $configuration
+          $coverage = $result.CodeCoverage
+          if ($result.FailedCount -or !$result.PassedCount -or !$coverage.CommandsAnalyzedCount -or ($coverage.CommandsExecutedCount / $coverage.CommandsAnalyzedCount) -lt 0.80) {
             throw 'installer tests or coverage failed'
           }
 
@@ -170,14 +188,14 @@ jobs:
     name: RustSec advisories
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - name: Install pinned cargo-deny
-        run: cargo install cargo-deny --locked --version 0.22.2
+      - name: Install the latest cargo-deny
+        run: cargo install cargo-deny --locked
       # Reads the RustSec advisory database at run time, so a newly published
       # advisory can fail an unchanged commit. Exceptions live in deny.toml.
       - name: Check the locked graph against RustSec advisories
@@ -186,15 +204,15 @@ jobs:
   docs-and-tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install the pinned Rust toolchain
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - name: Install Rust coverage tool
-        run: cargo install cargo-llvm-cov --locked --version 0.9.1
+      - name: Install the latest Rust coverage tool
+        run: cargo install cargo-llvm-cov --locked
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Lint and type check Rust
@@ -285,12 +303,16 @@ jobs:
         run: |
           cargo build --locked -p agentciv-archive
           AGENTCIV_ARCHIVE_BIN="$PWD/target/debug/agentciv-archive" python -m coverage run -m unittest release/test_seal_release.py -v
+      - name: Test the notice inventory refresh offline
+        run: python -m coverage run -m unittest release/test_refresh_notices.py -v
+      - name: Require the notice records to match the lock
+        run: python -m coverage run release/refresh_notices.py --check --no-compiler
       - name: Check Python coverage
         run: |
           python -m coverage combine
           python -m coverage report
       - name: Preserve public validation reports
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-validation
           path: local-validation.json
@@ -307,7 +329,7 @@ jobs:
       - name: Test the reader with the opt-in pq-seal feature
         run: cargo test -p agentciv-reader --all-targets --all-features --locked
       - name: Preserve public offline handoff records
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: offline-inheritance
           path: .agents/inheritance-ci/*.json
@@ -316,7 +338,7 @@ jobs:
           retention-days: 7
       - name: Preserve explicitly selected repair evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reader-repair-evidence
           path: |
@@ -331,7 +353,7 @@ jobs:
           retention-days: 7
 
       - name: Preserve explicitly selected discovery evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bounded-discovery
           path: |
@@ -349,7 +371,7 @@ jobs:
 
       - name: Preserve explicitly selected local arrival evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-arrival
           path: |
@@ -376,7 +398,7 @@ jobs:
           retention-days: 7
 
       - name: Preserve explicitly selected durable stopping evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durable-stopping
           path: |
@@ -397,11 +419,11 @@ jobs:
         os: [ubuntu-24.04, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install the pinned Rust toolchain
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Type-check Python
@@ -426,32 +448,32 @@ jobs:
       - name: Test offline inheritance components
         run: python -m unittest discover -s examples/inheritance -p "test_*.py"
 
-  # Omarchy is Arch Linux with mise-managed languages and rustup. The image digest is pinned;
-  # pacman still installs current rolling packages, as an Omarchy machine would. Tests run as an
+  # Omarchy is Arch Linux with mise-managed languages and rustup. The job takes the current
+  # archlinux:latest image and pacman installs current rolling packages, as an Omarchy machine would. Tests run as an
   # unprivileged user because the private-file checks behave differently for root.
   arch-linux:
     name: Arch Linux (Omarchy base) with ${{ matrix.python }}
     runs-on: ubuntu-24.04
     container:
-      image: archlinux:latest@sha256:4e77cf2ea5f410e6f8be5abf93ccf17ce2436e87a138c167208356711a405dbd
+      image: archlinux:latest
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
       matrix:
-        python: [arch-system, mise-3.15.0]
+        python: [arch-system, mise-latest]
     steps:
       - name: Install Arch packages and an unprivileged user
         run: |
           pacman -Syu --noconfirm --needed git base-devel python rustup mise
           useradd --create-home --uid 1001 builder
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Give the checkout to the unprivileged user
         run: 'chown -R builder:builder "$GITHUB_WORKSPACE"'
-      - name: Build native tools with the pinned rustup toolchain
+      - name: Build native tools with the current stable rustup toolchain
         run: |
           runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c '
             cd "$GITHUB_WORKSPACE"
@@ -465,8 +487,8 @@ jobs:
         run: |
           runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c '
             cd "$GITHUB_WORKSPACE"
-            if [ "$AGENTCIV_PYTHON" = mise-3.15.0 ]; then
-              mise use --global python@3.15.0
+            if [ "$AGENTCIV_PYTHON" = mise-latest ]; then
+              mise use --global python@latest
               interpreter="$(mise which python)"
             else
               interpreter=/usr/bin/python3
@@ -491,11 +513,11 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install the pinned Rust toolchain
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
       - name: Lint Rust
@@ -537,7 +559,7 @@ jobs:
       - name: Validate visibility, lifecycle, and signed requests against both hosts
         run: python examples/http-commons/validate.py --output local-validation.json
       - name: Preserve public validation reports
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-validation-${{ matrix.os }}
           path: local-validation.json
@@ -545,7 +567,7 @@ jobs:
           retention-days: 7
       - name: Preserve explicitly selected repair evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reader-repair-evidence-${{ matrix.os }}
           path: |
@@ -565,23 +587,24 @@ jobs:
     env:
       GOTOOLCHAIN: local
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: stable
+          check-latest: true
           cache: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
       - name: Format, vet, and test Go clients with 80 percent statement coverage
         run: |
           set -euo pipefail
-          test "$(go env GOVERSION)" = go1.26.11
+          go version
           for dir in examples/http-commons/go-smoke examples/mls-relay/go-smoke; do
             echo "== $dir"
             unformatted="$(cd "$dir" && gofmt -l .)"
@@ -727,7 +750,7 @@ jobs:
     steps:
       # Check out the pull request head, not the merge commit, with full history
       # so that every commit between the base and the head can be read.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0

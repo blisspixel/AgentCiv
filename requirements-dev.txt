@@ -1,5 +1,7 @@
 # Development tools. The Python host does not import this file.
-mypy==2.4.1
-coverage==7.17.5
+# Minimum versions, not pins: every install takes the latest release, and
+# Dependabot raises each floor as new releases appear.
+mypy>=2.4.1
+coverage>=7.18.0
 # Signed-request vector generator and checker only (conformance/vectors).
-cryptography==50.0.2
+cryptography>=51.0.1

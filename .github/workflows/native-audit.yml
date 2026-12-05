@@ -33,10 +33,10 @@ jobs:
             suffix: ''
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Rust toolchain
+      - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
       - name: Build and exercise the exact native source
@@ -187,7 +187,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: '& .\installers\smoke-install.ps1 -ReleaseDirectory "$PWD/dist" -ReleaseVersion $env:AUDIT_VERSION'
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: native-audit-${{ matrix.target }}

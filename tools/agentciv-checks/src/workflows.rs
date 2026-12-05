@@ -299,8 +299,136 @@ fn check_toolchain_install(path: &Path, content: &str) -> CheckResult<Vec<String
     Ok(issues)
 }
 
-/// Check GitHub Actions workflows for the never-cancel concurrency policy and
-/// for an explicit pinned toolchain install in every job that uses Rust.
+/// Standard GitHub-hosted runner labels, which are free for a public
+/// repository. Larger runners (labels such as `*-large`, `*-xlarge`,
+/// `*-4-cores`, or a runner `group`) are billed, and a self-hosted runner would
+/// run a fork's pull request on an owner machine, so neither is allowed.
+const FREE_RUNNER_LABELS: &[&str] = &[
+    "ubuntu-latest",
+    "ubuntu-slim",
+    "ubuntu-22.04",
+    "ubuntu-24.04",
+    "ubuntu-26.04",
+    "ubuntu-22.04-arm",
+    "ubuntu-24.04-arm",
+    "ubuntu-26.04-arm",
+    "windows-latest",
+    "windows-2022",
+    "windows-2025",
+    "windows-11-arm",
+    "macos-latest",
+    "macos-14",
+    "macos-15",
+    "macos-15-intel",
+    "macos-26",
+    "macos-26-intel",
+];
+
+/// The only expression accepted as a `runs-on` value. Every `os` value in a
+/// matrix is checked against the allowlist, so the expression resolves to one.
+const MATRIX_OS: &str = "${{ matrix.os }}";
+
+fn inline_list_items(value: &str) -> Option<Vec<&str>> {
+    let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+    Some(
+        inner
+            .split(',')
+            .map(|item| unquote_yaml_scalar(item.trim()))
+            .filter(|item| !item.is_empty())
+            .collect(),
+    )
+}
+
+fn check_runner_label(
+    path: &Path,
+    line_number: usize,
+    key: &str,
+    label: &str,
+    issues: &mut Vec<String>,
+) {
+    if !FREE_RUNNER_LABELS.contains(&label) {
+        issues.push(format!(
+            "{}:{line_number}: `{key}` value `{label}` is not a standard free GitHub-hosted runner label; self-hosted, larger (billed) runners, runner groups, and unknown labels are refused",
+            path.display()
+        ));
+    }
+}
+
+/// Check that every `runs-on` value, and every matrix `os` value it can resolve
+/// to, is a standard free GitHub-hosted runner label.
+fn check_runners(path: &Path, content: &str) -> Vec<String> {
+    let mut issues = Vec::new();
+    let mut block_scalar_indent: Option<usize> = None;
+    // An `os:` or `runs-on:` key with no inline value: its block list items follow.
+    let mut list_owner: Option<(usize, &str)> = None;
+    for (index, line) in content.lines().enumerate() {
+        let line_number = index + 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if let Some(scalar_indent) = block_scalar_indent {
+            if indent > scalar_indent {
+                continue;
+            }
+            block_scalar_indent = None;
+        }
+        if let Some((owner_indent, key)) = list_owner {
+            if indent > owner_indent || (indent == owner_indent && trimmed.starts_with("- ")) {
+                if let Some(item) = trimmed.strip_prefix("- ") {
+                    check_runner_label(
+                        path,
+                        line_number,
+                        key,
+                        unquote_yaml_scalar(item),
+                        &mut issues,
+                    );
+                } else if key == "runs-on" {
+                    issues.push(format!(
+                        "{}:{line_number}: `runs-on` must name one standard free GitHub-hosted runner label, not a runner group or label mapping",
+                        path.display()
+                    ));
+                }
+                continue;
+            }
+            list_owner = None;
+        }
+        let key_line = trimmed
+            .strip_prefix("- ")
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        let Some((key, value)) = parse_key_value(key_line) else {
+            continue;
+        };
+        if starts_block_scalar(value) {
+            block_scalar_indent = Some(indent);
+            continue;
+        }
+        if key != "runs-on" && key != "os" {
+            continue;
+        }
+        let key = if key == "os" { "os" } else { "runs-on" };
+        let cleaned = strip_yaml_comment(value);
+        if cleaned.is_empty() {
+            list_owner = Some((indent, key));
+        } else if let Some(items) = inline_list_items(cleaned) {
+            for item in items {
+                check_runner_label(path, line_number, key, item, &mut issues);
+            }
+        } else {
+            let label = unquote_yaml_scalar(cleaned);
+            if !(key == "runs-on" && label == MATRIX_OS) {
+                check_runner_label(path, line_number, key, label, &mut issues);
+            }
+        }
+    }
+    issues
+}
+
+/// Check GitHub Actions workflows for the never-cancel concurrency policy, for
+/// standard free runner labels, and for an explicit toolchain install in every
+/// job that uses Rust.
 pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     let files = workflow_files(root)?;
     if files.is_empty() {
@@ -314,6 +442,7 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     for path in files {
         issues.extend(check_workflow_file(&path)?);
         let content = fs::read_to_string(&path)?;
+        issues.extend(check_runners(&path, &content));
         needs_installer |= content.contains(TOOLCHAIN_INSTALLER);
         issues.extend(check_toolchain_install(&path, &content)?);
     }
@@ -329,8 +458,8 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
 
 /// Check that every RustSec exception in `deny.toml` names an advisory or crate,
 /// carries a written reason, and is preceded by a `# Review by YYYY-MM-DD.` line,
-/// and that CI runs the advisories gate with a pinned cargo-deny installed with
-/// `--locked`. This checks the shape of each exception, not whether its reason is true.
+/// and that CI runs the advisories gate with the latest cargo-deny release installed
+/// with `--locked`. This checks the shape of each exception, not whether its reason is true.
 pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     let path = root.join("deny.toml");
     let content = fs::read_to_string(&path)?;
@@ -370,9 +499,11 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     }
     let ci_path = root.join(".github/workflows/ci.yml");
     let ci = fs::read_to_string(&ci_path)?;
-    if !Regex::new(r"cargo install cargo-deny --locked --version \d+\.\d+\.\d+\b")?.is_match(&ci) {
+    // The latest cargo-deny release, built from its own lock file. A frozen
+    // `--version` would stop the gate from reading newer advisory formats.
+    if !Regex::new(r"(?m)cargo install cargo-deny --locked[ \t]*\r?$")?.is_match(&ci) {
         issues.push(format!(
-            "{}: install a pinned cargo-deny with `cargo install cargo-deny --locked --version X.Y.Z`",
+            "{}: install the latest cargo-deny release with `cargo install cargo-deny --locked` and no `--version` pin",
             ci_path.display()
         ));
     }
@@ -618,7 +749,7 @@ mod tests {
         write_workflow(root, "ci.yml", ci);
     }
 
-    const GATE_CI: &str = "      - run: cargo install cargo-deny --locked --version 0.20.2\n      - run: cargo deny --locked check advisories\n";
+    const GATE_CI: &str = "      - run: cargo install cargo-deny --locked\n      - run: cargo deny --locked check advisories\n";
 
     #[test]
     fn real_repository_advisory_exceptions_pass() {
@@ -657,23 +788,95 @@ mod tests {
     }
 
     #[test]
-    fn advisory_gate_requires_section_pinned_install_and_check_step() {
+    fn advisory_gate_requires_section_latest_install_and_check_step() {
         let dir = tempfile::tempdir().unwrap();
         write_advisory_fixture(
             dir.path(),
             "[graph]\nall-features = true\n",
-            "      - run: cargo install cargo-deny --locked\n      - run: cargo deny check\n",
+            "      - run: cargo install cargo-deny --locked --version 0.20.2\n      - run: cargo deny check\n",
         );
         let issues = check_advisory_exceptions(dir.path()).unwrap();
         assert_eq!(issues.len(), 3, "{issues:?}");
         assert!(issues[0].contains("[advisories]"));
-        assert!(issues[1].contains("pinned cargo-deny"));
+        assert!(issues[1].contains("latest cargo-deny"));
         assert!(issues[2].contains("check advisories"));
+    }
+
+    #[test]
+    fn advisory_gate_accepts_a_crlf_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir.path(),
+            "[advisories]\r\n",
+            &GATE_CI.replace('\n', "\r\n"),
+        );
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
     fn advisory_gate_reports_a_missing_deny_file() {
         let dir = tempfile::tempdir().unwrap();
         assert!(check_advisory_exceptions(dir.path()).is_err());
+    }
+
+    #[test]
+    fn standard_free_runner_labels_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        write_workflow(
+            dir.path(),
+            "ci.yml",
+            concat!(
+                "name: CI\non: push\njobs:\n",
+                "  one:\n    runs-on: ubuntu-24.04 # free\n    steps:\n      - run: echo ok\n",
+                "  many:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n",
+                "        os: [ubuntu-26.04, 'macos-26', \"windows-latest\"]\n    steps:\n      - run: |\n          echo 'runs-on: self-hosted'\n",
+                "  include:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n",
+                "          - os: ubuntu-24.04-arm\n            target: aarch64\n          - os: windows-11-arm\n",
+                "  block:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os:\n          - macos-26-intel\n          - windows-2025\n",
+            ),
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn self_hosted_larger_grouped_and_unknown_runners_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write_workflow(
+            dir.path(),
+            "ci.yml",
+            concat!(
+                "name: CI\non: push\njobs:\n",
+                "  owner:\n    runs-on: self-hosted\n",
+                "  labels:\n    runs-on: [self-hosted, linux, x64]\n",
+                "  large:\n    runs-on: ubuntu-24.04-4-cores\n",
+                "  group:\n    runs-on:\n      group: paid-runners\n",
+                "  listed:\n    runs-on:\n      - ubuntu-latest-xlarge\n",
+                "  expression:\n    runs-on: ${{ inputs.runner }}\n",
+                "  matrix:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-24.04, macos-26-xlarge]\n",
+                "  include:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n          - os: windows-2025-large\n",
+            ),
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        let refused = [
+            "`self-hosted`",
+            "`linux`",
+            "`x64`",
+            "`ubuntu-24.04-4-cores`",
+            "runner group",
+            "`ubuntu-latest-xlarge`",
+            "`${{ inputs.runner }}`",
+            "`macos-26-xlarge`",
+            "`windows-2025-large`",
+        ];
+        assert_eq!(issues.len(), refused.len() + 1, "{issues:?}");
+        for label in refused {
+            assert!(
+                issues.iter().any(|issue| issue.contains(label)),
+                "{label} not refused: {issues:?}"
+            );
+        }
+        assert!(issues.iter().any(|issue| issue.contains("ci.yml:5:")));
     }
 }

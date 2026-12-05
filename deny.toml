@@ -1,5 +1,5 @@
-# RustSec advisory gate. CI runs `cargo deny check advisories` with a pinned
-# cargo-deny against the resolved workspace graph (all targets, all features).
+# RustSec advisory gate. CI runs `cargo deny check advisories` with the latest
+# cargo-deny release against the resolved workspace graph (all targets, all features).
 # Licenses and package review stay in release/NOTICE_INVENTORY.json; this file
 # configures only the advisories check.
 #
@@ -26,5 +26,5 @@ ignore = [
     # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
     { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 is unmaintained (informational, no vulnerability). Build-time proc macro reached only through hax-lib-macros in the libcrux graph of the mls-client; no maintained replacement is selectable until the libcrux and openmls upgrade." },
     # Review by 2027-03-01. Revisit on the next worker crate release.
-    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained (informational, no vulnerability). Pulled in only by the worker 0.8.7 crate for services/bulletin; no safe upgrade exists. Remove when worker drops chrono or a maintained successor is selectable." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained (informational, no vulnerability). Pulled in only by the worker 0.9.0 crate for services/bulletin; no safe upgrade exists. Remove when worker drops chrono or a maintained successor is selectable." },
 ]

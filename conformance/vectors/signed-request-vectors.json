@@ -7,7 +7,7 @@
     "A composite public key is the 1952-byte ML-DSA-65 public key followed by the 32-byte Ed25519 public key; a composite signature is the 3309-byte ML-DSA-65 signature followed by the 64-byte Ed25519 signature, both over M' = Prefix || Label || 0x00 || SHA-512(preimage), with the ML-DSA-65 context set to the label. The RFC 10073 Appendix E known-answer tests for this composite are in archive-seal-crypto-vectors.json (rfc10073_appendix_e) and are checked by the same reference verifier.",
     "sent_signature_construction, where present, describes the composite construction that produced the request's signature, so a negative case differs from a valid one only in the stated way.",
     "Each case lists what the signer signed, the exact request the host received, the preimage the host rebuilds from its own configuration and the request, and the expected outcome. The reason field is a test label, not a wire field.",
-    "Regenerate or check with conformance/vectors/signed_request_vectors.py (needs the cryptography package pinned in requirements-dev.txt)."
+    "Regenerate or check with conformance/vectors/signed_request_vectors.py (needs the cryptography package listed in requirements-dev.txt)."
   ],
   "descriptor_example": {
     "protocol_version": "0.1-draft",
