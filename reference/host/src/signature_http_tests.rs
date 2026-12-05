@@ -5,16 +5,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ed25519_dalek::Signer;
 use reqwest::blocking::{Client, RequestBuilder};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
+use agentciv_archive::request_signing::{UnsignedRequest, sign_request_with};
 use agentciv_conformance::{
     CaseStatus, EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds, run_extended_signed,
 };
 
 use crate::signature::{
     COMPOSITE_LABEL, RegisteredKey, SignatureAlg, b64_encode, composite_message_representative,
-    key_id, preimage,
+    key_id,
 };
 use crate::store::Store;
 use crate::tests::{body_json, client, config};
@@ -144,7 +144,6 @@ struct Signing<'a> {
     body: &'a [u8],
     ts: i64,
     nonce: String,
-    alg_tag: Option<&'a str>,
     key_id: Option<String>,
 }
 
@@ -165,40 +164,34 @@ impl<'a> Signing<'a> {
             body,
             ts: now(),
             nonce: fresh_nonce(),
-            alg_tag: None,
             key_id: None,
         }
     }
 
+    /// Sign through the shared client helper in `agentciv_archive::request_signing`, the
+    /// same signature base the `agentciv-archive sign-request` command uses.
     fn headers(&self) -> Vec<(&'static str, String)> {
-        let alg = self.alg_tag.unwrap_or(self.key.alg.as_str());
+        let alg = agentciv_archive::issue::parse_algorithm(self.key.alg.as_str()).expect("alg");
         let key_id = self
             .key_id
             .clone()
             .unwrap_or_else(|| key_id(self.key.alg, &self.key.public_key()));
-        let ts = self.ts.to_string();
-        let digest: String = Sha256::digest(self.body)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let message = preimage(
-            self.method,
-            self.origin,
-            self.world,
-            self.target,
-            &key_id,
-            alg,
-            &ts,
-            &self.nonce,
-            &digest,
-        );
-        vec![
-            ("X-AgentCiv-Key-Id", key_id),
-            ("X-AgentCiv-Alg", alg.to_owned()),
-            ("X-AgentCiv-Ts", ts),
-            ("X-AgentCiv-Nonce", self.nonce.clone()),
-            ("X-AgentCiv-Sig", b64_encode(&self.key.sign(&message))),
-        ]
+        let request = UnsignedRequest {
+            method: self.method,
+            origin: self.origin,
+            world: self.world,
+            target: self.target,
+            body: self.body,
+        };
+        let (headers, _) = sign_request_with(&request, alg, &key_id, self.ts, &self.nonce, |m| {
+            Ok(self.key.sign(m))
+        })
+        .expect("signed by the client helper");
+        headers
+            .pairs()
+            .into_iter()
+            .map(|(name, value)| (name, value.to_owned()))
+            .collect()
     }
 }
 
@@ -1089,6 +1082,67 @@ async fn a_public_origin_is_advertised_and_bound() {
             .send()
             .expect("bearer");
         assert_eq!(bearer.status().as_u16(), 200);
+    })
+    .await
+    .expect("exercise");
+}
+
+/// A key file key signs through `agentciv_archive::request_signing::sign_request`, the path the
+/// `agentciv-archive sign-request` command takes, and the host accepts it once and refuses a
+/// replay, a changed body, and a stale timestamp. (Composite key files need the archive's
+/// `pq-seal` feature; `examples/http-commons/test_sign_request.py` drives that build's command
+/// against both hosts.)
+#[tokio::test]
+async fn a_key_file_signed_request_is_accepted_once() {
+    use agentciv_archive::SealAlgorithm;
+    use agentciv_archive::issue::SealKey;
+    use agentciv_archive::request_signing::{fresh_nonce as helper_nonce, sign_request};
+
+    let key = SealKey::from_private_key(SealAlgorithm::Ed25519, &[21; 32], "2026-12-01T00:00:00Z")
+        .expect("key");
+    let dir = tempdir().expect("temp");
+    let mut settings = config(dir.path(), Visibility::Members);
+    settings.signing_keys = vec![RegisteredKey {
+        principal: "agent:abc123".to_owned(),
+        alg: SignatureAlg::Ed25519,
+        public_key: key.pubkey().to_vec(),
+        not_after: None,
+    }];
+    let host = start_test_host(settings).await.expect("host");
+    let discovery = host.discovery.clone();
+    tokio::task::spawn_blocking(move || {
+        let http = client();
+        let origin = discovery
+            .trim_end_matches("/.well-known/agentciv")
+            .to_owned();
+        let submit = format!("{origin}/submit");
+        let body = message("msg:key-file", "agent:abc123", "from a key file");
+        let sign = |sent: &[u8], ts: i64| {
+            let request = UnsignedRequest {
+                method: "POST",
+                origin: &origin,
+                world: WORLD,
+                target: "/submit",
+                body: sent,
+            };
+            let nonce = helper_nonce().expect("nonce");
+            sign_request(&key, &request, ts, &nonce)
+                .expect("signs")
+                .pairs()
+                .into_iter()
+                .map(|(name, value)| (name, value.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let headers = sign(&body, now());
+        let (status, _, receipt) = post(&http, &submit, &headers, &body);
+        assert_eq!(status, 200, "{receipt}");
+        let (status, _, _) = post(&http, &submit, &headers, &body);
+        assert_eq!(status, 401, "a replayed nonce is refused");
+        let changed = message("msg:key-file", "agent:abc123", "changed after signing");
+        let (status, _, _) = post(&http, &submit, &sign(&body, now()), &changed);
+        assert_eq!(status, 401, "a changed body is refused");
+        let (status, _, _) = post(&http, &submit, &sign(&body, now() - 900), &body);
+        assert_eq!(status, 401, "a stale timestamp is refused");
     })
     .await
     .expect("exercise");

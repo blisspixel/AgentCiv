@@ -48,7 +48,7 @@ const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA65-Ed25519-SHA512";
 const MLDSA65_SIGNATURE_LEN: usize = 3309;
 /// The `not_after` printed for the optional expired key: already past on any host clock.
 pub const EXPIRED_NOT_AFTER: &str = "2000-01-01T00:00:00Z";
-const DOMAIN: &str = "agentciv-commons-req-v1";
+use agentciv_archive::request_signing::{REQUEST_PREIMAGE_DOMAIN as DOMAIN, RequestPreimage};
 const NOT_ADVERTISED: &str =
     "host does not advertise auth.signature; the signed-request extension was not tested";
 const NO_SEED: &str = "auth.signature is advertised but no signing seed was supplied; the signed-request extension was not tested";
@@ -636,19 +636,19 @@ fn expect_signed_401(response: Response) -> Result<Vec<u8>, String> {
 fn signed_headers(origin: &str, draft: &Draft<'_>, nonce: String) -> Result<Headers, String> {
     let key_id = draft.key.key_id();
     let ts = draft.ts.to_string();
-    let lines = [
-        DOMAIN,
-        draft.method,
+    let preimage = RequestPreimage {
+        method: draft.method,
         origin,
-        draft.world,
-        &draft.target,
-        &key_id,
-        draft.alg,
-        &ts,
-        &nonce,
-        &hex(&Sha256::digest(draft.body)),
-    ];
-    let signature = draft.key.sign(lines.join("\n").as_bytes())?;
+        world: draft.world,
+        target: &draft.target,
+        key_id: &key_id,
+        alg: draft.alg,
+        ts: &ts,
+        nonce: &nonce,
+        body_sha256: &hex(&Sha256::digest(draft.body)),
+    }
+    .to_bytes();
+    let signature = draft.key.sign(&preimage)?;
     Ok(Headers(vec![
         ("X-AgentCiv-Key-Id", key_id),
         ("X-AgentCiv-Alg", draft.alg.to_owned()),
@@ -1297,20 +1297,18 @@ fn canonical_signature(headers: &Headers) -> Result<Vec<u8>, String> {
 
 /// The preimage the signed headers commit to, rebuilt from the draft.
 fn preimage_of(origin: &str, draft: &Draft<'_>, headers: &Headers) -> Vec<u8> {
-    [
-        DOMAIN,
-        draft.method,
+    RequestPreimage {
+        method: draft.method,
         origin,
-        draft.world,
-        &draft.target,
-        headers.value("X-AgentCiv-Key-Id"),
-        draft.alg,
-        headers.value("X-AgentCiv-Ts"),
-        headers.value(NONCE_HEADER),
-        &hex(&Sha256::digest(draft.body)),
-    ]
-    .join("\n")
-    .into_bytes()
+        world: draft.world,
+        target: &draft.target,
+        key_id: headers.value("X-AgentCiv-Key-Id"),
+        alg: draft.alg,
+        ts: headers.value("X-AgentCiv-Ts"),
+        nonce: headers.value(NONCE_HEADER),
+        body_sha256: &hex(&Sha256::digest(draft.body)),
+    }
+    .to_bytes()
 }
 
 /// Decode standard padded base64 produced by [`b64`].
