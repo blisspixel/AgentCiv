@@ -152,6 +152,12 @@ def run(output: Path, *, host: str = "python", runtime_binary: Path | None = Non
         for name in (A, B):
             registered = client.object_value(call("register_stopped", "register", participant=name)["scope"])
             require(registered.get("stopped") is True and registered.get("ready") is False, "unsafe_registration")
+        # Before joining, each participant's own inspection states what a stop ends.
+        for name in (A, B):
+            disclosed = client.object_value(call("scope_before_joining", "inspect", participant=name,
+                token=controls[name])["stop_scope"])
+            require(disclosed.get("policy") == "future_launches_only"
+                and disclosed.get("running_children") == "not_cancelled_by_stop", "stop_scope_not_disclosed")
         first_resume = control("explicit_initial_resume_a", A, "resume", generation, "control:start-a")
         control("explicit_initial_resume_b", B, "resume", generation, "control:start-b")
         configure_world()
@@ -171,12 +177,19 @@ def run(output: Path, *, host: str = "python", runtime_binary: Path | None = Non
             dispatch("local_leave", A, generation, "invitation:leave", child="left")
             require(state(A).get("stopped") is False, "leave_conflated_with_stop")
             stopped = control("explicit_scope_stop", A, "stop", generation, "control:stop-a")
+            effect = client.object_value(stopped["stop_scope"])
+            require(effect.get("future_launches") == "fenced" and effect.get("launches_after_stop") == 0
+                and effect.get("exits_unobserved") == 0 and effect.get("running_children") == "not_cancelled_by_stop",
+                "stop_scope_mismatch")
+            # Ordinary permitted reading is not changed by a runtime stop.
+            client.history(origin, tokens[A], expected_world=WORLD)
             retry = call("stop_retry", "stop", participant=A, token=controls[A], generation=generation,
                 command_id="control:stop-a", expected_revision=1)
             require(retry == stopped, "stop_retry_changed")
             old_resume = call("old_resume_retry", "resume", participant=A, token=controls[A], generation=generation,
                 command_id="control:start-a", expected_revision=0)
-            require(old_resume == first_resume and state(A).get("stopped") is True, "old_resume_reactivated")
+            require(old_resume["control"] == first_resume["control"] and state(A).get("stopped") is True,
+                "old_resume_reactivated")
             blocked = dispatch("stopped_invitation", A, generation, "invitation:stopped", reason="stopped")
             repeated = dispatch("repeated_stopped_invitation", A, generation, "invitation:stopped", reason="stopped")
             require(blocked == repeated, "invitation_retry_changed")
@@ -236,7 +249,8 @@ def run(output: Path, *, host: str = "python", runtime_binary: Path | None = Non
         "authority": "fixture_operator_attests_initial_and_return_controls_and_history_readiness",
         "scope": {"runtime": RUNTIME, "world": WORLD, "activity": ACTIVITY, "participants": [A, B]},
         "limits": {"actual_child_launches": 5, "max_child_seconds": 30, "runtime_process_seconds": 70,
-            "automatic_dispatch": False, "cancellation_of_running_children": False},
+            "automatic_dispatch": False, "cancellation_of_running_children": False,
+            "stop_policy": "future_launches_only"},
         "distinctions": "local_leave_is_not_civic_decline_or_durable_stop; world_credentials_do_not_authorize_runtime_resume",
         "claims": "bounded_cooperating_local_adapters_only; no_independent_interoperability_or_hardware_power_loss_claim"}
     mock.save(output / "report.json", report)

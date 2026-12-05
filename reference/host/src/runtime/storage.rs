@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
-use super::{DispatchReceipt, Error, Gate, LaunchStatus, Scope, ScopeState};
+use super::{
+    ChildExit, DispatchReceipt, Error, Gate, LaunchStatus, RUNNING_CHILDREN, STOP_POLICY, Scope,
+    ScopeState, StopScope,
+};
 
 pub(super) fn resolved_path(path: &Path) -> Result<PathBuf, Error> {
     if path.is_file() {
@@ -33,12 +36,13 @@ fn connection(path: &Path) -> Result<Connection, Error> {
 pub(super) fn initialize(path: &Path, runtime: &str, world: &str) -> Result<(), Error> {
     let mut connection = connection(path)?;
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute_batch("CREATE TABLE metadata (singleton INTEGER PRIMARY KEY CHECK(singleton=1), format INTEGER NOT NULL CHECK(format=1), runtime TEXT NOT NULL, world TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), owner TEXT);
+    tx.execute_batch("CREATE TABLE metadata (singleton INTEGER PRIMARY KEY CHECK(singleton=1), format INTEGER NOT NULL CHECK(format=2), runtime TEXT NOT NULL, world TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), owner TEXT);
         CREATE TABLE scopes (participant TEXT NOT NULL, activity TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>=0), stopped INTEGER NOT NULL CHECK(stopped IN (0,1)), ready_generation INTEGER CHECK(ready_generation>0), command_id TEXT, PRIMARY KEY(participant,activity));
         CREATE TABLE commands (participant TEXT NOT NULL, activity TEXT NOT NULL, command_id TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(participant,activity,command_id), FOREIGN KEY(participant,activity) REFERENCES scopes(participant,activity));
-        CREATE TABLE invitations (participant TEXT NOT NULL, activity TEXT NOT NULL, invitation_id TEXT NOT NULL, request TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), revision INTEGER NOT NULL CHECK(revision>=0), status TEXT NOT NULL CHECK(status IN ('reserved','launched','not_launched','uncertain')), reason TEXT NOT NULL, PRIMARY KEY(participant,activity,invitation_id), FOREIGN KEY(participant,activity) REFERENCES scopes(participant,activity));")?;
+        CREATE TABLE invitations (participant TEXT NOT NULL, activity TEXT NOT NULL, invitation_id TEXT NOT NULL, request TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0), revision INTEGER NOT NULL CHECK(revision>=0), status TEXT NOT NULL CHECK(status IN ('reserved','launched','not_launched','uncertain')), reason TEXT NOT NULL, PRIMARY KEY(participant,activity,invitation_id), FOREIGN KEY(participant,activity) REFERENCES scopes(participant,activity));
+        CREATE TABLE exits (participant TEXT NOT NULL, activity TEXT NOT NULL, invitation_id TEXT NOT NULL, exit TEXT NOT NULL CHECK(exit IN ('exited','killed_at_deadline')), PRIMARY KEY(participant,activity,invitation_id), FOREIGN KEY(participant,activity,invitation_id) REFERENCES invitations(participant,activity,invitation_id));")?;
     tx.execute(
-        "INSERT INTO metadata VALUES(1,1,?1,?2,0,NULL)",
+        "INSERT INTO metadata VALUES(1,2,?1,?2,0,NULL)",
         params![runtime, world],
     )?;
     tx.commit()?;
@@ -56,14 +60,15 @@ pub(super) fn open(path: &Path, runtime: &str, world: &str) -> Result<Connection
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, unsigned(row, 3)?)),
     )?;
-    if identity.0 != 1 {
+    // Format 1 predates exit observations. It is not migrated in place.
+    if identity.0 != 2 {
         return Err(Error::StateUnavailable);
     }
     if identity.1 != runtime || identity.2 != world {
         return Err(Error::IdentityMismatch);
     }
     // Missing or ambiguous tables are unavailable, never migrated to active state.
-    for table in ["metadata", "scopes", "commands", "invitations"] {
+    for table in ["metadata", "scopes", "commands", "invitations", "exits"] {
         let count: i64 = connection.query_row(
             "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?1",
             [table],
@@ -148,6 +153,73 @@ pub(super) fn invitation(
             reason,
         },
     )))
+}
+
+pub(super) fn exit(
+    connection: &Connection,
+    scope: &Scope,
+    id: &str,
+) -> Result<Option<ChildExit>, Error> {
+    let exit: Option<String> = connection
+        .query_row(
+            "SELECT exit FROM exits WHERE participant=?1 AND activity=?2 AND invitation_id=?3",
+            params![scope.participant, scope.activity, id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match exit.as_deref() {
+        None => Ok(None),
+        Some("exited") => Ok(Some(ChildExit::Exited)),
+        Some("killed_at_deadline") => Ok(Some(ChildExit::KilledAtDeadline)),
+        Some(_) => Err(Error::StateUnavailable),
+    }
+}
+
+/// Counts come from invitation and exit records, never from a control receipt.
+pub(super) fn stop_scope(connection: &Connection, state: ScopeState) -> Result<StopScope, Error> {
+    let revision = i64::try_from(state.revision).map_err(|_| Error::StateUnavailable)?;
+    let counts: [u64; 5] = connection.query_row(
+        "SELECT coalesce(sum(i.status='launched'),0),
+            coalesce(sum(i.status IN ('reserved','uncertain')),0),
+            coalesce(sum(i.status IN ('launched','reserved','uncertain') AND i.revision>=?3),0),
+            coalesce(sum(e.exit IS NOT NULL),0),
+            coalesce(sum(i.status IN ('launched','reserved','uncertain') AND e.exit IS NULL),0)
+        FROM invitations i LEFT JOIN exits e ON e.participant=i.participant AND e.activity=i.activity AND e.invitation_id=i.invitation_id
+        WHERE i.participant=?1 AND i.activity=?2",
+        params![state.scope.participant, state.scope.activity, revision],
+        |row| {
+            Ok([
+                unsigned(row, 0)?,
+                unsigned(row, 1)?,
+                unsigned(row, 2)?,
+                unsigned(row, 3)?,
+                unsigned(row, 4)?,
+            ])
+        },
+    )?;
+    let [
+        launches,
+        unconfirmed_launches,
+        after,
+        exits_observed,
+        exits_unobserved,
+    ] = counts;
+    Ok(StopScope {
+        future_launches: if state.stopped {
+            "fenced"
+        } else {
+            "not_fenced"
+        }
+        .to_owned(),
+        launches_after_stop: if state.stopped { after } else { 0 },
+        state,
+        policy: STOP_POLICY.to_owned(),
+        launches,
+        unconfirmed_launches,
+        exits_observed,
+        exits_unobserved,
+        running_children: RUNNING_CHILDREN.to_owned(),
+    })
 }
 
 fn unsigned(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {

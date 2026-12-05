@@ -53,7 +53,9 @@ class DurableGatheringTests(unittest.TestCase):
                         "forked_copy_cannot_inherit_seat")
                 self.assertEqual(client.object_value(rows["local_leave"]["child"])["outcome"], "left")
                 self.assertEqual(rows["stop_retry"], rows["explicit_scope_stop"])
-                self.assertEqual(rows["old_resume_retry"], rows["explicit_initial_resume_a"])
+                # The exact retry returns the original receipt; the current scope is reported separately.
+                self.assertEqual(rows["old_resume_retry"]["control"], rows["explicit_initial_resume_a"]["control"])
+                self.assertEqual(client.object_value(rows["old_resume_retry"]["stop_scope"])["future_launches"], "fenced")
                 self.assertEqual(set(path.name for path in output.iterdir()), {"report.json", "history.json"})
                 history = client.decode((output / "history.json").read_bytes())["events"]
                 assert isinstance(history, list)
