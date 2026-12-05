@@ -95,6 +95,22 @@ fn source_scanner_excludes_examples_and_out_of_scope_commentary() {
         ),
         ["First.", "Second."]
     );
+    // A numbered References heading is excluded like an unnumbered one; a numbered
+    // contract section, or a title that only starts with digits, stays in scope.
+    assert_eq!(
+        clauses(
+            "## 1. Format\n\nKept.\n\n## 2. References\n\n- External.\n\n## 3x. References\n\nAlso kept.\n\n## 4. Test setup and limits\n\nIn scope here.\n",
+            true
+        ),
+        ["Kept.", "Also kept.", "In scope here."]
+    );
+    assert_eq!(
+        clauses(
+            "## 1. Scope\n\nKept.\n\n## 2. Test setup and limits\n\nCommentary.\n\n## . References\n\nNot numbered.\n",
+            false
+        ),
+        ["Kept.", "Not numbered."]
+    );
 }
 
 #[test]

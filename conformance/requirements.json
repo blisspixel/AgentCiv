@@ -7,6 +7,7 @@
     "conformance/requirements/prefix-view.json",
     "conformance/requirements/collaboration-references.json",
     "conformance/requirements/signed-requests.json",
+    "conformance/requirements/peer-list.json",
     "conformance/requirements/observations.json"
   ],
   "references": [
