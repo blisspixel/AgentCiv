@@ -312,6 +312,30 @@ pub struct SavedCommit {
     pub welcome: Option<SavedWelcome>,
 }
 
+/// A member whose post-quantum attestation was verified since it joined, keyed by its leaf.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedVerified {
+    pub leaf: u32,
+    pub principal: String,
+    /// Lowercase hex of the leaf's Ed25519 signature key.
+    pub mls_signature_key: String,
+    pub alg: String,
+    pub key_id: String,
+    /// Epoch of the attestation that verified it.
+    pub epoch: u64,
+}
+
+/// The post-quantum `key_id` expected for a principal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedPin {
+    pub principal: String,
+    pub key_id: String,
+    /// `expected` (set with `pin`) or `first_seen` (trusted on first use).
+    pub source: String,
+}
+
 /// Everything one participant keeps between process runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -336,6 +360,19 @@ pub struct SavedState {
     pub pending_commit: Option<SavedCommit>,
     /// `openmls` storage entries as canonical base64 key and value pairs, sorted by key.
     pub storage: Vec<(String, String)>,
+    /// The post-quantum identity key as an `agentciv-archive` key file, private key included.
+    /// Absent in state written before post-quantum authentication existed.
+    #[serde(default)]
+    pub pq_key_file: Option<String>,
+    /// The held group's post-quantum authentication policy, `required` or `off`.
+    #[serde(default)]
+    pub pq_policy: Option<String>,
+    /// Members of the held group verified by attestation.
+    #[serde(default)]
+    pub pq_verified: Vec<SavedVerified>,
+    /// Expected or first-seen post-quantum keys by principal.
+    #[serde(default)]
+    pub pq_pins: Vec<SavedPin>,
 }
 
 impl SavedState {
@@ -343,6 +380,10 @@ impl SavedState {
     /// layer or by `openmls` are not reached.
     pub fn wipe(&mut self) {
         self.seed_b64.zeroize();
+        if let Some(key_file) = &mut self.pq_key_file {
+            key_file.zeroize();
+        }
+        self.pq_key_file = None;
         for (key, value) in &mut self.storage {
             key.zeroize();
             value.zeroize();
@@ -922,6 +963,10 @@ mod tests {
             own_digests: Vec::new(),
             pending_commit: None,
             storage: vec![("a2V5".to_owned(), "U1RPUkVELVNFQ1JFVA==".to_owned())],
+            pq_key_file: None,
+            pq_policy: None,
+            pq_verified: Vec::new(),
+            pq_pins: Vec::new(),
         }
     }
 

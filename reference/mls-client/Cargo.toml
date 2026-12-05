@@ -8,6 +8,10 @@ description = "Optional RFC 9420 MLS client engine for the untrusted mls-relay/0
 publish = false
 
 [dependencies]
+# Post-quantum member authentication reuses the archive's ML-DSA-65 and RFC 10073 composite key,
+# signing, and verification code (docs/MLS_CLIENT_CLI.md). Every package it pulls is already
+# locked; Cargo.lock gains only this dependency edge.
+agentciv-archive = { path = "../../tools/agentciv-archive", features = ["pq-seal"] }
 argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"] }
 chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }

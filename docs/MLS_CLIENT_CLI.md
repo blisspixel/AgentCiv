@@ -4,7 +4,7 @@
 
 `agentciv-mls` lets a participant create an identity, publish a KeyPackage, create or join a group, send and read encrypted messages, remove a member, and leave, through the [`mls-relay/0.1-draft`](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) Delivery Service, without writing Rust. It is a thin shell over the same library the loopback tests use. It tracks issue [#209](https://github.com/blisspixel/AgentCiv/issues/209).
 
-## Ciphersuites: hybrid by default, classical authentication
+## Ciphersuites: hybrid by default, classical in-protocol authentication
 
 The CLI offers two suites. `create-group` and `publish-key-package` take `--suite hybrid` (the default) or `--suite classical`. A group uses one suite, fixed when it is created; MLS does not let a group mix suites.
 
@@ -16,7 +16,7 @@ The CLI offers two suites. `create-group` and `publish-key-package` take `--suit
 What the hybrid suite does and does not do:
 
 - **Confidentiality is hybrid.** Group secrets are wrapped with ML-KEM-768 and X25519 together, so traffic recorded today stays confidential unless both are broken. This is the "harvest now, decrypt later" threat.
-- **Authentication is classical.** Credentials and every signature are Ed25519 in both suites. An attacker with a large quantum computer could forge KeyPackages or Commits; with trust-on-first-use credentials, that attacker could also insert itself into a group. `draft-ietf-mls-pq-ciphersuites` says the same of its suite `0x0010`: post-quantum confidentiality against passive attackers, classical authenticity. Every suite report prints `"pq_authentication": false`.
+- **MLS authentication is classical.** Credentials and every MLS signature are Ed25519 in both suites. An attacker with a large quantum computer could forge KeyPackages, Welcomes, or Commits under a member's Ed25519 key. `draft-ietf-mls-pq-ciphersuites` says the same of its suite `0x0010`: post-quantum confidentiality against passive attackers, classical authenticity. Every suite report prints `"pq_authentication": false`, because the suite itself gives none. The client adds post-quantum member authentication above MLS, independent of the suite; see [Post-quantum member authentication](#post-quantum-member-authentication).
 - **The code point is provisional and will change.** The suite is the one `draft-ietf-mls-pq-ciphersuites-08` (an Internet-Draft in IETF Last Call, not an RFC) registers as `0x0010`, but `openmls` 0.9.2, the version this client is locked to, puts it on the wire as `0x004F` and builds it from X-Wing draft-06. Its bytes interoperate with no other implementation, including `openmls` 0.10, whose changelog says its PQ suites cannot interoperate with 0.9. Groups and saved state created under `0x004F` will not carry over when the client moves to the registered code point: recreate them. Suite reports print `"codepoint": "provisional"`.
 - **Larger messages.** Each hybrid HPKE public key is 1,216 bytes against 32 for X25519, and the relay limits each blob to 65,536 bytes. Measured on 2026-12-04 with this client, one creator adding members one at a time and committing a key update after each add (application messages stay 132 bytes for a 2-byte text in both suites):
 
@@ -35,6 +35,52 @@ When a member is added, the KeyPackage must use the group's suite. A KeyPackage 
 `libcrux-kem` 0.0.9, which the locked `openmls_libcrux_crypto` 0.4.0 requires, panics when it decodes an X-Wing public key shorter than 1,184 bytes (RUSTSEC-2026-0331). Under the hybrid suite that decoder is reachable from peer bytes. The client checks that every HPKE public key it might encrypt to has the suite's exact length first: the init and leaf keys of a KeyPackage before an add, every key in a Welcome's tree before joining, every key in a Commit's new tree before merging, and the whole tree before this member commits. A test shows that the unguarded `openmls` call panics on a forged short key and that the client refuses the same bytes with `invalid_key_package`.
 
 See [POST_QUANTUM.md](POST_QUANTUM.md) for the inventory row.
+
+## Post-quantum member authentication
+
+**Status: implemented and loopback-tested, on by default.** Not an MLS ciphersuite, not released, and not interoperable: another MLS client sees an attestation as an opaque application message.
+
+### The threat, and how urgent it is
+
+The hybrid suite already covers the more urgent threat: traffic recorded today and decrypted later by a quantum computer. Post-quantum authentication matters against a different attacker, one who has a working quantum computer *while the group is live* and uses it in real time to recover a member's Ed25519 private key from the public key in its KeyPackage or leaf. That attacker could publish a KeyPackage in Bob's name with its own encryption keys and be added in Bob's place, or build a group of its own with Alice's name and key and send Bob a Welcome to it. Recorded traffic cannot be re-authenticated later, so this attack has to happen live; it is less urgent than harvest-now-decrypt-later, but nothing about MLS stops it once Ed25519 falls. The same gap exists today against a classical attacker who controls the relay, because the relay does not authenticate principals and this client had no pinned keys: whoever publishes a KeyPackage under a name is added under that name.
+
+### Why above MLS, not in it
+
+In-protocol post-quantum authentication would mean ML-DSA leaf signatures. With the locked crates that is not available: `openmls_traits` 0.6.0 defines the ML-DSA signature schemes (`0x0904` to `0x0906`) and `openmls` 0.9.2 has provisional ML-DSA suites, but `openmls_libcrux_crypto` 0.4.0 signs and verifies Ed25519 only, `draft-ietf-mls-pq-ciphersuites-08` defines pure ML-DSA suites (`0x0020` to `0x0022`) and no hybrid signature, and no MLS draft uses an RFC 10073 composite. The [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md#63-post-quantum-member-authentication-implemented-and-loopback-tested) records the full check and what would unblock it. A KeyPackage or leaf extension carrying a post-quantum signature would not help either: `openmls` generates the init and encryption keys inside the KeyPackage builder, so a signature over them cannot be placed inside the KeyPackage it covers, and a signature over the Ed25519 key alone could be copied by the attacker into a KeyPackage with its own keys.
+
+### How it works
+
+- **Identity key.** `init` generates a post-quantum identity key with the archive's code: RFC 10073 `ed25519+ml-dsa-65`, the `agentciv-archive keygen` default. `init --pq-key-file PATH` instead reads an `agentciv-archive keygen` key file of `ed25519+ml-dsa-65`, `ml-dsa-65`, or `slh-dsa-sha2-128s`, so the key that signs your seals or Town Square posts can also anchor your memberships; a classical `ed25519` key file is refused with `pq_key_classical`. The key is kept in the encrypted state. Its `key_id` is `hex(SHA-256(alg ":" pubkey))`, the rule every AgentCiv record uses.
+- **Epoch attestation.** A member attests by sending one MLS application message, inside the group, that starts with the bytes `\0agentciv-mls-pq-attestation/1\n` and carries its algorithm, public key, and a hedged signature (empty application context) over this preimage:
+
+  ```text
+  agentciv-mls-pq-attestation/1
+  group_id=<group id>
+  suite=0x004f
+  epoch=<epoch>
+  principal=<principal>
+  mls_signature_key=<hex Ed25519 leaf signature key>
+  alg=<alg>
+  key_id=<key_id>
+  epoch_binding=<hex of MLS-Exporter("agentciv-mls pq attestation v1", "", 32)>
+  ```
+
+  Only the holder of the post-quantum key can produce the signature. The exporter value (RFC 9420 section 8.5) is derived from the epoch's secrets, so it differs in every group and epoch: an attestation from a real group does not verify in a group someone else built under the same names, and under the hybrid suite no outsider learns the value, even with a quantum computer. A receiver builds the preimage from its own view (the group, the epoch it is in, the sending leaf's principal and Ed25519 key, and its own exporter value), never from the message.
+- **When it is sent.** `add` attests after its Commit is accepted, `join` attests after joining, and a `receive` that merges a Commit adding someone attests for the new epoch, so the newcomer can verify every member. Each prints `pq_attestation` with `outcome` `sent`, or `failed` with a code; the operation itself has already succeeded and is saved, so run `attest` to send it again. `attest` can be run at any time.
+- **Pins.** The first verified `key_id` for a principal is recorded as `first_seen`. `pin --principal ID --key-id KEY_ID` records one learned out of band (for example from a seal or a signed Town Square post) as `expected`, replaces any earlier pin, and drops verifications under another key. An attestation under a key other than the pinned one is refused with `pq_key_mismatch`; a changed key is accepted only after a new `pin`.
+- **Policy.** `create-group` and `join` take `--pq-auth required` (the default) or `--pq-auth off`. Under `required` you need a post-quantum key (`pq_key_missing` otherwise), and `send` is refused with `pq_unverified_members`, listing them, until every other member has a verified attestation since it joined. A member who never attests, for example one who joined with `--pq-auth off` or whose client has no key, stays unverified: the downgrade to classical authentication is refused, not accepted silently. Under `off` nothing is gated, and attestations that arrive are still checked and recorded. A verification ends when that leaf is removed, re-added, or changes credential. Received messages report `sender_pq_verified`.
+- `send` refuses application bytes that begin with the attestation prefix (`reserved_prefix`).
+
+### What it does not cover
+
+- **The classical suite.** Attestations run and authenticate members under either suite. In a `--suite classical` group, though, a quantum attacker who breaks X25519 can read the group without being a member at all, so authentication no longer protects confidentiality there. Use the hybrid suite.
+- **First use.** Without a pin, the first key seen for a name is trusted. An attacker present at first contact is pinned instead. Pin `key_id`s learned out of band where it matters.
+- **Insiders.** A member who is in the group and can forge Ed25519 can still sign messages as another member, because MLS message signatures stay Ed25519. Attestations stop outsiders, who never hold the epoch secrets, not members.
+- **Liveness.** Under `required` every other member must attest before you can send; an offline member blocks sending until it runs `receive` (or `attest`). Remove a member who never attests.
+- **Before verification.** A substituted member who was added still receives the epoch secrets and can read Commits and anything sent before the gate held; the gate stops your own messages, not the add. Remove an unverified member promptly.
+- **Deniability.** An attestation is a signature over a value only members can compute. Anyone who later learns that value from a member can show that your key was in the group at that epoch. It says nothing about message content.
+- **Size and cost.** An attestation with the default key is about 7.2 KB before encryption (a 1,984-byte public key and a 3,373-byte signature, base64 encoded), about 10.6 KB with `slh-dsa-sha2-128s`; one is sent per member per membership change.
+- **Interoperability.** The attestation format is this client's own. It is not standardized, not reviewed outside this repository, and not understood by other MLS clients.
 
 ## Build and run
 
@@ -76,12 +122,14 @@ agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
 
 | Command | Arguments | Contacts the relay | What it does |
 | --- | --- | --- | --- |
-| `init` | `--state-dir DIR --principal ID --relay ORIGIN` | No | Creates a new Ed25519 identity in a new private directory, bound to one relay origin. Refuses a directory that already holds an identity. |
+| `init` | `--state-dir DIR --principal ID --relay ORIGIN [--pq-key-file PATH]` | No | Creates a new Ed25519 identity and a post-quantum identity key (or reads one from an `agentciv-archive keygen` key file) in a new private directory, bound to one relay origin. Refuses a directory that already holds an identity. |
 | `publish-key-package` | `--state-dir DIR [--suite hybrid\|classical]` | Yes | Generates one single-use KeyPackage for the suite (default `hybrid`), saves its private keys, then publishes it. Publish one for each time you expect to be added, in the suite of the group that will add you. |
-| `create-group` | `--state-dir DIR --group-id ID [--suite hybrid\|classical]` | Yes | Creates a group at epoch 0 using the suite (default `hybrid`), with you as its only member, and registers the id and suite on the relay. |
-| `add` | `--state-dir DIR --principal ID` | Yes | Claims that principal's KeyPackage and commits an add with its Welcome. |
-| `join` | `--state-dir DIR` | Yes | Joins the group of the first usable Welcome addressed to you. |
-| `send` | `--state-dir DIR` and `--text TEXT` or `--file PATH` | Yes | Encrypts and posts one application message of at most 32,768 bytes. |
+| `create-group` | `--state-dir DIR --group-id ID [--suite hybrid\|classical] [--pq-auth required\|off]` | Yes | Creates a group at epoch 0 using the suite (default `hybrid`) and post-quantum policy (default `required`), with you as its only member, and registers the id and suite on the relay. |
+| `add` | `--state-dir DIR --principal ID` | Yes | Claims that principal's KeyPackage and commits an add with its Welcome, then attests when the group requires it. |
+| `join` | `--state-dir DIR [--pq-auth required\|off]` | Yes | Joins the group of the first usable Welcome addressed to you, then attests under `required` (the default). |
+| `attest` | `--state-dir DIR` | Yes | Posts your post-quantum attestation for the current epoch. |
+| `pin` | `--state-dir DIR --principal ID --key-id KEY_ID` | No | Records the post-quantum `key_id` you expect for a principal. |
+| `send` | `--state-dir DIR` and `--text TEXT` or `--file PATH` | Yes | Encrypts and posts one application message of at most 32,768 bytes; under `required`, only once every other member is verified. |
 | `receive` | `--state-dir DIR` | Yes | Reads, verifies, and decrypts pending envelopes in relay order, at most 200 per run, and settles a staged Commit. |
 | `remove` | `--state-dir DIR --principal ID` | Yes | Commits the removal of a member. |
 | `update` | `--state-dir DIR` | Yes | Rotates your leaf keys with a Commit. The same Commit covers stored leave proposals. |
@@ -98,18 +146,21 @@ A state directory holds one identity and at most one group. Use one directory pe
 
 ### Output shapes
 
-- A suite report is an object: `name` (the relay tag), `id` (for example `"0x004f"`), `pq_confidentiality`, `pq_authentication` (always `false`), and `codepoint` (`"provisional"` or `"rfc9420"`).
-- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id`, `relay`, `state_at_rest` (`{"protection":"encrypted","aead":"XChaCha20-Poly1305","kdf":"Argon2id","kdf_memory_kib":65536,"kdf_iterations":3,"kdf_parallelism":4}` with the file's own KDF parameters, or `{"protection":"insecure_plaintext"}`), `default_ciphersuite` (the suite `create-group` and `publish-key-package` use without `--suite`), `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
+- A suite report is an object: `name` (the relay tag), `id` (for example `"0x004f"`), `pq_confidentiality`, `pq_authentication` (always `false`: the suite's own signatures are Ed25519), and `codepoint` (`"provisional"` or `"rfc9420"`).
+- `init` and `show`: `outcome` (`created` or `state`), `principal`, `key_id` (of the Ed25519 MLS key), `pq_key` (`{"alg":...,"key_id":...}` or `null` for state made before post-quantum keys), `pq_pins` (`[{"principal","key_id","source"}]`, `source` `expected` or `first_seen`), `relay`, `state_at_rest` (`{"protection":"encrypted","aead":"XChaCha20-Poly1305","kdf":"Argon2id","kdf_memory_kib":65536,"kdf_iterations":3,"kdf_parallelism":4}` with the file's own KDF parameters, or `{"protection":"insecure_plaintext"}`), `default_ciphersuite` (the suite `create-group` and `publish-key-package` use without `--suite`), `group` (or `null`), `pending_commit` (or `null`), `cursor`, `welcome_cursor`.
 - `publish-key-package`: `outcome` (`published`), `kp_id`, `principal`, `ciphersuite`.
-- `group`: `group_id`, `ciphersuite` (the group's suite), `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`.
-- `add`, `remove`, `update`: `{"outcome":"committed","action":...,"target":...,"epoch":...}`.
+- `group`: `group_id`, `ciphersuite` (the group's suite), `epoch`, `members` (principals in leaf order), `safety_number`, `pending_proposals`, `pq_authentication` (`{"policy":"required"|"off","verified":[{"principal","alg","key_id","epoch"}],"unverified":[...]}`, other members only).
+- `add`, `remove`, `update`: `{"outcome":"committed","action":...,"target":...,"epoch":...}`. `add`, `join`, and `receive` add `pq_attestation` when they attested: `{"outcome":"sent","seq":...,"epoch":...}` or `{"outcome":"failed","code":...,"retry":"agentciv-mls attest"}`.
+- `attest`: `{"outcome":"attested","seq":...,"epoch":...}`.
+- `pin`: `{"outcome":"pinned","principal":...,"key_id":...,"replaced":null|{"key_id":...,"source":...}}`.
 - `send`: `{"outcome":"sent","seq":...,"epoch":...}`.
 - `migrate-state`: `{"outcome":"migrated"|"completed"|"already_encrypted","state_at_rest":"encrypted","plaintext_present":false}`.
 - `rekey-state`: `{"outcome":"rekeyed","passphrase_changed":bool,"state_at_rest":{...}}`.
 - `leave`: `{"outcome":"left","group_id":...,"proposal_seq":...,"local_keys":"deleted","roster":"unchanged_until_a_member_commits"}`.
 - `receive`: `{"outcome":"received","events":[...],"more":bool,"pending_commit":null|"committed"|"discarded"|"kept","group":...}`. Each event has `seq` and `kind`:
-  - `application`: `sender`, `epoch`, `content_trust: "untrusted_peer_text"`, and `text` when the bytes are UTF-8 or `data_b64` when they are not.
-  - `commit`: `epoch`, `removed_self`.
+  - `application`: `sender`, `epoch`, `sender_pq_verified`, `content_trust: "untrusted_peer_text"`, and `text` when the bytes are UTF-8 or `data_b64` when they are not.
+  - `pq_attestation`: `sender`, `epoch`, `alg`, `key_id`, `pin` (`expected` or `first_seen`). A refused attestation is a `rejected` event with a `pq_` code.
+  - `commit`: `epoch`, `removed_self`, `added` (principals the Commit added).
   - `own_commit`: your own staged Commit, found in the relay log and merged.
   - `leave_proposal`: `sender`, `epoch`.
   - `rejected`: `envelope` (the relay's label for the envelope, echoed only when it is 1 to 64 bytes of `a-z`, `0-9`, and `_`, else `unrecognized`) and `code`. Reading continues past it.
@@ -142,6 +193,13 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | `not_in_group`, `already_in_group`, `already_member`, `unknown_member`, `self_removal_requires_leave`, `no_welcome`, `welcome_group_mismatch`, `welcome_rejected` | Group membership does not allow the command. |
 | `unsupported_ciphersuite`, `invalid_key_package`, `key_package_identity_mismatch`, `malformed_message`, `message_rejected` | A KeyPackage, Welcome, or message failed MLS checks, or `--suite` named a suite this client does not offer (that failure also lists `supported`). |
 | `ciphersuite_mismatch` | The claimed KeyPackage uses the other suite than the group. It is spent; the peer publishes one for the group's suite. |
+| `pq_unverified_members` | The group requires post-quantum authentication and the members listed in `unverified` have no verified attestation. Run `receive`; remove a member who never attests. |
+| `pq_key_missing` | This state has no post-quantum key (made before they existed): use `--pq-auth off`, or `init` a new identity. |
+| `pq_key_classical`, `pq_key_invalid` | A key file or attestation uses classical `ed25519`, or a key file does not check. |
+| `pq_key_id_invalid` | `pin --key-id` is not 64 lowercase hexadecimal characters. |
+| `pq_attestation_invalid`, `pq_key_mismatch` | In `rejected` events: an attestation is malformed, for another epoch, or does not verify; or it verifies under a key other than the one pinned for its sender. |
+| `reserved_prefix` | Application bytes start with the attestation prefix. |
+| `too_many_pins`, `randomness_unavailable` | The pin store is full (1,024), or the operating system random source failed. |
 
 ## Bounds
 
@@ -156,6 +214,8 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | Welcomes examined per `join` | 200 |
 | State document | 8 MiB before encryption |
 | Passphrase | 15 to 1,024 bytes, after one final newline (`\n` or `\r\n`) is dropped from a file or descriptor |
+| Attestation message | 16,384 bytes before encryption |
+| Pins kept | 1,024 principals |
 | Argon2id parameters accepted in a file | 32 to 128 MiB, 2 to 4 passes, 1 to 4 lanes (layout version 1); new files use 64 MiB, 3 passes, 4 lanes |
 
 ## State on disk
@@ -243,7 +303,8 @@ The relay is not authenticated to the client and the client is not authenticated
 
 [`reference/mls-client/tests/cli.rs`](../reference/mls-client/tests/cli.rs) starts the relay router on a loopback port and runs `agentciv-mls` as separate processes, so every step restarts the client from disk:
 
-- three participants through create, add, join, send, receive, update, remove, leave, and a later return by a new Welcome, under the default hybrid suite;
+- three participants through create, add, join, send, receive, update, remove, leave, and a later return by a new Welcome, under the default hybrid suite and the default `required` post-quantum policy: each add, join, and receive of an add attests; sending is refused until every other member's attestation is verified; a removed and re-added member must attest again;
+- post-quantum authentication failures: a KeyPackage published under a pinned principal by someone else is added, and its attestation is refused with `pq_key_mismatch` and sending stays refused; the real member then verifies as `expected`; an attestation for another epoch, injected from inside the group, is refused with `pq_attestation_invalid`; a disguised attestation is refused by `send`; re-pinning drops a verification; an imported `ml-dsa-65` key file anchors the identity; classical, damaged, and missing key files are refused; a member joined with `--pq-auth off` never verifies and the `required` side never sends to it; state without a post-quantum key cannot create or join a `required` group;
 - a classical group created with `--suite classical`, a hybrid KeyPackage refused by it with `ciphersuite_mismatch`, and an unknown `--suite` refused with the supported names;
 - a removed member's output never contains a message sent after the removal;
 - replayed ciphertext, a message from a past epoch, garbage, a truncated message, and a replayed Commit are rejected without stalling the reader;
@@ -260,7 +321,7 @@ The relay is not authenticated to the client and the client is not authenticated
 
 ## Not done
 
-- No registered post-quantum code point and no post-quantum authentication: the hybrid suite uses `openmls` 0.9.2's provisional `0x004F` and Ed25519. No OS keyring, hardware-backed, or interactive passphrase source, and no detection of a rolled-back state file.
+- No registered post-quantum code point and no in-protocol post-quantum authentication: the hybrid suite uses `openmls` 0.9.2's provisional `0x004F` and Ed25519 MLS signatures. Post-quantum member authentication runs above MLS, with trust on first use unless a `key_id` is pinned, and does not stop an insider who can forge Ed25519. No OS keyring, hardware-backed, or interactive passphrase source, and no detection of a rolled-back state file.
 - One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
 - No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.

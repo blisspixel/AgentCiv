@@ -355,6 +355,35 @@ pub enum Incoming {
     LeaveProposal { sender: String, epoch: u64 },
 }
 
+/// One leaf of the current roster.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RosterEntry {
+    /// Leaf index in the ratchet tree.
+    pub leaf: u32,
+    /// The relay `principal_id` in the leaf's credential.
+    pub principal: String,
+    /// The leaf's Ed25519 signature key.
+    pub signature_key: Vec<u8>,
+}
+
+fn entry(member: &openmls::group::Member) -> RosterEntry {
+    RosterEntry {
+        leaf: member.index.u32(),
+        principal: String::from_utf8_lossy(member.credential.serialized_content()).into(),
+        signature_key: member.signature_key.clone(),
+    }
+}
+
+/// [`Incoming`] with what [`Member::process_detailed`] learned about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Processed {
+    pub incoming: Incoming,
+    /// The sending member's leaf, for a message sent by a member.
+    pub sender_leaf: Option<RosterEntry>,
+    /// Principal and Ed25519 signature key of each member a Commit added.
+    pub added: Vec<(String, Vec<u8>)>,
+}
+
 /// One `openmls` storage entry: an opaque key and value. Values hold private key material.
 pub type StorageEntry = (Vec<u8>, Vec<u8>);
 
@@ -611,6 +640,28 @@ impl Member {
             .collect())
     }
 
+    /// The current roster in leaf order, with each leaf's index and signature key.
+    pub fn roster(&self) -> Result<Vec<RosterEntry>, ClientError> {
+        Ok(self
+            .group()?
+            .members()
+            .map(|member| entry(&member))
+            .collect())
+    }
+
+    /// This member's own leaf index.
+    pub fn own_leaf(&self) -> Result<u32, ClientError> {
+        Ok(self.group()?.own_leaf_index().u32())
+    }
+
+    /// RFC 9420 `MLS-Exporter(label, context, length)` for the current epoch. The value is
+    /// secret to the group's members.
+    pub fn export_secret(&self, label: &str, length: usize) -> Result<Vec<u8>, ClientError> {
+        self.group()?
+            .export_secret(self.provider.crypto(), label, &[], length)
+            .map_err(|error| ClientError::State(debug_detail(error)))
+    }
+
     /// The RFC 9420 `epoch_authenticator` for the current epoch.
     pub fn epoch_authenticator(&self) -> Result<Vec<u8>, ClientError> {
         Ok(self.group()?.epoch_authenticator().as_slice().to_vec())
@@ -831,6 +882,12 @@ impl Member {
 
     /// Verify, decrypt, and apply one Commit or application message from the relay.
     pub fn process(&mut self, bytes: &[u8]) -> Result<Incoming, ClientError> {
+        self.process_detailed(bytes)
+            .map(|processed| processed.incoming)
+    }
+
+    /// [`Member::process`], also naming the sender's leaf and the members a Commit added.
+    pub fn process_detailed(&mut self, bytes: &[u8]) -> Result<Processed, ClientError> {
         let message = MlsMessageIn::tls_deserialize_exact(bytes)
             .map_err(|error| ClientError::MalformedMessage(debug_detail(error)))?;
         let protocol = message
@@ -844,12 +901,27 @@ impl Member {
             .map_err(|error| ClientError::Rejected(debug_detail(error)))?;
         let epoch = processed.epoch().as_u64();
         let sender = String::from_utf8_lossy(processed.credential().serialized_content()).into();
+        let sender_leaf = match processed.sender() {
+            Sender::Member(leaf) => group
+                .members()
+                .find(|member| member.index == *leaf)
+                .map(|member| entry(&member)),
+            _ => None,
+        };
+        let detailed = |incoming, added| Processed {
+            incoming,
+            sender_leaf: sender_leaf.clone(),
+            added,
+        };
         match processed.into_content() {
-            ProcessedMessageContent::ApplicationMessage(message) => Ok(Incoming::Application {
-                sender,
-                epoch,
-                plaintext: message.into_bytes(),
-            }),
+            ProcessedMessageContent::ApplicationMessage(message) => Ok(detailed(
+                Incoming::Application {
+                    sender,
+                    epoch,
+                    plaintext: message.into_bytes(),
+                },
+                Vec::new(),
+            )),
             ProcessedMessageContent::StagedCommitMessage(staged) => {
                 // Refuse, before merging, a Commit whose new tree holds a malformed key.
                 let tree = staged
@@ -859,13 +931,26 @@ impl Member {
                     check_tree(&tree, suite).map_err(ClientError::Rejected)?;
                 }
                 let removed_self = staged.self_removed();
+                let added = staged
+                    .add_proposals()
+                    .map(|add| {
+                        let leaf = add.add_proposal().key_package().leaf_node();
+                        (
+                            String::from_utf8_lossy(leaf.credential().serialized_content()).into(),
+                            leaf.signature_key().as_slice().to_vec(),
+                        )
+                    })
+                    .collect();
                 group
                     .merge_staged_commit(provider, *staged)
                     .map_err(|error| ClientError::State(debug_detail(error)))?;
-                Ok(Incoming::Commit {
-                    epoch: group.epoch().as_u64(),
-                    removed_self,
-                })
+                Ok(detailed(
+                    Incoming::Commit {
+                        epoch: group.epoch().as_u64(),
+                        removed_self,
+                    },
+                    added,
+                ))
             }
             ProcessedMessageContent::ProposalMessage(proposal) => {
                 // Only a member's own removal is stored. Any other stored proposal would ride
@@ -883,7 +968,10 @@ impl Member {
                 group
                     .store_pending_proposal(provider.storage(), *proposal)
                     .map_err(|error| ClientError::State(debug_detail(error)))?;
-                Ok(Incoming::LeaveProposal { sender, epoch })
+                Ok(detailed(
+                    Incoming::LeaveProposal { sender, epoch },
+                    Vec::new(),
+                ))
             }
             _ => Err(ClientError::Rejected(
                 "own or unsupported message content".to_owned(),

@@ -2668,6 +2668,125 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-attest-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "Default post-quantum identity key of the MLS client; signs and verifies epoch attestations through agentciv-archive with pq-seal, empty application context.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client member attestations"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-attest-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Hedged FIPS 204 epoch attestations from an imported ml-dsa-65 key file, and their verification.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client member attestations"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-attest-slh-dsa",
+      "name": "SLH-DSA-SHA2-128s",
+      "description": "Hedged FIPS 205 epoch attestations from an imported slh-dsa-sha2-128s key file, and their verification.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "SLH-DSA",
+          "parameterSetIdentifier": "128s",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 1
+        },
+        "oid": "2.16.840.1.101.3.4.3.20"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client member attestations"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-state-xchacha20-poly1305",
       "name": "XChaCha20-Poly1305",
       "description": "MLS client state at rest: 256-bit data key with a random 192-bit nonce per save, and the passphrase key wrapping it (chacha20poly1305 0.10.1).",
@@ -3422,7 +3541,8 @@
         "crypto:peer-list-reader-composite",
         "crypto:mls-ed25519",
         "crypto:release-seal-composite",
-        "crypto:release-seal-ed25519"
+        "crypto:release-seal-ed25519",
+        "crypto:mls-attest-composite"
       ]
     },
     {
@@ -3453,7 +3573,9 @@
         "crypto:peer-list-reader-ml-dsa-65",
         "crypto:peer-list-reader-composite",
         "crypto:release-seal-composite",
-        "crypto:release-seal-ml-dsa-65"
+        "crypto:release-seal-ml-dsa-65",
+        "crypto:mls-attest-composite",
+        "crypto:mls-attest-ml-dsa-65"
       ]
     },
     {
@@ -3463,7 +3585,8 @@
         "crypto:renewal-verify-slh-dsa",
         "crypto:seal-set-slh-dsa",
         "crypto:issue-slh-dsa",
-        "crypto:release-seal-slh-dsa"
+        "crypto:release-seal-slh-dsa",
+        "crypto:mls-attest-slh-dsa"
       ]
     },
     {

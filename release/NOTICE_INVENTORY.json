@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "c3514c7049a7863251eb769b8e223c71ca545ca51357b8e8ed6bb68975e7f683",
+  "source_lock_sha256": "1039e73f9540b564c2a571e8e1e0838f838a8c28193c78ae55a7874ea00d5f55",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "465611dec4f3b84fa39e47e9782bba7d2f7cc526755164411418ea6fcb5ef7fa",
   "scope": "All 394 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -17767,5 +17767,21 @@
     },
     "rustsec_review": "No new registry packages. rustls 0.23.46 is at or above the patched version of RUSTSEC-2026-0349; cargo deny check advisories is the CI gate and passes locally on this lock.",
     "release_scope": "The native release workflow builds the reader binary, so from the next release it links the TLS packages above, which the conformance binary already links. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_05_mls_client_pq_auth": {
+    "reviewed": "2026-12-05",
+    "reason": "reference/mls-client (agentciv-mls-client) now depends on the workspace crate agentciv-archive with its pq-seal feature, to generate, read, sign with, and verify the post-quantum identity keys (ed25519+ml-dsa-65, ml-dsa-65, slh-dsa-sha2-128s) behind its epoch attestations (issue #209, docs/MLS_CLIENT_CLI.md). Only one workspace-internal dependency edge changed in Cargo.lock: agentciv-archive in the dependency list of agentciv-mls-client. No registry package was added, removed, or updated, and no version or checksum changed, so THIRD_PARTY_NOTICES.txt and every entry are unchanged.",
+    "previous_lock_sha256": "c3514c7049a7863251eb769b8e223c71ca545ca51357b8e8ed6bb68975e7f683",
+    "current_lock_sha256": "1039e73f9540b564c2a571e8e1e0838f838a8c28193c78ae55a7874ea00d5f55",
+    "previous_notices_sha256": "465611dec4f3b84fa39e47e9782bba7d2f7cc526755164411418ea6fcb5ef7fa",
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "graph_change": {
+      "method": "cargo tree --locked -e normal --target all --prefix none -p agentciv-mls-client on the lock before and after this change. This describes dependency graphs, not a per-symbol reading of the linked binaries.",
+      "agentciv-mls-client, all targets": "Gains agentciv-archive and, through it, ml-dsa 0.1.2, module-lattice 0.2.4, shake 0.1.0, keccak 0.2.2, sponge-cursor 0.1.0, fips205 0.5.0, sha2 0.10.9, sha3 0.10.9, keccak 0.1.6, digest 0.10.7, block-buffer 0.10.4, rand_core 0.6.4, getrandom 0.3.4, jsonschema 0.63.1 with jsonschema-regex, jsonschema-value, referencing, fancy-regex, regex, regex-automata, regex-syntax, aho-corasick, fluent-uri, email_address, fraction, num and its parts, uuid-simd, vsimd, outref, data-encoding, bytecount, micromap, ahash, hashbrown 0.17.1, foldhash, allocator-api2, equivalent, bit-set, bit-vec, borrow-or-share, num-cmp, ref-cast, strum 0.28.0, unicode-general-category, parking_lot, lock_api, scopeguard, and platform crates (redox_syscall, r-efi, wasip2, wit-bindgen). Every one is already in the graph of the agentciv-archive release binary built with pq-seal, already locked, and already inventoried with its notices."
+    },
+    "included_in_native_windows_metadata": "Unchanged for every entry: agentciv-mls-client is not in the native release tool set and that flag follows the release default-feature metadata.",
+    "rustsec_review": "No new registry packages. cargo deny check advisories is the CI gate.",
+    "release_scope": "Not released. agentciv-mls-client is publish = false and is not built by the native release workflow."
   }
 }

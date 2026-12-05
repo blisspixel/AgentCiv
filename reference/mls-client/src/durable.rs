@@ -32,10 +32,14 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize as _;
 
-use crate::engine::{ClientError, Incoming, Member, PendingCommit, Suite, validate_principal};
+use crate::engine::{
+    ClientError, Incoming, Member, PendingCommit, Processed, RosterEntry, Suite, validate_principal,
+};
+use crate::pq::{self, Binding, PqError, PqKey, PqPolicy};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
 use crate::store::{
-    AtRest, Protection, STATE_FORMAT, SavedCommit, SavedState, SavedWelcome, StateDir, StoreError,
+    AtRest, Protection, STATE_FORMAT, SavedCommit, SavedPin, SavedState, SavedVerified,
+    SavedWelcome, StateDir, StoreError,
 };
 use crate::{decode_base64, encode_base64};
 
@@ -79,6 +83,14 @@ pub enum Failure {
     AlreadyMember,
     /// A member cannot commit its own removal; `leave` proposes it.
     SelfRemoval,
+    /// A post-quantum key or attestation failed.
+    Pq(PqError),
+    /// The group requires post-quantum authentication and these members have not attested.
+    PqUnverified(Vec<String>),
+    /// Application bytes may not start with the attestation prefix.
+    ReservedPrefix,
+    /// Most expected keys this participant keeps.
+    TooManyPins,
 }
 
 impl Failure {
@@ -95,6 +107,10 @@ impl Failure {
             Self::WelcomeGroupMismatch => "welcome_group_mismatch",
             Self::AlreadyMember => "already_member",
             Self::SelfRemoval => "self_removal_requires_leave",
+            Self::Pq(error) => error.code(),
+            Self::PqUnverified(_) => "pq_unverified_members",
+            Self::ReservedPrefix => "reserved_prefix",
+            Self::TooManyPins => "too_many_pins",
         }
     }
 }
@@ -110,6 +126,12 @@ impl std::error::Error for Failure {}
 impl From<StoreError> for Failure {
     fn from(error: StoreError) -> Self {
         Self::Store(error)
+    }
+}
+
+impl From<PqError> for Failure {
+    fn from(error: PqError) -> Self {
+        Self::Pq(error)
     }
 }
 
@@ -132,6 +154,25 @@ pub struct GroupView {
     pub safety_number: String,
     /// Whether stored leave proposals wait for a Commit.
     pub pending_proposals: bool,
+    /// Post-quantum member authentication for this group.
+    pub pq: PqView,
+}
+
+/// Post-quantum member authentication as this participant sees the group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PqView {
+    pub policy: PqPolicy,
+    /// Other members whose attestation verified since they joined.
+    pub verified: Vec<SavedVerified>,
+    /// Other members without a verified attestation, in leaf order.
+    pub unverified: Vec<String>,
+}
+
+/// This participant's post-quantum identity key, without its private part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PqKeyView {
+    pub alg: String,
+    pub key_id: String,
 }
 
 /// A staged Commit without its bytes.
@@ -152,6 +193,8 @@ pub struct StateView {
     pub pending_commit: Option<PendingView>,
     pub cursor: u64,
     pub welcome_cursor: u64,
+    pub pq_key: Option<PqKeyView>,
+    pub pq_pins: Vec<SavedPin>,
 }
 
 /// A Commit the relay accepted and this participant merged.
@@ -185,12 +228,26 @@ pub enum Event {
         sender: String,
         epoch: u64,
         plaintext: Vec<u8>,
+        /// Whether the sending leaf has a verified post-quantum attestation.
+        sender_pq_verified: bool,
+    },
+    /// A member's post-quantum attestation, verified for the current epoch.
+    PqAttestation {
+        seq: u64,
+        sender: String,
+        epoch: u64,
+        alg: String,
+        key_id: String,
+        /// `expected` (pinned with `pin`) or `first_seen` (trusted on first use).
+        pin: String,
     },
     /// Another member's Commit, verified and merged.
     Commit {
         seq: u64,
         epoch: u64,
         removed_self: bool,
+        /// Principals the Commit added.
+        added: Vec<String>,
     },
     /// This participant's own staged Commit, found in the relay log and merged.
     OwnCommit { seq: u64, epoch: u64 },
@@ -242,6 +299,9 @@ pub struct Received {
     pub settlement: Option<Settlement>,
     /// The group after this run, or `None` once removed.
     pub group: Option<GroupView>,
+    /// A merged Commit added members to a group that requires post-quantum authentication, so
+    /// this participant should attest for the new epoch.
+    pub attestation_due: bool,
 }
 
 enum Posted {
@@ -267,6 +327,14 @@ fn refused(error: &ClientError) -> bool {
         if (400..500).contains(status) || *status == 503)
 }
 
+/// The principal a staged Commit of this participant adds, if it is an add.
+fn own_added(pending: &SavedCommit) -> Vec<String> {
+    match (pending.action.as_str(), &pending.target) {
+        ("add", Some(target)) => vec![target.clone()],
+        _ => Vec::new(),
+    }
+}
+
 fn validate_group_id(group_id: &str) -> Result<(), Failure> {
     let valid = !group_id.is_empty()
         && group_id.len() <= 128
@@ -280,6 +348,13 @@ fn validate_group_id(group_id: &str) -> Result<(), Failure> {
     }
 }
 
+/// Most expected or first-seen keys kept.
+pub const MAX_PINS: usize = 1_024;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// One identity, at most one group, one loopback relay, one locked state directory.
 pub struct Participant {
     dir: StateDir,
@@ -291,6 +366,10 @@ pub struct Participant {
     welcome_cursor: u64,
     own_digests: Vec<String>,
     pending: Option<SavedCommit>,
+    pq_key: Option<PqKey>,
+    pq_policy: PqPolicy,
+    pq_verified: Vec<SavedVerified>,
+    pq_pins: Vec<SavedPin>,
 }
 
 impl Drop for Participant {
@@ -301,12 +380,26 @@ impl Drop for Participant {
 }
 
 impl Participant {
-    /// Create a new identity in a new private state directory. Nothing is sent to the relay.
+    /// Create a new identity, with a new post-quantum identity key, in a new private state
+    /// directory. Nothing is sent to the relay.
     pub fn init(
         path: &Path,
         principal: &str,
         relay: &str,
         protection: Protection,
+    ) -> Result<Self, Failure> {
+        let pq_key = PqKey::generate(&pq::utc_now())?;
+        Self::init_with(path, principal, relay, protection, pq_key)
+    }
+
+    /// [`Participant::init`] with a post-quantum identity key the caller already holds, such as
+    /// one read from an `agentciv-archive keygen` key file.
+    pub fn init_with(
+        path: &Path,
+        principal: &str,
+        relay: &str,
+        protection: Protection,
+        pq_key: PqKey,
     ) -> Result<Self, Failure> {
         validate_principal(principal)?;
         let relay = RelayClient::loopback(relay, RELAY_TIMEOUT)?;
@@ -322,6 +415,10 @@ impl Participant {
             welcome_cursor: 0,
             own_digests: Vec::new(),
             pending: None,
+            pq_key: Some(pq_key),
+            pq_policy: PqPolicy::Off,
+            pq_verified: Vec::new(),
+            pq_pins: Vec::new(),
         };
         participant.save()?;
         Ok(participant)
@@ -354,9 +451,21 @@ impl Participant {
         let member = Member::restore(&saved.principal, seed, entries, saved.group_id.as_deref())?;
         if member.has_pending_commit() != saved.pending_commit.is_some()
             || saved.own_digests.len() > MAX_OWN_DIGESTS
+            || saved.pq_pins.len() > MAX_PINS
         {
             return Err(StoreError::Corrupt.into());
         }
+        let pq_key = saved
+            .pq_key_file
+            .as_deref()
+            .map(PqKey::from_key_file)
+            .transpose()
+            .map_err(|_| StoreError::Corrupt)?;
+        // State written before this policy existed holds a group created without it.
+        let pq_policy = match saved.pq_policy.as_deref() {
+            None => PqPolicy::Off,
+            Some(name) => PqPolicy::from_name(name).ok_or(StoreError::Corrupt)?,
+        };
         Ok(Self {
             dir,
             seed,
@@ -367,6 +476,10 @@ impl Participant {
             welcome_cursor: saved.welcome_cursor,
             own_digests: saved.own_digests.clone(),
             pending: saved.pending_commit.clone(),
+            pq_key,
+            pq_policy,
+            pq_verified: saved.pq_verified.clone(),
+            pq_pins: saved.pq_pins.clone(),
         })
     }
 
@@ -388,6 +501,16 @@ impl Participant {
             own_digests: self.own_digests.clone(),
             pending_commit: self.pending.clone(),
             storage,
+            pq_key_file: self
+                .pq_key
+                .as_ref()
+                .map(|key| key.to_key_file().as_str().to_owned()),
+            pq_policy: self
+                .group_id
+                .as_ref()
+                .map(|_| self.pq_policy.name().to_owned()),
+            pq_verified: self.pq_verified.clone(),
+            pq_pins: self.pq_pins.clone(),
         };
         let saved = self.dir.save(&state);
         state.wipe();
@@ -429,7 +552,57 @@ impl Participant {
             members: self.member.members()?,
             safety_number: self.member.safety_number()?,
             pending_proposals: self.member.has_pending_proposals(),
+            pq: PqView {
+                policy: self.pq_policy,
+                verified: self.pq_verified.clone(),
+                unverified: self.unverified()?,
+            },
         }))
+    }
+
+    fn is_verified(&self, leaf: &RosterEntry) -> bool {
+        let key = hex(&leaf.signature_key);
+        self.pq_verified.iter().any(|verified| {
+            verified.leaf == leaf.leaf
+                && verified.principal == leaf.principal
+                && verified.mls_signature_key == key
+        })
+    }
+
+    /// Other members without a verified attestation, in leaf order.
+    fn unverified(&self) -> Result<Vec<String>, Failure> {
+        let own = self.member.own_leaf()?;
+        Ok(self
+            .member
+            .roster()?
+            .into_iter()
+            .filter(|leaf| leaf.leaf != own && !self.is_verified(leaf))
+            .map(|leaf| leaf.principal)
+            .collect())
+    }
+
+    /// Keep only verifications whose leaf is unchanged and whose principal was not just added.
+    fn prune_verified(&mut self, added: &[String]) -> Result<(), Failure> {
+        let roster = if self.member.is_active() {
+            self.member.roster()?
+        } else {
+            Vec::new()
+        };
+        self.pq_verified.retain(|verified| {
+            !added.contains(&verified.principal)
+                && roster.iter().any(|leaf| {
+                    leaf.leaf == verified.leaf
+                        && leaf.principal == verified.principal
+                        && hex(&leaf.signature_key) == verified.mls_signature_key
+                })
+        });
+        Ok(())
+    }
+
+    /// Whether merging a Commit that added `added` leaves an attestation for this participant
+    /// to send.
+    fn attestation_due(&self, added: &[String]) -> bool {
+        !added.is_empty() && self.pq_policy == PqPolicy::Required && self.member.is_active()
     }
 
     /// The staged Commit whose relay outcome is not yet recorded, with its exact bytes.
@@ -451,7 +624,127 @@ impl Participant {
             }),
             cursor: self.cursor,
             welcome_cursor: self.welcome_cursor,
+            pq_key: self.pq_key.as_ref().map(|key| PqKeyView {
+                alg: key.alg().to_owned(),
+                key_id: key.key_id().to_owned(),
+            }),
+            pq_pins: self.pq_pins.clone(),
         })
+    }
+
+    /// Record the post-quantum `key_id` expected for `principal`, replacing any earlier pin.
+    ///
+    /// Learn the `key_id` out of band, for example from a seal or a Town Square post signed with
+    /// that key. Verifications under another key for that principal are dropped. Returns the
+    /// replaced pin.
+    pub fn pin(&mut self, principal: &str, key_id: &str) -> Result<Option<SavedPin>, Failure> {
+        validate_principal(principal)?;
+        if !pq::is_key_id(key_id) {
+            return Err(PqError::KeyIdInvalid.into());
+        }
+        let previous = self
+            .pq_pins
+            .iter()
+            .position(|pin| pin.principal == principal)
+            .map(|index| self.pq_pins.remove(index));
+        if self.pq_pins.len() >= MAX_PINS {
+            if let Some(previous) = previous {
+                self.pq_pins.push(previous);
+            }
+            return Err(Failure::TooManyPins);
+        }
+        self.pq_pins.push(SavedPin {
+            principal: principal.to_owned(),
+            key_id: key_id.to_owned(),
+            source: "expected".to_owned(),
+        });
+        self.pq_verified
+            .retain(|verified| verified.principal != principal || verified.key_id == key_id);
+        self.save()?;
+        Ok(previous)
+    }
+
+    fn require_key_for(&self, policy: PqPolicy) -> Result<(), Failure> {
+        if policy == PqPolicy::Required && self.pq_key.is_none() {
+            return Err(PqError::KeyMissing.into());
+        }
+        Ok(())
+    }
+
+    /// Post this participant's attestation for the current epoch.
+    ///
+    /// It is sent even while other members are unverified: it tells them nothing they cannot
+    /// already read, and they need it to verify this participant.
+    pub fn attest(&mut self) -> Result<Sent, Failure> {
+        let group_id = self.ready_to_send()?;
+        let key = self.pq_key.as_ref().ok_or(PqError::KeyMissing)?;
+        let exported = self
+            .member
+            .export_secret(pq::EXPORTER_LABEL, pq::EXPORTER_BYTES)?;
+        let signature_key = self.member.identity().public_key();
+        let binding = Binding {
+            group_id: &group_id,
+            suite: self.member.suite()?.id(),
+            epoch: self.member.epoch()?,
+            principal: self.member.principal(),
+            mls_signature_key: &signature_key,
+            exported: &exported,
+        };
+        let message = pq::attest(key, &binding)?;
+        self.send_bytes(&message)
+    }
+
+    /// Check an attestation from `sender_leaf` and record its key.
+    fn check_attestation(
+        &mut self,
+        sender_leaf: Option<RosterEntry>,
+        epoch: u64,
+        plaintext: &[u8],
+    ) -> Result<(RosterEntry, pq::Verified, String), Failure> {
+        let leaf = sender_leaf.ok_or(PqError::AttestationInvalid)?;
+        if epoch != self.member.epoch()? {
+            return Err(PqError::AttestationInvalid.into());
+        }
+        let group_id = self.group_id()?;
+        let exported = self
+            .member
+            .export_secret(pq::EXPORTER_LABEL, pq::EXPORTER_BYTES)?;
+        let binding = Binding {
+            group_id: &group_id,
+            suite: self.member.suite()?.id(),
+            epoch,
+            principal: &leaf.principal,
+            mls_signature_key: &leaf.signature_key,
+            exported: &exported,
+        };
+        let verified = pq::verify(plaintext, &binding)?;
+        let pin = match self
+            .pq_pins
+            .iter()
+            .find(|pin| pin.principal == leaf.principal)
+        {
+            Some(pin) if pin.key_id != verified.key_id => return Err(PqError::KeyMismatch.into()),
+            Some(pin) => pin.source.clone(),
+            None if self.pq_pins.len() >= MAX_PINS => return Err(Failure::TooManyPins),
+            None => {
+                self.pq_pins.push(SavedPin {
+                    principal: leaf.principal.clone(),
+                    key_id: verified.key_id.clone(),
+                    source: "first_seen".to_owned(),
+                });
+                "first_seen".to_owned()
+            }
+        };
+        self.pq_verified.retain(|known| known.leaf != leaf.leaf);
+        self.pq_verified.push(SavedVerified {
+            leaf: leaf.leaf,
+            principal: leaf.principal.clone(),
+            mls_signature_key: hex(&leaf.signature_key),
+            alg: verified.alg.clone(),
+            key_id: verified.key_id.clone(),
+            epoch,
+        });
+        Ok((leaf, verified, pin))
     }
 
     /// Generate one single-use KeyPackage for `suite`, save its private keys, then publish it.
@@ -466,11 +759,19 @@ impl Participant {
 
     /// Create a group using `suite` with this participant as its only member and register its id
     /// on the relay.
-    pub fn create_group(&mut self, group_id: &str, suite: Suite) -> Result<GroupView, Failure> {
+    ///
+    /// Under [`PqPolicy::Required`] this participant must hold a post-quantum identity key.
+    pub fn create_group(
+        &mut self,
+        group_id: &str,
+        suite: Suite,
+        policy: PqPolicy,
+    ) -> Result<GroupView, Failure> {
         if self.group_id.is_some() {
             return Err(ClientError::AlreadyInGroup.into());
         }
         validate_group_id(group_id)?;
+        self.require_key_for(policy)?;
         self.member.create_group(group_id, suite)?;
         if let Err(error) = self.relay.create_group(group_id, suite) {
             self.member.forget_group()?;
@@ -479,6 +780,8 @@ impl Participant {
         self.group_id = Some(group_id.to_owned());
         self.cursor = 0;
         self.own_digests.clear();
+        self.pq_policy = policy;
+        self.pq_verified.clear();
         self.save()?;
         self.group_view()?
             .ok_or_else(|| ClientError::NotInGroup.into())
@@ -616,6 +919,7 @@ impl Participant {
         let pending = self.pending.clone().ok_or(ClientError::NotInGroup)?;
         match self.post_pending()? {
             Posted::Committed(epoch) => {
+                self.prune_verified(&own_added(&pending))?;
                 self.save()?;
                 Ok(Committed {
                     action: pending.action,
@@ -650,10 +954,14 @@ impl Participant {
     }
 
     /// Join the first usable Welcome addressed to this participant.
-    pub fn join(&mut self) -> Result<GroupView, Failure> {
+    ///
+    /// The Welcome alone does not show who built the group: under [`PqPolicy::Required`] every
+    /// other member stays unverified, and sending is refused, until its attestation arrives.
+    pub fn join(&mut self, policy: PqPolicy) -> Result<GroupView, Failure> {
         if self.group_id.is_some() {
             return Err(ClientError::AlreadyInGroup.into());
         }
+        self.require_key_for(policy)?;
         let mut last = Failure::NoWelcome;
         let mut examined = 0;
         'pages: while examined < MAX_WELCOMES_PER_JOIN {
@@ -684,6 +992,8 @@ impl Participant {
                         self.group_id = Some(envelope.group_id);
                         self.cursor = envelope.seq;
                         self.own_digests.clear();
+                        self.pq_policy = policy;
+                        self.pq_verified.clear();
                         self.save()?;
                         return self
                             .group_view()?
@@ -710,10 +1020,26 @@ impl Participant {
     }
 
     /// Encrypt `plaintext`, save the advanced ratchet, then post the ciphertext.
+    ///
+    /// Under [`PqPolicy::Required`] this is refused while any other member is unverified.
     pub fn send(&mut self, plaintext: &[u8]) -> Result<Sent, Failure> {
         if plaintext.len() > MAX_PLAINTEXT_BYTES {
             return Err(Failure::InputTooLarge);
         }
+        if pq::is_attestation(plaintext) {
+            return Err(Failure::ReservedPrefix);
+        }
+        self.ready_to_send()?;
+        if self.pq_policy == PqPolicy::Required {
+            let unverified = self.unverified()?;
+            if !unverified.is_empty() {
+                return Err(Failure::PqUnverified(unverified));
+            }
+        }
+        self.send_bytes(plaintext)
+    }
+
+    fn send_bytes(&mut self, plaintext: &[u8]) -> Result<Sent, Failure> {
         let group_id = self.ready_to_send()?;
         self.member.retract_leave()?;
         if self.member.has_pending_proposals() {
@@ -760,6 +1086,7 @@ impl Participant {
                 self.member.forget_group()?;
                 self.group_id = None;
                 self.own_digests.clear();
+                self.pq_verified.clear();
                 self.save()?;
                 Ok(Left {
                     group_id,
@@ -777,37 +1104,72 @@ impl Participant {
     }
 
     fn apply(&mut self, seq: u64, kind: String, blob: Result<Vec<u8>, ClientError>) -> Event {
-        match blob.and_then(|bytes| self.member.process(&bytes)) {
-            Ok(Incoming::Application {
+        let rejected = |kind: String, code: &str| Event::Rejected {
+            seq,
+            kind: if crate::is_plain_label(&kind) {
+                kind
+            } else {
+                "unrecognized".to_owned()
+            },
+            code: code.to_owned(),
+        };
+        let processed = match blob.and_then(|bytes| self.member.process_detailed(&bytes)) {
+            Ok(processed) => processed,
+            Err(error) => return rejected(kind, error.code()),
+        };
+        let Processed {
+            incoming,
+            sender_leaf,
+            added,
+        } = processed;
+        match incoming {
+            Incoming::Application {
+                sender: _,
+                epoch,
+                plaintext,
+            } if pq::is_attestation(&plaintext) => {
+                match self.check_attestation(sender_leaf, epoch, &plaintext) {
+                    Ok((leaf, verified, pin)) => Event::PqAttestation {
+                        seq,
+                        sender: leaf.principal,
+                        epoch,
+                        alg: verified.alg,
+                        key_id: verified.key_id,
+                        pin,
+                    },
+                    Err(error) => rejected(kind, error.code()),
+                }
+            }
+            Incoming::Application {
                 sender,
                 epoch,
                 plaintext,
-            }) => Event::Application {
+            } => Event::Application {
                 seq,
                 sender,
                 epoch,
                 plaintext,
+                sender_pq_verified: sender_leaf.is_some_and(|leaf| self.is_verified(&leaf)),
             },
-            Ok(Incoming::Commit {
+            Incoming::Commit {
                 epoch,
                 removed_self,
-            }) => Event::Commit {
-                seq,
-                epoch,
-                removed_self,
-            },
-            Ok(Incoming::LeaveProposal { sender, epoch }) => {
+            } => {
+                let added: Vec<String> =
+                    added.into_iter().map(|(principal, _)| principal).collect();
+                if let Err(error) = self.prune_verified(&added) {
+                    return rejected(kind, error.code());
+                }
+                Event::Commit {
+                    seq,
+                    epoch,
+                    removed_self,
+                    added,
+                }
+            }
+            Incoming::LeaveProposal { sender, epoch } => {
                 Event::LeaveProposal { seq, sender, epoch }
             }
-            Err(error) => Event::Rejected {
-                seq,
-                kind: if crate::is_plain_label(&kind) {
-                    kind
-                } else {
-                    "unrecognized".to_owned()
-                },
-                code: error.code().to_owned(),
-            },
         }
     }
 
@@ -823,6 +1185,7 @@ impl Participant {
         let mut removed = false;
         let mut settlement = self.pending.as_ref().map(|_| Settlement::Kept);
         let mut resubmits = 0;
+        let mut added_now: Vec<String> = Vec::new();
         'settle: loop {
             loop {
                 if events.len() >= MAX_EVENTS_PER_RECEIVE {
@@ -855,7 +1218,11 @@ impl Participant {
                             .is_some_and(|pending| pending.commit_sha256 == envelope.blob_sha256);
                         if own_commit && envelope.kind == "commit" {
                             let epoch = self.member.confirm_commit()?;
-                            self.pending = None;
+                            if let Some(pending) = self.pending.take() {
+                                let added = own_added(&pending);
+                                self.prune_verified(&added)?;
+                                added_now.extend(added);
+                            }
                             settlement = Some(Settlement::Committed);
                             events.push(Event::OwnCommit {
                                 seq: envelope.seq,
@@ -865,6 +1232,9 @@ impl Participant {
                         continue;
                     }
                     let event = self.apply(envelope.seq, envelope.kind, blob);
+                    if let Event::Commit { added, .. } = &event {
+                        added_now.extend(added.iter().cloned());
+                    }
                     if matches!(event, Event::Commit { .. })
                         && let Some(pending) = self.pending.take()
                     {
@@ -895,8 +1265,13 @@ impl Participant {
                 break;
             }
             resubmits += 1;
+            let staged = self.pending.as_ref().map(own_added).unwrap_or_default();
             match self.post_pending()? {
-                Posted::Committed(_) => settlement = Some(Settlement::Committed),
+                Posted::Committed(_) => {
+                    self.prune_verified(&staged)?;
+                    added_now.extend(staged);
+                    settlement = Some(Settlement::Committed);
+                }
                 Posted::Refused(_) => settlement = Some(Settlement::Discarded),
                 Posted::Unknown(_) => break,
                 // The epoch moved: read on to learn which Commit took it.
@@ -908,6 +1283,7 @@ impl Participant {
             self.group_id = None;
             self.pending = None;
             self.own_digests.clear();
+            self.pq_verified.clear();
         }
         self.save()?;
         Ok(Received {
@@ -915,6 +1291,7 @@ impl Participant {
             more,
             settlement,
             group: self.group_view()?,
+            attestation_due: self.attestation_due(&added_now),
         })
     }
 }
