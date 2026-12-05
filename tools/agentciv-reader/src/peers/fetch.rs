@@ -52,7 +52,8 @@ impl Resolver for SystemResolver {
 
 /// The only names the HTTPS client may connect to: those resolved and checked by this
 /// adapter, at the addresses checked. Any other name fails, so the client never resolves a
-/// name on its own.
+/// name on its own. Each address carries port 0, so the connector always uses the port of the
+/// URL being fetched, and one name may serve origins on several ports.
 #[derive(Clone, Default)]
 struct Pinned(Arc<Mutex<BTreeMap<String, Vec<SocketAddr>>>>);
 
@@ -76,8 +77,9 @@ struct Public {
     policy: PublicHttps,
     resolver: Arc<dyn Resolver>,
     pinned: Pinned,
-    /// Each host's checked addresses, or why it has none. Never looked up twice in one run.
-    hosts: BTreeMap<String, std::result::Result<Vec<SocketAddr>, FetchError>>,
+    /// Each host's checked addresses, or why it has none. Never looked up twice in one run,
+    /// whatever port an origin on it names.
+    hosts: BTreeMap<String, std::result::Result<Vec<IpAddr>, FetchError>>,
     client: Option<std::result::Result<Client, FetchError>>,
     resolutions: usize,
     #[cfg(test)]
@@ -248,20 +250,22 @@ impl HttpFetcher {
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(FetchError::Resolution),
         };
         let public = self.public.as_mut().ok_or(FetchError::InvalidEndpoint)?;
+        #[cfg(test)]
         let answer = answer.map(|addresses| {
             addresses
                 .into_iter()
-                .map(|address| {
-                    #[cfg(test)]
-                    let address = public.dial.unwrap_or(address);
-                    SocketAddr::new(address, port)
-                })
+                .map(|address| public.dial.unwrap_or(address))
                 .collect::<Vec<_>>()
         });
         if let Ok(addresses) = &answer
             && let Ok(mut pinned) = public.pinned.0.lock()
         {
-            pinned.insert(host.to_owned(), addresses.clone());
+            // Port 0: the connector then dials the port of the URL, explicit or default.
+            let dialed = addresses
+                .iter()
+                .map(|address| SocketAddr::new(*address, 0))
+                .collect();
+            pinned.insert(host.to_owned(), dialed);
         }
         let result = answer.as_ref().map(|_| ()).map_err(|error| *error);
         public.hosts.insert(host.to_owned(), answer);
@@ -316,13 +320,16 @@ impl HttpFetcher {
             .public
             .as_ref()
             .is_some_and(|public| public.policy.permits(origin));
-        if !permitted {
+        // The URL must name the checked host itself and its port. A host the URL parser reads
+        // as an address literal would be dialed without the checked resolution.
+        let named = parsed.domain() == Some(host) && parsed.port_or_known_default() == Some(port);
+        if !permitted || !named {
             return Err(FetchError::InvalidEndpoint);
         }
         let host = host.to_owned();
         self.resolve(&host, port)?;
         let client = self.public_client()?;
-        let pinned: Vec<SocketAddr> = self
+        let pinned: Vec<IpAddr> = self
             .public
             .as_ref()
             .and_then(|public| public.hosts.get(&host))
@@ -337,10 +344,10 @@ impl HttpFetcher {
             .timeout(timeout)
             .send()
             .map_err(|error| self.send_failure(&error))?;
-        // The connection must have gone to an address this adapter checked.
+        // The connection must have gone to an address this adapter checked, at this port.
         if !response
             .remote_addr()
-            .is_some_and(|remote| pinned.contains(&remote))
+            .is_some_and(|remote| pinned.contains(&remote.ip()) && remote.port() == port)
         {
             return Err(FetchError::AddressRefused);
         }

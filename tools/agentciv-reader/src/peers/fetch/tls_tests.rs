@@ -726,3 +726,56 @@ fn a_webfinger_query_to_a_public_origin_follows_the_public_rules() {
     );
     assert_eq!(server.connections(), 1);
 }
+
+#[test]
+fn one_name_on_two_ports_is_resolved_once_and_each_port_reaches_its_own_room() {
+    // Two rooms on one name, told apart by port. The name is looked up once, and each
+    // origin's request goes to its own port, never to the port of the first lookup.
+    let first = TlsServer::start(Identity::Test, |_| json_response(b"{\"room\":1}"));
+    let second = TlsServer::start(Identity::Test, |_| json_response(b"{\"room\":2}"));
+    let resolver = Scripted::public();
+    let mut fetcher = fetcher(resolver.clone());
+    for _ in 0..2 {
+        assert_eq!(
+            fetcher
+                .fetch(&format!("{}/", first.origin("alpha.example")), 1024)
+                .unwrap(),
+            b"{\"room\":1}"
+        );
+        assert_eq!(
+            fetcher
+                .fetch(&format!("{}/", second.origin("alpha.example")), 1024)
+                .unwrap(),
+            b"{\"room\":2}"
+        );
+    }
+    assert_eq!(resolver.calls(), 1);
+    assert_eq!((first.seen().len(), second.seen().len()), (2, 2));
+}
+
+#[test]
+fn a_name_the_url_parser_reads_as_an_ipv4_address_is_never_contacted() {
+    // WHATWG URL parsing reads a host whose last label is a number, hex included, as an IPv4
+    // address, which would be dialed without the checked resolution. Such a name is refused
+    // before any lookup or connection.
+    let server = TlsServer::start(Identity::Test, |_| {
+        response("200 OK", "application/jrd+json", b"{\"links\":[]}")
+    });
+    let resolver = Scripted::public();
+    let mut fetcher = fetcher(resolver.clone());
+    for host in ["127.0.0.0x1", "0x7f.0x1", "127.0.0.0x01", "a.0x"] {
+        let origin = format!("https://{host}:{}", server.port);
+        assert_eq!(
+            fetcher.fetch_webfinger(&origin, "civ:a", 1024),
+            Err(FetchError::InvalidEndpoint),
+            "{origin}"
+        );
+        assert_eq!(
+            fetcher.fetch(&format!("{origin}/"), 1024),
+            Err(FetchError::InvalidEndpoint),
+            "{origin}"
+        );
+    }
+    assert_eq!(resolver.calls(), 0);
+    assert_eq!(server.connections(), 0);
+}
