@@ -86,6 +86,13 @@ pub enum FileSealError {
     /// The release key set lists no active key, so nothing can satisfy it.
     NoActiveReleaseKey,
     SealSetMemberCount,
+    /// The verifier's key set copy parsed, but a statement or seal it names did not verify.
+    ReleaseKeySetUnverified,
+    /// The newer key set does not extend the verifier's earlier copy under the succession rule.
+    ReleaseKeySetNotASuccessor,
+    /// A stated trusted time, refresh time, or decision time is not canonical, or the trusted
+    /// time is later than the decision time.
+    InvalidTrustTime,
     /// A shared seal check failed with this code (JSON, base64, lengths, `key_id`, signature).
     Seal(SealError),
     /// Issuing failed with this code.
@@ -110,6 +117,9 @@ impl FileSealError {
             Self::InvalidReleaseKeySet => "invalid_release_key_set",
             Self::NoActiveReleaseKey => "release_key_set_has_no_active_key",
             Self::SealSetMemberCount => "seal_set_member_count",
+            Self::ReleaseKeySetUnverified => "release_key_set_unverified",
+            Self::ReleaseKeySetNotASuccessor => "release_key_set_not_a_successor",
+            Self::InvalidTrustTime => "invalid_trust_time",
             Self::Seal(error) => error.code(),
             Self::Issue(error) => error.code(),
         }

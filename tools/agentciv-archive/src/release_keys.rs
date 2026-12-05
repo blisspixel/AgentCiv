@@ -115,7 +115,6 @@ struct KeyStatement {
     key: StatementKey,
     created_at: String,
     #[serde(default)]
-    #[allow(dead_code)]
     reason: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
@@ -374,6 +373,9 @@ pub struct ReleaseKeyReport {
     pub introducer_key_ids: Vec<String>,
     /// `not_revoked`, `revoked_without_statement`, `statement_verified`, or `failed`.
     pub revocation: String,
+    /// The `reason` of a verified revocation statement (`key_compromise`, `key_loss`,
+    /// `superseded`, or `unspecified`), otherwise `null`.
+    pub revocation_reason: Option<String>,
     pub error: Option<String>,
 }
 
@@ -482,17 +484,20 @@ fn check_transition<V: SealVerifier + ?Sized>(
     Ok(introducers)
 }
 
+/// A revocation outcome and, for a verified statement, its reason.
+type Revocation = (&'static str, Option<String>);
+
 fn check_revocation<V: SealVerifier + ?Sized>(
     key: &ReleaseKey,
     all: &[ReleaseKey],
     load: &dyn Fn(&str) -> Option<String>,
     verifier: &V,
-) -> Result<&'static str, &'static str> {
+) -> Result<Revocation, &'static str> {
     if key.status != ReleaseKeyStatus::Revoked {
-        return Ok(REVOCATION_NOT_REVOKED);
+        return Ok((REVOCATION_NOT_REVOKED, None));
     }
     let Some(path) = key.revocation.as_deref() else {
-        return Ok(REVOCATION_WITHOUT_STATEMENT);
+        return Ok((REVOCATION_WITHOUT_STATEMENT, None));
     };
     let text = load(path).ok_or("revocation_statement_missing")?;
     let statement = parse_statement(&text, "revoke")?;
@@ -509,7 +514,7 @@ fn check_revocation<V: SealVerifier + ?Sized>(
     if !sealed {
         return Err("revocation_statement_not_sealed");
     }
-    Ok(REVOCATION_VERIFIED)
+    Ok((REVOCATION_VERIFIED, statement.reason))
 }
 
 /// Verify a release key set and the statements it names. `load` returns the text of a file
@@ -551,7 +556,13 @@ pub fn verify_release_key_set<V: SealVerifier + ?Sized>(
             }
             .to_owned(),
             introducer_key_ids: introduction.unwrap_or_default(),
-            revocation: revocation.unwrap_or(CHECK_FAILED).to_owned(),
+            revocation_reason: revocation
+                .as_ref()
+                .ok()
+                .and_then(|(_, reason)| reason.clone()),
+            revocation: revocation
+                .map_or(CHECK_FAILED, |(outcome, _)| outcome)
+                .to_owned(),
             error,
         });
     }

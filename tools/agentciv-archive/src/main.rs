@@ -2,6 +2,7 @@ mod peer_list_cli;
 mod request_cli;
 mod rotation_cli;
 
+use agentciv_archive::issue::canonical_utc;
 use agentciv_archive::issue::files::{
     OWNER_ONLY_ENFORCED, ensure_absent, read_key_file, write_new,
 };
@@ -20,8 +21,8 @@ use agentciv_archive::{
 };
 use agentciv_archive::{
     FileSealError, FileSealExpectation, FileSealOptions, FileSealPurpose, MAX_SUBJECT_BYTES,
-    issue_file_seal, parse_release_key_set, verify_file_seal, verify_file_seal_set,
-    verify_release_key_set,
+    ReleaseTrustInputs, TrustResult, decide_release_trust, issue_file_seal, parse_release_key_set,
+    verify_file_seal, verify_file_seal_set, verify_release_key_set,
 };
 use serde_json::{Value, json};
 use std::fs::File;
@@ -30,7 +31,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST] [--expect-origin ORIGIN] | sign-peer-list DRAFT KEYFILE --out LIST [--now TIME] [--previous LIST] | verify-room-key-rotations FILE [--now TIME] [--trusted-key-id HEX]... [--current-key-id HEX]... [--previous FILE] [--expect-origin ORIGIN] | sign-room-key-rotation DRAFT KEYFILE --out FILE [--now TIME] [--previous FILE] [--commit-next-key PUBKEYFILE]... [--commit-digest-alg sha256|sha3-256] | verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]... | keygen [--alg ALG] --out KEYFILE | sign-request KEYFILE --method METHOD --url URL --world WORLD [--body FILE] [--origin ORIGIN] [--ts SECONDS] [--nonce HEX] | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | seal-file FILE KEYFILE --out SEAL [FILE-OPTIONS] [--sealed-at YYYY-MM-DDTHH:MM:SSZ] [--signer-note TEXT] | verify-file-seal FILE SEAL --trusted-key-id KEYID [--trusted-key-id KEYID]... [FILE-OPTIONS] | verify-file-seal-set FILE --keys KEYSET --member SEAL [--member SEAL]... [FILE-OPTIONS] | verify-release-keys DIRECTORY | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nFILE-OPTIONS: --purpose agentciv-release-manifest (default) or agentciv-release-key-statement, --name NAME (default: the file name of FILE)\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), slh-dsa-sha2-128s (needs pq-seal), ed25519\nOptions: --help, --version";
+const USAGE: &str = "usage: agentciv-archive export SNAPSHOT PERMIT | validate BUNDLE | inspect BUNDLE | root-digest BUNDLE | inspect-seal BUNDLE SEAL [POLICY] | verify-seal BUNDLE SEAL [POLICY] | verify-seal-chain BUNDLE POLICY SEAL [RENEWAL...] | verify-peer-list LIST [--now TIME] [--trusted-key-id HEX]... [--previous LIST] [--expect-origin ORIGIN] | sign-peer-list DRAFT KEYFILE --out LIST [--now TIME] [--previous LIST] | verify-room-key-rotations FILE [--now TIME] [--trusted-key-id HEX]... [--current-key-id HEX]... [--previous FILE] [--expect-origin ORIGIN] | sign-room-key-rotation DRAFT KEYFILE --out FILE [--now TIME] [--previous FILE] [--commit-next-key PUBKEYFILE]... [--commit-digest-alg sha256|sha3-256] | verify-seal-set BUNDLE POLICY --member SEAL [RENEWAL...] [--member SEAL [RENEWAL...]]... | keygen [--alg ALG] --out KEYFILE | sign-request KEYFILE --method METHOD --url URL --world WORLD [--body FILE] [--origin ORIGIN] [--ts SECONDS] [--nonce HEX] | seal BUNDLE KEYFILE --out SEAL [ISSUE-OPTIONS] | renew BUNDLE KEYFILE PRIOR --out RENEWAL [ISSUE-OPTIONS] | seal-file FILE KEYFILE --out SEAL [FILE-OPTIONS] [--sealed-at YYYY-MM-DDTHH:MM:SSZ] [--signer-note TEXT] | verify-file-seal FILE SEAL --trusted-key-id KEYID [--trusted-key-id KEYID]... [FILE-OPTIONS] | verify-file-seal-set FILE --keys KEYSET --member SEAL [--member SEAL]... [FILE-OPTIONS] | verify-release-keys DIRECTORY | decide-release-trust FILE --key-dir DIRECTORY [--member SEAL]... [--now TIME] [--trusted-time TIME] [--keys-valid-until TIME] [--previous-keys KEYSET] [FILE-OPTIONS] | demo\nISSUE-OPTIONS: --sealed-at YYYY-MM-DDTHH:MM:SSZ, --signer-note TEXT, --time-anchor ANCHOR.json\nFILE-OPTIONS: --purpose agentciv-release-manifest (default) or agentciv-release-key-statement, --name NAME (default: the file name of FILE)\nALG: ed25519+ml-dsa-65 (default, needs pq-seal), ml-dsa-65 (needs pq-seal), slh-dsa-sha2-128s (needs pq-seal), ed25519\nOptions: --help, --version";
 
 fn read_bounded(path: &str, max_bytes: usize, too_large: &'static str) -> Result<String> {
     let mut bytes = Vec::new();
@@ -511,13 +512,25 @@ fn verify_file_set(args: &[String]) -> Result<Outcome> {
 }
 
 /// `verify-release-keys DIRECTORY`: check `DIRECTORY/keyset.json` and the statements and seals
-/// it names. The paths a key set may name are fixed by its schema to plain file names under
-/// `transitions/` and `revocations/`.
+/// it names.
 fn release_keys(args: &[String]) -> Result<Outcome> {
     let [directory] = args else {
         return Err(USAGE);
     };
-    let directory = Path::new(directory);
+    let (keyset, load) = key_directory(Path::new(directory))?;
+    let report = verify_release_key_set(&keyset, &load, &DefaultSealVerifier)
+        .map_err(FileSealError::code)?;
+    let valid = report.valid;
+    Ok((
+        serde_json::to_value(report).map_err(|_| "serialization_failed")?,
+        valid,
+    ))
+}
+
+/// Read `DIRECTORY/keyset.json` and return it with a loader for the files it names. The paths a
+/// key set may name are fixed by its schema to plain file names under `transitions/` and
+/// `revocations/`.
+fn key_directory(directory: &Path) -> Result<(String, impl Fn(&str) -> Option<String> + '_)> {
     let keyset = read_bounded(
         directory
             .join("keyset.json")
@@ -534,12 +547,91 @@ fn release_keys(args: &[String]) -> Result<Outcome> {
         )
         .ok()
     };
-    let report = verify_release_key_set(&keyset, &load, &DefaultSealVerifier)
-        .map_err(FileSealError::code)?;
-    let valid = report.valid;
+    Ok((keyset, load))
+}
+
+fn trust_time(options: &[(String, String)], name: &str) -> Result<Option<i64>> {
+    single(options, name)?
+        .map(|text| canonical_utc(text).ok_or(FileSealError::InvalidTrustTime.code()))
+        .transpose()
+}
+
+/// `decide-release-trust FILE --key-dir DIRECTORY [--member SEAL]... [--now T] [--trusted-time T]
+/// [--keys-valid-until T] [--previous-keys KEYSET] [--purpose P] [--name NAME]`
+///
+/// Every trust input comes from the command line, never from the seals or the file. Exits 0
+/// only when the file is currently authorized.
+fn decide_trust(args: &[String]) -> Result<Outcome> {
+    let (positional, options) = parse_options(
+        args,
+        &[
+            "--key-dir",
+            "--member",
+            "--now",
+            "--trusted-time",
+            "--keys-valid-until",
+            "--previous-keys",
+            "--purpose",
+            "--name",
+        ],
+    )?;
+    let [file] = positional.as_slice() else {
+        return Err(USAGE);
+    };
+    let directory = single(&options, "--key-dir")?.ok_or(USAGE)?;
+    let members = values(&options, "--member");
+    if members.len() > MAX_SEAL_SET_MEMBERS {
+        return Err(FileSealError::SealSetMemberCount.code());
+    }
+    let (purpose, subject_name) = file_expectation(file, &options)?;
+    let now = match trust_time(&options, "--now")? {
+        Some(seconds) => seconds,
+        None => now_seconds()?,
+    };
+    let trusted_time = trust_time(&options, "--trusted-time")?;
+    let keys_valid_until = trust_time(&options, "--keys-valid-until")?;
+    let previous = single(&options, "--previous-keys")?
+        .map(|path| {
+            read_bounded(
+                path,
+                MAX_RELEASE_KEY_SET_BYTES,
+                FileSealError::InvalidReleaseKeySet.code(),
+            )
+        })
+        .transpose()?;
+    let (keyset, load) = key_directory(Path::new(directory))?;
+    let seals = members
+        .iter()
+        .map(|path| read_seal(path))
+        .collect::<Result<Vec<_>>>()?;
+    let seal_refs: Vec<&str> = seals.iter().map(String::as_str).collect();
+    let report = decide_release_trust(
+        &read_subject(file)?,
+        &seal_refs,
+        &FileSealExpectation {
+            purpose,
+            subject_name,
+        },
+        &ReleaseTrustInputs {
+            keyset: &keyset,
+            load: &load,
+            previous_keyset: previous.as_deref(),
+            now,
+            trusted_time,
+            keys_valid_until,
+        },
+        &DefaultSealVerifier,
+    )
+    .map_err(FileSealError::code)?;
+    let authorized = matches!(
+        report.result,
+        TrustResult::ValidUnanchored
+            | TrustResult::ValidAtTrustedTime
+            | TrustResult::RecoveredAfterLoss
+    );
     Ok((
         serde_json::to_value(report).map_err(|_| "serialization_failed")?,
-        valid,
+        authorized,
     ))
 }
 
@@ -579,6 +671,7 @@ fn run(args: &[String]) -> Result<Outcome> {
         [command, rest @ ..] if command == "verify-file-seal" => verify_file(rest),
         [command, rest @ ..] if command == "verify-file-seal-set" => verify_file_set(rest),
         [command, rest @ ..] if command == "verify-release-keys" => release_keys(rest),
+        [command, rest @ ..] if command == "decide-release-trust" => decide_trust(rest),
         [command] if command == "demo" => {
             let mut report = inspect(include_str!(
                 "../../../conformance/fixtures/valid/archive-bundle.json"
