@@ -1002,6 +1002,36 @@ fn generate_prerotation(cases: &mut Vec<Case>, keys: [&SealKey; 5]) {
     .fails("rotation_commitment_dropped");
     case.previous = Some("valid-committed-first");
     cases.push(case);
+    // Whoever holds e2 skips sequence 2, which the caller's kept commitment binds, and starts
+    // the offered document at sequence 3 with e2 still in the previous set.
+    let skipped = sign_all(
+        document(vec![committing(
+            3,
+            SECOND,
+            &[e2],
+            &[e5],
+            commitment(sha2, &[e5]),
+        )]),
+        &all,
+    );
+    let mut case = Case::new(
+        "commitment-skipped-against-previous",
+        "the caller kept committed statement 1; the offered document starts at 3, so 2 is unseen",
+        &skipped,
+    )
+    .fails("rotation_sequence_gap");
+    case.trusted = ids(&[e2]);
+    case.previous = Some("valid-committed-first");
+    cases.push(case);
+    let unlinked = sign_all(document(vec![statement(2, SECOND, &[e4], &[e5])]), &all);
+    let mut case = Case::new(
+        "chain-break-against-previous",
+        "statement 2 replaces e4, but the caller's kept statement 1 moved the room to e2",
+        &unlinked,
+    )
+    .fails("rotation_chain_break");
+    case.previous = Some("valid-first-rotation");
+    cases.push(case);
 }
 
 #[cfg(feature = "pq-seal")]
@@ -1124,7 +1154,7 @@ fn recorded_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
         .cloned()
         .collect();
     assert_eq!(recorded_cases, generated.cases);
-    assert_eq!(file["cases"].as_array().unwrap().len(), 51);
+    assert_eq!(file["cases"].as_array().unwrap().len(), 53);
 }
 
 fn case_input(case: &Value) -> String {
@@ -1459,6 +1489,60 @@ fn a_previous_document_must_parse_and_name_the_same_room() {
     let same: &'static str = Box::leak(chain.clone().into_boxed_str());
     let report = verify_room_key_rotations_with_default_verifier(&chain, &options(same)).unwrap();
     assert!(report.rollback_checked);
+}
+
+/// Deterministic mutation sweep: truncations and single-byte changes spread over a committed
+/// chain, as the offered document and as the caller's previous one, must return a result and
+/// never panic. A changed byte must not leave the document valid with other signed content.
+/// `STRIDE` keeps the sweep quick in debug builds; with `STRIDE = 1` it covers every position.
+#[test]
+fn mutated_documents_never_panic_or_verify_as_the_original() {
+    const STRIDE: usize = 47;
+    let committed = case_text("valid-committed-chain");
+    let first = case_text("valid-committed-first");
+    let original = verify_at(&committed, now()).unwrap();
+    let bytes = committed.as_bytes();
+    let mut mutants: Vec<Vec<u8>> = (0..bytes.len())
+        .step_by(STRIDE)
+        .map(|end| bytes[..end].to_vec())
+        .collect();
+    for index in (0..bytes.len()).step_by(STRIDE) {
+        let mut changed = bytes.to_vec();
+        changed[index] ^= if index % 2 == 0 { 0x01 } else { 0x80 };
+        mutants.push(changed);
+    }
+    for mutant in &mutants {
+        let report = verify_room_key_rotations_bytes(
+            mutant,
+            &RotationOptions {
+                now: now(),
+                previous: Some(&first),
+                ..RotationOptions::default()
+            },
+            &DefaultSealVerifier,
+        );
+        if let Ok(report) = report {
+            let unchanged = report
+                .statements
+                .iter()
+                .zip(&original.statements)
+                .all(|(left, right)| left.content_sha256 == right.content_sha256);
+            assert!(
+                unchanged && report.statements.len() == original.statements.len(),
+                "a changed document verified with other signed content"
+            );
+        }
+        if let Ok(text) = std::str::from_utf8(mutant) {
+            let _ = verify_room_key_rotations_with_default_verifier(
+                &committed,
+                &RotationOptions {
+                    now: now(),
+                    previous: Some(text),
+                    ..RotationOptions::default()
+                },
+            );
+        }
+    }
 }
 
 #[test]

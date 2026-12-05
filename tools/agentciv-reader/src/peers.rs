@@ -457,8 +457,10 @@ impl PeerCache {
     }
 
     /// Replace the cache file through a new sibling file and a rename, so an interrupted
-    /// write leaves the previous cache in place.
+    /// write leaves the previous cache in place. The sibling is created exclusively, so a link
+    /// or file someone else placed at its predictable name is removed, never written through.
     pub fn write(&self, path: &Path) -> Result<()> {
+        use std::io::Write as _;
         let text = self.to_json()?;
         let mut name = path
             .file_name()
@@ -466,7 +468,13 @@ impl PeerCache {
             .to_os_string();
         name.push(format!(".tmp-{}", std::process::id()));
         let temporary = path.with_file_name(name);
-        std::fs::write(&temporary, text.as_bytes())
+        // Removing a link removes the link itself, not the file it names.
+        let _ = std::fs::remove_file(&temporary);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
             .and_then(|()| std::fs::rename(&temporary, path))
             .map_err(|_| {
                 let _ = std::fs::remove_file(&temporary);

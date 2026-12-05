@@ -1773,6 +1773,11 @@ class InputHardeningTests(unittest.TestCase):
             b"Connection: close\r\n\r\n"
         )
         self.assertEqual(status_of(raw_exchange(server, oversized_raw)), 413)
+        # A length past the interpreter's integer digit limit is too large, not a dropped connection.
+        for digits, expected in ((b"9" * 5000, 413), (b"1" + b"0" * 19, 413), (b"0" * 5000 + b"2", 400)):
+            huge_raw = oversized_raw.replace(b"Content-Length: 2000000", b"Content-Length: " + digits)
+            with self.subTest(length=len(digits)):
+                self.assertEqual(status_of(raw_exchange(server, huge_raw)), expected)
         self.assertLess(time.monotonic() - started, 2.0)
         self.assertEqual(len(self.events(server)), 2)
 
@@ -2756,7 +2761,7 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
     def test_every_recorded_vector_gives_its_expected_result(self) -> None:
         cases = rotation_cases()
         by_id = {case["id"]: case for case in cases}
-        self.assertEqual(len(cases), 51)
+        self.assertEqual(len(cases), 53)
         checked = 0
         for case in cases:
             with self.subTest(case=case["id"]):
@@ -2817,7 +2822,7 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
                         self.assertEqual(preimage.decode("utf-8"), signed_object["preimage_utf8"])
                 checked += 1
         if HAS_ED25519_VERIFIER and HAS_PQ_VERIFIERS:
-            self.assertEqual(checked, 51)
+            self.assertEqual(checked, 53)
 
     def test_schema_fixtures(self) -> None:
         paths = sorted(ROTATION_INVALID_FIXTURES.iterdir())
@@ -2846,6 +2851,11 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
             (b"\xff", "invalid_json"),
             (b"[]", "invalid_room_key_rotations_schema"),
             (edited(True, *statement, "sequence"), "invalid_room_key_rotations_schema"),
+            # A commitment whose digest_alg is not a string is a schema refusal, not a TypeError.
+            (edited({"digest_alg": [], "key_count": 1, "digest_hex": "0" * 64}, *statement, "next_key_commitment"),
+             "invalid_room_key_rotations_schema"),
+            (edited({"digest_alg": {}, "key_count": 1, "digest_hex": "0" * 64}, *statement, "next_key_commitment"),
+             "invalid_room_key_rotations_schema"),
             (edited("2026-02-30T00:00:00Z", *statement, "issued_at"), "invalid_room_key_rotations_schema"),
             (edited("1969-12-31T00:00:00Z", *statement, "issued_at"), "invalid_timestamp"),
             (edited("https://commons.example.org:443", "origin"), "non_canonical_origin"),

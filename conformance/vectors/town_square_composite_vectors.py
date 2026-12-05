@@ -230,7 +230,11 @@ def verify_composite(public_key: bytes, signature: bytes, message: bytes, constr
 
 
 def reference_verify(alg: str, public_key: bytes, signature: bytes, message: bytes) -> bool:
-    """The Worker's signature check: strict Ed25519, pure ML-DSA-65 with an empty context, or the composite."""
+    """The Worker's signature check: pure ML-DSA-65 with an empty context, the composite, or Ed25519.
+
+    This reference applies strict Ed25519 to a pure `ed25519` key as well. The Worker applies its
+    strict checks only to the composite's Ed25519 component; a pure `ed25519` key keeps the
+    runtime's WebCrypto verification (docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md)."""
     if alg == COMPOSITE:
         return verify_composite(public_key, signature, message)
     if alg == "ml-dsa-65":

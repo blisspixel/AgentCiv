@@ -557,9 +557,23 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
         if previous.origin != document.origin || previous.world_id != document.world_id {
             return Err(RotationError::PreviousPublisherMismatch);
         }
-        let previous_last = previous.rotations.last().map_or(0, |last| last.sequence);
+        let previous_head = previous
+            .rotations
+            .last()
+            .expect("the schema requires one statement");
+        let previous_last = previous_head.sequence;
         if head.sequence < previous_last {
             return Err(RotationError::Rollback);
+        }
+        // A caller that kept a committing statement must see the statement after it. A document
+        // that starts past that statement would leave the commitment unchecked, so whoever holds
+        // only the current keys could skip a sequence number and rotate to keys of their choice.
+        if previous_head.next_key_commitment.is_some()
+            && previous_last
+                .checked_add(1)
+                .is_some_and(|next| first_sequence > next)
+        {
+            return Err(RotationError::SequenceGap);
         }
         for earlier in &previous.rotations {
             let same = document
@@ -582,6 +596,9 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
         {
             let first = &document.rotations[0];
             check_change(Some(before), first)?;
+            if set(&before.next_key_ids) != set(&first.previous_key_ids) {
+                return Err(RotationError::ChainBreak);
+            }
             check_commitment_shape(before, first)?;
             prior[0] = check_prior_commitment(&document, before, first)?;
         }

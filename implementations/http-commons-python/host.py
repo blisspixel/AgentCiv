@@ -1332,7 +1332,8 @@ def _schema_commitment(value: object) -> bool:
         return False
     key_count = commitment["key_count"]
     return (
-        commitment["digest_alg"] in COMMITMENT_DIGESTS
+        isinstance(commitment["digest_alg"], str)
+        and commitment["digest_alg"] in COMMITMENT_DIGESTS
         and type(key_count) is int
         and 1 <= key_count <= 4
         and _matches("key_id", commitment["digest_hex"])
@@ -1622,6 +1623,10 @@ def verify_room_key_rotations(
         earlier_rotations = _objects_of(accepted, "rotations")
         if last_sequence < _sequence_of(earlier_rotations[-1]):
             raise RotationRefused("rotation_rollback")
+        # A caller that kept a committing statement must see the statement after it; a document
+        # that starts past it would leave the commitment unchecked.
+        if _commitment_of(earlier_rotations[-1]) is not None and first_sequence > _sequence_of(earlier_rotations[-1]) + 1:
+            raise RotationRefused("rotation_sequence_gap")
         ours = {_sequence_of(rotation): rotation_content(document, rotation) for rotation in rotations}
         for earlier in earlier_rotations:
             content = ours.get(_sequence_of(earlier))
@@ -1631,6 +1636,8 @@ def verify_room_key_rotations(
         before = next((item for item in earlier_rotations if _sequence_of(item) + 1 == first_sequence), None)
         if before is not None:
             _check_change(before, rotations[0])
+            if set(_key_ids_of(before, "next_key_ids")) != set(_key_ids_of(rotations[0], "previous_key_ids")):
+                raise RotationRefused("rotation_chain_break")
             _check_commitment_shape(before, rotations[0])
             prior[0] = _prior_commitment(document, before, rotations[0])
     if now < _rotation_time(_text_of(head, "issued_at")) - ROTATION_FUTURE_SKEW_SECONDS:
@@ -4173,7 +4180,12 @@ class Handler(BaseHTTPRequestHandler):
         raw_length = lengths[0].strip()
         if not raw_length or not raw_length.isascii() or not raw_length.isdigit():
             raise MalformedJson
-        length = int(raw_length)
+        # Any length with more digits than a 64-bit value is over every limit; refusing it
+        # here also keeps int() clear of the interpreter's digit limit for huge headers.
+        digits = raw_length.lstrip("0")
+        if len(digits) > 18:
+            return None, True
+        length = int(digits or "0")
         if length > limit:
             return None, True
         return self.rfile.read(length), False
