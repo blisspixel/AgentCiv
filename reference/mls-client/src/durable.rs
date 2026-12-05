@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use crate::engine::{ClientError, Incoming, Member, PendingCommit, validate_principal};
+use crate::engine::{ClientError, Incoming, Member, PendingCommit, Suite, validate_principal};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
 use crate::store::{STATE_FORMAT, SavedCommit, SavedState, SavedWelcome, StateDir, StoreError};
 use crate::{decode_base64, encode_base64};
@@ -117,6 +117,8 @@ impl From<ClientError> for Failure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupView {
     pub group_id: String,
+    /// The group's ciphersuite, fixed at creation.
+    pub suite: Suite,
     pub epoch: u64,
     /// Principals in leaf order.
     pub members: Vec<String>,
@@ -388,6 +390,7 @@ impl Participant {
         };
         Ok(Some(GroupView {
             group_id: group_id.clone(),
+            suite: self.member.suite()?,
             epoch: self.member.epoch()?,
             members: self.member.members()?,
             safety_number: self.member.safety_number()?,
@@ -417,24 +420,25 @@ impl Participant {
         })
     }
 
-    /// Generate one single-use KeyPackage, save its private keys, then publish it.
-    pub fn publish_key_package(&mut self) -> Result<String, Failure> {
-        let key_package = self.member.key_package()?;
+    /// Generate one single-use KeyPackage for `suite`, save its private keys, then publish it.
+    pub fn publish_key_package(&mut self, suite: Suite) -> Result<String, Failure> {
+        let key_package = self.member.key_package(suite)?;
         let kp_id = format!("kp-{}", &sha256_hex(&key_package)[..24]);
         self.save()?;
         self.relay
-            .publish_key_package(&kp_id, self.member.principal(), &key_package)?;
+            .publish_key_package(&kp_id, self.member.principal(), suite, &key_package)?;
         Ok(kp_id)
     }
 
-    /// Create a group with this participant as its only member and register its id on the relay.
-    pub fn create_group(&mut self, group_id: &str) -> Result<GroupView, Failure> {
+    /// Create a group using `suite` with this participant as its only member and register its id
+    /// on the relay.
+    pub fn create_group(&mut self, group_id: &str, suite: Suite) -> Result<GroupView, Failure> {
         if self.group_id.is_some() {
             return Err(ClientError::AlreadyInGroup.into());
         }
         validate_group_id(group_id)?;
-        self.member.create_group(group_id)?;
-        if let Err(error) = self.relay.create_group(group_id) {
+        self.member.create_group(group_id, suite)?;
+        if let Err(error) = self.relay.create_group(group_id, suite) {
             self.member.forget_group()?;
             return Err(error.into());
         }
@@ -496,7 +500,9 @@ impl Participant {
         {
             return Err(Failure::AlreadyMember);
         }
-        let key_package = self.relay.consume_key_package(principal)?;
+        let key_package = self
+            .relay
+            .consume_key_package(principal, self.member.suite()?)?;
         let staged = self.member.add_member(principal, &key_package)?;
         self.stage("add", Some(principal), staged)
     }

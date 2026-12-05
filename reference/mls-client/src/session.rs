@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use sha2::{Digest, Sha256};
 
-use crate::engine::{ClientError, Incoming, Member, PendingCommit};
+use crate::engine::{ClientError, Incoming, Member, PendingCommit, Suite};
 use crate::relay::{CommitReceipt, RelayClient};
 
 /// Maximum envelopes requested per relay page (the relay HTTP maximum is 200).
@@ -64,9 +64,9 @@ impl Session {
         self.group_id.as_deref().ok_or(ClientError::NotInGroup)
     }
 
-    /// Generate and publish one single-use KeyPackage; returns its `kp_id`.
-    pub fn publish_key_package(&self) -> Result<String, ClientError> {
-        let key_package = self.member.key_package()?;
+    /// Generate and publish one single-use KeyPackage for `suite`; returns its `kp_id`.
+    pub fn publish_key_package(&self, suite: Suite) -> Result<String, ClientError> {
+        let key_package = self.member.key_package(suite)?;
         let digest = Sha256::digest(&key_package);
         let suffix: String = digest[..12]
             .iter()
@@ -74,14 +74,14 @@ impl Session {
             .collect();
         let kp_id = format!("kp-{suffix}");
         self.relay
-            .publish_key_package(&kp_id, self.member.principal(), &key_package)?;
+            .publish_key_package(&kp_id, self.member.principal(), suite, &key_package)?;
         Ok(kp_id)
     }
 
-    /// Register `group_id` on the relay and create the local group at epoch 0.
-    pub fn create_group(&mut self, group_id: &str) -> Result<(), ClientError> {
-        self.relay.create_group(group_id)?;
-        self.member.create_group(group_id)?;
+    /// Register `group_id` on the relay and create the local group using `suite` at epoch 0.
+    pub fn create_group(&mut self, group_id: &str, suite: Suite) -> Result<(), ClientError> {
+        self.relay.create_group(group_id, suite)?;
+        self.member.create_group(group_id, suite)?;
         self.group_id = Some(group_id.to_owned());
         Ok(())
     }
@@ -117,7 +117,9 @@ impl Session {
 
     /// Claim `principal`'s KeyPackage from the relay and commit an add with its Welcome.
     pub fn add(&mut self, principal: &str) -> Result<CommitReceipt, ClientError> {
-        let key_package = self.relay.consume_key_package(principal)?;
+        let key_package = self
+            .relay
+            .consume_key_package(principal, self.member.suite()?)?;
         let pending = self.member.add_member(principal, &key_package)?;
         self.submit(pending)
     }

@@ -2,7 +2,7 @@
 //! post-compromise removal, Commit authenticity and ordering, and epoch_authenticator comparison.
 
 use agentciv_mls_client::engine::validate_principal;
-use agentciv_mls_client::{CIPHERSUITE_ID, ClientError, Incoming, Member, PendingCommit};
+use agentciv_mls_client::{ClientError, Incoming, Member, PendingCommit, Suite};
 use sha2::{Digest, Sha256};
 
 const GROUP: &str = "room.engine-test";
@@ -20,7 +20,7 @@ fn flip(bytes: &[u8], index: usize) -> Vec<u8> {
 
 /// Creator adds `joiner`; returns the add Commit (already merged by the creator).
 fn add(creator: &mut Member, joiner: &mut Member) -> PendingCommit {
-    let key_package = joiner.key_package().unwrap();
+    let key_package = joiner.key_package(creator.suite().unwrap()).unwrap();
     let pending = creator
         .add_member(joiner.principal(), &key_package)
         .unwrap();
@@ -47,9 +47,15 @@ fn expect_application(result: Result<Incoming, ClientError>) -> (String, Vec<u8>
 
 #[test]
 fn two_member_round_trip_and_matching_safety_numbers() {
+    for suite in Suite::ALL {
+        two_member_round_trip_and_matching_safety_numbers_in(suite);
+    }
+}
+
+fn two_member_round_trip_and_matching_safety_numbers_in(suite: Suite) {
     let mut alice = member("alice");
     let mut bob = member("bob");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     assert_eq!(alice.epoch().unwrap(), 0);
     let pending = add(&mut alice, &mut bob);
     assert_eq!(pending.from_epoch, 0);
@@ -81,12 +87,18 @@ fn two_member_round_trip_and_matching_safety_numbers() {
 
 #[test]
 fn five_member_add_update_remove_and_post_removal_secrecy() {
+    for suite in Suite::ALL {
+        five_member_add_update_remove_and_post_removal_secrecy_in(suite);
+    }
+}
+
+fn five_member_add_update_remove_and_post_removal_secrecy_in(suite: Suite) {
     let mut alice = member("alice");
     let mut others: Vec<Member> = ["bob", "carol", "dave", "erin"]
         .iter()
         .map(|name| member(name))
         .collect();
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     for index in 0..others.len() {
         let pending = add(&mut alice, &mut others[index]);
         // Existing members apply the add Commit.
@@ -157,10 +169,16 @@ fn five_member_add_update_remove_and_post_removal_secrecy() {
 
 #[test]
 fn late_joiner_cannot_decrypt_earlier_epochs() {
+    for suite in Suite::ALL {
+        late_joiner_cannot_decrypt_earlier_epochs_in(suite);
+    }
+}
+
+fn late_joiner_cannot_decrypt_earlier_epochs_in(suite: Suite) {
     let mut alice = member("alice");
     let mut bob = member("bob");
     let mut carol = member("carol");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     add(&mut alice, &mut bob);
     let before_join = alice.encrypt(b"before carol").unwrap();
     expect_application(bob.process(&before_join));
@@ -182,10 +200,16 @@ fn late_joiner_cannot_decrypt_earlier_epochs() {
 
 #[test]
 fn forged_reordered_and_replayed_commits_are_rejected() {
+    for suite in Suite::ALL {
+        forged_reordered_and_replayed_commits_are_rejected_in(suite);
+    }
+}
+
+fn forged_reordered_and_replayed_commits_are_rejected_in(suite: Suite) {
     let mut alice = member("alice");
     let mut bob = member("bob");
     let mut carol = member("carol");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     add(&mut alice, &mut bob);
     let add_carol = add(&mut alice, &mut carol);
     bob.process(&add_carol.commit).unwrap();
@@ -242,7 +266,7 @@ fn forged_reordered_and_replayed_commits_are_rejected() {
     // A Commit from a different group (same member names, different keys) is rejected.
     let mut mallory = member("mallory");
     let mut mallory_bob = member("bob-shadow");
-    mallory.create_group(GROUP).unwrap();
+    mallory.create_group(GROUP, suite).unwrap();
     add(&mut mallory, &mut mallory_bob);
     let pending = mallory.self_update().unwrap();
     let foreign = commit_of(&mut mallory, pending);
@@ -255,11 +279,17 @@ fn forged_reordered_and_replayed_commits_are_rejected() {
 
 #[test]
 fn split_view_is_detected_by_epoch_authenticator_comparison() {
+    for suite in Suite::ALL {
+        split_view_is_detected_by_epoch_authenticator_comparison_in(suite);
+    }
+}
+
+fn split_view_is_detected_by_epoch_authenticator_comparison_in(suite: Suite) {
     let mut alice = member("alice");
     let mut bob = member("bob");
     let mut carol = member("carol");
     let mut dave = member("dave");
-    alice.create_group(GROUP).unwrap();
+    alice.create_group(GROUP, suite).unwrap();
     add(&mut alice, &mut bob);
     let pending = add(&mut alice, &mut carol);
     bob.process(&pending.commit).unwrap();
@@ -296,13 +326,19 @@ fn split_view_is_detected_by_epoch_authenticator_comparison() {
 
 #[test]
 fn key_packages_are_checked_before_mls_processing() {
+    for suite in Suite::ALL {
+        key_packages_are_checked_before_mls_processing_in(suite);
+    }
+}
+
+fn key_packages_are_checked_before_mls_processing_in(suite: Suite) {
     let mut alice = member("alice");
     let bob = member("bob");
-    alice.create_group(GROUP).unwrap();
-    let key_package = bob.key_package().unwrap();
+    alice.create_group(GROUP, suite).unwrap();
+    let key_package = bob.key_package(suite).unwrap();
     assert_eq!(
         u16::from_be_bytes([key_package[6], key_package[7]]),
-        CIPHERSUITE_ID
+        suite.id()
     );
 
     // Another suite code point is refused before any key material is decoded.
@@ -342,6 +378,12 @@ fn key_packages_are_checked_before_mls_processing() {
 
 #[test]
 fn welcome_and_state_errors_are_typed() {
+    for suite in Suite::ALL {
+        welcome_and_state_errors_are_typed_in(suite);
+    }
+}
+
+fn welcome_and_state_errors_are_typed_in(suite: Suite) {
     let mut alice = member("alice");
     let mut bob = member("bob");
     let mut carol = member("carol");
@@ -350,13 +392,16 @@ fn welcome_and_state_errors_are_typed() {
     assert_eq!(alice.self_update(), Err(ClientError::NotInGroup));
     assert_eq!(alice.confirm_commit(), Err(ClientError::NotInGroup));
     let mut outsider = member("outsider");
-    outsider.create_group("room.other").unwrap();
+    outsider.create_group("room.other", suite).unwrap();
     let foreign = outsider.encrypt(b"x").unwrap();
     assert_eq!(alice.process(&foreign), Err(ClientError::NotInGroup));
-    alice.create_group(GROUP).unwrap();
-    assert_eq!(alice.create_group(GROUP), Err(ClientError::AlreadyInGroup));
+    alice.create_group(GROUP, suite).unwrap();
+    assert_eq!(
+        alice.create_group(GROUP, suite),
+        Err(ClientError::AlreadyInGroup)
+    );
 
-    let key_package = bob.key_package().unwrap();
+    let key_package = bob.key_package(suite).unwrap();
     let pending = alice.add_member("bob", &key_package).unwrap();
     alice.confirm_commit().unwrap();
     let welcome = pending.welcome.unwrap().1;
@@ -413,6 +458,14 @@ fn error_codes_and_display_are_stable() {
             ClientError::UnsupportedCiphersuite(0x10),
             "unsupported_ciphersuite",
             "unsupported_ciphersuite: 0x0010",
+        ),
+        (
+            ClientError::CiphersuiteMismatch {
+                group: 0x004f,
+                key_package: 0x0001,
+            },
+            "ciphersuite_mismatch",
+            "ciphersuite_mismatch: group 0x004f, key package 0x0001",
         ),
         (
             ClientError::InvalidKeyPackage("k".into()),

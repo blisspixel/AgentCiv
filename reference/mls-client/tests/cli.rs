@@ -16,7 +16,7 @@ use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, RelayCo
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
 use agentciv_mls_client::durable::{Event, Failure, MAX_PLAINTEXT_BYTES, Participant, Settlement};
 use agentciv_mls_client::store::{StateDir, StoreError};
-use agentciv_mls_client::{ClientError, RelayClient, decode_base64};
+use agentciv_mls_client::{ClientError, RelayClient, Suite, decode_base64};
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
@@ -252,6 +252,16 @@ impl Actor {
     }
 }
 
+fn hybrid_suite() -> Value {
+    json!({"name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519", "id": "0x004f",
+        "pq_confidentiality": true, "pq_authentication": false, "codepoint": "provisional"})
+}
+
+fn classical_suite() -> Value {
+    json!({"name": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "id": "0x0001",
+        "pq_confidentiality": false, "pq_authentication": false, "codepoint": "rfc9420"})
+}
+
 fn pair(a: &str, b: &str) -> (String, String) {
     (a.to_owned(), b.to_owned())
 }
@@ -267,12 +277,8 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
     let created = alice.init(&relay);
     assert_eq!(created["outcome"], "created");
     assert_eq!(created["principal"], "alice");
-    assert_eq!(created["ciphersuite_id"], "0x0001");
-    assert_eq!(
-        created["ciphersuite"],
-        "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
-    );
-    assert_eq!(created["post_quantum"], false);
+    // New groups and KeyPackages default to the hybrid suite; authentication stays classical.
+    assert_eq!(created["default_ciphersuite"], hybrid_suite());
     assert_eq!(created["relay"], relay.origin);
     assert_eq!(created["group"], Value::Null);
     assert_eq!(created["key_id"].as_str().expect("key id").len(), 64);
@@ -301,7 +307,7 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
 
     let published = bob.ok("publish-key-package", &[]);
     assert_eq!(published["outcome"], "published");
-    assert_eq!(published["post_quantum"], false);
+    assert_eq!(published["ciphersuite"], hybrid_suite());
     assert!(published["kp_id"].as_str().expect("kp").starts_with("kp-"));
     carol.ok("publish-key-package", &[]);
 
@@ -311,6 +317,7 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
         "invalid_group_id",
     );
     let group = alice.ok("create-group", &["--group-id", GROUP]);
+    assert_eq!(group["group"]["ciphersuite"], hybrid_suite());
     assert_eq!(group["group"]["epoch"], 0);
     assert_eq!(group["group"]["members"], json!(["alice"]));
     alice.fails(
@@ -484,6 +491,60 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
             assert!(!state.contains(marker));
         }
     }
+}
+
+#[test]
+fn the_suite_is_chosen_per_group_and_never_mixed() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    alice.init(&relay);
+    bob.init(&relay);
+
+    // An unknown suite is refused with the supported names, and nothing is created or sent.
+    for command in ["create-group", "publish-key-package"] {
+        let mut extra = vec!["--suite", "x-wing"];
+        if command == "create-group" {
+            extra.extend(["--group-id", GROUP]);
+        }
+        let refused = alice.fails(command, &extra, "unsupported_ciphersuite");
+        assert_eq!(refused["supported"], json!(["hybrid", "classical"]));
+    }
+    assert_eq!(alice.ok("show", &[])["group"], Value::Null);
+    // --suite belongs to the two commands that choose one.
+    let (status, usage) = alice.run("add", &["--principal", "bob", "--suite", "hybrid"]);
+    assert_eq!((status, &usage["code"]), (2, &json!("usage")));
+
+    // A classical group refuses Bob's default (hybrid) KeyPackage, which the claim spends.
+    let group = alice.ok(
+        "create-group",
+        &["--group-id", GROUP, "--suite", "classical"],
+    );
+    assert_eq!(group["group"]["ciphersuite"], classical_suite());
+    bob.ok("publish-key-package", &[]);
+    alice.fails("add", &["--principal", "bob"], "ciphersuite_mismatch");
+    assert_eq!(alice.ok("show", &[])["pending_commit"], Value::Null);
+    let refused = alice.fails("add", &["--principal", "bob"], "relay_refused");
+    assert_eq!(refused["relay_code"], "not_found");
+
+    // A classical KeyPackage joins it, and traffic flows under 0x0001.
+    let published = bob.ok("publish-key-package", &["--suite", "classical"]);
+    assert_eq!(published["ciphersuite"], classical_suite());
+    alice.ok("add", &["--principal", "bob"]);
+    let joined = bob.ok("join", &[]);
+    assert_eq!(joined["group"]["ciphersuite"], classical_suite());
+    alice.ok("send", &["--text", "classical hello"]);
+    assert_eq!(
+        Actor::texts(&bob.ok("receive", &[])),
+        vec![pair("alice", "classical hello")]
+    );
+    assert_eq!(
+        bob.ok("show", &[])["group"]["ciphersuite"],
+        classical_suite()
+    );
+    alice.assert_nothing_private_was_printed();
+    bob.assert_nothing_private_was_printed();
 }
 
 #[cfg(unix)]
@@ -724,7 +785,8 @@ fn oversize_input_and_an_unreachable_or_read_only_relay_fail_with_fixed_codes() 
             .expect("help");
         let text = String::from_utf8_lossy(&help.stdout).into_owned();
         assert!(help.status.success());
-        assert!(text.contains("not post-quantum"));
+        assert!(text.contains("Not post-quantum authenticated"));
+        assert!(text.contains("Provisional code point 0x004f"));
         assert!(text.contains("loopback"));
     }
 
@@ -753,8 +815,8 @@ fn two_members(root: &Path, relay: &Relay) -> (PathBuf, PathBuf) {
     let bob_dir = root.join("bob");
     let mut alice = Participant::init(&alice_dir, "alice", &relay.origin).expect("alice");
     let mut bob = Participant::init(&bob_dir, "bob", &relay.origin).expect("bob");
-    bob.publish_key_package().expect("publish");
-    alice.create_group(GROUP).expect("create");
+    bob.publish_key_package(Suite::DEFAULT).expect("publish");
+    alice.create_group(GROUP, Suite::DEFAULT).expect("create");
     alice.add("bob").expect("add");
     assert_eq!(bob.join().expect("join").epoch, 1);
     (alice_dir, bob_dir)
@@ -872,7 +934,7 @@ fn a_commit_staged_before_the_process_died_is_offered_again() {
     let carol_dir = root.path().join("carol");
     Participant::init(&carol_dir, "carol", &relay.origin)
         .expect("carol")
-        .publish_key_package()
+        .publish_key_package(Suite::DEFAULT)
         .expect("publish");
     open(&bob_dir).send(b"before the crash").expect("send");
 
@@ -1202,7 +1264,7 @@ fn a_lying_relay_cannot_keep_a_commit_staged_forever_or_misfile_a_welcome() {
     let carol_dir = root.path().join("carol");
     Participant::init(&carol_dir, "carol", &relay.origin)
         .expect("carol")
-        .publish_key_package()
+        .publish_key_package(Suite::DEFAULT)
         .expect("publish");
     open(&alice_dir).add("carol").expect("add");
     let mut welcomes = relay.client().welcomes("carol", 0).expect("welcomes");

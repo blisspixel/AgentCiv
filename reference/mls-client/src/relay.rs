@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::engine::{CIPHERSUITE_NAME, ClientError};
+use crate::engine::{ClientError, Suite};
 use crate::{decode_base64, encode_base64};
 
 /// Largest relay response body this client reads. A full page of 200 envelopes at the relay's
@@ -249,22 +249,33 @@ impl RelayClient {
         self.get("/mls/v1/info")
     }
 
-    /// Publish one KeyPackage for `principal`.
+    /// Publish one KeyPackage for `principal`, filed under `suite`'s relay tag.
     pub fn publish_key_package(
         &self,
         kp_id: &str,
         principal: &str,
+        suite: Suite,
         key_package: &[u8],
     ) -> Result<KeyPackageRecord, ClientError> {
         self.post(
             "/mls/v1/key-packages",
             &json!({"kp_id": kp_id, "principal_id": principal,
-                "ciphersuite": CIPHERSUITE_NAME, "blob_b64": encode_base64(key_package)}),
+                "ciphersuite": suite.name(), "blob_b64": encode_base64(key_package)}),
         )
     }
 
-    /// Claim (and consume) one KeyPackage for `principal`; returns its bytes.
-    pub fn consume_key_package(&self, principal: &str) -> Result<Vec<u8>, ClientError> {
+    /// Claim (and consume) one KeyPackage for `principal` to add to a group using `suite`;
+    /// returns its bytes.
+    ///
+    /// The relay hands out the oldest live KeyPackage whatever its suite. One filed under another
+    /// offered suite is refused as [`ClientError::CiphersuiteMismatch`]; it is still consumed, so
+    /// the peer must publish one for `suite`. The suite inside the bytes is checked again by
+    /// [`crate::Member::add_member`].
+    pub fn consume_key_package(
+        &self,
+        principal: &str,
+        suite: Suite,
+    ) -> Result<Vec<u8>, ClientError> {
         let record: KeyPackageRecord = self.post(
             "/mls/v1/key-packages/consume",
             &json!({"principal_id": principal}),
@@ -272,8 +283,15 @@ impl RelayClient {
         if record.principal_id != principal {
             return Err(ClientError::KeyPackageIdentityMismatch);
         }
-        if record.ciphersuite != CIPHERSUITE_NAME {
-            return Err(relay_code("unexpected_ciphersuite"));
+        match Suite::from_name(&record.ciphersuite) {
+            Some(filed) if filed == suite => {}
+            Some(filed) => {
+                return Err(ClientError::CiphersuiteMismatch {
+                    group: suite.id(),
+                    key_package: filed.id(),
+                });
+            }
+            None => return Err(relay_code("unexpected_ciphersuite")),
         }
         let bytes = decode_base64(&record.blob_b64).ok_or_else(|| relay_code("invalid_blob"))?;
         if hex(&Sha256::digest(&bytes)) != record.blob_sha256 {
@@ -282,11 +300,11 @@ impl RelayClient {
         Ok(bytes)
     }
 
-    /// Register a group id on the relay at epoch 0.
-    pub fn create_group(&self, group_id: &str) -> Result<GroupRecord, ClientError> {
+    /// Register a group id that uses `suite` on the relay at epoch 0.
+    pub fn create_group(&self, group_id: &str, suite: Suite) -> Result<GroupRecord, ClientError> {
         self.post(
             "/mls/v1/groups",
-            &json!({"group_id": group_id, "ciphersuite": CIPHERSUITE_NAME}),
+            &json!({"group_id": group_id, "ciphersuite": suite.name()}),
         )
     }
 
