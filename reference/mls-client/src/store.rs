@@ -11,6 +11,11 @@
 //!   followed by the file header, so the format version, the KDF parameters, the salt, the key id,
 //!   and the wrapped key are all authenticated, and neither ciphertext can stand in for the other.
 //!
+//! The KDF parameters are read from the header before anything is authenticated, so a reader
+//! honours only a window around the defaults (32 to 128 MiB, 2 to 4 passes, 1 to 4 lanes) and
+//! refuses anything else as corrupt before deriving. A planted header can make one open cost at
+//! most twice the default memory and under three times the default work.
+//!
 //! The wrapped data key travels in the same file as the state, so one rename replaces both: a
 //! passphrase change or a key rotation ([`StateDir::rekey`]) is as atomic as an ordinary save.
 //!
@@ -64,13 +69,36 @@ pub const AEAD_NAME: &str = "XChaCha20-Poly1305";
 /// Name of the passphrase key derivation.
 pub const KDF_NAME: &str = "Argon2id";
 
-/// Least Argon2id memory a file may name: the OWASP floor for Argon2id with two passes.
-const MIN_KDF_MEMORY_KIB: u32 = 19 * 1024;
-/// Most Argon2id memory a file may name, so a planted header cannot exhaust memory.
-const MAX_KDF_MEMORY_KIB: u32 = 1024 * 1024;
+// The Argon2id parameters a layout version 1 file may name: a window around the defaults
+// (RFC 9106 section 4, second option: 64 MiB, 3 passes, 4 lanes). They are read from the header
+// and honoured before anything is authenticated, so whoever can write the state directory chooses
+// the cost of the next open. The window keeps that to at most twice the default memory and under
+// three times the default work (128 MiB and 4 passes), against 1 GiB and 10 passes before; its floor
+// (32 MiB, 2 passes) stays above the OWASP minimum for Argon2id (19 MiB, 2 passes). Every file
+// this crate writes uses the defaults. New defaults outside the window would need a new layout
+// [`VERSION`] with its own window, read next to version 1 and written by the next rekey.
+/// Least Argon2id memory a version 1 file may name, in KiB: half the default.
+const MIN_KDF_MEMORY_KIB: u32 = 32 * 1024;
+/// Most Argon2id memory a version 1 file may name, in KiB: twice the default.
+const MAX_KDF_MEMORY_KIB: u32 = 128 * 1024;
+/// Fewest Argon2id passes a version 1 file may name.
 const MIN_KDF_ITERATIONS: u32 = 2;
-const MAX_KDF_ITERATIONS: u32 = 10;
-const MAX_KDF_PARALLELISM: u32 = 16;
+/// Most Argon2id passes a version 1 file may name.
+const MAX_KDF_ITERATIONS: u32 = 4;
+/// Most Argon2id lanes a version 1 file may name. This build computes lanes in turn, so more
+/// lanes would add no protection, only overhead.
+const MAX_KDF_PARALLELISM: u32 = 4;
+// The defaults sit inside the window, and its most expensive corner costs at most about three
+// times the default work (128 MiB times 4 passes against 64 MiB times 3).
+const _: () = assert!(
+    MIN_KDF_MEMORY_KIB <= KDF_MEMORY_KIB
+        && KDF_MEMORY_KIB <= MAX_KDF_MEMORY_KIB
+        && MAX_KDF_MEMORY_KIB == 2 * KDF_MEMORY_KIB
+        && MIN_KDF_ITERATIONS <= KDF_ITERATIONS
+        && KDF_ITERATIONS <= MAX_KDF_ITERATIONS
+        && KDF_PARALLELISM <= MAX_KDF_PARALLELISM
+        && MAX_KDF_ITERATIONS * MAX_KDF_MEMORY_KIB <= 3 * KDF_ITERATIONS * KDF_MEMORY_KIB
+);
 
 const PLAIN_FILE: &str = "state.json";
 const PLAIN_TEMP: &str = "state.json.tmp";
@@ -1153,7 +1181,7 @@ mod tests {
             (10, StoreError::Corrupt),                            // memory, out of bounds
             (13, StoreError::DecryptFailed),                      // memory, in bounds
             (17, StoreError::DecryptFailed),                      // passes
-            (21, StoreError::DecryptFailed),                      // lanes
+            (21, StoreError::Corrupt),                            // lanes, 5 is out of bounds
             (22, StoreError::DecryptFailed),                      // salt
             (22 + SALT_LEN, StoreError::DecryptFailed),           // key id
             (KEY_AAD_END, StoreError::DecryptFailed),             // wrap nonce
@@ -1218,6 +1246,11 @@ mod tests {
             (KDF_MEMORY_KIB, MAX_KDF_ITERATIONS + 1, 4),
             (KDF_MEMORY_KIB, 3, 0),
             (KDF_MEMORY_KIB, 3, MAX_KDF_PARALLELISM + 1),
+            // The previous, wider bounds: 19 MiB to 1 GiB, up to 10 passes and 16 lanes.
+            (19 * 1024, 2, 1),
+            (1024 * 1024, 3, 4),
+            (KDF_MEMORY_KIB, 10, 4),
+            (KDF_MEMORY_KIB, 3, 16),
         ] {
             let mut bad = good.clone();
             bad[10..14].copy_from_slice(&u32::to_be_bytes(memory));
@@ -1230,6 +1263,20 @@ mod tests {
                 "{memory} {iterations} {parallelism}"
             );
         }
+        // Inside the window the parameters are honoured: deriving runs and the planted header
+        // then fails authentication, since the parameters are part of the wrapped key's
+        // associated data. The cheapest corner keeps this quick.
+        let mut cheapest = good.clone();
+        cheapest[10..14].copy_from_slice(&u32::to_be_bytes(MIN_KDF_MEMORY_KIB));
+        cheapest[14..18].copy_from_slice(&u32::to_be_bytes(MIN_KDF_ITERATIONS));
+        cheapest[18..22].copy_from_slice(&u32::to_be_bytes(1));
+        fs::write(&file, &cheapest).expect("write");
+        assert_eq!(
+            StateDir::open(&path, encrypted()).err(),
+            Some(StoreError::DecryptFailed)
+        );
+        fs::write(&file, &good).expect("restore");
+        assert!(StateDir::open(&path, encrypted()).is_ok());
         let tiny = KdfParams {
             memory_kib: 8,
             iterations: 2,
@@ -1239,6 +1286,32 @@ mod tests {
             derive_wrapping_key(&passphrase(PASSPHRASE), tiny, &[0; SALT_LEN]).err(),
             Some(StoreError::Corrupt)
         );
+    }
+
+    #[test]
+    fn the_kdf_window_holds_the_defaults_and_its_corners_and_nothing_past_them() {
+        assert!(KdfParams::DEFAULT.acceptable());
+        let at = |memory_kib, iterations, parallelism| {
+            KdfParams {
+                memory_kib,
+                iterations,
+                parallelism,
+            }
+            .acceptable()
+        };
+        for memory in [MIN_KDF_MEMORY_KIB, KDF_MEMORY_KIB, MAX_KDF_MEMORY_KIB] {
+            for iterations in [MIN_KDF_ITERATIONS, KDF_ITERATIONS, MAX_KDF_ITERATIONS] {
+                for parallelism in [1, KDF_PARALLELISM, MAX_KDF_PARALLELISM] {
+                    assert!(at(memory, iterations, parallelism));
+                }
+            }
+        }
+        assert!(!at(MIN_KDF_MEMORY_KIB - 1, KDF_ITERATIONS, KDF_PARALLELISM));
+        assert!(!at(MAX_KDF_MEMORY_KIB + 1, KDF_ITERATIONS, KDF_PARALLELISM));
+        assert!(!at(KDF_MEMORY_KIB, MIN_KDF_ITERATIONS - 1, KDF_PARALLELISM));
+        assert!(!at(KDF_MEMORY_KIB, MAX_KDF_ITERATIONS + 1, KDF_PARALLELISM));
+        assert!(!at(KDF_MEMORY_KIB, KDF_ITERATIONS, 0));
+        assert!(!at(KDF_MEMORY_KIB, KDF_ITERATIONS, MAX_KDF_PARALLELISM + 1));
     }
 
     #[test]

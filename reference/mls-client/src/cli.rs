@@ -7,7 +7,7 @@
 //! tagged as untrusted.
 
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::Read;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -159,11 +159,7 @@ fn failure(error: &Failure) -> Output {
                 json!({"outcome": "failed", "code": "epoch_conflict"})
             } else {
                 // The relay is untrusted: its code is echoed only if it looks like a code.
-                let plain = !code.is_empty()
-                    && code.len() <= 64
-                    && code.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-                    });
+                let plain = crate::is_plain_label(code);
                 json!({"outcome": "failed", "code": "relay_refused", "relay_status": status,
                     "relay_code": if plain { code } else { "unrecognized" }})
             }
@@ -309,15 +305,35 @@ fn failed(code: &str) -> Output {
     }
 }
 
+/// Most bytes read from a passphrase file or descriptor: the longest passphrase, `\r\n`, and one
+/// byte more to tell that the input is too long.
+const PASSPHRASE_READ_LIMIT: usize = MAX_PASSPHRASE_BYTES + 3;
+
+/// Read at most `limit` bytes into a buffer allocated once at `limit` bytes and wiped on drop.
+///
+/// `read_to_end` into an empty vector would grow it as bytes arrive, and each growth frees an
+/// earlier copy of the secret without wiping it. Here the buffer never moves: reads go into its
+/// fixed length, and the length is cut back afterwards without freeing anything.
+fn read_secret(mut reader: impl Read, limit: usize) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    let mut buffer = Zeroizing::new(vec![0_u8; limit]);
+    let mut filled = 0;
+    while filled < limit {
+        match reader.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    buffer.truncate(filled);
+    Ok(buffer)
+}
+
 /// Read a passphrase from a file or descriptor until end of input: at most
 /// [`MAX_PASSPHRASE_BYTES`] bytes once one final newline is dropped.
 fn read_passphrase(path: &Path) -> Result<Passphrase, Output> {
-    let mut bytes = Zeroizing::new(Vec::new());
-    File::open(path)
-        .and_then(|file| {
-            file.take(MAX_PASSPHRASE_BYTES as u64 + 3)
-                .read_to_end(&mut bytes)
-        })
+    let mut bytes = File::open(path)
+        .and_then(|file| read_secret(file, PASSPHRASE_READ_LIMIT))
         .map_err(|_| failed("passphrase_unavailable"))?;
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
@@ -512,9 +528,10 @@ fn dispatch(
     })
 }
 
-/// Run one invocation with this process's [`PASSPHRASE_ENV`]. `args` excludes the program name.
-pub fn run(args: &[String]) -> Output {
-    let env = std::env::var_os(PASSPHRASE_ENV).map(|value| {
+/// The bytes of this process's [`PASSPHRASE_ENV`], if it is set. The variable stays in the
+/// environment; the `agentciv-mls` binary removes it itself, before it starts any thread.
+pub fn env_passphrase() -> Option<Vec<u8>> {
+    std::env::var_os(PASSPHRASE_ENV).map(|value| {
         #[cfg(unix)]
         let bytes = std::os::unix::ffi::OsStringExt::into_vec(value);
         #[cfg(not(unix))]
@@ -523,8 +540,12 @@ pub fn run(args: &[String]) -> Output {
             .map(String::into_bytes)
             .unwrap_or_default();
         bytes
-    });
-    run_with(args, env)
+    })
+}
+
+/// Run one invocation with this process's [`PASSPHRASE_ENV`]. `args` excludes the program name.
+pub fn run(args: &[String]) -> Output {
+    run_with(args, env_passphrase())
 }
 
 /// Run one invocation with `env_passphrase` standing for [`PASSPHRASE_ENV`].
@@ -569,6 +590,79 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// A reader that hands out its bytes a few at a time, interrupted between pieces, and then
+    /// fails if `fail` is set.
+    struct Trickle {
+        bytes: Vec<u8>,
+        at: usize,
+        interrupt: bool,
+        fail: bool,
+    }
+
+    impl Read for Trickle {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupt = !self.interrupt;
+            if self.interrupt {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            if self.at == self.bytes.len() {
+                return if self.fail {
+                    Err(std::io::ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(0)
+                };
+            }
+            let count = out.len().min(3).min(self.bytes.len() - self.at);
+            out[..count].copy_from_slice(&self.bytes[self.at..self.at + count]);
+            self.at += count;
+            Ok(count)
+        }
+    }
+
+    fn trickle(bytes: &[u8], fail: bool) -> Trickle {
+        Trickle {
+            bytes: bytes.to_vec(),
+            at: 0,
+            interrupt: false,
+            fail,
+        }
+    }
+
+    #[test]
+    fn a_secret_is_read_into_one_fixed_allocation() {
+        let passphrase = b"correct horse battery staple\r\n";
+        let read = read_secret(trickle(passphrase, false), PASSPHRASE_READ_LIMIT).expect("read");
+        assert_eq!(read.as_slice(), passphrase);
+        // The buffer was allocated once at the limit and never grew, so no earlier copy of the
+        // secret was freed without being wiped.
+        assert_eq!(read.capacity(), PASSPHRASE_READ_LIMIT);
+
+        // Input longer than the limit stops at the limit, and the passphrase is then refused.
+        let long = vec![b'a'; PASSPHRASE_READ_LIMIT + 50];
+        let read = read_secret(trickle(&long, false), PASSPHRASE_READ_LIMIT).expect("read");
+        assert_eq!(read.len(), PASSPHRASE_READ_LIMIT);
+        assert_eq!(read.capacity(), PASSPHRASE_READ_LIMIT);
+        assert!(Passphrase::new(read.to_vec()).is_err());
+        // Exactly the longest passphrase with `\r\n` fits.
+        let mut longest = vec![b'a'; MAX_PASSPHRASE_BYTES];
+        longest.extend_from_slice(b"\r\n");
+        let read = read_secret(trickle(&longest, false), PASSPHRASE_READ_LIMIT).expect("read");
+        assert_eq!(read.len(), MAX_PASSPHRASE_BYTES + 2);
+
+        // A read error other than an interruption is reported, not treated as end of input.
+        assert_eq!(
+            read_secret(trickle(b"partial", true), PASSPHRASE_READ_LIMIT)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::BrokenPipe)
+        );
+        assert!(
+            read_secret(trickle(b"", false), 0)
+                .expect("empty")
+                .is_empty()
+        );
     }
 
     #[test]
