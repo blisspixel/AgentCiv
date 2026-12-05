@@ -177,6 +177,7 @@ fn seed(n: u32) -> Seed {
 fn config(seeds: &[u32]) -> PeerConfig {
     PeerConfig {
         seeds: seeds.iter().map(|n| seed(*n)).collect(),
+        public_https: PublicHttps::default(),
         allow: Filter::default(),
         block: Filter::default(),
         budgets: PeerBudgets::default(),
@@ -668,7 +669,7 @@ fn rooms_off_loopback_are_named_but_never_contacted() {
         .iter()
         .find(|room| room.origin == "https://garden.example.net")
         .unwrap();
-    assert_eq!(remote.descriptor.code, Some("non_loopback_not_implemented"));
+    assert_eq!(remote.descriptor.code, Some("non_loopback_not_enabled"));
     assert_eq!(remote.paths, vec![vec![origin(0), remote.origin.clone()]]);
     assert!(
         graph
@@ -676,7 +677,335 @@ fn rooms_off_loopback_are_named_but_never_contacted() {
             .iter()
             .all(|url| url.starts_with("http://127.0.0.1:"))
     );
-    assert_eq!(view.report.non_loopback_fetching, "not_implemented");
+    assert_eq!(view.report.non_loopback_fetching, "off");
+}
+
+// ---------------------------------------------------------------------------
+// Opt-in public HTTPS rooms. The graph serves them from memory; the HTTPS adapter itself is
+// tested against a local TLS server in fetch/tls_tests.rs.
+// ---------------------------------------------------------------------------
+
+const ALPHA: &str = "https://alpha.example";
+const BETA: &str = "https://beta.example:8443";
+const GAMMA: &str = "https://gamma.example";
+
+/// A public room's descriptor with its own peer list endpoint and key, optionally declaring
+/// a request-signing origin.
+fn public_descriptor(origin: &str, key: &SealKey, declared: Option<&str>) -> String {
+    let mut authentication = json!({"events": "bearer", "submit": "bearer", "peers": "none"});
+    if let Some(declared) = declared {
+        authentication["signature"] = json!({
+            "preimage": "agentciv-commons-req-v1", "algorithms": ["ed25519"],
+            "canonical_origin": declared, "clock_skew_seconds": 60, "nonce_ttl_seconds": 600,
+        });
+    }
+    json!({
+        "protocol_version": "0.1-draft", "type": "world", "profile": "http-commons/0.1-draft",
+        "id": public_world(origin),
+        "capabilities": ["events.read", "messages.submit", "discovery.peers"],
+        "endpoints": {"events": format!("{origin}/events"), "submit": format!("{origin}/submit"),
+                      "peers": format!("{origin}/.well-known/agentciv-peers.json")},
+        "history": {"visibility": "members", "retention_seconds": 86400},
+        "authentication": authentication, "limits": {"max_payload_bytes": 16384},
+        "room_keys": [key_entry(key)],
+    })
+    .to_string()
+}
+
+fn public_world(origin: &str) -> String {
+    let host = origin.trim_start_matches("https://").replace(':', "-");
+    format!("civ:{host}")
+}
+
+/// A current list published by `publisher` naming `names`, signed by `key`.
+fn public_list(publisher: &str, names: &[String], key: &SealKey) -> String {
+    let issued = utc(now() - DAY);
+    let entries: Vec<Value> = names
+        .iter()
+        .map(|peer| {
+            json!({
+                "peer_origin": peer, "discovery_url": format!("{peer}/.well-known/agentciv"),
+                "consent": {"method": "peer_operator_agreed", "obtained_at": issued,
+                            "statement": "Synthetic test entry."},
+            })
+        })
+        .collect();
+    let draft = json!({
+        "list_version": "agentciv-peer-list/0.1-draft", "content_trust": "untrusted_peer_list",
+        "outside_systems": "not_granted", "publisher_world_id": public_world(publisher),
+        "publisher_origin": publisher, "sequence": 1, "issued_at": issued,
+        "not_after": utc(now() + 6 * DAY), "entries": entries,
+    });
+    sign(&draft.to_string(), key, now())
+}
+
+impl Graph {
+    /// Public room `origin` with its own key, naming `names`.
+    fn public_room(&mut self, origin: &str, names: &[String]) {
+        let key = key(origin);
+        self.set(
+            format!("{origin}/.well-known/agentciv"),
+            public_descriptor(origin, &key, None),
+        );
+        self.set(
+            format!("{origin}/.well-known/agentciv-peers.json"),
+            public_list(origin, names, &key),
+        );
+    }
+
+    fn requested_from(&self, origin: &str) -> bool {
+        self.requested
+            .iter()
+            .any(|url| url.starts_with(&format!("{origin}/")))
+    }
+}
+
+fn public_config(seeds: &[u32], origins: &[&str], any: bool) -> PeerConfig {
+    let mut config = config(seeds);
+    config.public_https = PublicHttps {
+        origins: origins.iter().map(|origin| (*origin).to_owned()).collect(),
+        any_public_origin: any,
+    };
+    config
+}
+
+fn named<'a>(view: &'a PeerView, origin: &str) -> &'a Room {
+    view.rooms
+        .iter()
+        .find(|room| room.origin == origin)
+        .unwrap_or_else(|| panic!("{origin} is in the view"))
+}
+
+#[test]
+fn public_https_is_off_by_default_and_reads_only_listed_origins_when_listed() {
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    let names = [ALPHA.to_owned(), BETA.to_owned()];
+    graph.set(list_url(0), current_list(0, &names, 1));
+    graph.public_room(ALPHA, &[GAMMA.to_owned()]);
+    graph.public_room(BETA, &[]);
+    graph.public_room(GAMMA, &[]);
+
+    // Off: the configuration parsed from a file with no `public_https` is the same.
+    let parsed = PeerConfig::parse(&json!({"seeds": [{"origin": origin(0)}]}).to_string()).unwrap();
+    assert!(!parsed.public_https.enabled());
+    let view = run(&config(&[0]), &mut graph).view;
+    assert_eq!(
+        named(&view, ALPHA).descriptor.code,
+        Some("non_loopback_not_enabled")
+    );
+    assert!(!graph.requested_from(ALPHA) && !graph.requested_from(BETA));
+
+    // Listed: only alpha is read; what alpha names is named and, off the list, not read.
+    graph.requested.clear();
+    let view = run(&public_config(&[0], &[ALPHA], false), &mut graph).view;
+    assert_eq!(view.report.non_loopback_fetching, "https_listed_origins");
+    let alpha = named(&view, ALPHA);
+    assert_eq!(alpha.descriptor.outcome, "fetched");
+    assert_eq!(alpha.peer_list.outcome, "verified");
+    assert_eq!(
+        named(&view, BETA).descriptor.code,
+        Some("public_origin_not_listed")
+    );
+    assert_eq!(
+        named(&view, GAMMA).descriptor.code,
+        Some("public_origin_not_listed")
+    );
+    assert_eq!(
+        named(&view, GAMMA).paths,
+        vec![vec![origin(0), ALPHA.to_owned(), GAMMA.to_owned()]]
+    );
+    assert!(graph.requested_from(ALPHA));
+    assert!(!graph.requested_from(BETA) && !graph.requested_from(GAMMA));
+
+    // Any public origin: every public room is read, inside the same budgets.
+    graph.requested.clear();
+    let view = run(&public_config(&[0], &[], true), &mut graph).view;
+    assert_eq!(view.report.non_loopback_fetching, "https_any_public_origin");
+    for origin in [ALPHA, BETA, GAMMA] {
+        assert_eq!(
+            named(&view, origin).peer_list.outcome,
+            "verified",
+            "{origin}"
+        );
+    }
+    let mut limited = public_config(&[0], &[], true);
+    limited.budgets.max_depth = 1;
+    let view = run(&limited, &mut graph).view;
+    assert_eq!(named(&view, GAMMA).descriptor.code, Some("depth_limit"));
+}
+
+#[test]
+fn a_public_list_cannot_point_the_reader_at_loopback_or_special_use_names() {
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    graph.set(list_url(0), current_list(0, &[ALPHA.to_owned()], 1));
+    // Alpha names a loopback room, a name under `.local`, and one under `.internal`.
+    let names = [
+        origin(1),
+        "https://printer.local".to_owned(),
+        "https://metadata.google.internal".to_owned(),
+    ];
+    graph.public_room(ALPHA, &names);
+    graph.leaf(1);
+    let view = run(&public_config(&[0], &[], true), &mut graph).view;
+    assert_eq!(
+        room(&view, 1).descriptor.code,
+        Some("loopback_named_remotely")
+    );
+    assert!(!graph.contacted(1));
+    for origin in ["https://printer.local", "https://metadata.google.internal"] {
+        assert_eq!(
+            named(&view, origin).descriptor.code,
+            Some("special_use_name")
+        );
+        assert!(!graph.requested_from(origin));
+    }
+
+    // The same loopback room named by a loopback list as well is read: the operator's own
+    // machine vouched for it.
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    graph.set(
+        list_url(0),
+        current_list(0, &[ALPHA.to_owned(), origin(1)], 1),
+    );
+    graph.public_room(ALPHA, &[origin(1)]);
+    graph.leaf(1);
+    let view = run(&public_config(&[0], &[], true), &mut graph).view;
+    assert_eq!(room(&view, 1).descriptor.outcome, "fetched");
+    assert_eq!(paths(&view, 1).len(), 2);
+}
+
+#[test]
+fn a_public_room_must_be_the_origin_its_documents_declare() {
+    let mut graph = Graph::default();
+    let key = key(ALPHA);
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv"),
+        public_descriptor(ALPHA, &key, Some("https://elsewhere.example")),
+    );
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv-peers.json"),
+        public_list(ALPHA, &[], &key),
+    );
+    let seeded = |origin: &str| {
+        let mut config = public_config(&[], &[ALPHA, BETA], false);
+        config.seeds = vec![Seed {
+            origin: origin.to_owned(),
+            world: None,
+            key_ids: None,
+        }];
+        config
+    };
+    let view = run(&seeded(ALPHA), &mut graph).view;
+    assert_eq!(named(&view, ALPHA).descriptor.code, Some("origin_mismatch"));
+    assert!(!graph.requested_from(&format!("{ALPHA}/.well-known/agentciv-peers")));
+
+    // The same declaration matching the origin is accepted.
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv"),
+        public_descriptor(ALPHA, &key, Some(ALPHA)),
+    );
+    let view = run(&seeded(ALPHA), &mut graph).view;
+    assert_eq!(named(&view, ALPHA).peer_list.outcome, "verified");
+
+    // Beta serves alpha's descriptor and list: the list names another publisher.
+    graph.set(
+        format!("{BETA}/.well-known/agentciv"),
+        public_descriptor(BETA, &key, None),
+    );
+    graph.set(
+        format!("{BETA}/.well-known/agentciv-peers.json"),
+        public_list(ALPHA, &[], &key),
+    );
+    let view = run(&seeded(BETA), &mut graph).view;
+    assert_eq!(
+        named(&view, BETA).peer_list.code,
+        Some("publisher_mismatch")
+    );
+
+    // A descriptor whose peer list endpoint is on another origin is not followed there.
+    graph.set(
+        format!("{BETA}/.well-known/agentciv"),
+        public_descriptor(BETA, &key, None).replace(
+            &format!("{BETA}/.well-known/agentciv-peers.json"),
+            &format!("{ALPHA}/.well-known/agentciv-peers.json"),
+        ),
+    );
+    graph.requested.clear();
+    let view = run(&seeded(BETA), &mut graph).view;
+    assert_eq!(named(&view, BETA).peer_list.code, Some("invalid_endpoint"));
+    assert!(!graph.requested_from(ALPHA));
+}
+
+#[test]
+fn public_https_configuration_is_checked() {
+    let parse = |value: Value| PeerConfig::parse(&value.to_string());
+    assert!(
+        parse(json!({"seeds": [{"origin": ALPHA}], "public_https": {"origins": [ALPHA]}})).is_ok()
+    );
+    assert!(
+        parse(json!({"seeds": [{"origin": BETA}], "public_https": {"any_public_origin": true}}))
+            .is_ok()
+    );
+    for value in [
+        // A public seed needs the mode, and a listed seed needs its own origin listed.
+        json!({"seeds": [{"origin": ALPHA}]}),
+        json!({"seeds": [{"origin": ALPHA}], "public_https": {"origins": [BETA]}}),
+        json!({"seeds": [{"origin": ALPHA}], "public_https": {"any_public_origin": false}}),
+        // Never plain HTTP off loopback, an address literal, or a special-use name.
+        json!({"seeds": [{"origin": "http://alpha.example"}], "public_https": {"any_public_origin": true}}),
+        json!({"seeds": [{"origin": "https://93.184.215.14"}], "public_https": {"any_public_origin": true}}),
+        json!({"seeds": [{"origin": "https://printer.local"}], "public_https": {"any_public_origin": true}}),
+        json!({"seeds": [{"origin": origin(0)}], "public_https": {"origins": ["https://alpha.example:443"]}}),
+        json!({"seeds": [{"origin": origin(0)}], "public_https": {"origins": ["http://alpha.example"]}}),
+        json!({"seeds": [{"origin": origin(0)}], "public_https": {"origins": [ALPHA, ALPHA]}}),
+        json!({"seeds": [{"origin": origin(0)}], "public_https": {"origins": (0..257).map(|n| format!("https://r{n}.example")).collect::<Vec<_>>()}}),
+    ] {
+        assert_eq!(
+            parse(value.clone()).err(),
+            Some(Error::InvalidOrigin),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        parse(json!({"seeds": [{"origin": origin(0)}], "public_https": {"proxy": "x"}})).err(),
+        Some(Error::Configuration)
+    );
+    let policy = PublicHttps {
+        origins: vec![ALPHA.to_owned()],
+        any_public_origin: false,
+    };
+    assert!(policy.permits(ALPHA) && !policy.permits(BETA) && !policy.permits(&origin(0)));
+    assert_eq!(PublicHttps::default().mode(), "off");
+}
+
+#[test]
+fn a_saved_public_view_reviews_offline_with_the_mode_it_is_given() {
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    graph.set(list_url(0), current_list(0, &[ALPHA.to_owned()], 1));
+    graph.public_room(ALPHA, &[]);
+    let enabled = public_config(&[0], &[ALPHA], false);
+    let saved =
+        serde_json::to_string(&view_json(&run(&enabled, &mut graph).view).unwrap()).unwrap();
+    let reviewed = review(&enabled, &saved, None, now()).unwrap().view;
+    assert_eq!(named(&reviewed, ALPHA).peer_list.outcome, "verified");
+    // Turned off, the same saved bytes name alpha without reading it.
+    let reviewed = review(&config(&[0]), &saved, None, now()).unwrap().view;
+    assert_eq!(
+        named(&reviewed, ALPHA).descriptor.code,
+        Some("non_loopback_not_enabled")
+    );
+    assert_eq!(reviewed.report.non_loopback_fetching, "off");
+    // A view saved before the public mode existed still reviews.
+    let older = saved.replace(
+        "\"non_loopback_fetching\":\"https_listed_origins\"",
+        "\"non_loopback_fetching\":\"not_implemented\"",
+    );
+    assert_ne!(older, saved);
+    assert!(review(&enabled, &older, None, now()).is_ok());
 }
 
 #[test]

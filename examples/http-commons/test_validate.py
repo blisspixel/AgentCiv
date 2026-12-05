@@ -414,7 +414,7 @@ class ReportTests(unittest.TestCase):
                     {"origin": seed, "depth": 0, "paths": [[seed]], "peer_list": seed_status},
                     {"origin": peer, "depth": 1, "paths": [[seed, peer]], "peer_list": status},
                     {"origin": garden, "depth": 1, "paths": [[seed, garden], [seed, peer, garden]],
-                     "descriptor": {"outcome": "not_fetched", "code": "non_loopback_not_implemented"},
+                     "descriptor": {"outcome": "not_fetched", "code": "non_loopback_not_enabled"},
                      "peer_list": {"outcome": "not_fetched"}},
                 ],
             }

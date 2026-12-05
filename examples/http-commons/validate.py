@@ -579,7 +579,7 @@ def checked_peer_walk(text: str, returncode: int, seed: str, peer: str, cached: 
             raise ValidationFailure("a room key rotation moved the reader's pins unexpectedly")
         if (rotation.get("prerotation"), rotation.get("prior_commitment_visible")) != ("committed", True):
             raise ValidationFailure("a room's rotation did not show its commitment to the next key")
-    if object_of(rooms[GARDEN].get("descriptor")).get("code") != "non_loopback_not_implemented":
+    if object_of(rooms[GARDEN].get("descriptor")).get("code") != "non_loopback_not_enabled":
         raise ValidationFailure("a room off loopback must be named and not contacted")
     return {
         "rooms": [{"origin": origin, "depth": rooms[origin].get("depth"), "paths": expected_paths[origin],
