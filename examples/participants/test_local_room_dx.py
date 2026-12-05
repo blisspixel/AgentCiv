@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -122,6 +124,7 @@ class LocalRoomSafeNextStepTests(unittest.TestCase):
         "private_lock_unavailable",
         "room_exceeds_client_budget",
         "reader_failed",
+        "host_binary_unavailable",
     )
 
     def test_every_stable_code_has_a_safe_next_step_in_cli_and_docs(self) -> None:
@@ -142,6 +145,146 @@ class LocalRoomSafeNextStepTests(unittest.TestCase):
                     self.assertEqual(payload["outcome"], "failed")
                     self.assertEqual(payload["code"], code)
                     self.assertEqual(payload["next_step"], client.SAFE_NEXT_STEPS[code])
+
+
+WRAPPER_SOURCES = ("local_encounter.py", "encounter_client.py", "encounter_private.py",
+    "encounter_request.py", "encounter_return.py")
+ERROR_CONSTRUCTORS = ("EncounterError", "BudgetExceededError")
+# Non-literal codes reach EncounterError only through these expressions; each is covered below.
+DYNAMIC_CODE_SOURCES = {"code", "error.code", "str(diagnostic['code'])"}
+GUIDE_ITEM = re.compile(r"^- `([a-z_]+)`: (.+)$")
+
+
+def _emitted_codes() -> tuple[set[str], set[str]]:
+    """Return literal failure codes in the wrapper sources and the non-literal code expressions."""
+    literal: set[str] = set()
+    dynamic: set[str] = set()
+    for name in WRAPPER_SOURCES:
+        tree = ast.parse((Path(operator.__file__).parent / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            called = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+            if called == "BudgetExceededError":
+                literal.add("room_exceeds_client_budget")
+            elif called == "EncounterError" and node.args:
+                first = node.args[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    literal.add(first.value)
+                else:
+                    dynamic.add(ast.unparse(first))
+            elif called == "_read_input" and len(node.args) == 3:
+                code = node.args[2]
+                if isinstance(code, ast.Constant) and isinstance(code.value, str):
+                    literal.add(code.value)
+    return literal, dynamic
+
+
+def _guide_items() -> dict[str, list[str]]:
+    items: dict[str, list[str]] = {}
+    guide = (operator.ROOT / "docs" / "LOCAL_ENCOUNTER.md").read_text(encoding="utf-8")
+    for line in guide.splitlines():
+        match = GUIDE_ITEM.match(line)
+        if match is not None:
+            items.setdefault(match.group(1), []).append(match.group(2))
+    return items
+
+
+class FailureCodeCatalogTests(unittest.TestCase):
+    """Every failure code the wrapper can print is documented with the same safe next step."""
+
+    def test_every_emitted_code_has_exactly_one_next_step(self) -> None:
+        literal, dynamic = _emitted_codes()
+        self.assertEqual(dynamic, DYNAMIC_CODE_SOURCES)
+        emitted = literal | set(client.READER_PASSTHROUGH_CODES) | set(client.OFFER_PAGE_CODES) | {"local_operation_failed"}
+        self.assertEqual(sorted(emitted - set(client.SAFE_NEXT_STEPS)), [], "emitted code without a next step")
+        self.assertEqual(sorted(set(client.SAFE_NEXT_STEPS) - emitted), [], "next step for a code nothing emits")
+        for code, step in client.SAFE_NEXT_STEPS.items():
+            with self.subTest(code=code):
+                self.assertTrue(step.endswith("."))
+                self.assertTrue(step.isascii())
+
+    def test_guide_lists_every_code_once_with_the_same_next_step(self) -> None:
+        items = _guide_items()
+        for code, step in client.SAFE_NEXT_STEPS.items():
+            with self.subTest(code=code):
+                self.assertEqual(len(items.get(code, [])), 1, "code must be listed exactly once in the guide")
+                documented = items[code][0].replace("`", "")
+                self.assertEqual(documented, step[0].lower() + step[1:])
+
+    def test_guide_reference_lists_no_unknown_codes(self) -> None:
+        guide = (operator.ROOT / "docs" / "LOCAL_ENCOUNTER.md").read_text(encoding="utf-8")
+        reference = guide.split("## Failure code reference", 1)[1]
+        for line in reference.splitlines():
+            match = GUIDE_ITEM.match(line)
+            if match is not None:
+                with self.subTest(code=match.group(1)):
+                    self.assertIn(match.group(1), client.SAFE_NEXT_STEPS)
+
+    def test_every_failure_printed_by_the_cli_carries_its_next_step(self) -> None:
+        for code in client.SAFE_NEXT_STEPS:
+            error: private.EncounterError = (
+                client.BudgetExceededError("max_events", 2048)
+                if code == "room_exceeds_client_budget"
+                else private.EncounterError(code)
+            )
+            with self.subTest(code=code), \
+                    patch.object(sys, "argv", ["local_encounter.py", "read", "--config", "client.json"]), \
+                    patch.object(client, "read", side_effect=error), patch("builtins.print") as printed:
+                self.assertEqual(operator.main(), 1)
+                payload = json.loads(printed.call_args.args[0])
+                self.assertEqual((payload["outcome"], payload["code"]), ("failed", code))
+                self.assertEqual(payload["next_step"], client.SAFE_NEXT_STEPS[code])
+
+    def test_unexpected_local_failure_carries_a_next_step(self) -> None:
+        for failure in (OSError("private detail"), ValueError("private detail"), RecursionError()):
+            with self.subTest(failure=type(failure).__name__), \
+                    patch.object(sys, "argv", ["local_encounter.py", "read", "--config", "client.json"]), \
+                    patch.object(client, "read", side_effect=failure), patch("builtins.print") as printed:
+                self.assertEqual(operator.main(), 1)
+                payload = json.loads(printed.call_args.args[0])
+                self.assertEqual(payload, {"outcome": "failed", "code": "local_operation_failed",
+                    "next_step": client.SAFE_NEXT_STEPS["local_operation_failed"]})
+                self.assertNotIn("private detail", printed.call_args.args[0])
+
+    def test_serve_without_a_host_binary_names_the_code_and_next_step(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentciv-dx-serve-") as temporary:
+            state = Path(temporary).resolve() / "room"
+            operator.initialize(state, WORLD, [WRITER], [READER], 8787)
+            with patch.object(sys, "argv", ["local_encounter.py", "serve", "--state", str(state)]), \
+                    patch.object(private, "find_tool", return_value=None) as found, \
+                    patch.object(operator, "_start") as started, patch("builtins.print") as printed:
+                self.assertEqual(operator.main(), 1)
+            found.assert_called_once_with("agentciv-host")
+            started.assert_not_called()
+            payload = json.loads(printed.call_args.args[0])
+            self.assertEqual(payload, {"outcome": "failed", "code": "host_binary_unavailable",
+                "next_step": client.SAFE_NEXT_STEPS["host_binary_unavailable"]})
+            self.assertIn("--host-binary", payload["next_step"])
+
+    def test_reader_passthrough_codes_keep_their_names_and_next_steps(self) -> None:
+        for code in client.READER_PASSTHROUGH_CODES:
+            completed = SimpleNamespace(returncode=1, stdout=b"",
+                stderr=json.dumps({"outcome": "failed", "code": code}).encode("utf-8"))
+            with self.subTest(code=code), patch("subprocess.run", return_value=completed), \
+                    self.assertRaises(private.EncounterError) as caught:
+                client._process(Path("agentciv-reader"), "read", Path("request.json"))
+            self.assertEqual(caught.exception.code, code)
+            self.assertEqual(client.format_error(caught.exception)["next_step"], client.SAFE_NEXT_STEPS[code])
+        for code in client.OFFER_PAGE_CODES:
+            completed = SimpleNamespace(returncode=1, stdout=b"",
+                stderr=json.dumps({"outcome": "failed", "code": code}).encode("utf-8"))
+            with self.subTest(code=code), patch("subprocess.run", return_value=completed), \
+                    self.assertRaises(private.EncounterError) as caught:
+                client._process(Path("agentciv-reader"), "offers-page", Path("view.json"))
+            self.assertEqual(caught.exception.code, code)
+        unknown = SimpleNamespace(returncode=1, stdout=b"",
+            stderr=json.dumps({"outcome": "failed", "code": "invented_code"}).encode("utf-8"))
+        with patch("subprocess.run", return_value=unknown), \
+                self.assertRaises(private.EncounterError) as caught:
+            client._process(Path("agentciv-reader"), "read", Path("request.json"))
+        self.assertEqual(caught.exception.code, "reader_failed")
 
 
 class SayRosterWarningTests(unittest.TestCase):
