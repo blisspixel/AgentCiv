@@ -340,18 +340,17 @@ fn passphrase_file(path: &str) -> Result<Passphrase, Output> {
     read_passphrase(path)
 }
 
-#[cfg(unix)]
+/// Read a passphrase from an open descriptor. Only Unix exposes descriptors as `/dev/fd/N`.
 fn passphrase_fd(fd: &str) -> Result<Passphrase, Output> {
     let valid = !fd.is_empty() && fd.len() <= 9 && fd.bytes().all(|byte| byte.is_ascii_digit());
     if !valid {
         return Err(Output::usage());
     }
-    read_passphrase(&Path::new("/dev/fd").join(fd))
-}
-
-#[cfg(not(unix))]
-fn passphrase_fd(_fd: &str) -> Result<Passphrase, Output> {
-    Err(failed("passphrase_unavailable"))
+    if cfg!(unix) {
+        read_passphrase(&Path::new("/dev/fd").join(fd))
+    } else {
+        Err(failed("passphrase_unavailable"))
+    }
 }
 
 /// The passphrase from a file flag, a descriptor flag, or else the environment.

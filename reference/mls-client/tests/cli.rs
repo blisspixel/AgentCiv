@@ -1510,14 +1510,22 @@ fn state_is_encrypted_by_default_and_each_passphrase_source_works() {
     assert!(!contains(&raw, b"alice"));
     assert!(!contains(&raw, PASSPHRASE.as_bytes()));
     assert_eq!(alice.ok("show", &[])["principal"], "alice");
-    // Standard input as the descriptor; the environment is not needed then.
+    // Standard input as the descriptor; the environment is not needed then. Only Unix reads
+    // descriptors.
     let (status, shown) = alice.run_with(
         "show",
         &["--passphrase-fd", "0"],
         None,
         PASSPHRASE.as_bytes(),
     );
-    assert_eq!((status, shown["outcome"].as_str()), (0, Some("state")));
+    if cfg!(unix) {
+        assert_eq!((status, shown["outcome"].as_str()), (0, Some("state")));
+    } else {
+        assert_eq!(
+            (status, shown["code"].as_str()),
+            (1, Some("passphrase_unavailable"))
+        );
+    }
     // A flag wins over the environment.
     let (status, _) = alice.run_with("show", &file_flag, Some("a different passphrase"), b"");
     assert_eq!(status, 0);
