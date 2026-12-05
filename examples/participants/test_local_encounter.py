@@ -728,7 +728,8 @@ class EncounterClientUnitTests(unittest.TestCase):
                     self.assertEqual(operator.main(), 1)
                 failure = json.loads(printed.call_args.args[0])
                 self.assertEqual(failure, {"outcome": "failed", "code": "invalid_authored_record",
-                    "field": field, "title": f"Invalid authored record: check /{field}"})
+                    "field": field, "title": f"Invalid authored record: check /{field}",
+                    "next_step": client.SAFE_NEXT_STEPS["invalid_authored_record"]})
                 self.assertNotIn(str(value["token"]), printed.call_args.args[0])
             self.assertFalse(list(cache.glob("journal-*")))
             for raw in (b"not json {", b'{"id":1,"id":2}', b'[]', b'\xff'):
@@ -1089,7 +1090,8 @@ class EncounterOperatorTests(unittest.TestCase):
                 self.assertEqual(operator.main(), 1)
             started.assert_not_called()
             failure = json.loads(printed.call_args.args[0])
-            self.assertEqual(failure, {"outcome": "failed", "code": "private_permissions_invalid", "file": "my-note.json"})
+            self.assertEqual(failure, {"outcome": "failed", "code": "private_permissions_invalid", "file": "my-note.json",
+                "next_step": client.SAFE_NEXT_STEPS["private_permissions_invalid"]})
             self.assertNotIn(str(state), printed.call_args.args[0])
 
     def test_terminate_signal_stops_the_owned_host_and_restores_the_previous_handler(self) -> None:

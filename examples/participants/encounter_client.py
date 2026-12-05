@@ -40,16 +40,115 @@ BUDGET_ERROR_LIMITS: dict[str, str] = {
     "record_limit": "max_record_bytes",
     "total_byte_limit": "max_total_bytes",
 }
+# Native reader diagnostics that the wrapper passes through unchanged.
+READER_PASSTHROUGH_CODES = (*PREFIX_READ_FAILURES, "prefix_validation_unsupported", "prefix_validation_failed",
+    "invalid_resume_state", "forbidden", "authentication_required")
+OFFER_PAGE_CODES = ("invalid_offer_continuation", "invalid_offer_query")
+# Every failure code the wrapper can print has one safe next step. docs/LOCAL_ENCOUNTER.md lists
+# the same text, and test_local_room_dx.py checks that the code, the guide, and this table agree.
 SAFE_NEXT_STEPS: dict[str, str] = {
+    # First-run codes listed near the top of the guide.
+    "host_binary_unavailable": "Build or install agentciv-host and pass an explicit --host-binary path if needed, or pass --host python to use the Python host.",
+    "reader_binary_not_found": "Build or install agentciv-reader and pass an explicit --reader-binary path if needed.",
     "host_unreachable": "Confirm the foreground host is running and the configured origin still points at it; do not invent a new room.",
     "host_read_timeout": "Wait and retry the same read path within the configured seconds budget; do not issue a new say id to recover.",
-    "reader_binary_not_found": "Build or install agentciv-reader and pass an explicit --reader-binary path if needed.",
     "private_path_exists": "Inspect the existing private path and choose a new state directory; do not overwrite or adopt it automatically.",
     "private_lock_unavailable": "Stop or wait for the other process holding the room lock; do not start a second host on the same state.",
-    "room_exceeds_client_budget": "Inspect the named client budget limit, preserve the request journal, and stop for explicit review; do not issue a new say id.",
+    "room_exceeds_client_budget": "Inspect the named client budget limit (limit and configured_value), preserve the request journal, and stop for explicit review; do not issue a new say id.",
     "reader_failed": "Preserve the request journal and stop for explicit reconciliation; do not issue a new say id.",
+    # Arguments and private state.
+    "configuration_invalid": "Check the command arguments against --help and the documented limits, and check that the state directory was created by init; do not edit host.json or client files by hand to recover.",
+    "invalid_client_configuration": "Pass a client configuration file that init or member wrote for this room; do not edit its token or origin by hand.",
+    "private_path_invalid": "Pass an absolute path on a local file system, not a relative path or a network share.",
+    "private_path_in_checkout": "Choose a private path outside the repository checkout and .agents.",
+    "private_path_link": "Choose a private path with no symbolic link or junction in it; the wrapper does not follow links.",
+    "private_directory_invalid": "Inspect the private directory: it must be a real directory you own with owner-only permissions; choose a new state directory rather than repairing it automatically.",
+    "private_directory_failed": "Check that the parent directory exists and that you can write to it, then choose a new state directory.",
+    "private_file_invalid": "Inspect the named private file: it must be a regular single-link file you own with owner-only permissions; do not loosen or repair it automatically.",
+    "private_file_failed": "Check that the private file still exists and that you can read and write it; restore it from your own copy rather than recreating it.",
+    "private_file_too_large": "Inspect the private file; it exceeds the wrapper's fixed read bound and was not read.",
+    "private_bound_invalid": "Report the command you ran as a wrapper defect; this is an internal bound check, not a room failure.",
+    "private_permissions_invalid": "Find out who changed the permissions, then restore owner-only access yourself or choose a new state directory; the wrapper does not repair them.",
+    "private_permissions_unavailable": "Use a local file system where owner-only permissions can be set and checked; the wrapper does not continue without them.",
+    "private_write_failed": "Check free disk space and write access to the private directory, then inspect the named file before retrying.",
+    "storage_check_failed": "Check that you can still read the whole state directory before serving it again.",
+    "storage_entry_limit": "Inspect the state directory for entries you did not expect; it holds more entries than the wrapper will scan, so remove only files you added or choose a new state directory.",
+    "member_files_exist": "Inspect the existing member files or choose another principal; member does not overwrite an existing grant.",
+    "local_operation_failed": "Preserve any request journal and do not issue a new say id; run a read to check the room, and if the failure repeats, report the command and this code without credentials or private files.",
+    # The foreground host.
+    "port_in_use": "Stop the other process on the configured port or initialize a new room on another port; serve does not choose a different port.",
+    "storage_limit": "The retained room already reaches --max-storage-bytes; raise the cutoff within its documented bound, or export what you may copy and start a new room.",
+    "host_start_failed": "Check that the host binary path names a working agentciv-host from this checkout or release, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
+    "host_start_timeout": "Check that the host binary comes from this checkout or release and that the machine is not overloaded, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
+    "host_exited": "Read the host's own output to find why it stopped; the room state is retained, so start the same serve command again rather than creating a new world.",
+    "host_cleanup_failed": "Look for a leftover agentciv-host process started from this state and stop it yourself before serving again.",
+    # Reading and saved views.
+    "reader_process_failed": "Check that the agentciv-reader binary can be executed, then retry the same read.",
+    "invalid_reader_output": "Check that agentciv-reader comes from the same checkout or release as this wrapper; do not use its output.",
+    "private_read_failed": "Retry the same read once; if it repeats, check the client configuration and cache directory, and do not issue a new say id.",
+    "private_view_too_large": "Stop for explicit review: the view exceeds the wrapper's output bound and was not saved.",
+    "private_cache_full": "Remove saved views you no longer need from this member's cache_directory, keeping every journal from an uncertain write, then retry.",
+    "invalid_cache_entry": "Remove the entry that is not a regular file from this member's cache_directory; the wrapper does not delete it.",
+    "invalid_private_view": "Pass a saved view that read or sync wrote for this member and room; do not edit saved views by hand.",
+    "invalid_private_view_path": "Save views as view-*.json inside this member's configured cache_directory.",
+    "credential_reflected": "Stop and do not share the output or saved file: a bearer credential appeared where none belongs. Report the command without the credential.",
+    "invalid_offer_projection": "Check that agentciv-reader comes from the same checkout or release as this wrapper; the offer view was not shown.",
+    "invalid_offer_continuation": "Pass the next_continuation value from the previous offers page unchanged, with the same saved view and query.",
+    "invalid_offer_query": "Check the --query value against offers --help.",
+    "private_render_too_large": "Narrow the output with show --event-id or show --since; the full rendering exceeds the output bound.",
+    "event_not_in_saved_view": "Check the event id, or read or sync a newer view that contains it.",
+    "conflicting_observations": "Keep both saved views for review; they disagree about record order, so do not merge them or choose one silently.",
+    "reversed_observations": "Pass the earlier saved view as --previous and the later one as the current view.",
+    "invalid_retrieval_interval": "Pass views that read or sync saved; their retrieval times are missing or inconsistent.",
+    "private_view_budget_invalid": "Pass a saved view produced under this wrapper's client budgets; do not edit saved views by hand.",
+    "return_view_too_large": "Narrow the comparison with --event-id; the result exceeds the output bound.",
+    "correction_view_incomplete": "Compare views that reached the end of the room; a correction trail needs complete views.",
+    "invalid_correction_view": "Check that agentciv-reader comes from the same checkout or release as this wrapper; the correction view was not usable.",
+    "prefix_changed": "Save a fresh full view with read and compare it with the previous one; earlier history no longer matches the saved prefix.",
+    "prefix_unavailable": "Save a fresh full view with read; the host no longer offers the saved prefix, for example after retention.",
+    "cursor_expired": "Save a fresh full view with read; the saved cursor has expired.",
+    "prefix_validation_unsupported": "Use read for a full view; this host does not support incremental prefix validation.",
+    "prefix_validation_failed": "Save a fresh full view with read and stop for review before writing; the prefix check could not be completed.",
+    "invalid_resume_state": "Pass the unedited previous view that read or sync saved for this member and room.",
+    "forbidden": "Use the configuration of a member whose grant allows this, or ask the room's operator; a refused grant is not a participant's decision.",
+    "authentication_required": "Check that the client configuration belongs to the room now listening on its origin; the host did not accept its credential.",
+    # Writing.
+    "empty_message": "Pass non-empty text to say, or choose not to speak; silence is a valid outcome.",
+    "invalid_message_text": "Pass message text that is valid Unicode; nothing was sent.",
+    "invalid_recipient": "Pass each recipient as a non-empty principal identifier such as agent:reader.",
+    "invalid_authored_json": "Write the record file as one JSON object; nothing was sent.",
+    "invalid_authored_record": "Fix the field named in the failure and submit again; nothing was sent.",
+    "authored_record_too_large": "Shorten the record to the documented record size limit; an oversized record is not sent.",
+    "invalid_source_reference": "Name the source artifact by its author, artifact id, and a positive revision.",
+    "source_unavailable": "Read or sync a current view and check that the referenced artifact revision is visible to you before referring to it.",
+    "stale_private_basis": "Read or sync a fresh view, review what changed, and decide again before writing; do not reuse the stale basis.",
+    "world_changed": "Stop: the origin now serves a different world. Check the configuration and do not write to it.",
+    "invalid_discovery_endpoint": "Stop: discovery named an endpoint outside the configured origin. Do not write; check which host is listening there.",
+    "collaboration_unavailable": "This host does not advertise collaboration.submit; use say for a plain message, or a host that implements the collaboration extension.",
+    "private_submit_failed": "Preserve the request journal and inspect it before any other write; do not issue a new say id.",
+    "invalid_receipt": "Preserve the request journal and stop for explicit reconciliation; the receipt does not match the request.",
+    "stored_record_changed": "Preserve the request journal and stop for explicit reconciliation; the stored record differs from what was sent.",
+    "stored_record_unavailable": "Preserve the request journal and stop for explicit reconciliation; the stored record was not found when read back.",
+    # Inspecting a request journal.
+    "invalid_request_journal": "Pass an unedited journal that say or submit wrote for this member.",
+    "invalid_request_inspection": "Pass an unedited journal and saved view for this member; the inspection could not be completed.",
+    "request_inspection_too_large": "Inspect against a smaller saved view; the result exceeds the output bound.",
+    "request_staging_cleanup_failed": "Inspect the .inspect-request-* directory in the cache and remove only entries you recognize; the wrapper does not delete unexpected entries.",
+    "request_syntax_unavailable": "Preserve the journal and stop for explicit reconciliation; the reader could not parse the journaled request.",
+    "request_validator_unavailable": "Check that agentciv-reader comes from the same checkout or release as this wrapper, then retry the inspection.",
+    "prior_observation_not_applicable": "Pass --prior only when inspecting a withdrawal.",
+    # Seeds, forks, and lineage.
+    "seed_fixture_unavailable": "Check that the seed fixture files under examples/participants/fixtures are present in this checkout.",
+    "seed_fixture_invalid": "Restore the frozen seed fixture from the repository; its contents or digest changed.",
+    "seed_submission_failed": "Inspect the partial private state, then choose a new state directory and run init again; do not reuse a partly seeded room.",
+    "statement_invalid": "Pass a UTF-8 statement file of at most 8192 bytes.",
     "archive_binary_unavailable": "Build or install agentciv-archive and pass an explicit --archive-binary path if needed.",
+    "archive_bundle_invalid": "Export the bundle again with agentciv-archive export from a saved view and a reviewed permit; no state was created.",
+    "archive_bundle_changed": "Pass a bundle file that nothing else is writing to; no state was created.",
+    "fork_world_matches_parent": "Choose a new world identifier that differs from the parent world.",
+    "fork_submission_failed": "Inspect the partial private state and choose a new state directory; do not describe the child room as branched.",
     "lineage_digest_mismatch": "The bundle does not match the expected or claimed root digest; do not treat the fork as branched from it.",
+    "lineage_not_found": "The first event carries no lineage claim; do not treat the room as branched from the bundle.",
 }
 
 
@@ -165,7 +264,7 @@ def _process(binary: Path, command: str, path: Path, previous: Path | None = Non
         for native_code, limit in BUDGET_ERROR_LIMITS.items():
             if diagnostic == {"outcome": "failed", "code": native_code}:
                 raise BudgetExceededError(limit, int(str(BUDGETS[limit])))
-        for code in (*PREFIX_READ_FAILURES, "prefix_validation_unsupported", "prefix_validation_failed", "invalid_resume_state", "forbidden", "authentication_required"):
+        for code in READER_PASSTHROUGH_CODES:
             if diagnostic == {"outcome": "failed", "code": code}:
                 raise private.EncounterError(code)
     if result.returncode == 0 and len(result.stdout) > MAX_OUTPUT:
@@ -176,8 +275,7 @@ def _process(binary: Path, command: str, path: Path, previous: Path | None = Non
                 diagnostic = civic.decode(result.stderr)
             except civic.DecisionError:
                 diagnostic = {}
-            if diagnostic in ({"outcome": "failed", "code": "invalid_offer_continuation"},
-                              {"outcome": "failed", "code": "invalid_offer_query"}):
+            if diagnostic in [{"outcome": "failed", "code": code} for code in OFFER_PAGE_CODES]:
                 raise private.EncounterError(str(diagnostic["code"]))
         if len(result.stdout) > MAX_OUTPUT:
             raise BudgetExceededError("max_output", MAX_OUTPUT)

@@ -1370,7 +1370,9 @@ def main() -> int:
         print(json.dumps(encounter_client.format_error(error), ensure_ascii=True))
         return 1
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
-        print(json.dumps({"outcome": "failed", "code": "local_operation_failed"}))
+        import encounter_client
+        failure = encounter_client.format_error(private.EncounterError("local_operation_failed"))
+        print(json.dumps(failure, ensure_ascii=True))
         return 1
 
 
