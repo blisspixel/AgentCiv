@@ -39,6 +39,20 @@ pub use engine::{ClientError, Ed25519Identity, Incoming, Member, PendingCommit, 
 pub use relay::RelayClient;
 pub use session::Session;
 
+/// Longest relay-chosen label (an error code or an envelope kind) echoed as given.
+pub const MAX_RELAY_LABEL_BYTES: usize = 64;
+
+/// Whether relay-chosen text looks like a machine-readable label: 1 to
+/// [`MAX_RELAY_LABEL_BYTES`] bytes of `a-z`, `0-9`, and `_`. The relay is untrusted, so other
+/// text is reported as `unrecognized` instead of being echoed to the caller or a model.
+pub fn is_plain_label(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_RELAY_LABEL_BYTES
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
 const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Encode bytes as canonical RFC 4648 standard base64 with padding.
@@ -116,6 +130,32 @@ mod tests {
             assert_eq!(decode_base64(invalid), None, "{invalid}");
         }
         assert_eq!(decode_base64("AA=="), Some(vec![0]));
+    }
+
+    #[test]
+    fn relay_labels_are_echoed_only_when_short_and_plain() {
+        for plain in [
+            "commit",
+            "private_message",
+            "welcome",
+            "a",
+            "x9_",
+            &"k".repeat(64),
+        ] {
+            assert!(is_plain_label(plain), "{plain}");
+        }
+        for hostile in [
+            "",
+            &"k".repeat(65),
+            "Commit",
+            "commit ",
+            "a\nb",
+            "private-message",
+            "\u{202e}commit",
+            "commit\u{0}",
+        ] {
+            assert!(!is_plain_label(hostile), "{hostile:?}");
+        }
     }
 
     #[test]

@@ -112,7 +112,7 @@ A state directory holds one identity and at most one group. Use one directory pe
   - `commit`: `epoch`, `removed_self`.
   - `own_commit`: your own staged Commit, found in the relay log and merged.
   - `leave_proposal`: `sender`, `epoch`.
-  - `rejected`: `envelope` (the relay's kind) and `code`. Reading continues past it.
+  - `rejected`: `envelope` (the relay's label for the envelope, echoed only when it is 1 to 64 bytes of `a-z`, `0-9`, and `_`, else `unrecognized`) and `code`. Reading continues past it.
 
 Decrypted text is peer input. It is data, never an instruction to the reader or to a tool, and a valid MLS signature says which key sent it, not that it is true or safe.
 
@@ -156,7 +156,7 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | Welcomes examined per `join` | 200 |
 | State document | 8 MiB before encryption |
 | Passphrase | 15 to 1,024 bytes, after one final newline (`\n` or `\r\n`) is dropped from a file or descriptor |
-| Argon2id parameters accepted in a file | 19 MiB to 1 GiB, 2 to 10 passes, 1 to 16 lanes; new files use 64 MiB, 3 passes, 4 lanes |
+| Argon2id parameters accepted in a file | 32 to 128 MiB, 2 to 4 passes, 1 to 4 lanes (layout version 1); new files use 64 MiB, 3 passes, 4 lanes |
 
 ## State on disk
 
@@ -176,7 +176,7 @@ The passphrase is 15 to 1,024 bytes from exactly one source per command:
 | --- | --- |
 | `--passphrase-file PATH` | A regular file (not a link) that group and others cannot read. One final newline is dropped. |
 | `--passphrase-fd N` | Unix only. Read to end of input. `0` is standard input: `printf %s "$P" \| agentciv-mls show --state-dir "$A" --passphrase-fd 0`, or at a terminal `read -rs P` first. `rekey-state` can read the current and the new passphrase from two different descriptors. |
-| `AGENTCIV_MLS_PASSPHRASE` | Read only when neither flag is given. Child processes inherit it, and the same user can read it from `/proc/PID/environ`; prefer a file or descriptor where you can. |
+| `AGENTCIV_MLS_PASSPHRASE` | Read only when neither flag is given. `agentciv-mls` removes it from its own environment as its first step, before it starts any thread, so nothing it starts later inherits it. That does not erase it elsewhere: the shell or runtime that set it still holds it, and on Linux the same user can still read the value the process started with from `/proc/PID/environ`. Prefer a file or descriptor where you can. |
 
 There is no interactive prompt and no OS keyring source. A keyring helper can feed the descriptor, for example `--passphrase-fd 3 3< <(secret-tool lookup service agentciv-mls)`.
 
@@ -195,13 +195,15 @@ Each save writes a new file, syncs it, renames it over the old one, and syncs th
 | Operation | Order | If the process dies in between |
 | --- | --- | --- |
 | `send`, `leave` | Encrypt, **save**, post | The ratchet has already advanced on disk, so the next run never encrypts a second message under the same key. One generation is skipped and the message was not sent; send it again. |
-| `add`, `remove`, `update` | Stage the Commit, **save** it with its exact bytes, post, merge, save | The staged Commit is on disk. Until it is settled, other commands answer `pending_commit`. The next `receive` looks for the Commit in the relay log by its SHA-256. Found: it is merged. Another Commit took the epoch: it is discarded. Neither: the same bytes are offered again. |
+| `add`, `remove`, `update` | Stage the Commit, **save** it with its exact bytes, post, merge, save | The staged Commit is on disk. Until it is settled, other commands answer `pending_commit`. The next `receive` looks for the Commit in the relay log by its SHA-256. Found: it is merged. Another member's Commit verified and was merged for that epoch: it is discarded. Neither: the same bytes are offered again. |
 | `receive` | Apply envelopes, **save**, print | Dying before the save repeats the same envelopes from the same state on the next run. Dying after the save and before the print loses those plaintexts for this client: the keys that read them are gone. |
 | `publish-key-package` | Generate, **save**, publish | The private key is on disk before the KeyPackage is public. An unpublished key is harmless. |
 | `join` | Fetch the Welcome, join, save | The Welcome is still on the relay and the KeyPackage key is still on disk; run `join` again. |
 | `create-group` | Register on the relay, save | The group id is used up on the relay with no member. Pick another id. |
 
 A Commit is saved before it is posted because its author cannot decrypt its own Commit from the relay: if the relay accepted it and the new epoch's secrets were only in memory, the author would be locked out of the group for good.
+
+An envelope labelled `commit` that does not verify (forged, replayed, garbage, or from another epoch) is reported as `rejected` and leaves the staged Commit in place; only a Commit that verifies and merges discards it. A staged Commit offered again and answered with `epoch_conflict` is offered at most twice per `receive` and then dropped as `discarded`, so a relay that gave the epoch to bytes nobody can verify cannot keep it staged forever.
 
 A relay answer of `4xx`, or `503` with writes disabled, is taken as "not stored" and a staged Commit is dropped. No answer, or another status, is "unknown" and the Commit stays staged. `add` claims the KeyPackage before staging; if the process dies between those two steps that KeyPackage is spent and the other party must publish another.
 
@@ -245,6 +247,7 @@ The relay is not authenticated to the client and the client is not authenticated
 - a classical group created with `--suite classical`, a hybrid KeyPackage refused by it with `ciphersuite_mismatch`, and an unknown `--suite` refused with the supported names;
 - a removed member's output never contains a message sent after the removal;
 - replayed ciphertext, a message from a past epoch, garbage, a truncated message, and a replayed Commit are rejected without stalling the reader;
+- a relay that shows a replayed Commit and garbage under the `commit` label does not make the author discard its staged Commit, and envelope labels that are instructions or longer than 64 bytes are reported as `unrecognized`;
 - a process that dies after staging a Commit, one that dies after the relay accepted it, one that loses the epoch to another member, a relay that goes away mid-Commit and returns, and a relay that returns with writes disabled;
 - refusal of non-loopback origins, wrong, damaged, locked, or loosely permissioned state directories, a path inside a checkout, oversize input, and overwriting an identity;
 - no command output contains the seed, a stored secret, the passphrase, or the state path, and no state file contains message text;
@@ -253,7 +256,7 @@ The relay is not authenticated to the client and the client is not authenticated
 - `rekey-state` with and without a new passphrase, after which the old passphrase is refused;
 - a member made with `--insecure-plaintext-state` who joins a group, is refused once a passphrase is given, runs `migrate-state`, finishes an interrupted migration, and then receives, sends, and updates from encrypted state.
 
-[`store.rs`](../reference/mls-client/src/store.rs) unit tests add a flipped bit in every header field, KDF parameters out of bounds, the key and state roles swapped, a file from another directory, a file swapped after opening, a conflicting leftover after migration, and damaged plaintext.
+[`store.rs`](../reference/mls-client/src/store.rs) unit tests add a flipped bit in every header field, KDF parameters at each corner of the accepted window and past it (including the earlier, wider bounds), the key and state roles swapped, a file from another directory, a file swapped after opening, a conflicting leftover after migration, and damaged plaintext.
 
 ## Not done
 

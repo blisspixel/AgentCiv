@@ -203,6 +203,8 @@ pub enum Event {
     /// An envelope MLS refused. Reading continued.
     Rejected {
         seq: u64,
+        /// The relay's label for the envelope when it is a plain label (see
+        /// [`crate::is_plain_label`]), otherwise `unrecognized`. The relay chooses it.
         kind: String,
         code: String,
     },
@@ -799,7 +801,11 @@ impl Participant {
             }
             Err(error) => Event::Rejected {
                 seq,
-                kind,
+                kind: if crate::is_plain_label(&kind) {
+                    kind
+                } else {
+                    "unrecognized".to_owned()
+                },
                 code: error.code().to_owned(),
             },
         }
@@ -858,13 +864,18 @@ impl Participant {
                         }
                         continue;
                     }
-                    if envelope.kind == "commit" && self.pending.is_some() {
-                        // The relay gave this epoch to another Commit; the staged one can no
-                        // longer be accepted.
-                        self.drop_pending()?;
+                    let event = self.apply(envelope.seq, envelope.kind, blob);
+                    if matches!(event, Event::Commit { .. })
+                        && let Some(pending) = self.pending.take()
+                    {
+                        // Another Commit verified and took this epoch, and merging it cleared
+                        // the staged one in MLS. A Commit that does not verify (forged,
+                        // replayed, or garbage labelled `commit`) leaves the staged Commit in
+                        // place: it is offered again below, and dropped only if the relay keeps
+                        // refusing it.
+                        self.forget_own(&pending.commit_sha256);
                         settlement = Some(Settlement::Discarded);
                     }
-                    let event = self.apply(envelope.seq, envelope.kind, blob);
                     removed |= matches!(
                         event,
                         Event::Commit {

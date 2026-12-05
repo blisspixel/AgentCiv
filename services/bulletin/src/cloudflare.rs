@@ -532,6 +532,11 @@ async fn verify_webcrypto_signature(
     if !algorithm_accepted(alg).await {
         return false;
     }
+    // Strict Ed25519 in Rust before WebCrypto, whatever the runtime's own
+    // Ed25519 accepts: no small-order or non-canonical key or `R`, no S >= L.
+    if !town_square::strict_signature_precheck(alg, pubkey_bytes, sig_bytes) {
+        return false;
+    }
     let promise = match alg {
         Algorithm::Ed25519 => ts_verify_sig("Ed25519", pubkey_bytes, sig_bytes, preimage_bytes),
         Algorithm::MlDsa65 => ts_verify_sig("ML-DSA-65", pubkey_bytes, sig_bytes, preimage_bytes),
@@ -2194,6 +2199,9 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
             Ok(bytes) => bytes,
             Err(err) => return failure(err.into()),
         };
+        if let Err(err) = town_square::validate_registered_public_key(headers.alg, &pubkey_bytes) {
+            return failure(err.into());
+        }
         if town_square::derive_key_id(headers.alg, &pubkey_bytes) != headers.key_id {
             return failure(TownSquareError::KeyIdMismatch.into());
         }

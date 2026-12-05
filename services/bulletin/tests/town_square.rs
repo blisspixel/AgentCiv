@@ -3265,3 +3265,223 @@ fn keys_alg_migration_reports_storage_failure() {
         Err(TownSquareError::StorageFailed)
     );
 }
+
+/// The valid composite vector's key and signature, and their Ed25519 parts,
+/// which strict Ed25519 accepts.
+fn composite_vector_ed25519_parts() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../conformance/vectors/town-square-composite-vectors.json"
+    ))
+    .expect("parse town-square-composite-vectors.json");
+    let valid = vectors["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|case| case["id"] == "post.valid")
+        .expect("post.valid");
+    let alg = Algorithm::Ed25519MlDsa65;
+    let key = validate_public_key_b64(alg, valid["public_key_b64"].as_str().expect("key"))
+        .expect("composite key");
+    let sig = validate_signature_b64(alg, valid["signature_b64"].as_str().expect("sig"))
+        .expect("composite signature");
+    let ed_key = key[ML_DSA_65_PUBKEY_LEN..].to_vec();
+    let ed_sig = sig[ML_DSA_65_SIG_LEN..].to_vec();
+    (key, sig, ed_key, ed_sig)
+}
+
+/// Four little-endian 64-bit limbs as 32 little-endian bytes.
+fn le_bytes(value: &[u64; 4]) -> [u8; 32] {
+    let mut out = [0_u8; 32];
+    for (index, limb) in value.iter().enumerate() {
+        out[8 * index..8 * index + 8].copy_from_slice(&limb.to_le_bytes());
+    }
+    out
+}
+
+/// p + offset for the field prime p = 2^255 - 19, offset at most 18.
+fn field_prime_plus(offset: u64) -> [u8; 32] {
+    le_bytes(&[
+        0xffff_ffff_ffff_ffed + offset,
+        u64::MAX,
+        u64::MAX,
+        0x7fff_ffff_ffff_ffff,
+    ])
+}
+
+#[test]
+fn strict_ed25519_refuses_every_small_order_encoding_with_either_sign() {
+    let (_, _, ed_key, ed_sig) = composite_vector_ed25519_parts();
+    assert!(ed25519_point_acceptable(&ed_key));
+    assert!(ed25519_strict_precheck(&ed_key, &ed_sig));
+    for blocked in ED25519_SMALL_ORDER {
+        let mut signed = blocked;
+        signed[31] |= 0x80;
+        for encoding in [blocked, signed] {
+            assert!(!ed25519_point_acceptable(&encoding), "{encoding:02x?}");
+            assert!(!ed25519_strict_precheck(&encoding, &ed_sig));
+            let mut sig = ed_sig.clone();
+            sig[..32].copy_from_slice(&encoding);
+            assert!(!ed25519_strict_precheck(&ed_key, &sig));
+            assert_eq!(
+                validate_registered_public_key(Algorithm::Ed25519, &encoding),
+                Err(TownSquareError::WeakPublicKey)
+            );
+        }
+    }
+    let weak = TownSquareError::WeakPublicKey;
+    assert_eq!((weak.status(), weak.code()), (400, "weak_public_key"));
+}
+
+#[test]
+fn strict_ed25519_refuses_non_canonical_y_and_keeps_canonical_neighbours() {
+    let (_, _, ed_key, ed_sig) = composite_vector_ed25519_parts();
+    // Every y from p to 2^255 - 1 is non-canonical (RFC 8032 section 5.1.3),
+    // with either sign bit, as a key and as R.
+    for offset in 0..=18 {
+        let mut encoding = field_prime_plus(offset);
+        for sign in [0x00, 0x80] {
+            encoding[31] = (encoding[31] & 0x7f) | sign;
+            assert!(!ed25519_point_acceptable(&encoding), "p + {offset}");
+            let mut sig = ed_sig.clone();
+            sig[..32].copy_from_slice(&encoding);
+            assert!(!ed25519_strict_precheck(&ed_key, &sig), "R = p + {offset}");
+        }
+    }
+    // p - 1 has small order; p - 2 and 2 are canonical and not blocked here
+    // (whether they name a point is left to the runtime's verifier).
+    let mut minus_one = field_prime_plus(0);
+    minus_one[0] -= 1;
+    assert!(!ed25519_point_acceptable(&minus_one));
+    let mut minus_two = field_prime_plus(0);
+    minus_two[0] -= 2;
+    assert!(ed25519_point_acceptable(&minus_two));
+    assert!(ed25519_point_acceptable(&le_bytes(&[2, 0, 0, 0])));
+    // Wrong lengths are never acceptable.
+    assert!(!ed25519_point_acceptable(&ed_key[..31]));
+    assert!(!ed25519_point_acceptable(
+        &[ed_key.as_slice(), &[0]].concat()
+    ));
+    assert!(!ed25519_strict_precheck(&ed_key, &ed_sig[..63]));
+}
+
+#[test]
+fn strict_ed25519_refuses_s_at_or_above_the_group_order() {
+    let (_, _, ed_key, ed_sig) = composite_vector_ed25519_parts();
+    // L = 2^252 + 27742317777372353535851937790883648493.
+    let order = [
+        0x5812_631a_5cf5_d3ed,
+        0x14de_f9de_a2f7_9cd6,
+        0,
+        0x1000_0000_0000_0000,
+    ];
+    let with_s = |s: [u8; 32]| {
+        let mut sig = ed_sig.clone();
+        sig[32..].copy_from_slice(&s);
+        ed25519_strict_precheck(&ed_key, &sig)
+    };
+    assert!(with_s(le_bytes(&[order[0] - 1, order[1], 0, order[3]])));
+    assert!(with_s([0; 32]));
+    assert!(!with_s(le_bytes(&order)));
+    assert!(!with_s(le_bytes(&[order[0] + 1, order[1], 0, order[3]])));
+    assert!(!with_s(le_bytes(&[0, 0, 0, order[3] + 1])));
+    assert!(!with_s([0xff; 32]));
+}
+
+#[test]
+fn strict_precheck_applies_per_algorithm_and_registration_refuses_weak_keys() {
+    let (key, sig, ed_key, ed_sig) = composite_vector_ed25519_parts();
+    let composite = Algorithm::Ed25519MlDsa65;
+    assert!(strict_signature_precheck(composite, &key, &sig));
+    assert!(strict_signature_precheck(
+        Algorithm::Ed25519,
+        &ed_key,
+        &ed_sig
+    ));
+    assert_eq!(validate_registered_public_key(composite, &key), Ok(()));
+    assert_eq!(
+        validate_registered_public_key(Algorithm::Ed25519, &ed_key),
+        Ok(())
+    );
+
+    // A composite whose Ed25519 tail is the identity is weak; its ML-DSA-65
+    // part does not save it.
+    let identity = le_bytes(&[1, 0, 0, 0]);
+    let mut weak = key.clone();
+    weak[ML_DSA_65_PUBKEY_LEN..].copy_from_slice(&identity);
+    assert_eq!(
+        validate_registered_public_key(composite, &weak),
+        Err(TownSquareError::WeakPublicKey)
+    );
+    assert!(!strict_signature_precheck(composite, &weak, &sig));
+    let mut large_s = sig.clone();
+    large_s[ML_DSA_65_SIG_LEN + 32..].copy_from_slice(&[0xff; 32]);
+    assert!(!strict_signature_precheck(composite, &key, &large_s));
+    // Wrong lengths fail closed.
+    assert!(!strict_signature_precheck(composite, &key[1..], &sig));
+    assert!(!strict_signature_precheck(
+        Algorithm::Ed25519,
+        &ed_key,
+        &sig
+    ));
+    assert_eq!(
+        validate_registered_public_key(Algorithm::Ed25519, &key),
+        Err(TownSquareError::WeakPublicKey)
+    );
+
+    // ML-DSA-65 has no Ed25519 part and passes through unchanged.
+    let pq_key = vec![0_u8; ML_DSA_65_PUBKEY_LEN];
+    assert_eq!(
+        validate_registered_public_key(Algorithm::MlDsa65, &pq_key),
+        Ok(())
+    );
+    assert!(strict_signature_precheck(
+        Algorithm::MlDsa65,
+        &pq_key,
+        &[0; 3]
+    ));
+
+    // The store refuses a small-order key at registration with no write.
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    db.reset_writes();
+    for (alg, bytes) in [
+        (Algorithm::Ed25519, identity.to_vec()),
+        (composite, weak.clone()),
+    ] {
+        let refused = store.register_key(
+            &RegisterKeyInput {
+                key_id: derive_key_id(alg, &bytes),
+                alg,
+                pubkey_b64: base64_encode(&bytes),
+                handle: "weak_key".into(),
+                signed_ts: now,
+                signed_nonce: nonce_hex(1),
+                challenge_salt_hex: salt_hex(1),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: 18,
+            },
+            now,
+        );
+        assert_eq!(
+            refused.map(|record| record.key_id),
+            Err(TownSquareError::WeakPublicKey)
+        );
+    }
+    assert_eq!(db.write_count(), 0);
+}
+
+#[test]
+fn rust_small_order_list_matches_the_worker_composite_blocklist() {
+    let source = include_str!("../src/cloudflare.rs");
+    let start = source
+        .find("const ED25519_SMALL_ORDER = [")
+        .expect("JavaScript blocklist");
+    let end = start + source[start..].find("].map(fromHex)").expect("list end");
+    let javascript: Vec<&str> = source[start..end].split('"').skip(1).step_by(2).collect();
+    let rust: Vec<String> = ED25519_SMALL_ORDER
+        .iter()
+        .map(|encoding| hex_encode_lower(encoding))
+        .collect();
+    assert_eq!(javascript, rust);
+}

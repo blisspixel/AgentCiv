@@ -18,6 +18,7 @@ from typing import Any
 MODULE_PATH = Path(__file__).resolve().parent / "town_square_composite_vectors.py"
 ARCHIVE_VECTORS = Path(__file__).resolve().parent / "archive-seal-crypto-vectors.json"
 WORKER_SOURCE = Path(__file__).resolve().parents[2] / "services" / "bulletin" / "src" / "cloudflare.rs"
+RUST_SOURCE = Path(__file__).resolve().parents[2] / "services" / "bulletin" / "src" / "town_square.rs"
 
 
 def load_module() -> Any:
@@ -131,6 +132,25 @@ class CommittedVectorTests(unittest.TestCase):
                 self.assertIn(masked, listed, (x, y))
         self.assertEqual(int.from_bytes(bytes.fromhex(re.search(r'ED25519_ORDER = fromHex\("([0-9a-f]{64})"\)', source).group(1)), "little"), vectors.ED25519_L)  # type: ignore[union-attr]
 
+    def test_rust_strict_ed25519_constants_match_the_worker_list_and_curve_values(self) -> None:
+        # The Rust precheck in town_square.rs runs on every Ed25519 key and
+        # signature, plain or composite. Its blocklist must be the one checked
+        # against curve arithmetic above, and its L and p must be exact.
+        worker = WORKER_SOURCE.read_text(encoding="utf-8")
+        rust = RUST_SOURCE.read_text(encoding="utf-8")
+        js_block = re.search(r"const ED25519_SMALL_ORDER = \[(.*?)\]", worker, re.DOTALL)
+        rust_block = re.search(r"pub const ED25519_SMALL_ORDER: \[\[u8; 32\]; 7\] = \[(.*?)\];", rust, re.DOTALL)
+        assert js_block is not None and rust_block is not None
+        self.assertEqual(
+            re.findall(r'hex32\("([0-9a-f]{64})"\)', rust_block.group(1)),
+            re.findall(r'"([0-9a-f]{64})"', js_block.group(1)),
+        )
+        order = re.search(r'ED25519_ORDER_LE: \[u8; 32\] =\s*hex32\("([0-9a-f]{64})"\)', rust)
+        prime = re.search(r'ED25519_FIELD_PRIME_LE: \[u8; 32\] =\s*hex32\("([0-9a-f]{64})"\)', rust)
+        assert order is not None and prime is not None
+        self.assertEqual(int.from_bytes(bytes.fromhex(order.group(1)), "little"), vectors.ED25519_L)
+        self.assertEqual(int.from_bytes(bytes.fromhex(prime.group(1)), "little"), vectors.ED25519_P)
+
     def test_rfc10073_appendix_e_verifies_through_the_generator_verifier(self) -> None:
         appendix = json.loads(ARCHIVE_VECTORS.read_text(encoding="utf-8"))["rfc10073_appendix_e"]
         test = next(item for item in appendix["tests"] if item["tcId"] == "id-MLDSA65-Ed25519-SHA512")
@@ -193,6 +213,13 @@ class FailurePathTests(unittest.TestCase):
         self.assertIsNone(vectors.ed25519_decode(undecodable))
         self.assertFalse(vectors.ed25519_strict(undecodable, signature))
         self.assertIsNone(vectors.ed25519_decode(b"short"))
+        # Non-canonical encodings (y >= p) are refused as the key and as R,
+        # even where y reduced modulo p would name a usable point.
+        for offset in range(19):
+            noncanonical = (vectors.ED25519_P + offset).to_bytes(32, "little")
+            self.assertFalse(vectors.ed25519_strict(noncanonical, signature), offset)
+            self.assertFalse(vectors.ed25519_strict(ed_public, noncanonical + signature[32:]), offset)
+        self.assertFalse(vectors.ed25519_strict(ed_public[:31], signature))
 
     def test_reference_verifier_refuses_wrong_lengths_and_unknown_algorithms(self) -> None:
         key = vectors.KEYS[0]
