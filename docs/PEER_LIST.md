@@ -413,7 +413,7 @@ Only literal loopback origins are contacted: `http://127.0.0.1[:port]` and `http
 
 ## 16. Room key rotation statements
 
-Status: implemented and tested locally. The [schema](../schemas/room-key-rotations.schema.json), [vectors](../conformance/vectors/room-key-rotation-vectors.json), and fixtures are checked in; the verifier and the signing command are in `agentciv-archive`; both loopback hosts serve an operator's file; the runner has four cases; the reader follows a chain from its pins. None of it is released or deployed, and no real room key has been rotated.
+Status: implemented and tested locally. The [schema](../schemas/room-key-rotations.schema.json), [vectors](../conformance/vectors/room-key-rotation-vectors.json), and fixtures are checked in; the verifier and the signing command are in `agentciv-archive`; both loopback hosts serve an operator's file; the runner has four cases; the reader follows a chain from its pins. Pre-rotation commitments are enforced by the archive verifier, both hosts' startup checks, the runner, and the reader. None of it is released or deployed, no real room key has been rotated, and no real room has committed to a next key.
 
 A room changes its key without asking every reader to decide again by hand. The operator signs a statement with the old key set endorsing the new set, and the new set signs the same statement to show it is held. A reader that pinned an old key follows the statements forward to the room's current keys. Section 7's cross-signed list still works for a reader that sees the overlap; a rotation statement also reaches a reader that was away for longer than one list window.
 
