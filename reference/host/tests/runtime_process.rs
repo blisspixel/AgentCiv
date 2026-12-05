@@ -113,6 +113,37 @@ fn fixture() -> (tempfile::TempDir, Gate, u64) {
     (directory, gate, generation)
 }
 
+/// The gate gives up on its dispatch lock after two seconds. A loaded Windows
+/// runner has taken longer than that between the test releasing a dispatcher
+/// and the dispatcher's commit, so a helper that is meant to wait behind it
+/// retries `lock_unavailable` instead of failing. Every other error still fails,
+/// and the stop still cannot commit while the dispatcher holds the lock.
+fn open_waiting(path: &Path) -> Gate {
+    let start = Instant::now();
+    loop {
+        match Gate::open(path, "runtime", "world") {
+            Ok(gate) => return gate,
+            Err(Error::LockUnavailable) if start.elapsed() < WAIT => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("gate did not open: {error:?}"),
+        }
+    }
+}
+
+fn stop_waiting(gate: &Gate, id: &str) -> agentciv_host::runtime::ControlReceipt {
+    let start = Instant::now();
+    loop {
+        match gate.control(&scope(), id, 1, Decision::Stop, 0) {
+            Ok(receipt) => return receipt,
+            Err(Error::LockUnavailable) if start.elapsed() < WAIT => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("stop did not commit: {error:?}"),
+        }
+    }
+}
+
 #[test]
 fn runtime_process_helper() {
     let Ok(mode) = std::env::var("AGENTCIV_RUNTIME_PROCESS_TEST") else {
@@ -144,13 +175,13 @@ fn runtime_process_helper() {
     if mode == "stop" {
         mark("attempt");
     }
-    let gate = Gate::open(&directory.join("runtime.sqlite"), "runtime", "world").unwrap();
+    let gate = open_waiting(&directory.join("runtime.sqlite"));
     match mode.as_str() {
         "stop" | "stop_after_commit" | "stop_before_commit" => {
             if mode == "stop_before_commit" {
                 mark("attempt");
             }
-            let receipt = gate.control(&scope(), &id, 1, Decision::Stop, 0).unwrap();
+            let receipt = stop_waiting(&gate, &id);
             assert!(receipt.state.stopped);
             mark("committed");
             if mode == "stop_after_commit" {
