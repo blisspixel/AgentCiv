@@ -310,3 +310,50 @@ fn the_configuration_file_turns_it_on() {
     std::fs::write(&path, file.to_string()).unwrap();
     assert!(load_config(&path).is_err());
 }
+
+/// The status line of one raw request whose query carries bytes a client would normally
+/// percent-encode, sent as they are.
+fn raw_status(base: &str, query: &[u8]) -> String {
+    use std::io::{Read, Write};
+    let address = base.trim_start_matches("http://");
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    let mut request = format!("GET {WEBFINGER_PATH}?").into_bytes();
+    request.extend_from_slice(query);
+    request.extend_from_slice(
+        format!(" HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes(),
+    );
+    stream.write_all(&request).unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    String::from_utf8_lossy(&answer)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn unescaped_bytes_in_a_query_are_judged_as_their_utf8_text() {
+    let directory = tempdir().unwrap();
+    let host = start_host(settings(directory.path(), true), &[], movable(NOW).0)
+        .await
+        .unwrap();
+    let base = base_of(&host);
+    tokio::task::spawn_blocking(move || {
+        // 200 two-byte characters are 400 bytes of resource: inside the limit, not this world.
+        let mut within = b"resource=".to_vec();
+        within.extend("\u{e9}".repeat(200).as_bytes());
+        let status = raw_status(&base, &within);
+        assert!(status.contains(" 404 "), "{status}");
+        // 300 of them are 600 bytes: over the limit.
+        let mut over = b"resource=".to_vec();
+        over.extend("\u{e9}".repeat(300).as_bytes());
+        let status = raw_status(&base, &over);
+        assert!(status.contains(" 400 "), "{status}");
+        // A byte that is not UTF-8 is a malformed query.
+        let status = raw_status(&base, b"resource=\xff");
+        assert!(status.contains(" 400 "), "{status}");
+    })
+    .await
+    .unwrap();
+}

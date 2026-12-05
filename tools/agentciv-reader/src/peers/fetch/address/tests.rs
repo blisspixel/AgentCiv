@@ -165,6 +165,14 @@ fn only_canonical_public_https_origins_are_eligible() {
         public_origin("https://a-1.room.example:8443"),
         Some(("a-1.room.example", 8443))
     );
+    // A hexadecimal-looking label that is not all hexadecimal, or not last, is a name.
+    for origin in [
+        "https://room.0xg",
+        "https://0x7f.example",
+        "https://room.x0a",
+    ] {
+        assert!(public_origin(origin).is_some(), "{origin}");
+    }
     for origin in [
         "http://room.example",
         "https://room.example:443",
@@ -187,6 +195,11 @@ fn only_canonical_public_https_origins_are_eligible() {
         "https://[::1]",
         "https://[2001:4860:4860::8888]",
         "https://0x7f.1",
+        // A last label in hexadecimal is read as an IPv4 address by a URL parser.
+        "https://127.0.0.0x1",
+        "https://0x7f.0x1",
+        "https://10.0.0.0xa",
+        "https://room.0x",
         "https://localhost",
         "https://room.localhost",
         "https://printer.local",

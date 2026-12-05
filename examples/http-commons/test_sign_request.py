@@ -197,6 +197,11 @@ class KeyFileTests(unittest.TestCase):
         self.refused(json.dumps({**document, "pubkey_b64": "AAE*"}), "invalid_key_file")
         self.refused(json.dumps({**document, "private_key_b64": "AAAA"}), "invalid_key_file")
         self.refused(json.dumps({**document, "key_id": "0" * 64}), "key_material_mismatch")
+        # A repeated member is refused, as the Rust key file reader refuses it, instead of the
+        # last value silently winning.
+        text = key_file_text(self.sample())
+        self.refused(text[:-1] + ', "alg": "ed25519"}', "invalid_key_file")
+        self.refused(text[:-1] + ', "private_key_b64": "' + base64.b64encode(bytes(32)).decode() + '"}', "invalid_key_file")
 
     def test_key_files_must_be_private_regular_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -249,7 +254,7 @@ class SigningTests(unittest.TestCase):
         self.refused("invalid_origin", origin="https://example.org/")
         for world in ("", "civ:a\nb", "w" * 1025):
             self.refused("invalid_world", world=world)
-        for ts in (-1, 1_000_000_000_000):
+        for ts in (-1, 1_000_000_000_000, True, 1.5):
             self.refused("invalid_timestamp", ts=ts)
         for nonce in ("", "abc", NONCE.upper()):
             self.refused("invalid_nonce", nonce=nonce)

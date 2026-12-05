@@ -135,10 +135,21 @@ const SPECIAL_USE: [&str; 7] = [
     "onion",
 ];
 
+/// Whether a URL parser (WHATWG URL, which `reqwest` uses) reads a host with this last label
+/// as an IPv4 address: the label is decimal digits, or `0x` followed by hexadecimal digits or
+/// nothing. Such a host would be dialed as an address literal, never through the checked
+/// resolution, so it is not a name.
+fn ends_in_a_number(label: &str) -> bool {
+    label.bytes().all(|byte| byte.is_ascii_digit())
+        || label
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 /// The host and port of a canonical public HTTPS origin, `https://name[:port]`, as section 3
 /// of `docs/PEER_LIST.md` writes it: a lowercase DNS name of at least two labels whose last
-/// label is not numeric, no default port, and nothing after the authority. An IP literal, a
-/// special-use name, and any other spelling give `None`.
+/// label is not numeric (decimal, or `0x` hexadecimal), no default port, and nothing after
+/// the authority. An IP literal, a special-use name, and any other spelling give `None`.
 pub fn public_origin(origin: &str) -> Option<(&str, u16)> {
     let authority = origin.strip_prefix("https://")?;
     let (host, port) = match authority.split_once(':') {
@@ -164,7 +175,7 @@ pub fn public_origin(origin: &str) -> Option<(&str, u16)> {
     if host.len() > 253
         || labels.len() < 2
         || !labels.iter().all(label_ok)
-        || last.bytes().all(|byte| byte.is_ascii_digit())
+        || ends_in_a_number(last)
         || SPECIAL_USE.contains(last)
     {
         return None;

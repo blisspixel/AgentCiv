@@ -3948,7 +3948,13 @@ class Handler(BaseHTTPRequestHandler):
             self._problem(404, "not_found", "Not found", with_body=with_body)
             return
         cors = [("Access-Control-Allow-Origin", "*")]
-        parsed = parse_webfinger_query(query)
+        # The request line was read as Latin-1. Recover its bytes and read them as UTF-8, as
+        # the Rust host does, so unescaped non-ASCII bytes count and compare the same way.
+        try:
+            text: str | None = query.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            text = None
+        parsed = None if text is None else parse_webfinger_query(text)
         if parsed is None:
             body = json.dumps(problem(400, "invalid_webfinger_query", "Invalid WebFinger query"))
             self._bytes(400, body.encode("utf-8"), "application/problem+json", cors, with_body)
