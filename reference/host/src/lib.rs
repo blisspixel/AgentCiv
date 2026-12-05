@@ -418,7 +418,8 @@ async fn start_host(
 /// the same `401` as an unknown key.
 ///
 /// A configured peer list is read and verified once the advertised origin is
-/// known. A list that fails any check stops startup.
+/// known. A list that fails any check stops startup. Only then is a changed room
+/// key set recorded as a `room_key.changed` event.
 async fn bind(
     config: HostConfig,
     forced: &[SignatureAlg],
@@ -527,6 +528,17 @@ async fn bind(
         ),
         None => None,
     };
+    // Every discovery check has passed, so a refused start records nothing. A changed room key
+    // set appends one `room_key.changed` event; the same set appends nothing.
+    let links = served_rotations
+        .as_ref()
+        .map_or(&[][..], |served| served.links.as_slice());
+    store
+        .sync_room_keys(&config.world_id, &room_key_ids, links)
+        .map_err(|_| HostError::Storage)?;
+    let room_key_history = store
+        .room_key_history_recorded()
+        .map_err(|_| HostError::Storage)?;
     let app = App {
         world_id: config.world_id,
         title: config.title,
@@ -540,6 +552,7 @@ async fn bind(
         referral_preference: config.discovery.referral_preference,
         peers: served_peers.map(Arc::new),
         room_key_rotations: served_rotations.map(Arc::new),
+        room_key_history,
         clock,
         store,
     };
@@ -633,6 +646,8 @@ mod citation_tests;
 mod peers_http_tests;
 #[cfg(test)]
 mod references_tests;
+#[cfg(test)]
+mod room_key_history_tests;
 #[cfg(test)]
 mod rotations_http_tests;
 #[cfg(test)]

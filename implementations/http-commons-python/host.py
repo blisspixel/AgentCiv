@@ -1646,12 +1646,57 @@ def verify_room_key_rotations(
 
 
 @dataclass(frozen=True)
+class RotationLink:
+    """One verified rotation statement, as a `room_key.changed` event cites it. Key ids are in
+    increasing order; `content_sha256` is the SHA-256 of the statement's signed content."""
+
+    sequence: int
+    previous_key_ids: tuple[str, ...]
+    next_key_ids: tuple[str, ...]
+    content_sha256: str
+
+
+def rotation_links(body: bytes) -> tuple[RotationLink, ...]:
+    """The statements of an already verified document, oldest first."""
+    document = parse_room_key_rotations(body)
+    return tuple(
+        RotationLink(
+            _sequence_of(rotation),
+            tuple(sorted(_key_ids_of(rotation, "previous_key_ids"))),
+            tuple(sorted(_key_ids_of(rotation, "next_key_ids"))),
+            hashlib.sha256(rotation_content(document, rotation).encode("utf-8")).hexdigest(),
+        )
+        for rotation in _objects_of(document, "rotations")
+    )
+
+
+def rotation_link(
+    previous: Sequence[str], current: Sequence[str], links: Sequence[RotationLink]
+) -> JsonObject | None:
+    """The statements that take `previous` to `current`: from the newest statement whose
+    previous set equals `previous` through the newest statement, which must end at `current`.
+    None when the served document does not connect the two sets."""
+    if not links or list(links[-1].next_key_ids) != list(current):
+        return None
+    first = next((link for link in reversed(links) if list(link.previous_key_ids) == list(previous)), None)
+    if first is None:
+        return None
+    return {
+        "first_sequence": first.sequence,
+        "last_sequence": links[-1].sequence,
+        "content_sha256": links[-1].content_sha256,
+    }
+
+
+@dataclass(frozen=True)
 class ServedRotations:
     """A verified rotation document held in memory: the operator file's exact bytes."""
 
     body: bytes
     # Quoted SHA-256 of the file bytes.
     etag: str
+    # The verified statements, oldest first; the last one ends at the configured room keys.
+    links: tuple[RotationLink, ...] = ()
 
 
 def load_served_rotations(
@@ -1681,7 +1726,7 @@ def load_served_rotations(
         )
     except PeerListRefused as refusal:
         raise ConfigError(f"room key rotations refused: {refusal.code}") from None
-    return ServedRotations(body, f'"{hashlib.sha256(body).hexdigest()}"')
+    return ServedRotations(body, f'"{hashlib.sha256(body).hexdigest()}"', rotation_links(body))
 
 
 @dataclass(frozen=True)
@@ -2327,7 +2372,8 @@ def _wall_time() -> int:
 
 
 def visible_to(visibility: str, principal: str, actor: str, message: JsonObject) -> bool:
-    # An empty actor marks an operator event such as `charter.changed`; every reader sees it.
+    # An empty actor marks an operator event such as `charter.changed` or `room_key.changed`;
+    # every reader sees it.
     if not actor:
         return True
     if visibility == "members":
@@ -2384,10 +2430,6 @@ class Store:
                         "INSERT OR IGNORE INTO charters (sha256, media_type, bytes) VALUES (?, ?, ?)",
                         (digest, media, data),
                     )
-                now = self.clock()
-                timestamp = unix_to_rfc3339(now)
-                sequence = int(connection.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events").fetchone()[0])
-                event_id = "event:" + secrets.token_hex(16)
                 body: JsonObject = {"charter": {
                     "sha256": digest or None,
                     "previous_sha256": previous,
@@ -2395,19 +2437,7 @@ class Store:
                     "media_type": media or None,
                     "byte_length": len(data) if data is not None else None,
                 }}
-                event: JsonObject = {
-                    "protocol_version": PROTOCOL_VERSION, "type": "event", "id": event_id,
-                    "world": self.config.world_id, "sequence": sequence, "timestamp": timestamp,
-                    "kind": "charter.changed", "actor": None, "body": body,
-                }
-                connection.execute(
-                    """
-                    INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
-                    VALUES (?, ?, '', ?, '{}', ?)
-                    """,
-                    (sequence, event_id, json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False), now),
-                )
-                self._record_change(connection, sequence, "recorded", now)
+                timestamp = self._append_operator_event(connection, "charter.changed", body)
                 for key, value in (("charter_sha256", digest), ("charter_media_type", media),
                                    ("charter_version", str(version)), ("charter_previous_sha256", previous or ""),
                                    ("charter_changed_at", timestamp)):
@@ -2419,6 +2449,72 @@ class Store:
                 raise StorageFailure from error
             finally:
                 connection.close()
+
+    def sync_room_keys(self, key_ids: Sequence[str], links: Sequence[RotationLink]) -> bool:
+        """Record the configured room key ids; append `room_key.changed` only when the set
+        differs from the last recorded one. An empty `key_ids` means no room key. `links` are
+        the verified rotation statements of the served document, oldest first."""
+        current = sorted(set(key_ids))
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                stored = self._meta(connection, "room_key_ids") or ""
+                if stored == ",".join(current):
+                    connection.execute("COMMIT")
+                    return False
+                version = int(self._meta(connection, "room_keys_version") or "0") + 1
+                previous = stored.split(",") if stored else None
+                link = rotation_link(previous, current, links) if previous is not None and current else None
+                body: JsonObject = {"room_keys": {
+                    "key_ids": current or None,
+                    "previous_key_ids": previous,
+                    "version": version,
+                    "rotation": link,
+                }}
+                self._append_operator_event(connection, "room_key.changed", body)
+                self._put_meta(connection, "room_key_ids", ",".join(current))
+                self._put_meta(connection, "room_keys_version", str(version))
+                connection.execute("COMMIT")
+                return True
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def room_key_history_recorded(self) -> bool:
+        """Whether a `room_key.changed` event was ever recorded; `discovery.room_key_history`
+        is then advertised, also after the keys were removed."""
+        with self._lock:
+            connection = self._connect()
+            try:
+                return self._meta(connection, "room_keys_version") is not None
+            except sqlite3.Error as error:
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def _append_operator_event(self, connection: sqlite3.Connection, kind: str, body: JsonObject) -> str:
+        """Append one operator event (no actor) in the caller's transaction; return its timestamp."""
+        now = self.clock()
+        timestamp = unix_to_rfc3339(now)
+        sequence = int(connection.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events").fetchone()[0])
+        event_id = "event:" + secrets.token_hex(16)
+        event: JsonObject = {
+            "protocol_version": PROTOCOL_VERSION, "type": "event", "id": event_id,
+            "world": self.config.world_id, "sequence": sequence, "timestamp": timestamp,
+            "kind": kind, "actor": None, "body": body,
+        }
+        connection.execute(
+            """
+            INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
+            VALUES (?, ?, '', ?, '{}', ?)
+            """,
+            (sequence, event_id, json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False), now),
+        )
+        self._record_change(connection, sequence, "recorded", now)
+        return timestamp
 
     def charter_descriptor(self) -> JsonObject | None:
         """The descriptor's `charter` object, or None when no charter was ever configured."""
@@ -3426,6 +3522,8 @@ class CommonsServer(ThreadingHTTPServer):
     peers_expiry_logged: bool
     # The verified room key rotation chain, when one is configured. It does not expire.
     rotations: ServedRotations | None
+    # Whether a `room_key.changed` event was ever recorded (`discovery.room_key_history`).
+    room_key_history: bool
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind reverse-resolves the listen address before listen().
@@ -3474,6 +3572,17 @@ class CommonsServer(ThreadingHTTPServer):
             except ConfigError:
                 self.server_close()
                 raise
+        # Every discovery check has passed, so a refused start records nothing. A changed room
+        # key set appends one `room_key.changed` event; the same set appends nothing.
+        try:
+            store.sync_room_keys(
+                [key.key_id for key in config.room_keys],
+                () if self.rotations is None else self.rotations.links,
+            )
+            self.room_key_history = store.room_key_history_recorded()
+        except StorageFailure:
+            self.server_close()
+            raise
 
     def live_peers(self) -> tuple[ServedPeers, int] | None:
         """The peer list and the seconds it stays valid, or None when no list is configured
@@ -3564,6 +3673,12 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("discovery.room_key_rotations")
                 endpoints["room_key_rotations"] = f"{self.origin}{ROOM_KEYS_PATH}"
                 authentication["room_key_rotations"] = "none"
+        # `room_key.changed` events are read at the events endpoint; the capability tells a
+        # reader to look, and stays after the keys are removed. It adds no endpoint.
+        if self.room_key_history:
+            capabilities = described["capabilities"]
+            if isinstance(capabilities, list):
+                capabilities.append("discovery.room_key_history")
         if self.signing_keys:
             capabilities = described["capabilities"]
             authentication = described["authentication"]

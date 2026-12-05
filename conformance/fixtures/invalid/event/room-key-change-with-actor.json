@@ -1,0 +1,26 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:room-key-2",
+  "world": "civ:example-commons.01",
+  "sequence": 418,
+  "timestamp": "2026-12-03T00:00:00Z",
+  "kind": "room_key.changed",
+  "actor": "agent:abc123",
+  "body": {
+    "room_keys": {
+      "key_ids": [
+        "e4c7b9fb726888b14f3126c604d3b3b32681c88489ce567958fab86f784e86d4"
+      ],
+      "previous_key_ids": [
+        "7586acaa7a85a70a781d4c23e9c4cfa309e54530a4ae76c305253cb28e5c208e"
+      ],
+      "version": 2,
+      "rotation": {
+        "first_sequence": 2,
+        "last_sequence": 2,
+        "content_sha256": "6654b6282318479e08a00e7f096127311faa7f2fa1a99eb6301481a2b7f36a96"
+      }
+    }
+  }
+}

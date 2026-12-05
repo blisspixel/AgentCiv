@@ -1528,13 +1528,14 @@ class PublicRunnerTest(unittest.TestCase):
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
         # No signing keys are registered and no peer list is served here, so the 16
-        # signed-request cases, the 8 peer list cases, and the 4 room key rotation cases are
-        # optional skips that say the extension was not tested; validate.py runs them.
-        self.assertEqual(summary["skipped"], 39)
+        # signed-request cases, the 8 peer list cases, the 4 room key rotation cases, and the
+        # room key history case are optional skips that say the extension was not tested;
+        # validate.py runs them.
+        self.assertEqual(summary["skipped"], 40)
         self.assertEqual(summary["passed"], 92)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 131)
+        self.assertEqual(len(ids), 132)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1560,7 +1561,8 @@ class PublicRunnerTest(unittest.TestCase):
                 self.assertIn("not tested", expect_str(case["detail"]))
         hidden_ids |= signature_ids
         peers_ids = {case_id for case_id in ids if case_id.startswith("peers.")}
-        self.assertEqual(len(peers_ids), 12)
+        # Eight list cases, four rotation cases, and the room key history case.
+        self.assertEqual(len(peers_ids), 13)
         for case in cases:
             if case["id"] in peers_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
@@ -3064,6 +3066,135 @@ class RoomKeyRotationHttpTests(unittest.TestCase):
         with self.assertRaises(host.ConfigError) as raised:
             load(room_keys=[])
         self.assertEqual(str(raised.exception), "room key rotations need at least one room key")
+
+
+def vector_room_key(name: str) -> host.RoomKey:
+    """A vector key's public half; no private key or signature backend is needed."""
+    key = expect_dict(expect_dict(rotation_vectors()["keys"])[name])
+    alg, public = key["alg"], key["pubkey_b64"]
+    assert isinstance(alg, str) and isinstance(public, str)
+    return host.RoomKey(alg, base64.b64decode(public, validate=True))
+
+
+class RoomKeyHistoryTests(HostDirectoryCase):
+    """`discovery.room_key_history`: one `room_key.changed` event per changed room key set."""
+
+    CHAIN_STATEMENT_2 = "6654b6282318479e08a00e7f096127311faa7f2fa1a99eb6301481a2b7f36a96"
+
+    def settings(self, directory: Path, keys: list[str], case_id: str | None = None) -> host.HostConfig:
+        path = None
+        if case_id is not None:
+            path = directory / "room-keys.json"
+            path.write_bytes(rotation_case_body(rotation_case(case_id)))
+        return replace(
+            config(directory, world_id="civ:example-commons.01", visibility="sender_only"),
+            public_origin="https://commons.example.org",
+            room_keys=tuple(vector_room_key(name) for name in keys),
+            room_key_rotations_path=path,
+        )
+
+    def observe(self, settings: host.HostConfig) -> tuple[list[dict[str, object]], list[object]]:
+        """Start, read the `room_key.changed` events as two principals and the capabilities, stop."""
+        server = host.start_server(settings)
+        self.track(server)
+        try:
+            seen = []
+            for token in ("writer-token-value", "reader-token-value"):
+                status, _, payload = request("GET", f"{server.listen_origin}/events", token)
+                self.assertEqual(status, 200)
+                seen.append([event for event in dicts(at(json_body(payload), "events"))
+                             if event["kind"] == "room_key.changed"])
+            self.assertEqual(seen[0], seen[1])
+            status, _, payload = request("GET", f"{server.listen_origin}/.well-known/agentciv")
+            return seen[0], expect_list(json_body(payload)["capabilities"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_each_changed_set_appends_one_event_and_a_restart_appends_none(self) -> None:
+        e1, e2, e4 = (vector_room_key(name).key_id for name in ("key_e1", "key_e2", "key_e4"))
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            events, capabilities = self.observe(self.settings(directory, ["key_e2"]))
+            self.assertIn("discovery.room_key_history", capabilities)
+            self.assertEqual(len(events), 1)
+            self.assertIsNone(events[0]["actor"])
+            self.assertEqual(events[0]["body"], {"room_keys": {
+                "key_ids": [e2], "previous_key_ids": None, "version": 1, "rotation": None}})
+            self.assertEqual(len(self.observe(self.settings(directory, ["key_e2"]))[0]), 1)
+            # A change that no served statement covers, as after a lost key.
+            events, _ = self.observe(self.settings(directory, ["key_e4", "key_e1"]))
+            self.assertEqual(len(events), 2)
+            self.assertEqual(at(events[1], "body", "room_keys"), {
+                "key_ids": sorted([e1, e4]), "previous_key_ids": [e2], "version": 2, "rotation": None})
+            # Every key removed: recorded once as null; the capability stays.
+            events, capabilities = self.observe(self.settings(directory, []))
+            self.assertIn("discovery.room_key_history", capabilities)
+            self.assertEqual(len(events), 3)
+            self.assertEqual(at(events[2], "body", "room_keys", "key_ids"), None)
+            self.assertEqual(at(events[2], "body", "room_keys", "previous_key_ids"), sorted([e1, e4]))
+            self.assertEqual(len(self.observe(self.settings(directory, []))[0]), 3)
+            # Keys again after a removal: no previous set to link from.
+            events, _ = self.observe(self.settings(directory, ["key_e2"]))
+            self.assertEqual(at(events[3], "body", "room_keys"), {
+                "key_ids": [e2], "previous_key_ids": None, "version": 4, "rotation": None})
+
+    def test_a_world_without_room_keys_records_nothing(self) -> None:
+        with self.storage() as temporary:
+            events, capabilities = self.observe(self.settings(Path(temporary), []))
+            self.assertEqual(events, [])
+            self.assertNotIn("discovery.room_key_history", capabilities)
+
+    @unittest.skipUnless(HAS_ED25519_VERIFIER, "the cryptography package is not installed")
+    def test_a_verified_chain_is_cited_and_a_refused_one_records_nothing(self) -> None:
+        e2, e3 = (vector_room_key(name).key_id for name in ("key_e2", "key_e3"))
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            events, _ = self.observe(self.settings(directory, ["key_e2"], "valid-first-rotation"))
+            self.assertEqual(at(events[0], "body", "room_keys", "rotation"), None)
+            # A document that does not end at the new keys, or cannot be read, stops startup first.
+            for settings, text in (
+                (self.settings(directory, ["key_e3"], "valid-first-rotation"),
+                 "room key rotations refused: rotation_head_mismatch"),
+                (replace(self.settings(directory, ["key_e3"]), room_key_rotations_path=directory / "missing.json"),
+                 "room key rotations file could not be read"),
+            ):
+                with self.assertRaises(host.ConfigError) as raised:
+                    host.start_server(settings)
+                self.assertEqual(str(raised.exception), text)
+            # e1 -> e2 -> e3: statement 2 starts from the recorded e2. The refused starts left no
+            # trace, so this is version 2.
+            events, _ = self.observe(self.settings(directory, ["key_e3"], "valid-ed25519-chain"))
+            self.assertEqual(len(events), 2)
+            self.assertEqual(at(events[1], "body", "room_keys"), {
+                "key_ids": [e3], "previous_key_ids": [e2], "version": 2,
+                "rotation": {"first_sequence": 2, "last_sequence": 2, "content_sha256": self.CHAIN_STATEMENT_2}})
+            self.assertEqual(len(self.observe(self.settings(directory, ["key_e3"], "valid-ed25519-chain"))[0]), 2)
+
+    def test_the_link_starts_at_the_newest_statement_from_the_recorded_set(self) -> None:
+        def link(sequence: int, before: str, after: str) -> host.RotationLink:
+            return host.RotationLink(sequence, (before * 64,), (after * 64,), str(sequence) * 64)
+
+        chain = [link(1, "a", "a"), link(2, "a", "b"), link(3, "b", "c")]
+        self.assertEqual(host.rotation_link(["a" * 64], ["c" * 64], chain),
+                         {"first_sequence": 2, "last_sequence": 3, "content_sha256": "3" * 64})
+        self.assertIsNone(host.rotation_link(["d" * 64], ["c" * 64], chain))
+        self.assertIsNone(host.rotation_link(["a" * 64], ["b" * 64], chain))
+        self.assertIsNone(host.rotation_link(["a" * 64], ["c" * 64], []))
+        # Digests are of each statement's signed content, as the archive verifier reports them.
+        case = rotation_case("valid-ed25519-chain")
+        links = host.rotation_links(rotation_case_body(case))
+        expected = [at(statement, "content_sha256")
+                    for statement in dicts(at(expect_dict(case["expected"]), "statements"))]
+        self.assertEqual([item.content_sha256 for item in links], expected)
+
+    def test_a_storage_failure_while_recording_stops_startup_and_releases_the_port(self) -> None:
+        with self.storage() as temporary:
+            settings = self.settings(Path(temporary), ["key_e2"])
+            store = host.Store(settings)
+            with mock.patch.object(host.Store, "sync_room_keys", side_effect=host.StorageFailure):
+                with self.assertRaises(host.StorageFailure):
+                    host.CommonsServer(settings, store)
 
 
 if __name__ == "__main__":

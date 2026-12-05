@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use agentciv_conformance::{
-    CaseStatus, PEERS_CASES, ROOM_KEY_ROTATION_CASES, SIGNATURE_CASES, run, run_extended_with_peer,
+    CaseStatus, PEERS_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES, SIGNATURE_CASES, run,
+    run_extended_with_peer,
 };
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -603,8 +604,9 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // Without signing keys the signed-request cases are optional skips; the
     // signature HTTP tests run them against keys registered to the writer. This world
     // serves no peer list, so the peer list cases are optional skips too; the peers
-    // HTTP tests run them against a served list.
-    assert_eq!(report.cases.len(), 131, "{report:?}");
+    // HTTP tests run them against a served list. It configures no room key, so the
+    // `peers.room_key_history` case is an optional skip as well.
+    assert_eq!(report.cases.len(), 132, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",
@@ -631,6 +633,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
                 || SIGNATURE_CASES.contains(&case.id)
                 || PEERS_CASES.contains(&case.id)
                 || ROOM_KEY_ROTATION_CASES.contains(&case.id)
+                || ROOM_KEY_HISTORY_CASES.contains(&case.id)
             {
                 case.status == CaseStatus::Skipped && !case.required
             } else {

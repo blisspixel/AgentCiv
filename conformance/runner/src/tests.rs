@@ -625,7 +625,12 @@ fn absent_collaboration_capability_skips_without_requests() {
         &collaboration_input(&client, &absent, &events, &discovery),
         &mut cases,
     );
-    assert_eq!(cases.len(), COLLABORATION_CASES.len());
+    // The room key history case runs in this section, so it is reported as skipped too.
+    assert_eq!(
+        cases.len(),
+        COLLABORATION_CASES.len() + ROOM_KEY_HISTORY_CASES.len()
+    );
+    assert_eq!(cases.last().unwrap().id, ROOM_KEY_HISTORY_CASES[0]);
     assert!(cases.iter().all(|case| {
         case.status == CaseStatus::Skipped
             && !case.required

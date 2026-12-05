@@ -568,6 +568,57 @@ mod tests {
     }
 
     #[test]
+    fn room_key_changed_fixture_is_valid_and_its_body_is_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let paths = ["event", "message"]
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let event = read_json(&paths[0]).unwrap();
+        let change =
+            read_json(&root.join("conformance/fixtures/valid/event-room-key-changed.json"))
+                .unwrap();
+        validate_with_registry(&event, &change, &registry).unwrap();
+        // The first record, an unendorsed change, and a removal are all valid shapes.
+        let mut first = change.clone();
+        first["body"]["room_keys"]["previous_key_ids"] = Value::Null;
+        first["body"]["room_keys"]["rotation"] = Value::Null;
+        validate_with_registry(&event, &first, &registry).unwrap();
+        let mut removed = first.clone();
+        removed["body"]["room_keys"]["key_ids"] = Value::Null;
+        validate_with_registry(&event, &removed, &registry).unwrap();
+        let key = change["body"]["room_keys"]["key_ids"][0].clone();
+        for (field, value) in [
+            ("version", Value::from(0)),
+            ("key_ids", Value::from(vec![key.clone(), key])),
+            ("key_ids", Value::from(vec![Value::from("ab"); 1])),
+            ("previous_key_ids", Value::from(Vec::<Value>::new())),
+        ] {
+            let mut bad = change.clone();
+            bad["body"]["room_keys"][field] = value;
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        for field in ["first_sequence", "last_sequence", "content_sha256"] {
+            let mut bad = change.clone();
+            bad["body"]["room_keys"]["rotation"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        let mut missing = change;
+        missing.as_object_mut().unwrap().remove("actor");
+        assert!(validate_with_registry(&event, &missing, &registry).is_err());
+    }
+
+    #[test]
     fn discovery_peers_descriptor_fixture_is_valid_and_each_field_is_required() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/world.schema.json");

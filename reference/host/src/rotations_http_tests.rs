@@ -18,14 +18,14 @@ use crate::{HostConfig, HostError, Visibility, start_host};
 const VECTORS: &str = include_str!("../../../conformance/vectors/room-key-rotation-vectors.json");
 const WORLD: &str = "civ:example-commons.01";
 const ORIGIN: &str = "https://commons.example.org";
-const NOW: &str = "2026-12-03T00:00:00Z";
+pub(crate) const NOW: &str = "2026-12-03T00:00:00Z";
 
 fn vectors() -> Value {
     serde_json::from_str(VECTORS).expect("vectors")
 }
 
 /// The exact `document_json` of one recorded case, as a file with a final line feed.
-fn vector_document(id: &str) -> Vec<u8> {
+pub(crate) fn vector_document(id: &str) -> Vec<u8> {
     let text = vectors()["cases"]
         .as_array()
         .expect("cases")
@@ -36,7 +36,7 @@ fn vector_document(id: &str) -> Vec<u8> {
     format!("{text}\n").into_bytes()
 }
 
-fn vector_key(name: &str) -> RoomKey {
+pub(crate) fn vector_key(name: &str) -> RoomKey {
     let key = &vectors()["keys"][name];
     RoomKey {
         alg: SignatureAlg::parse(key["alg"].as_str().expect("alg")).expect("known alg"),
@@ -45,13 +45,13 @@ fn vector_key(name: &str) -> RoomKey {
     }
 }
 
-fn at(now: &str) -> Clock {
+pub(crate) fn at(now: &str) -> Clock {
     let fixed = seconds(now);
     Arc::new(move || fixed)
 }
 
 /// A host configured as the vector file's room, serving `document` with `room_keys`.
-fn settings(directory: &Path, document: &[u8], room_keys: Vec<RoomKey>) -> HostConfig {
+pub(crate) fn settings(directory: &Path, document: &[u8], room_keys: Vec<RoomKey>) -> HostConfig {
     static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let index = FILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = directory.join(format!("room-keys-{index}.json"));
@@ -75,13 +75,13 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn base_of(host: &crate::TestHost) -> String {
+pub(crate) fn base_of(host: &crate::TestHost) -> String {
     host.discovery
         .trim_end_matches("/.well-known/agentciv")
         .to_owned()
 }
 
-async fn refused(settings: HostConfig, now: &str) -> String {
+pub(crate) async fn refused(settings: HostConfig, now: &str) -> String {
     match start_host(settings, &[], at(now)).await {
         Err(HostError::Config(detail)) => detail,
         Err(other) => panic!("unexpected error: {other}"),

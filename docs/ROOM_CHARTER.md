@@ -72,7 +72,7 @@ When discovery advertises `world.charter`, the extended public runner checks the
 - `charter.addressed`: the current and previous digests are fetchable by digest with matching bytes. An unknown, uppercase, or short digest returns `404`.
 - `charter.history`: the writer, the read-only reader, and the peer each find the latest `charter.changed` event. Its actor is `null`, and its digest, previous digest, version, and timestamp match the descriptor.
 
-The runner's credentialed smoke check expects a fresh world; it accepts operator `charter.changed` events as the only records already present. Both host test suites also restart with the same file, a changed file, a changed media type, and no file, and check versions, previous digests, retained bytes, and that no duplicate event appears. A public lifecycle phase for charter changes across restart is not implemented.
+The runner's credentialed smoke check expects a fresh world; it accepts operator events without an actor, `charter.changed` and the peer list extension's `room_key.changed`, as the only records already present. Both host test suites also restart with the same file, a changed file, a changed media type, and no file, and check versions, previous digests, retained bytes, and that no duplicate event appears. A public lifecycle phase for charter changes across restart is not implemented.
 
 ## Not in this draft
 
