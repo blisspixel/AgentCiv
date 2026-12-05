@@ -687,3 +687,42 @@ fn two_public_rooms_that_name_each_other_are_walked_over_https() {
     assert_eq!(resolver.calls(), 2);
     assert_eq!(server.seen().len(), 4);
 }
+
+#[test]
+fn a_webfinger_query_to_a_public_origin_follows_the_public_rules() {
+    let server = TlsServer::start(Identity::Test, |_| {
+        response("200 OK", "application/jrd+json", b"{\"links\":[]}")
+    });
+    let origin = server.origin("alpha.example");
+    let mut public = fetcher(Scripted::public());
+    assert_eq!(
+        public.fetch_webfinger(&origin, &origin, 1024).unwrap(),
+        b"{\"links\":[]}"
+    );
+    let seen = &server.seen()[0];
+    assert_eq!(seen.server_name.as_deref(), Some("alpha.example"));
+    assert!(
+        seen.head
+            .to_ascii_lowercase()
+            .starts_with("get /.well-known/webfinger?resource=https%3a%2f%2falpha.example%3a")
+    );
+    // An origin the policy does not list is never resolved or contacted.
+    let listed = PublicHttps {
+        origins: vec!["https://beta.example".to_owned()],
+        any_public_origin: false,
+    };
+    let unused = Scripted::public();
+    let mut narrow = trusting(CA, &listed, unused.clone(), &budgets());
+    assert_eq!(
+        narrow.fetch_webfinger(&origin, "civ:a", 1024),
+        Err(FetchError::InvalidEndpoint)
+    );
+    assert_eq!(unused.calls(), 0);
+    // An answer with a private address is refused before any connection.
+    let mut checked = fetcher(Scripted::new(vec![Ok(vec!["10.0.0.1"])]));
+    assert_eq!(
+        checked.fetch_webfinger(&server.origin("gamma.example"), "civ:a", 1024),
+        Err(FetchError::AddressRefused)
+    );
+    assert_eq!(server.connections(), 1);
+}

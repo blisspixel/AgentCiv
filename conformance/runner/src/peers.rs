@@ -574,6 +574,9 @@ pub use history::ROOM_KEY_HISTORY_CASES;
 pub(crate) use history::run as run_room_key_history;
 pub use rotations::ROOM_KEY_ROTATION_CASES;
 pub(crate) use rotations::run as run_rotations;
+mod webfinger;
+pub use webfinger::WEBFINGER_CASES;
+pub(crate) use webfinger::run as run_webfinger;
 
 #[cfg(test)]
 mod tests;

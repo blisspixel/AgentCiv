@@ -35,7 +35,8 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
-    } | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES)
+    } | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
+        | validate.WEBFINGER_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
          "required": not (policy == "members" and case_id in validate.HIDDEN_CASES)}
@@ -149,7 +150,8 @@ class ReportTests(unittest.TestCase):
                     validate.checked_report(json.dumps(payload), 0, "addressed")
 
     def test_signature_and_peer_list_cases_must_all_pass_on_every_host(self) -> None:
-        for case_id in sorted(validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES):
+        for case_id in sorted(validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
+                              | validate.WEBFINGER_CASES):
             for change in ("missing", "not_tested", "failed"):
                 payload = report("members")
                 cases = payload["cases"]

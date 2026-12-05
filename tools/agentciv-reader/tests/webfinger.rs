@@ -37,7 +37,7 @@ fn valid_checked_in_webfinger_fixture_passes_lib_file_and_cli() {
     );
     assert_eq!(report["room_liveliness_verified"], false);
     assert_eq!(report["authority_transferred"], false);
-    assert_eq!(report["subject"], "acct:commons@example.org");
+    assert_eq!(report["subject"], "https://commons.example.org");
     assert_eq!(
         report["room_links"],
         json!(["https://commons.example.org/.well-known/agentciv"])
@@ -45,6 +45,10 @@ fn valid_checked_in_webfinger_fixture_passes_lib_file_and_cli() {
     assert_eq!(
         report["peers_links"],
         json!(["https://commons.example.org/.well-known/agentciv-peers.json"])
+    );
+    assert_eq!(
+        report["room_keys_links"],
+        json!(["https://commons.example.org/.well-known/agentciv-room-keys.json"])
     );
     assert_eq!(report["other_link_count"], 1);
 
@@ -101,6 +105,12 @@ fn all_checked_in_invalid_webfinger_fixtures_fail_closed() {
             "missing-href-on-peers",
             include_str!(
                 "../../../conformance/fixtures/invalid/webfinger-jrd/missing-href-on-peers.json"
+            ),
+        ),
+        (
+            "missing-href-on-room-keys",
+            include_str!(
+                "../../../conformance/fixtures/invalid/webfinger-jrd/missing-href-on-room-keys.json"
             ),
         ),
         (
@@ -376,4 +386,73 @@ fn rejects_duplicate_keys_oversized_input_invalid_utf8_and_cli_usage_errors() {
 
     let help = String::from_utf8(invoke(&["--help"]).stdout).unwrap();
     assert!(help.contains("inspect-webfinger JRD_FILE"));
+}
+
+#[test]
+fn a_loopback_host_answer_and_a_filtered_empty_answer_are_accepted() {
+    // The shape both loopback hosts serve (docs/PEER_LIST.md section 17).
+    let doc = json!({
+        "subject": "http://127.0.0.1:8788",
+        "aliases": ["civ:local"],
+        "properties": {"https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"},
+        "links": [
+            {"rel": REL_ROOM, "type": "application/json",
+             "href": "http://127.0.0.1:8788/.well-known/agentciv"},
+            {"rel": "https://agentciv.io/rel/room-keys", "type": "application/json",
+             "href": "http://127.0.0.1:8788/.well-known/agentciv-room-keys.json"}
+        ]
+    });
+    let report = inspect_webfinger_json(&doc.to_string()).unwrap();
+    assert_eq!(report["subject"], "http://127.0.0.1:8788");
+    assert_eq!(
+        report["room_keys_links"],
+        json!(["http://127.0.0.1:8788/.well-known/agentciv-room-keys.json"])
+    );
+    let empty = json!({"subject": "http://[::1]:9", "links": []});
+    assert_eq!(
+        inspect_webfinger_json(&empty.to_string()).unwrap()["room_links"],
+        json!([])
+    );
+    for subject in [
+        "http://commons.example.org",
+        "http://localhost:8788",
+        "http://127.0.0.1:8788/events",
+        "civ:local",
+    ] {
+        let refused = json!({"subject": subject, "links": []});
+        assert_eq!(
+            inspect_webfinger_json(&refused.to_string()),
+            Err(Error::InvalidWebFinger),
+            "{subject}"
+        );
+    }
+    let bad_keys = json!({"subject": "http://127.0.0.1:8788", "links": [
+        {"rel": "https://agentciv.io/rel/room-keys", "href": "http://10.0.0.1/keys.json"}]});
+    assert_eq!(
+        inspect_webfinger_json(&bad_keys.to_string()),
+        Err(Error::InvalidWebFinger)
+    );
+}
+
+#[test]
+fn locate_room_reads_a_bounded_config_and_refuses_unpermitted_names() {
+    let temporary = TempDir::new().unwrap();
+    let path = temporary.path().join("locate.json");
+    fs::write(&path, r#"{"resource":"https://example.org"}"#).unwrap();
+    let output = invoke(&["locate-room", path.to_str().unwrap()]);
+    assert_failed(&output, 1, "invalid_configuration");
+
+    fs::write(
+        &path,
+        r#"{"resource":"http://127.0.0.1:9","budgets":{"seconds":2,"request_seconds":1}}"#,
+    )
+    .unwrap();
+    let output = invoke(&["locate-room", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "not_located");
+    assert_eq!(report["room_contacted"], false);
+
+    let output = invoke(&["locate-room"]);
+    assert_eq!(output.status.code(), Some(2));
 }

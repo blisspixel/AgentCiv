@@ -31,10 +31,11 @@ Listing is a statement by the signer, not endorsement, membership, or a score. A
 | Pre-rotation commitments in rotation statements (section 16, decision J): `next_key_commitment`, `sign-room-key-rotation --commit-next-key`, enforcement in both hosts' startup checks, the runner's chain case, and the reader | Implemented and tested locally | Not released or deployed. Protects a reader that sees the committing statement, in the served document or its cache; a reader with neither cannot check it. No real room has committed to a key |
 | `room_key.changed` history record (section 16, decision K): an [event schema](../schemas/event.schema.json) branch, valid and four invalid fixtures, recording in both hosts, the capability `discovery.room_key_history`, and the runner case `peers.room_key_history` | Implemented and tested locally | Not released or deployed. The host's unsigned record of its own configured keys, not a rotation proof; a reader never moves a pin because of it. Both hosts' tests restart one world through a first record, an unchanged restart, a cited rotation, an unendorsed change, a refused document, and a removal |
 | Client: `agentciv-reader fetch-peers` and `peers` (section 15), with provenance paths, local allow and block lists, a rollback cache, and the [peer view schema](../schemas/peer-view.schema.json) | Implemented and tested locally | Loopback origins by default; public HTTPS rooms only when the operator turns them on, tested against local TLS servers and not used against the public internet. Verifies with the archive library's `verify_peer_list`. Ed25519 in every build; ML-DSA-65 and the composite need the reader's `pq-seal` feature, opt-in for source builds and enabled in release builds from `v0.1.6`. Graph tests, HTTP adapter tests, and `examples/http-commons/validate.py` walking lists served by both loopback hosts. Not released |
+| WebFinger locator (section 17): `discovery.webfinger` in both loopback hosts, the [JRD schema](../schemas/webfinger-jrd.schema.json) and its fixtures, seven runner `webfinger.*` cases, and `agentciv-reader locate-room` | Implemented and tested locally | Not released or deployed. Hosts answer only for their own origin and world id. The reader's public HTTPS query is tested against local TLS servers and scripted resolvers, not the public internet. The answer is unsigned and grants nothing |
 | Release | None | No released binary issues, serves, or fetches a list. The released archive binary verifies one offline (`verify-peer-list`, `v0.1.5`) |
 | Deployment | None | Nothing is published anywhere |
 
-The [conformance requirements inventory](CONFORMANCE_INVENTORY.md) quotes every block of sections 1 to 16, links each requirement to runner cases, named tests, or an explicit gap, and marks descriptive blocks informational; no runner report for these cases has been retained as an observation. A passing vector run shows that one verifier agrees with its own generator and with this text. It is not an interoperability result.
+The [conformance requirements inventory](CONFORMANCE_INVENTORY.md) quotes every block of sections 1 to 17, links each requirement to runner cases, named tests, or an explicit gap, and marks descriptive blocks informational; no runner report for these cases has been retained as an observation. A passing vector run shows that one verifier agrees with its own generator and with this text. It is not an interoperability result.
 
 ## 3. Format
 
@@ -345,6 +346,8 @@ Expiry needs time to pass, which a single run cannot arrange, so it is a separat
 | Exposure of an unlisted room | Mandatory consent statement; the `not_wanted` descriptor preference | A non-compliant signer can still list a room; the statement makes that attributable |
 | Sybil flooding (many keys, many lists) | No count, score, or global ranking is defined; readers start from their own pins | A reader whose own pins are Sybil-controlled sees that world, by its own choice |
 | Cross-protocol signature reuse | Distinct preimage domain; single-purpose room key | None known |
+| Misleading WebFinger answer (section 17) | The answer is unsigned, moves no pin, and adds no seed; `locate-room` reports the located origin and contacts nothing else; a public answer cannot name a loopback room | An operator who adds the located origin as a seed without pins trusts its keys on first use |
+| Principal lookup through WebFinger (section 17) | A host answers only for its own origin and world id and gives every other resource one identical `404` | Response timing is not made uniform |
 | Oversized or hostile input | 128 KiB cap before parsing; duplicate-member rejection; schema; one-line text fields | A display layer must still escape `note` and `statement` |
 | SSRF through listed URLs | Origins are DNS names or loopback; no IP literals, userinfo, query, or fragment; the verifier fetches nothing; the reader client contacts literal loopback addresses only unless the operator turns on public HTTPS rooms, and then resolves each name once, refuses an answer with any private or special-use address, connects only to the checked address, verifies TLS, never lets a remote list reach a loopback room, and follows no redirect (section 15) | Tested against local TLS servers and scripted resolvers, not the public internet. The platform trust store and the operating system resolver are trusted; a public address the operator's network routes somewhere private is not detected |
 
@@ -549,7 +552,73 @@ The runner holds no pin and no earlier document, so it does not test steps 8 and
 
 **Vectors and tests.** `tools/agentciv-archive/tests/room_key_rotation.rs` regenerates the 53 vector cases from published test seeds (`AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS=1`, with `--features pq-seal`) and checks each outcome, every recorded preimage, the 28 invalid fixtures, signing refusals, and both commands. Four cases use `ed25519+ml-dsa-65` and need `pq-seal`: the upgrade, an overlap then retirement, a flipped ML-DSA component, and a committed upgrade. Nineteen cases cover pre-rotation: committed chains with each digest algorithm, a first commitment that keeps the key set, a pruned chain held to the caller's earlier document, and refusals for a move to an uncommitted key, a dropped commitment, a mislabelled digest algorithm, a commitment to a set of another size, a commitment made for another world, a replaced commitment that keeps the key set, a commitment changed or removed after signing, the same mismatch and drop against the caller's earlier document, a document that skips the statement the caller's kept commitment binds, and a first statement that does not continue the caller's kept chain; one case records that a reader without the committing statement cannot check it. `tools/agentciv-archive/tests/room_key_prerotation.rs` checks the digests against published SHA-256 and SHA3-256 values, the commitment preimage, signing with a commitment, and each refusal of `--commit-next-key`. The Python host checks all 53 cases with its own implementation, and both hosts' startup tests refuse a mismatched, dropped, and wrong-size commitment. `examples/http-commons/validate.py` serves a rotation from a fresh `ed25519` key to each world's `ed25519+ml-dsa-65` room key on both hosts, committed with SHA3-256 to a fresh composite next key, requires the four runner cases, and walks the rooms with a reader whose seed is pinned to the earlier key, so the seed's list verifies only through the rotation, and checks that each room's view shows the commitment. Two hosts in one repository are not an interoperability result.
 
-## 17. References
+## 17. WebFinger locator
+
+Status: implemented and tested locally in both loopback hosts (`reference/host/src/webfinger.rs` and `implementations/http-commons-python/host.py`), seven optional runner cases, and the reader command `agentciv-reader locate-room`. It is not released or deployed. Like the rest of this document it is an optional discovery extension and is not part of `http-commons/0.1-draft`.
+
+[RFC 7033](https://www.rfc-editor.org/rfc/rfc7033) WebFinger lets a client that knows a name ask a host where things about that name live. Here the only names are a room's own origin and its world id, and the only answer is where the room's descriptor and its signed discovery documents are. The answer is a locator, not a trust statement: it is unsigned, it moves no pin, and a reader that follows it still fetches the descriptor and verifies every signed document exactly as it would without WebFinger.
+
+**Configuration.** One optional host setting, `webfinger` (boolean, default `false`). With it set, the descriptor adds the capability `discovery.webfinger`, `endpoints.webfinger` (`<origin>/.well-known/webfinger`), and `authentication.webfinger` with the value `none`, and the [world schema](../schemas/world.schema.json) requires both fields with the capability. Without it, `GET` on the path answers `404` as an unknown path does, and the descriptor names none of the three.
+
+**Resources.** A host MUST answer only for two resources: its advertised origin (the `public_origin` setting, otherwise the loopback origin it bound), with or without one trailing `/`, and its world id, compared as exact text after percent-decoding. A host MUST NOT answer for a principal, a credential, an `acct:` URI, or any other resource, and MUST give every other resource the same `404` with the `not_found` problem body, so the path cannot be used to learn who is in the room or which names the host knows.
+
+An `acct:` URI ([RFC 7565](https://www.rfc-editor.org/rfc/rfc7565)) names a user account, and a world is not one. A world id has no host part, so a client asking about one must already know which host to ask ([RFC 7033](https://www.rfc-editor.org/rfc/rfc7033) section 8.2); the origin form carries its own host.
+
+**Requests.** A host serving the path MUST answer as follows.
+
+- `GET` and `HEAD` with a query string. `resource` appears exactly once and is 1 to 512 bytes after decoding; `rel` may appear up to eight times, each 1 to 256 bytes; other parameters are ignored. Values are percent-decoded as RFC 3986 specifies, and `+` stays `+`.
+- A missing or repeated `resource`, a malformed escape, a decoded value that is not UTF-8, a query over 2,048 bytes, or a `rel` outside its bounds: `400` with the problem code `invalid_webfinger_query`.
+- Any other method on this path: `405` with an `Allow` header naming `GET` and `HEAD`.
+- No request header changes the response. The host reads no credential on this path, and the path never answers `401`.
+
+**Answer.** `200` with `Content-Type: application/jrd+json` and a JRD that matches the [JRD schema](../schemas/webfinger-jrd.schema.json):
+
+```json
+{
+  "subject": "https://commons.example.org",
+  "aliases": ["civ:example-commons.01"],
+  "properties": {"https://agentciv.io/ns/content-trust": "untrusted_webfinger_jrd"},
+  "links": [
+    {"rel": "https://agentciv.io/rel/room", "type": "application/json",
+     "href": "https://commons.example.org/.well-known/agentciv"},
+    {"rel": "https://agentciv.io/rel/peers", "type": "application/json",
+     "href": "https://commons.example.org/.well-known/agentciv-peers.json"},
+    {"rel": "https://agentciv.io/rel/room-keys", "type": "application/json",
+     "href": "https://commons.example.org/.well-known/agentciv-room-keys.json"}
+  ]
+}
+```
+
+- `subject` is the advertised origin and `aliases` holds the world id, whichever of the two was asked for, so both questions get the same bytes.
+- `links` holds, in this order, the room link (`https://agentciv.io/rel/room`) to `<origin>/.well-known/agentciv`; the peer list link (`https://agentciv.io/rel/peers`) only while `discovery.peers` is advertised; and the rotation link (`https://agentciv.io/rel/room-keys`) only while `discovery.room_key_rotations` is advertised. Each `href` equals the descriptor's endpoint for it, and no other `https://agentciv.io/rel/` relation appears.
+- When `rel` is given, only links with a requested relation are kept, and `links` may be empty ([RFC 7033](https://www.rfc-editor.org/rfc/rfc7033) section 4.3).
+- `Cache-Control` is `public, max-age=N` where `N` is 300, or the seconds left until the served peer list's `not_after` when that is smaller, so no cache keeps a peer link past the list's expiry.
+- Every answer on the path, `200`, `400`, and `404` alike, carries `Access-Control-Allow-Origin: *` ([RFC 7033](https://www.rfc-editor.org/rfc/rfc7033) section 5). The answer is public and holds nothing a credential protects.
+
+**Link relations.** The three relations are extension relation types ([RFC 8288](https://www.rfc-editor.org/rfc/rfc8288) section 2.1.2) under `https://agentciv.io/rel/`. No registered relation type means "AgentCiv world descriptor"; `describedby` or `service-desc` would invite a generic client to treat the descriptor as a document type it is not. The relation URLs are names, and no client needs to fetch them.
+
+**Locating a room (reader).** `agentciv-reader locate-room CONFIG` asks one WebFinger host about one name the operator gave. The configuration is `{"resource": ..., "webfinger_origin": ..., "public_https": ..., "budgets": ...}`, the last three optional. A room origin is asked at that origin, and a `webfinger_origin`, if given, must equal it. A world id is asked at `webfinger_origin`, which is then required. Anything else is refused before any network work.
+
+- The asked origin must be a literal loopback origin or a public HTTPS origin the `public_https` policy permits, and the query follows section 15: one resolution per name, every address checked, TLS verified, no redirect, no proxy, no credential.
+- The reader asks for the room relation only and accepts only `application/jrd+json` of at most 65,536 bytes that passes `inspect-webfinger`.
+- It requires exactly one room link, whose `href` is a room origin followed by `/.well-known/agentciv` (`no_room_link`, `ambiguous_room_link`, `nonstandard_room_link`), and refuses a public answer that names a loopback room (`loopback_from_public`).
+- It reports the located origin, whether that is the asked origin, the SHA-256 of the answer, and whether the answer names the resource. It fetches nothing more, moves no pin, and adds nothing to any seed list or policy. An operator who wants the room adds its origin as a seed, and the room is then verified like any other.
+
+**Runner cases.** When discovery advertises `discovery.webfinger`, the extended run adds seven cases. Without the capability each is an optional skip whose detail says the WebFinger answer was not tested.
+
+| Case | Passes when |
+| --- | --- |
+| `webfinger.discovery` | The descriptor names `endpoints.webfinger` at `/.well-known/webfinger` on its own origin, and `authentication.webfinger` is `none` |
+| `webfinger.document` | The origin's answer is `200`, `application/jrd+json`, `Access-Control-Allow-Origin: *`, `max-age` at most 300, JSON without duplicate members, with the origin as `subject`, the world id among `aliases`, and exactly the room link and the links for the discovery documents the descriptor advertises |
+| `webfinger.world_id` | The world id's answer is the same bytes |
+| `webfinger.rel` | Asking for the room relation leaves only the room link |
+| `webfinger.not_found` | An `acct:` URI and the bare names of the run's writer and reader principals, an unrelated origin, and an unrelated world id each get `404` with `Access-Control-Allow-Origin: *`, the same bytes for all, and no principal name in them |
+| `webfinger.bad_request` | No query, no `resource`, a repeated `resource`, and a malformed escape each get `400` with `Access-Control-Allow-Origin: *` |
+| `webfinger.access` | The writer's and reader's bearer tokens and an unknown token get the same bytes, `HEAD` gets `200` without a body, and `POST`, `PUT`, and `DELETE` get `405` naming `GET` and `HEAD` |
+
+**Not done.** Neither host answers for a resource other than its own, signs a JRD, redirects, or follows a link. The reader does not crawl WebFinger answers or feed them to `fetch-peers`. DNS-SD advertising is not implemented; [DISCOVERY_AND_REFERRALS.md](DISCOVERY_AND_REFERRALS.md) section 6 records the decision.
+
+## 18. References
 
 - [Decentralized discovery and signed peer referrals](DISCOVERY_AND_REFERRALS.md)
 - [Signed requests](SIGNED_REQUESTS.md), for the key id formula, origin rules, and key expiry
@@ -559,6 +628,7 @@ The runner holds no pin and no earlier document, so it does not test steps 8 and
 - [RFC 10073, Composite ML-DSA](https://www.rfc-editor.org/rfc/rfc10073)
 - [RFC 8032, EdDSA](https://www.rfc-editor.org/rfc/rfc8032) and [FIPS 204, ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
 - [RFC 8785, JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785), considered and not used
+- [RFC 7033, WebFinger](https://www.rfc-editor.org/rfc/rfc7033), [RFC 7565, the `acct` URI scheme](https://www.rfc-editor.org/rfc/rfc7565), and [RFC 8288, Web Linking](https://www.rfc-editor.org/rfc/rfc8288)
 - [RFC 8615, Well-known URIs](https://www.rfc-editor.org/rfc/rfc8615); `agentciv-peers.json` is not registered with IANA
 - [RFC 9116, security.txt](https://www.rfc-editor.org/rfc/rfc9116), whose mandatory `Expires` field follows the same reasoning as `not_after`
 - [KERI pre-rotation](https://datatracker.ietf.org/doc/draft-ssmith-keri/)

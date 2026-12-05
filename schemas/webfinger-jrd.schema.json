@@ -13,8 +13,8 @@
       "format": "uri",
       "minLength": 6,
       "maxLength": 512,
-      "pattern": "^(?:acct:[A-Za-z0-9._~!$&'()*+,;=%-]{1,128}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:]+\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?)$",
-      "description": "RFC 7033 JRD subject URI, restricted to acct: or https: URIs without embedded credentials or control characters."
+      "pattern": "^(?:acct:[A-Za-z0-9._~!$&'()*+,;=%-]{1,128}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:]+\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(?:/[A-Za-z0-9._~:@!$&'()*+,;=%/-]*)?|http://(?:127\\.0\\.0\\.1|\\[::1\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?)$",
+      "description": "RFC 7033 JRD subject URI, restricted to acct: or https: URIs, or a literal loopback http: origin for local testing, without embedded credentials or control characters. An AgentCiv host answers with its own origin (docs/PEER_LIST.md section 17); an acct: subject is accepted only as another domain's handle that points at a room."
     },
     "aliases": {
       "type": "array",
@@ -48,7 +48,8 @@
     },
     "links": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
+      "description": "Empty when a rel parameter matched no link (RFC 7033 section 4.3).",
       "maxItems": 32,
       "items": {
         "type": "object",
@@ -114,7 +115,8 @@
             "rel": {
               "enum": [
                 "https://agentciv.io/rel/room",
-                "https://agentciv.io/rel/peers"
+                "https://agentciv.io/rel/peers",
+                "https://agentciv.io/rel/room-keys"
               ]
             }
           },

@@ -25,6 +25,7 @@ use crate::store::{
 use crate::validate::{
     collaboration_error, exact_integers, message_error, parse_unique_json, world_matches,
 };
+use crate::webfinger::{Offered, WEBFINGER_PATH};
 use crate::{Credential, Visibility};
 
 mod auth;
@@ -42,6 +43,8 @@ pub struct App {
     pub signing_keys: Arc<[RegisteredKey]>,
     pub room_keys: Arc<[RoomKey]>,
     pub referral_preference: Option<ReferralPreference>,
+    /// Whether `/.well-known/webfinger` answers (`discovery.webfinger`).
+    pub webfinger: bool,
     /// The verified peer list, when one is configured.
     pub peers: Option<Arc<ServedPeers>>,
     /// The verified room key rotation document, when one is configured.
@@ -66,6 +69,7 @@ pub fn router(app: App) -> Router {
         .route("/.well-known/agentciv", get(discover))
         .route(PEERS_PATH, get(peer_list))
         .route(ROOM_KEYS_PATH, get(room_key_rotations))
+        .route(WEBFINGER_PATH, get(webfinger))
         .route("/submit", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
@@ -148,6 +152,15 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         descriptor["authentication"] = authentication.clone();
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
             capabilities.push(json!("discovery.peers"));
+        }
+    }
+    if app.webfinger {
+        endpoints["webfinger"] = json!(format!("{}{WEBFINGER_PATH}", app.origin));
+        authentication["webfinger"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("discovery.webfinger"));
         }
     }
     // A rotation document has no expiry, so it is advertised whenever one is configured.
@@ -241,6 +254,54 @@ async fn room_key_rotations(State(app): State<Arc<App>>) -> Response {
     if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={MAX_CACHE_SECONDS}")) {
         headers.insert(header::CACHE_CONTROL, value);
     }
+    response
+}
+
+/// `GET` or `HEAD /.well-known/webfinger`: an RFC 7033 answer for this world's origin or id
+/// only. Every other resource gets the same `404`, so nothing can be enumerated through it.
+/// No credential is read, and every answer allows any origin to read it (RFC 7033 section 5).
+async fn webfinger(State(app): State<Arc<App>>, uri: Uri) -> Response {
+    if !app.webfinger {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    }
+    let mut response = match crate::webfinger::parse_query(uri.query()) {
+        None => problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_webfinger_query",
+            "Invalid WebFinger query",
+        ),
+        Some(query)
+            if !crate::webfinger::names_world(&query.resource, &app.origin, &app.world_id) =>
+        {
+            problem(StatusCode::NOT_FOUND, "not_found", "Not found")
+        }
+        Some(query) => {
+            let live = app.live_peers();
+            let offered = Offered {
+                peers: live.is_some(),
+                room_keys: app.room_key_rotations.is_some(),
+            };
+            let document =
+                crate::webfinger::document(&app.origin, &app.world_id, &offered, &query.rels);
+            let max_age = live.map_or(crate::webfinger::MAX_CACHE_SECONDS, |(_, remaining)| {
+                remaining.min(crate::webfinger::MAX_CACHE_SECONDS)
+            });
+            let mut response = (StatusCode::OK, document.to_string()).into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/jrd+json"),
+            );
+            if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
+                headers.insert(header::CACHE_CONTROL, value);
+            }
+            response
+        }
+    };
+    response.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
     response
 }
 

@@ -64,6 +64,7 @@ pub(crate) fn settings(directory: &Path, document: &[u8], room_keys: Vec<RoomKey
         room_keys,
         referral_preference: None,
         room_key_rotations_path: Some(path),
+        webfinger: false,
     };
     settings
 }
