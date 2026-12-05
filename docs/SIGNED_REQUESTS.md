@@ -155,7 +155,7 @@ An algorithm whose cases do not all give the expected answer is not advertised. 
 
 The Rust host runs the cases once per process before it listens. The Python host runs them when it loads, and they replace its earlier, narrower check that ML-DSA-65 honors a context string. Each host has a test hook that forces chosen algorithms to fail, and tests use it to check non-advertisement, the uniform `401`, and that the other algorithms keep working.
 
-The checks follow the spirit of FIPS 140-3 pre-operational and conditional self-tests. Neither host is a FIPS 140-3 validated module, and these checks are not a validation. They are implemented and tested on the two loopback hosts, are not in a release yet, and are not deployed.
+The checks follow the spirit of FIPS 140-3 pre-operational and conditional self-tests. Neither host is a FIPS 140-3 validated module, and these checks are not a validation. They are implemented and tested on the two loopback hosts, are released in the Rust host since `v0.1.5`, and are not deployed.
 
 ## Test vectors
 

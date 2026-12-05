@@ -29,9 +29,9 @@ The Python host, the Rust MLS client and its `agentciv-mls` CLI (hybrid ML-KEM-7
 
 | Stage | State |
 | --- | --- |
-| Source preparation | This branch: four package versions 0.1.6, `Cargo.lock` version lines only, the notice introduction and inventory, and release-wording updates in documentation |
-| Native audit of the preparation branch | Dispatched on `release/v0.1.6-prep`; the run identity and result are recorded in the preparation pull request, and copied here after publication |
-| Merge to `main` and exact-source main CI | Not done |
+| Source preparation | Done on `release/v0.1.6-prep`, merged as `b680255`: four package versions 0.1.6, `Cargo.lock` version lines only, the notice introduction and inventory, and release-wording updates in documentation |
+| Native audit of the preparation branch | Passed on all six targets: [run 47472073989](https://github.com/blisspixel/AgentCiv/actions/runs/47472073989) at branch head `bf7f7bb`, recorded in [PR 326](https://github.com/blisspixel/AgentCiv/pull/326) |
+| Merge to `main` and exact-source main CI | Done: [PR 326](https://github.com/blisspixel/AgentCiv/pull/326) merged as `b680255` on 2026-12-05, and main CI [run 47475390282](https://github.com/blisspixel/AgentCiv/actions/runs/47475390282) for `b680255` succeeded |
 | Native candidate (`release.yml` with `create_draft: true`) | Not done; owner approval |
 | Draft review (assets, `SHA256SUMS`, attestations, versions) | Not done; owner |
 | Publication | Not done; owner. Publication creates the tag `v0.1.6` at the candidate source |
