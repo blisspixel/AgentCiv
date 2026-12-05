@@ -231,6 +231,94 @@ Assume the holder can sign anything with any claimed time.
 
 - File seal: [ARCHIVE_BUNDLE.md](ARCHIVE_BUNDLE.md#file-seals), [schema](../schemas/file-seal.schema.json), vectors in [file-seal-vectors.json](../conformance/vectors/file-seal-vectors.json).
 - Release key set and statements: [release/keys/README.md](../release/keys/README.md), [key set schema](../schemas/release-keys.schema.json), [statement schema](../schemas/release-key-statement.schema.json).
-- Commands: `seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys` in `agentciv-archive`.
+- Commands: `seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`, and `decide-release-trust` ([section 10](#10-trust-rehearsal-with-test-only-keys)) in `agentciv-archive`.
 - Helper: [release/seal_release.py](../release/seal_release.py), tests in [release/test_seal_release.py](../release/test_seal_release.py).
 - Workflows: `release.yml` never seals and never holds a key. `native-published.yml` has the `release-seal` job. `agentciv-checks` fails if that job, the CI signature check of `release/keys`, or the draft note pointing here is removed, and if `release.yml` starts to reference a signing command or key file.
+
+## 10. Trust rehearsal with test-only keys
+
+**Status:** implemented and tested with test-only keys (issue #194). No project key was made, nothing was sealed for real, no time anchor was obtained, and nothing was published. `decide-release-trust` is not in any published release. The rehearsal asks one question before the owner makes real keys: after a rotation, a retirement, a loss, or a suspected compromise, does a fresh verifier, holding only trust inputs it supplied itself, reach the decision this page intends?
+
+`verify-file-seal-set` answers whether every key that is active in one key set copy sealed a file. That is not enough to act on: it cannot say why a release fails, and it cannot say what was true at an earlier time. `decide-release-trust` keeps those answers apart and gives one result code.
+
+```sh
+agentciv-archive decide-release-trust SHA256SUMS --key-dir KEYDIR [--member SEAL]... \
+  [--now TIME] [--trusted-time TIME] [--keys-valid-until TIME] [--previous-keys OLD_KEYSET] \
+  [--purpose PURPOSE] [--name NAME]
+```
+
+Every trust input comes from the verifier, never from the release or a seal:
+
+| Input | Meaning |
+| --- | --- |
+| `--key-dir` | The verifier's own copy of a key set directory (`keyset.json` with its `transitions/` and `revocations/`), taken from a source it trusts. Its statements must verify, or the command fails with `release_key_set_unverified`. |
+| `--previous-keys` | An earlier `keyset.json` the verifier already trusted. The new copy is accepted only if it keeps every earlier key in place with the same public fields, moves a status only forward (active, retired, revoked), and adds keys only through transitions sealed by a key the earlier copy listed or a key added that way. Otherwise `release_key_set_not_a_successor`. |
+| `--now` | The decision time; the system clock when omitted. |
+| `--trusted-time` | A time the verifier states the file and seals existed by, for example when it recorded the seal digests in its own log. A file seal carries no time anchor, so this is the verifier's statement, reported as `"trusted_time_basis": "stated_by_verifier"`. It must not be later than `--now` (`invalid_trust_time`). |
+| `--keys-valid-until` | When the verifier's key set copy must be refreshed. At or after it the command decides nothing. |
+
+The report has two separate answers:
+
+- **Current authorization** (`current_authorization`) at `--now`: every key that is `active` in the copy must have a valid seal claimed no earlier than its `not_before`. This is the key set's present grant to publish. Status `authorized`, `not_authorized`, `no_active_key`, or `not_evaluated_stale_trust_inputs`.
+- **Historical verification** (`historical_verification`) at `--trusted-time`: every key whose `not_before` is not later than that time and whose status had not changed by then (`status_changed_at`) must have a valid seal claimed between its `not_before` and that time. A key revoked for `key_compromise`, for `unspecified`, or without a revocation statement is reported as `refused_suspected_compromise` and never counts, because a compromise can predate the recorded change. A key retired, revoked as `superseded`, or revoked for `key_loss` keeps counting for times before its status changed: loss here means the owner lost its copy, not that anyone read it; if a lost copy may have been read, revoke it for `key_compromise`. Status `verified_at_trusted_time`, `not_verified_at_trusted_time`, `not_evaluated_no_trusted_time`, or `not_evaluated_stale_trust_inputs`.
+
+| `result` | Meaning | Exit |
+| --- | --- | --- |
+| `stale_trust_policy` | The stated refresh time has passed. No decision. | 1 |
+| `unsigned` | No seal was supplied. | 1 |
+| `no_trusted_key` | The key set copy lists no key (state `no_release_key`). | 1 |
+| `seal_invalid` | A seal that names a listed key, or cannot be read, did not verify. | 1 |
+| `valid_unanchored` | Currently authorized. No trusted time was stated, or the seals were not shown to exist by it. | 0 |
+| `valid_at_trusted_time` | Currently authorized, and historically verified at the stated time. | 0 |
+| `recovered_after_loss` | Currently authorized, and a counted key is a replacement added after a key was revoked for `key_loss`. | 0 |
+| `suspected_compromise` | Not currently authorized; a seal is from a key revoked as possibly compromised. | 1 |
+| `signer_lost` | Not currently authorized; a seal is from a key revoked for `key_loss`. | 1 |
+| `current_grant_revoked` | Not currently authorized; a seal is from a key revoked as `superseded`. | 1 |
+| `planned_retirement` | Not currently authorized; a seal is from a retired key. | 1 |
+| `required_signer_missing` | Not currently authorized, and no retired or revoked key explains it. | 1 |
+
+Unusable trust inputs are errors, not results: `invalid_release_key_set`, `release_key_set_unverified`, `release_key_set_not_a_successor`, `invalid_trust_time`, and `seal_set_member_count` (more than 16 seals). Every report also carries `"sealed_at_basis": "signer_claimed"`, `"content_truth": "not_established"`, `"publication_consent": "not_established"`, `"build_provenance": "not_established_by_a_file_seal"`, `"source_authenticity": "key_possession_verified_only"`, and `"authority_transferred": false`. A valid seal establishes none of signing time, truth, consent to publish, or how the file was built. `verify-release-keys` now also reports each verified revocation statement's `revocation_reason`.
+
+**The rehearsal.** [conformance/vectors/trust-rehearsal-vectors.json](../conformance/vectors/trust-rehearsal-vectors.json) records five test-only Ed25519 release keys (secrets are SHA-256 of fixed labels), three synthetic manifests, five key set copies (genesis; a planned rotation that retires `release-a` for `release-c`; the same rotation with `release-a` revoked as `superseded`; `release-a` revoked for `key_compromise` and replaced by `release-e`; `release-a` lost, revoked with the statement made at genesis, and replaced by `release-d`), the seals, and sixteen scenarios on a fictional 2027 timeline: v1 sealed on 2027-02-01, a trusted time of 2027-02-02, every key change on 2027-05-01, v2 sealed on 2027-06-01, and decisions on 2027-07-01. [tools/agentciv-archive/tests/trust_rehearsal.rs](../tools/agentciv-archive/tests/trust_rehearsal.rs) regenerates the file byte for byte, runs every scenario through the `agentciv-archive` binary in a new process and a new scratch directory that holds only the verifier's key set copy, the manifest, and the seals, and then repeats every scenario with fresh keys from the operating system generator (the `ed25519+ml-dsa-65` hybrid in a `pq-seal` build), which must reach the same decisions.
+
+| Scenario | Vector id | `result` | Current | Historical |
+| --- | --- | --- | --- | --- |
+| Unsigned | `unsigned` | `unsigned` | `not_authorized` | not evaluated |
+| Valid but unanchored | `valid-unanchored` | `valid_unanchored` | `authorized` | not evaluated |
+| Trusted time stated by the verifier | `valid-at-trusted-time` | `valid_at_trusted_time` | `authorized` | `verified_at_trusted_time` |
+| Required signer missing | `required-signer-missing` | `required_signer_missing` | `not_authorized` | not evaluated |
+| Stale trust policy | `stale-trust-policy` | `stale_trust_policy` | not evaluated | not evaluated |
+| Stale copy without a refresh date (wrong answer) | `stale-copy-without-refresh-date` | `required_signer_missing` | `not_authorized` | not evaluated |
+| Fresh verifier after rotation | `fresh-copy-after-rotation` | `valid_unanchored`, succession `successor_verified` | `authorized` | not evaluated |
+| Planned retirement | `planned-retirement` | `planned_retirement` | `not_authorized` | `verified_at_trusted_time` |
+| Signer valid then, write grant revoked now | `current-grant-revoked` | `current_grant_revoked` | `not_authorized` | `verified_at_trusted_time` |
+| Suspected compromise (backdated seal) | `suspected-compromise` | `suspected_compromise` | `not_authorized` | not evaluated |
+| Suspected compromise, earlier release | `suspected-compromise-earlier-release` | `suspected_compromise` | `not_authorized` | `not_verified_at_trusted_time` |
+| Loss | `signer-lost` | `signer_lost` | `not_authorized` | `verified_at_trusted_time` |
+| Recovery after loss | `recovered-after-loss` | `recovered_after_loss` | `authorized` | not evaluated |
+| Inaccurate claim in authentic bytes | `inaccurate-claim-bytes-only` | `valid_unanchored` | `authorized` | not evaluated |
+| Damaged seal | `seal-invalid` | `seal_invalid` | `not_authorized` | not evaluated |
+| Refused key set refresh | `not-a-successor` | error `release_key_set_not_a_successor` | none | none |
+
+Read the rows together:
+
+- The stale rows are the point of a refresh date. A verifier still holding the genesis copy after the rotation, with no refresh date, does not fail in an obvious way: it reports `required_signer_missing` for a correctly sealed v2, because it still requires the retired key. With a refresh date it reports `stale_trust_policy` instead, refreshes, checks succession against the copy it held, and accepts v2. This borrows two checks from [TUF root rotation](https://theupdateframework.github.io/specification/latest/#update-root): metadata expiry, and a new root approved by keys the old root trusted. TUF is a reference here, not a dependency; there are no thresholds, versions, or TUF metadata.
+- `planned_retirement`, `current_grant_revoked`, and `signer_lost` all report v1 as historically verified at the trusted time and not currently authorized. Earlier releases are judged by the key set at their own source commit (section 5); the rehearsal shows the same distinction to a verifier that holds only the current copy and its own record of when it saw the seals.
+- In both compromise rows the seals verify as bytes and count for nothing, including v1, which was genuine. The rule refuses even a trusted time that predates the recorded revocation, because the time of a compromise is not known.
+- The inaccurate manifest lists the digest of `v9.9.9-synthetic` for `VERSION` while the synthetic release's `VERSION` asset is `v0.0.1-synthetic`. Both seals verify and the release is `authorized`: the seals cover the bytes, and the asset check (`sha256sum --check`, or the helper's check) is the separate step that fails. A public correction is a separate statement under its own attribution, not a changed original: earlier files stay as they were and keep verifying, and copies already delivered cannot be recalled.
+
+Archive seals have time anchors and seal sets, and the existing verifier already reports these situations in separate fields. The same test file runs them through the binary in a scratch directory with the recorded archive vectors, whose test keys are separate from the release test keys:
+
+| Scenario | Command | Field and value |
+| --- | --- | --- |
+| Valid but unanchored | `verify-seal` with the positive seal fixture | `time_anchor_verification: not_present` |
+| Trusted anchor | `verify-seal` with the `tlog-anchor-verified` seal and the recorded trust roots | `time_anchor_verification: verified`, attested `2027-01-01T00:00:00Z` |
+| Anchor from an authority the verifier did not supply | the same seal, policy without trust roots | `time_anchor_verification: authority_untrusted` |
+| Required signer missing | `verify-seal-set`, case `ed25519-pair-one-missing` | `failures: ["seal_set_incomplete"]` |
+| Algorithm retirement through renewal | `verify-seal-chain`, the acceptance case (`pq-seal`) | link 0 `protected_by_renewal`; without `pq-seal`, the Ed25519-only case reports `time_anchor_algorithm_weak` |
+
+**Timestamp renewal and hash-tree renewal.** In the terms of [RFC 4998](https://www.rfc-editor.org/rfc/rfc4998.html) (Evidence Record Syntax), an archive renewal seal is a timestamp renewal: it signs the exact bytes of the earlier link, signature and anchor included, under a newer algorithm before the old one weakens, and the earlier file stays unchanged. A hash-tree renewal, which rehashes the data and every earlier link under a new hash function when the hash function itself weakens, is not built: every seal, renewal, file seal, and key id here rests on SHA-256. A file seal has neither kind of renewal and no time anchor.
+
+**Keys stay separate.** The rehearsal's release test keys appear in no archive vector, and the test checks it. A release file seal is refused as an archive seal and an archive seal as a file seal, because their preimages and schemas differ. Room keys are not part of the rehearsal. A real archive key, release key, and room key should be three different keys.
+
+**What remains for the owner.** The rehearsal does not make or hold a real key, does not obtain a real time anchor or witness cosignature, and does not check a real release. Sections 2 to 4 are unchanged.

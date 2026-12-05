@@ -7,6 +7,7 @@ mod json;
 pub mod peer_list;
 pub mod peer_list_issue;
 pub mod release_keys;
+pub mod release_trust;
 pub mod renewal;
 pub mod request_signing;
 pub mod room_key_commitment;
@@ -27,6 +28,9 @@ pub use release_keys::{
     FileSealSetReport, KEY_STATEMENT_VERSION, RELEASE_KEYS_VERSION, ReleaseKey, ReleaseKeySet,
     ReleaseKeySetReport, ReleaseKeyStatus, parse_release_key_set, verify_file_seal_set,
     verify_release_key_set,
+};
+pub use release_trust::{
+    ReleaseTrustInputs, ReleaseTrustReport, TrustResult, decide_release_trust,
 };
 pub use renewal::{
     ArchiveSealRenewal, ChainError, ChainLinkReport, MAX_RENEWALS, POLICY_VERSION,
