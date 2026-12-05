@@ -701,14 +701,14 @@ fn collaboration_visibility_rules_follow_the_fixture_audience() {
 }
 
 #[test]
-fn advertised_collaboration_without_a_peer_fails_the_peer_cases() {
+fn advertised_collaboration_without_a_peer_leaves_the_peer_cases_untested() {
     let client = Client::builder()
         .timeout(Duration::from_millis(200))
         .build()
         .unwrap();
     let events = Url::parse("http://127.0.0.1:1/events").unwrap();
     let collaborate = Url::parse("http://127.0.0.1:1/collaborate").unwrap();
-    let ctx = CollaborationRun {
+    let mut ctx = CollaborationRun {
         client: &client,
         world_id: "civ:test",
         visibility: "members",
@@ -732,10 +732,43 @@ fn advertised_collaboration_without_a_peer_fails_the_peer_cases() {
         event_id: "event:1".to_owned(),
         timestamp: "2026-09-29T00:00:00Z".to_owned(),
     };
-    let forbidden = foreign_withdrawal(&ctx, &recorded).unwrap_err();
-    assert!(forbidden.contains("writing peer"), "{forbidden}");
-    let chain = other_chain(&ctx, &recorded).unwrap_err();
-    assert!(chain.contains("writing peer"), "{chain}");
+    assert_eq!(
+        foreign_withdrawal(&ctx, &recorded).unwrap_err(),
+        MISSING_PEER
+    );
+    assert_eq!(other_chain(&ctx, &recorded).unwrap_err(), MISSING_PEER);
+    // A missing peer is a setup precondition: the case stays required and untested.
+    let case = result_case("collaborate.other_chain", other_chain(&ctx, &recorded));
+    assert_eq!(
+        (case.status, case.required, case.detail.as_str()),
+        (CaseStatus::Skipped, true, MISSING_PEER)
+    );
+    // Any other error stays a failure.
+    let failed = result_case("collaborate.other_chain", Err("host refused".to_owned()));
+    assert_eq!(failed.status, CaseStatus::Failed);
+
+    // None of these sends a request: the unreachable endpoints would otherwise fail them.
+    ctx.visibility = "addressed";
+    let mut cases = Vec::new();
+    adversarial::run_hidden_cases(&ctx, &mut cases);
+    concurrent_revisions::run(&ctx, &mut cases);
+    assert_eq!(cases.len(), 8);
+    assert!(cases.iter().all(|case| case.status == CaseStatus::Skipped
+        && case.required
+        && case.detail == MISSING_PEER));
+    let mut report = Report {
+        cases,
+        scope: "credentialed-extended",
+    };
+    assert_eq!(report.untested_without_peer(), 8);
+    assert!(!report.passed());
+    assert_eq!(report.to_json()["summary"]["failed"], 0);
+    // An optional skip with the same detail is not counted, and neither is a failure.
+    report.cases = vec![
+        Case::skipped_optional("collaborate.other_chain", MISSING_PEER),
+        Case::failed("collaborate.other_chain", MISSING_PEER),
+    ];
+    assert_eq!(report.untested_without_peer(), 0);
 }
 
 #[test]

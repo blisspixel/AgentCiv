@@ -192,3 +192,153 @@ fn an_invalid_seed_stops_the_extended_run_before_any_request() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8(output.stderr).unwrap().contains("seed"));
 }
+
+const CREDENTIALS: [&str; 4] = [
+    "AGENTCIV_CONFORMANCE_TOKEN",
+    "AGENTCIV_CONFORMANCE_READER_TOKEN",
+    "AGENTCIV_CONFORMANCE_PEER_TOKEN",
+    "AGENTCIV_CONFORMANCE_OLD_READER_TOKEN",
+];
+const SEEDS: [&str; 4] = [
+    "AGENTCIV_CONFORMANCE_ED25519_SEED",
+    "AGENTCIV_CONFORMANCE_ML_DSA_SEED",
+    "AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED",
+    "AGENTCIV_CONFORMANCE_HYBRID_SEED",
+];
+
+#[test]
+fn help_names_every_environment_variable_in_groups() {
+    let output = Command::new(env!("CARGO_BIN_EXE_agentciv-conformance"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let credentials = text.find("Credentials").expect("credential group");
+    let seeds = text.find("Signing seeds").expect("seed group");
+    assert!(credentials < seeds);
+    for name in CREDENTIALS {
+        let at = text.find(name).unwrap_or_else(|| panic!("{name}"));
+        assert!(credentials < at && at < seeds, "{name} outside credentials");
+    }
+    for name in SEEDS {
+        let at = text.find(name).unwrap_or_else(|| panic!("{name}"));
+        assert!(at > seeds, "{name} outside signing seeds");
+    }
+    assert!(text.contains("collaboration.submit"));
+}
+
+/// Run against an unused loopback port with only `set` credentials in the environment.
+fn without_credentials(args: &[&str], set: &[(&str, &str)]) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agentciv-conformance"));
+    command.args(["--discovery", "http://127.0.0.1:9/.well-known/agentciv"]);
+    command.args(args);
+    for name in CREDENTIALS.into_iter().chain(SEEDS) {
+        command.env_remove(name);
+    }
+    for (name, value) in set {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+
+/// Arguments, credentials set in the environment, and the variables the error must name.
+type CredentialCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)], &'a [&'a str]);
+
+#[test]
+fn missing_credentials_are_named_together_before_any_request() {
+    let extended = ["--principal", "agent:writer", "--reader", "agent:reader"];
+    let with_peer = [
+        "--principal",
+        "agent:writer",
+        "--reader",
+        "agent:reader",
+        "--peer",
+        "agent:peer",
+    ];
+    let lifecycle = [
+        "--principal",
+        "agent:writer",
+        "--reader",
+        "agent:reader",
+        "--peer",
+        "agent:peer",
+        "--lifecycle",
+        "prepare",
+        "--checkpoint",
+        "/nonexistent/agentciv-checkpoint.json",
+    ];
+    let retention = [
+        "--principal",
+        "agent:writer",
+        "--reader",
+        "agent:reader",
+        "--retention-window-test",
+    ];
+    let cases: [CredentialCase; 6] = [
+        (&["--principal", "agent:writer"], &[], &[CREDENTIALS[0]]),
+        (&extended, &[], &CREDENTIALS[..2]),
+        (&with_peer, &[], &CREDENTIALS[..3]),
+        (
+            &with_peer,
+            &[(CREDENTIALS[0], "writer-secret"), (CREDENTIALS[1], "")],
+            &CREDENTIALS[1..3],
+        ),
+        (&lifecycle, &[], &CREDENTIALS[..3]),
+        (
+            &retention,
+            &[(CREDENTIALS[1], "reader-secret")],
+            &[CREDENTIALS[0]],
+        ),
+    ];
+    for (args, set, missing) in cases {
+        let output = without_credentials(args, set);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        for name in CREDENTIALS {
+            assert_eq!(
+                stderr.contains(&format!("{name} ")),
+                missing.contains(&name),
+                "{name} in {stderr}"
+            );
+        }
+        for (_, value) in set.iter().filter(|(_, value)| !value.is_empty()) {
+            assert!(!stderr.contains(value), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn empty_principals_are_refused_after_credentials_are_present() {
+    let output = without_credentials(
+        &[
+            "--principal",
+            "",
+            "--reader",
+            "agent:reader",
+            "--peer",
+            "agent:peer",
+        ],
+        &[
+            (CREDENTIALS[0], "writer"),
+            (CREDENTIALS[1], "reader"),
+            (CREDENTIALS[2], "peer"),
+        ],
+    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("principals must be nonempty")
+    );
+    let output = without_credentials(&["--principal", ""], &[(CREDENTIALS[0], "writer")]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("principal must be nonempty")
+    );
+}

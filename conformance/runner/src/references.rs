@@ -150,8 +150,7 @@ fn reject(
 }
 
 fn require_peer<'a>(ctx: &CollaborationRun<'a>) -> Result<Party<'a>, String> {
-    ctx.peer
-        .ok_or_else(|| "reference checks require a distinct writing peer".to_owned())
+    ctx.peer.ok_or_else(|| MISSING_PEER.to_owned())
 }
 
 pub(super) fn run(world: &Value, ctx: &CollaborationRun<'_>, cases: &mut Vec<Case>) {

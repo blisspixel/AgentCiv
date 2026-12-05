@@ -156,6 +156,17 @@ pub struct Report {
 }
 
 impl Report {
+    /// Required cases left untested because the host advertises `collaboration.submit`
+    /// and the run had no writing peer. They keep the report from passing.
+    pub fn untested_without_peer(&self) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| {
+                case.status == CaseStatus::Skipped && case.required && case.detail == MISSING_PEER
+            })
+            .count()
+    }
+
     pub fn passed(&self) -> bool {
         self.cases.iter().all(|case| match case.status {
             CaseStatus::Passed => true,
@@ -387,6 +398,9 @@ fn check_conflict(response: Response) -> Result<(), String> {
 fn result_case(id: &'static str, result: Result<(), String>) -> Case {
     match result {
         Ok(()) => Case::passed(id),
+        // A missing writing peer is a setup precondition, not a host failure. The case stays
+        // required, so the report still does not pass.
+        Err(detail) if detail == MISSING_PEER => Case::skipped(id, MISSING_PEER),
         Err(detail) => Case::failed(id, detail),
     }
 }
@@ -592,10 +606,12 @@ pub fn run_extended(
 /// the collaboration cases. Signed-request cases are skipped as not tested;
 /// [`run_extended_signed`] runs them.
 ///
-/// `peer`, when supplied, must be a third principal with its own token. Those
-/// cases that need a second writer fail when the capability is advertised and
-/// `peer` is absent. A host that does not advertise the capability skips the
-/// collaboration cases, and a missing peer does not fail that report.
+/// `peer`, when supplied, must be a third principal with its own token. When the
+/// capability is advertised and `peer` is absent, the cases that need a second
+/// writer are reported as required skips with the [`MISSING_PEER`] detail: they
+/// were not tested, so the report does not pass. A host that does not advertise
+/// the capability skips the collaboration cases, and a missing peer does not fail
+/// that report.
 pub fn run_extended_with_peer(
     discovery_url: &str,
     writer: &str,
@@ -1262,6 +1278,9 @@ fn check_pagination(
 }
 
 const NO_COLLABORATION: &str = "host does not advertise collaboration.submit";
+/// Detail of a required case left untested because the host advertises
+/// `collaboration.submit` and the run has no distinct writing peer.
+pub const MISSING_PEER: &str = "not tested: the host advertises collaboration.submit and this case needs a distinct writing peer; pass --peer ID and set AGENTCIV_CONFORMANCE_PEER_TOKEN";
 const NO_REVISION: &str = "revision was not recorded";
 
 struct CollaborationInput<'a> {
@@ -2104,7 +2123,7 @@ fn foreign_withdrawal(
     recorded: &RecordedRevision,
 ) -> Result<(), String> {
     let Some(peer) = ctx.peer else {
-        return Err("collaboration.submit requires a distinct writing peer".to_owned());
+        return Err(MISSING_PEER.to_owned());
     };
     let (code, status) = foreign_withdrawal_status(ctx.visibility)?;
     let body = withdrawal_body(
@@ -2242,7 +2261,7 @@ fn unknown_target(ctx: &CollaborationRun<'_>) -> Result<(), String> {
 
 fn other_chain(ctx: &CollaborationRun<'_>, recorded: &RecordedRevision) -> Result<(), String> {
     let Some(peer) = ctx.peer else {
-        return Err("collaboration.submit requires a distinct writing peer".to_owned());
+        return Err(MISSING_PEER.to_owned());
     };
     let record = artifact_submission(
         ctx.world_id,

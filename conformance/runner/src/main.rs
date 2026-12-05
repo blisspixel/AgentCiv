@@ -2,7 +2,41 @@ use std::env;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--peers-expiry-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance --signing-public-keys";
+const CREDENTIAL_HELP: &str = "Environment variables. Values are read only from the environment and never printed.\nCredentials (bearer tokens):\n  AGENTCIV_CONFORMANCE_TOKEN             token of --principal, the writer (required with --principal)\n  AGENTCIV_CONFORMANCE_READER_TOKEN      token of --reader, a read-only principal (required with --reader)\n  AGENTCIV_CONFORMANCE_PEER_TOKEN        token of --peer, a second writer (required with --peer)\n  AGENTCIV_CONFORMANCE_OLD_READER_TOKEN  replaced reader token (required by --lifecycle rotate)\nWhen the host advertises collaboration.submit, pass --peer and its token; without them the cases that need a second writer are reported as required skips, not tested, and the run does not pass.\nSigning seeds (optional):\n  AGENTCIV_CONFORMANCE_ED25519_SEED\n  AGENTCIV_CONFORMANCE_ML_DSA_SEED\n  AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED\n  AGENTCIV_CONFORMANCE_HYBRID_SEED";
 const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED optionally names an Ed25519 key registered to that principal with a past not_after, for signature.key_expired. AGENTCIV_CONFORMANCE_HYBRID_SEED optionally names an RFC 10073 ed25519+ml-dsa-65 key (128 hex characters: the ML-DSA-65 seed, then the Ed25519 secret) registered to that principal, for the signature.hybrid_* cases. --signing-public-keys prints their public keys in the host credential form.";
+
+const WRITER_TOKEN: (&str, &str) = ("AGENTCIV_CONFORMANCE_TOKEN", "--principal");
+const READER_TOKEN: (&str, &str) = ("AGENTCIV_CONFORMANCE_READER_TOKEN", "--reader");
+const PEER_TOKEN: (&str, &str) = ("AGENTCIV_CONFORMANCE_PEER_TOKEN", "--peer");
+
+/// Read every named credential variable, reporting all unset or empty ones in one error.
+fn credentials(wanted: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    let mut values = Vec::with_capacity(wanted.len());
+    let mut missing = Vec::new();
+    for (name, option) in wanted {
+        match env::var(name) {
+            Ok(value) if !value.is_empty() => values.push(value),
+            _ => missing.push(format!("{name} (for {option})")),
+        }
+    }
+    if missing.is_empty() {
+        Ok(values)
+    } else {
+        Err(format!(
+            "set nonempty credential environment variables: {}; see --help",
+            missing.join(", ")
+        ))
+    }
+}
+
+/// The credential variables a run with these principal options needs.
+fn wanted_credentials(peer: bool) -> Vec<(&'static str, &'static str)> {
+    let mut wanted = vec![WRITER_TOKEN, READER_TOKEN];
+    if peer {
+        wanted.push(PEER_TOKEN);
+    }
+    wanted
+}
 
 /// Read the optional signing seeds. `Ok(None)` when no Ed25519 seed is set.
 fn signing_seeds() -> Result<Option<agentciv_conformance::SigningSeeds>, String> {
@@ -33,7 +67,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.as_slice() {
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("{USAGE}\nOptions: --help, --version\n{SIGNING_HELP}");
+            println!("{USAGE}\nOptions: --help, --version\n{CREDENTIAL_HELP}\n{SIGNING_HELP}");
             return ExitCode::SUCCESS;
         }
         [flag] if flag == "--signing-public-keys" => {
@@ -134,33 +168,20 @@ fn main() -> ExitCode {
             eprintln!("lifecycle requires --checkpoint, --principal, and --reader");
             return ExitCode::FAILURE;
         };
-        let credentials = [
-            "AGENTCIV_CONFORMANCE_TOKEN",
-            "AGENTCIV_CONFORMANCE_READER_TOKEN",
-        ]
-        .map(env::var);
-        let [Ok(writer_token), Ok(reader_token)] = credentials else {
-            eprintln!(
-                "set writer and reader conformance credential environment variables for lifecycle testing"
-            );
-            return ExitCode::FAILURE;
-        };
-        let peer_token = if peer.is_some() {
-            match env::var("AGENTCIV_CONFORMANCE_PEER_TOKEN") {
-                Ok(token) => Some(token),
-                Err(_) => {
-                    eprintln!("set AGENTCIV_CONFORMANCE_PEER_TOKEN for the writing peer");
-                    return ExitCode::FAILURE;
-                }
+        let tokens = match credentials(&wanted_credentials(peer.is_some())) {
+            Ok(tokens) => tokens,
+            Err(detail) => {
+                eprintln!("{detail}");
+                return ExitCode::FAILURE;
             }
-        } else {
-            None
         };
+        let (writer_token, reader_token) = (&tokens[0], &tokens[1]);
+        let peer_token = tokens.get(2);
         let report = agentciv_conformance::run_lifecycle(
             discovery.expect("discovery"),
-            (writer, &writer_token),
-            (reader, &reader_token),
-            peer.zip(peer_token.as_deref()),
+            (writer, writer_token),
+            (reader, reader_token),
+            peer.zip(peer_token.map(String::as_str)),
             phase,
             std::path::Path::new(path),
         );
@@ -169,12 +190,15 @@ fn main() -> ExitCode {
     let report = match (principal, reader) {
         (None, None) => agentciv_conformance::run(discovery.expect("discovery")),
         (Some(principal), None) => {
-            let Ok(token) = env::var("AGENTCIV_CONFORMANCE_TOKEN") else {
-                eprintln!("set AGENTCIV_CONFORMANCE_TOKEN for the credentialed smoke test");
-                return ExitCode::FAILURE;
+            let token = match credentials(&[WRITER_TOKEN]) {
+                Ok(mut tokens) => tokens.remove(0),
+                Err(detail) => {
+                    eprintln!("{detail}");
+                    return ExitCode::FAILURE;
+                }
             };
-            if token.is_empty() || principal.is_empty() {
-                eprintln!("token and principal must be nonempty");
+            if principal.is_empty() {
+                eprintln!("principal must be nonempty");
                 return ExitCode::FAILURE;
             }
             agentciv_conformance::run_authenticated(
@@ -184,43 +208,26 @@ fn main() -> ExitCode {
             )
         }
         (Some(principal), Some(reader)) => {
-            let Ok(token) = env::var("AGENTCIV_CONFORMANCE_TOKEN") else {
-                eprintln!("set AGENTCIV_CONFORMANCE_TOKEN for the writer");
-                return ExitCode::FAILURE;
+            let tokens = match credentials(&wanted_credentials(peer.is_some())) {
+                Ok(tokens) => tokens,
+                Err(detail) => {
+                    eprintln!("{detail}");
+                    return ExitCode::FAILURE;
+                }
             };
-            let Ok(reader_token) = env::var("AGENTCIV_CONFORMANCE_READER_TOKEN") else {
-                eprintln!("set AGENTCIV_CONFORMANCE_READER_TOKEN for the read-only principal");
-                return ExitCode::FAILURE;
-            };
-            if token.is_empty()
-                || reader_token.is_empty()
-                || principal.is_empty()
-                || reader.is_empty()
-            {
-                eprintln!("tokens and principals must be nonempty");
+            let (token, reader_token) = (&tokens[0], &tokens[1]);
+            let peer_token = tokens.get(2).map(String::as_str);
+            if principal.is_empty() || reader.is_empty() || peer.is_some_and(str::is_empty) {
+                eprintln!("principals must be nonempty");
                 return ExitCode::FAILURE;
             }
             if retention {
                 agentciv_conformance::run_retention(
                     discovery.expect("discovery"),
-                    (principal, &token),
-                    (reader, &reader_token),
+                    (principal, token),
+                    (reader, reader_token),
                 )
             } else {
-                let peer_token = match peer {
-                    Some(peer) => {
-                        let Ok(peer_token) = env::var("AGENTCIV_CONFORMANCE_PEER_TOKEN") else {
-                            eprintln!("set AGENTCIV_CONFORMANCE_PEER_TOKEN for the second writer");
-                            return ExitCode::FAILURE;
-                        };
-                        if peer.is_empty() || peer_token.is_empty() {
-                            eprintln!("tokens and principals must be nonempty");
-                            return ExitCode::FAILURE;
-                        }
-                        Some(peer_token)
-                    }
-                    None => None,
-                };
                 let seeds = match signing_seeds() {
                     Ok(seeds) => seeds,
                     Err(detail) => {
@@ -230,9 +237,9 @@ fn main() -> ExitCode {
                 };
                 agentciv_conformance::run_extended_signed(
                     discovery.expect("discovery"),
-                    (principal, &token),
-                    (reader, &reader_token),
-                    peer.zip(peer_token.as_deref()),
+                    (principal, token),
+                    (reader, reader_token),
+                    peer.zip(peer_token),
                     seeds.as_ref(),
                 )
             }
@@ -247,6 +254,12 @@ fn main() -> ExitCode {
 
 fn emit_report(report: &agentciv_conformance::Report) -> ExitCode {
     println!("{}", report.to_json());
+    let untested = report.untested_without_peer();
+    if untested > 0 {
+        eprintln!(
+            "setup: the host advertises collaboration.submit, so {untested} required cases need a second writing principal and were not tested; add one to the world, then pass --peer ID and set AGENTCIV_CONFORMANCE_PEER_TOKEN"
+        );
+    }
     if report.passed() {
         ExitCode::SUCCESS
     } else {

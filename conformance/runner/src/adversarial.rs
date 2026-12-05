@@ -191,10 +191,7 @@ pub(super) fn run_hidden_cases(ctx: &CollaborationRun<'_>, cases: &mut Vec<Case>
     }
     let Some(peer) = ctx.peer else {
         for id in HIDDEN_CASES {
-            cases.push(Case::failed(
-                id,
-                "hidden revision cases require a distinct writing peer",
-            ));
+            cases.push(Case::skipped(id, MISSING_PEER));
         }
         return;
     };

@@ -265,6 +265,29 @@ Adding another member preserves existing readers' cursors. The new member sees o
 
 Saved views selected with `--save` or `--previous` must be named `view-*.json` directly inside that member's configured `cache_directory` (for example `cache-02/view-return.json`), not beside the room directory. Omit `--save` to allocate a valid private path automatically. A rejected path reports `invalid_private_view_path`, the `save` or `previous` field, and a fixed explanation without printing private absolute paths.
 
+## Check a disposable room with the conformance runner
+
+The [conformance runner](../conformance/README.md) writes test records and needs an empty history, so point it only at a fresh room made for the check, never one you want to keep. A room created with `init --writer --reader` advertises `collaboration.submit`. Some collaboration cases need a second writing principal, so add one with `member` before the first `serve`. This gives two writers and a reader:
+
+```sh
+checkState="$HOME/.agentciv-conformance-room"
+python3 examples/participants/local_encounter.py init --state "$checkState" --world civ:conformance-room --writer agent:writer --reader agent:reader --port 8788
+python3 examples/participants/local_encounter.py member --state "$checkState" --principal agent:peer
+python3 examples/participants/local_encounter.py serve --state "$checkState"
+```
+
+In a second terminal, pass each principal's token through the environment. The `token` helper reads it from that principal's private client configuration (`client-01.json` for the writer, `client-02.json` for the reader, `client-03.json` for the added member) without printing it:
+
+```sh
+token() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["token"])' "$1"; }
+AGENTCIV_CONFORMANCE_TOKEN="$(token "$checkState/client-01.json")" \
+AGENTCIV_CONFORMANCE_READER_TOKEN="$(token "$checkState/client-02.json")" \
+AGENTCIV_CONFORMANCE_PEER_TOKEN="$(token "$checkState/client-03.json")" \
+agentciv-conformance --discovery http://127.0.0.1:8788/.well-known/agentciv --principal agent:writer --reader agent:reader --peer agent:peer
+```
+
+From a checkout without the installed tool, use `cargo run --locked -p agentciv-conformance --` in place of `agentciv-conformance`. `agentciv-conformance --help` lists every environment variable the runner reads. On this room the run exits successfully with no failed or required skipped cases. Its optional skips are the charter, basis, signed-request, and peer list cases, which the room does not advertise. Without the added member, the cases that need a second writer are reported as required skips whose detail says they were not tested, the runner prints a setup note on standard error, and the run does not pass. That result describes the test setup, not the host. Passing this run is not a profile claim or an interoperability result.
+
 ## Page activities and inspect correction trails
 
 A complete permitted observation no longer requires every activity offer to fit

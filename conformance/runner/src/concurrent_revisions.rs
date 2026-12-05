@@ -41,15 +41,16 @@ pub(super) fn requests(world: &str, principals: [&str; 2], audience: &[String]) 
 }
 
 pub(super) fn run(ctx: &CollaborationRun<'_>, cases: &mut Vec<Case>) {
+    let Some(peer) = ctx.peer else {
+        skip_ids(cases, &IDS, MISSING_PEER);
+        return;
+    };
     let prepared = (|| {
-        let peer = ctx
-            .peer
-            .ok_or("concurrent revisions require a distinct writing peer")?;
         let race = race(ctx, peer)?;
         let events = verify_records(ctx, peer, &race)?;
-        Ok::<_, String>((peer, race, events))
+        Ok::<_, String>((race, events))
     })();
-    let (peer, race, events) = match prepared {
+    let (race, events) = match prepared {
         Ok(prepared) => {
             cases.push(Case::passed(IDS[0]));
             prepared

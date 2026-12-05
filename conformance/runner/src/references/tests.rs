@@ -366,7 +366,12 @@ fn each_defect_fails_its_case() {
 fn missing_peer_and_absent_capability_are_reported() {
     let cases = exercise("addressed", Defect::None, false);
     for id in [IDS[1], IDS[2], IDS[6]] {
-        assert_eq!(status(&cases, id), CaseStatus::Failed, "{id}");
+        let case = cases.iter().find(|case| case.id == id).unwrap();
+        assert_eq!(
+            (case.status, case.required, case.detail.as_str()),
+            (CaseStatus::Skipped, true, MISSING_PEER),
+            "{id}"
+        );
     }
     let client = Client::new();
     let events = Url::parse("http://127.0.0.1:1/events").unwrap();

@@ -377,9 +377,7 @@ fn cursor_errors(ctx: &CollaborationRun<'_>, url: &Url) -> Result<(), String> {
 }
 
 fn hidden(ctx: &CollaborationRun<'_>, url: &Url) -> Result<(), String> {
-    let peer = ctx
-        .peer
-        .ok_or("hidden change case requires a distinct writing peer")?;
+    let peer = ctx.peer.ok_or(MISSING_PEER)?;
     let (_, start) = traverse(ctx, url, peer.token, None)?;
     let receipt = check_receipt(
         post_collaboration(
