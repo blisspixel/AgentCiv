@@ -7,6 +7,7 @@ section of docs/LOCAL_ENCOUNTER.md, so the guide and this test cannot drift apar
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import socket
@@ -73,7 +74,9 @@ class DocumentedConformanceRoomTests(unittest.TestCase):
         self.runner_line = runner[1]
 
     def argv(self, line: str, state: Path, port: int) -> list[str]:
-        words = shlex.split(line.replace("$checkState", str(state)).replace(DOCUMENTED_PORT, str(port)))
+        # Split before substituting, so a Windows path keeps its backslashes.
+        words = [word.replace("$checkState", str(state)).replace(DOCUMENTED_PORT, str(port))
+                 for word in shlex.split(line)]
         self.assertEqual(words[:2], ["python3", "examples/participants/local_encounter.py"])
         return [sys.executable, str(ROOT / words[1]), *words[2:]]
 
@@ -91,7 +94,9 @@ class DocumentedConformanceRoomTests(unittest.TestCase):
         owned = operator._start([str(self.host_binary), "--config", str(state / "host.json")], origin)
         try:
             operator._wait_ready(owned)
-            environment = {"PATH": "", "SYSTEMROOT": ""}
+            # Keep the platform environment (Windows sockets need it) but no inherited credential.
+            environment = {name: value for name, value in os.environ.items()
+                           if not name.startswith("AGENTCIV_CONFORMANCE_")}
             assignments = re.findall(r'(AGENTCIV_CONFORMANCE_\w+)="\$\(token "\$checkState/(client-0\d\.json)"\)"',
                                      self.runner_line)
             self.assertEqual([name for name, _ in assignments], list(CREDENTIALS))
