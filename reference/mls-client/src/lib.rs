@@ -9,7 +9,7 @@
 //!   ([`engine::Suite`]). The default for new groups and KeyPackages is the hybrid suite
 //!   `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (ML-KEM-768 + X25519 through X-Wing
 //!   draft-06, Ed25519 credentials) under the provisional code point `0x004F` that `openmls`
-//!   0.9.2 uses; `draft-ietf-mls-pq-ciphersuites` assigns this suite `0x0010`, so the wire bytes
+//!   0.9.2 uses; `draft-ietf-mls-pq-ciphersuites` requests `0x0010` for this suite, so the wire bytes
 //!   interoperate with no other implementation and will change. RFC 9420 `0x0001`
 //!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, classical) remains selectable. A group
 //!   uses exactly one suite. MLS signatures are classical Ed25519 in both; [`pq`] adds

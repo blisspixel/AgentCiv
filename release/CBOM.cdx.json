@@ -2631,7 +2631,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-suite-0x004f",
       "name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
-      "description": "Default MLS client suite under openmls 0.9.2's provisional code point 0x004F (draft-ietf-mls-pq-ciphersuites-08 assigns 0x0010). Hybrid key establishment, classical Ed25519 authentication; not interoperable.",
+      "description": "Default MLS client suite under openmls 0.9.2's provisional code point 0x004F (draft-ietf-mls-pq-ciphersuites-08 requests 0x0010 from IANA). Hybrid key establishment, classical Ed25519 authentication; not interoperable.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {
