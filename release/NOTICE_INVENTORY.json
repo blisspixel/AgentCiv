@@ -1,13 +1,13 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "69302ca2346c2359dee104df2b889fad85b82a0b7c8cb09215dcd1d36720f93b",
+  "source_lock_sha256": "ab9e8a5a5008ad597a2626dd25ab6a4a4396cc8d7d5a34b4296a45a93e02f967",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
-  "notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
-  "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "ccb6ac873aea5b5bd1f8fcf9abd388f9eb77710a400e99a4f1f4c97025391d8c",
+  "scope": "All 394 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
-    "full_metadata_status": "succeeded_offline_locked_2026_12_02_all_platform_dependencies",
+    "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
     "available_metadata_command": "cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc",
     "available_metadata_status": "succeeded",
     "notice_collection": "License, licence, copying, notice, copyright, unlicense and authors files, plus files under licenses/licences directories. Original bytes are preserved. README license claims are not substituted for license text.",
@@ -16,14 +16,14 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 392,
-    "available_crate_sources": 392,
-    "crate_source_notice_files": 656,
+    "locked_registry_packages": 394,
+    "available_crate_sources": 394,
+    "crate_source_notice_files": 660,
     "compiler_notice_files": 23,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1117,
+    "total_embedded_source_sections": 1121,
     "additional_original_source_headers": 386,
-    "source_notice_sections_including_headers": 1094,
+    "source_notice_sections_including_headers": 1098,
     "non_crate_notice_sections": 1
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -265,6 +265,39 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "argon2",
+      "version": "0.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "a2ed90956e85094042bbd5333b80678f8e51f763df5a593338afc85bccddef8a"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20071802,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "57a4d75c1d095bb94754a478f3cd15e60ac66a5c5627d844be01a918eea5fe88",
+          "byte_offset": 20082692,
+          "byte_length": 1082,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
     {
       "name": "async-trait",
@@ -2287,6 +2320,39 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "blake2",
+      "version": "0.11.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "2ebca3b53e39bae23244d2a83997b4cfcf18efe61297a0b0d8812f7829c94c8a"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+          "byte_offset": 20083819,
+          "byte_length": 10849,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "3721e5764ca384059a3521d84c0fb40373894a099d8246fe76bf0d7418041846",
+          "byte_offset": 20094710,
+          "byte_length": 1179,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
     {
       "name": "block-buffer",
@@ -16935,7 +17001,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-02",
+  "source_review_date": "2026-12-04",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -17629,5 +17695,24 @@
     },
     "rustsec_review": "No new registry packages. sha3 0.10.9 and keccak 0.1.6 are already in the release graph of the agentciv-archive binary built with pq-seal; cargo deny check advisories is the CI gate.",
     "release_scope": "Not released. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_04_mls_state_at_rest": {
+    "reviewed": "2026-12-04",
+    "reason": "reference/mls-client (agentciv-mls-client) encrypts its private state at rest (issue #209, docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md section 6.2). It depends directly on argon2 =0.6.0 with default features off and only zeroize enabled (so password-hash and phc are not locked), on chacha20poly1305 =0.10.1 with default features off and only alloc enabled, and on zeroize =1.9.0. chacha20poly1305 0.10.1 and zeroize 1.9.0 were already locked and inventoried (through hpke-rs-rust-crypto and many crates). argon2 0.6.0 brings blake2 0.11.0 into the lock; its other dependencies (base64ct 1.8.3, cpufeatures 0.3.1, digest 0.11.3, zeroize 1.9.0) were already locked and inventoried.",
+    "previous_lock_sha256": "69302ca2346c2359dee104df2b889fad85b82a0b7c8cb09215dcd1d36720f93b",
+    "current_lock_sha256": "ab9e8a5a5008ad597a2626dd25ab6a4a4396cc8d7d5a34b4296a45a93e02f967",
+    "previous_notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
+    "previous_notices_bytes": 20071759,
+    "current_notices_bytes": 20095890,
+    "new_or_updated_packages": [
+      "argon2:0.6.0",
+      "blake2:0.11.0"
+    ],
+    "removed_or_superseded_packages": [],
+    "packages_without_selected_notice_files": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Notice files were read from the locked crate archives (each matched its Cargo.lock SHA-256) without extraction. The aggregate introduction text is preserved verbatim; this JSON inventory records the current scope.",
+    "source_header_method": "Distinct copyright-bearing // or /* */ comment blocks from .rs, .c, .h, .cc and .S members of each locked archive, deduplicated by exact text within a package.",
+    "rustsec_review": "cargo deny 0.20.2 check advisories with deny.toml passes on the updated lock, using the RustSec advisory-db fetched on 2026-12-04. The database has no advisory for argon2 or chacha20poly1305. blake2 0.11.0 is above the patched version of RUSTSEC-2019-0019 (>= 0.8.1), and chacha20 0.9.1, which chacha20poly1305 0.10.1 uses, is above the patched version of RUSTSEC-2019-0029 (>= 0.2.3). Every other report is unchanged by this update and already reviewed in deny.toml.",
+    "release_scope": "agentciv-mls-client is publish = false and not in any release asset, so argon2 0.6.0 and blake2 0.11.0 are linked into no released binary. Native audit, candidate build products and publication remain separate gates."
   }
 }

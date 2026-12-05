@@ -15,3 +15,11 @@ opt-level = 3
 
 [profile.dev.package."sha2@0.10.9"]
 opt-level = 3
+
+# Argon2id at the MLS client's at-rest parameters (64 MiB, 3 passes) runs once per CLI process;
+# unoptimized it takes seconds, which slows the MLS client tests and coverage runs.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

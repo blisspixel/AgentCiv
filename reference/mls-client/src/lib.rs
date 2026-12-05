@@ -20,8 +20,9 @@
 //!   epoch concurrency, and reads envelopes in relay order. Its state is in memory only.
 //! - [`durable::Participant`] is the same participant with state saved to a private directory
 //!   ([`store::StateDir`]) so it survives process restarts, bound to a loopback relay. [`cli`] is
-//!   the `agentciv-mls` command-line surface over it. The saved state is not encrypted, and
-//!   keeping it on disk weakens forward secrecy; see `docs/MLS_CLIENT_CLI.md`.
+//!   the `agentciv-mls` command-line surface over it. The saved state is encrypted at rest by
+//!   default ([`store::Protection`]), and keeping it on disk still weakens forward secrecy; see
+//!   `docs/MLS_CLIENT_CLI.md`.
 //!
 //! The relay sees only ciphertext, KeyPackages, and Welcomes. A KeyPackage is public by design: it
 //! carries the participant's `principal_id`, Ed25519 signature key, and HPKE init key. Decryption

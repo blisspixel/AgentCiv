@@ -60,6 +60,8 @@ const SPELLINGS: &[(&str, &[&str])] = &[
     ("ML-KEM-768", &["ML-KEM-768"]),
     ("X-Wing", &["X-Wing"]),
     ("Bearer token", &["Shared secret tokens"]),
+    ("XChaCha20-Poly1305", &["XChaCha20-Poly1305"]),
+    ("Argon2id", &["Argon2id"]),
 ];
 
 /// Schema `alg` value and the CBOM algorithm name it denotes.
@@ -192,7 +194,9 @@ const ALG_ENUMS: &[AlgEnum] = &[
 
 /// Crates whose every locked version must be listed as a CBOM library.
 const CRYPTO_CRATES: &[&str] = &[
+    "argon2",
     "aws-lc-rs",
+    "chacha20poly1305",
     "ed25519-dalek",
     "fips205",
     "ml-dsa",

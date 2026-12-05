@@ -8,6 +8,8 @@ description = "Optional RFC 9420 MLS client engine for the untrusted mls-relay/0
 publish = false
 
 [dependencies]
+argon2 = { version = "=0.6.0", default-features = false, features = ["zeroize"] }
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"] }
 openmls = "=0.9.2"
 # The feature defines the hybrid MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519 suite (provisional
@@ -22,6 +24,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["prefer-p
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.1"
+zeroize = "=1.9.0"
 
 [dev-dependencies]
 agentciv-host = { path = "../host" }

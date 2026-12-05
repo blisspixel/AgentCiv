@@ -4,9 +4,10 @@
 //! Every CLI call below is its own process, so each step also restarts that client from disk.
 
 use std::fs;
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -15,7 +16,7 @@ use std::time::Duration;
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
 use agentciv_mls_client::durable::{Event, Failure, MAX_PLAINTEXT_BYTES, Participant, Settlement};
-use agentciv_mls_client::store::{StateDir, StoreError};
+use agentciv_mls_client::store::{Passphrase, Protection, SavedState, StateDir, StoreError};
 use agentciv_mls_client::{ClientError, RelayClient, Suite, decode_base64};
 use axum::Json;
 use axum::extract::{Request, State};
@@ -28,6 +29,29 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 const GROUP: &str = "room.cli-test";
+/// The passphrase every CLI process in these tests reads from `AGENTCIV_MLS_PASSPHRASE`.
+const PASSPHRASE: &str = "cli test passphrase, not a real one";
+const PASSPHRASE_ENV: &str = "AGENTCIV_MLS_PASSPHRASE";
+
+fn protection() -> Protection {
+    Protection::Encrypted(Passphrase::new(PASSPHRASE.as_bytes().to_vec()).expect("passphrase"))
+}
+
+/// Decrypt a state directory's saved state through the library.
+fn read_state(dir: &Path) -> Value {
+    let state = StateDir::open(dir, protection())
+        .and_then(|dir| dir.load())
+        .expect("decrypt state");
+    serde_json::to_value(state).expect("state json")
+}
+
+/// Encrypt `state` into a state directory through the library.
+fn write_state(dir: &Path, state: &Value) {
+    let saved: SavedState = serde_json::from_value(state.clone()).expect("state shape");
+    StateDir::open(dir, protection())
+        .and_then(|dir| dir.save(&saved))
+        .expect("encrypt state");
+}
 
 /// How the switchable relay answers. The switch sits in front of the real router, so the relay's
 /// log and port stay the same while its behavior changes.
@@ -124,16 +148,33 @@ impl Drop for Relay {
     }
 }
 
-/// Run one `agentciv-mls` process. Returns the exit status and the single JSON document it
-/// printed: on standard output for success, on standard error for failure.
+/// Run one `agentciv-mls` process with the test passphrase in its environment. Returns the exit
+/// status and the single JSON document it printed: on standard output for success, on standard
+/// error for failure.
 fn mls(args: &[&str]) -> (i32, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_agentciv-mls"))
+    mls_with(args, Some(PASSPHRASE), b"")
+}
+
+/// Run one `agentciv-mls` process with `passphrase`, if any, in its environment and `stdin` on
+/// its standard input.
+fn mls_with(args: &[&str], passphrase: Option<&str>, stdin: &[u8]) -> (i32, Value) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agentciv-mls"));
+    command
         .args(args)
         .env("HTTP_PROXY", "http://192.0.2.1:9")
         .env("http_proxy", "http://192.0.2.1:9")
         .env("ALL_PROXY", "http://192.0.2.1:9")
-        .output()
-        .expect("run agentciv-mls");
+        .env_remove(PASSPHRASE_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(passphrase) = passphrase {
+        command.env(PASSPHRASE_ENV, passphrase);
+    }
+    let mut child = command.spawn().expect("run agentciv-mls");
+    // A command that reads no passphrase from standard input may exit before reading it.
+    let _ = child.stdin.take().expect("stdin").write_all(stdin);
+    let output = child.wait_with_output().expect("wait agentciv-mls");
     let status = output.status.code().expect("exit status");
     let (document, silent) = if status == 0 {
         (&output.stdout, &output.stderr)
@@ -174,11 +215,30 @@ impl Actor {
     }
 
     fn run(&mut self, command: &str, extra: &[&str]) -> (i32, Value) {
+        self.run_with(command, extra, Some(PASSPHRASE), b"")
+    }
+
+    fn run_with(
+        &mut self,
+        command: &str,
+        extra: &[&str],
+        passphrase: Option<&str>,
+        stdin: &[u8],
+    ) -> (i32, Value) {
         let mut args = vec![command, "--state-dir", self.dir()];
         args.extend_from_slice(extra);
-        let (status, document) = mls(&args);
+        let (status, document) = mls_with(&args, passphrase, stdin);
         self.printed.push(document.to_string());
         (status, document)
+    }
+
+    /// Run with no passphrase in the environment.
+    fn bare(&mut self, command: &str, extra: &[&str]) -> (i32, Value) {
+        self.run_with(command, extra, None, b"")
+    }
+
+    fn sealed(&self) -> PathBuf {
+        self.dir.join("state.sealed")
     }
 
     fn ok(&mut self, command: &str, extra: &[&str]) -> Value {
@@ -203,8 +263,7 @@ impl Actor {
     }
 
     fn state_file(&self) -> Value {
-        serde_json::from_slice(&fs::read(self.dir.join("state.json")).expect("state file"))
-            .expect("state json")
+        read_state(&self.dir)
     }
 
     fn texts(received: &Value) -> Vec<(String, String)> {
@@ -232,6 +291,19 @@ impl Actor {
             .collect()
     }
 
+    /// Nothing this participant's commands printed may hold a passphrase.
+    fn assert_printed_no_passphrase(&self, passphrases: &[&str]) {
+        for line in &self.printed {
+            for passphrase in passphrases {
+                assert!(
+                    !line.contains(passphrase),
+                    "{} printed a passphrase",
+                    self.name
+                );
+            }
+        }
+    }
+
     /// Nothing this participant's commands printed may hold its seed, an MLS storage value, or
     /// the state directory path.
     fn assert_nothing_private_was_printed(&self) {
@@ -250,6 +322,17 @@ impl Actor {
             }
         }
     }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn encrypted_at_rest() -> Value {
+    json!({"protection": "encrypted", "aead": "XChaCha20-Poly1305", "kdf": "Argon2id",
+        "kdf_memory_kib": 65536, "kdf_iterations": 3, "kdf_parallelism": 4})
 }
 
 fn hybrid_suite() -> Value {
@@ -286,16 +369,16 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
     carol.init(&relay);
 
     // An existing identity is never overwritten.
-    let before = fs::read(alice.dir.join("state.json")).expect("state");
+    // Every state file is encrypted at rest by default.
+    assert_eq!(created["state_at_rest"], encrypted_at_rest());
+    assert!(!alice.dir.join("state.json").exists());
+    let before = fs::read(alice.sealed()).expect("state");
     alice.fails(
         "init",
         &["--principal", "mallory", "--relay", &relay.origin],
         "identity_exists",
     );
-    assert_eq!(
-        fs::read(alice.dir.join("state.json")).expect("state"),
-        before
-    );
+    assert_eq!(fs::read(alice.sealed()).expect("state"), before);
 
     // Nothing can be done in a group before there is one.
     alice.fails("send", &["--text", "too early"], "not_in_group");
@@ -485,11 +568,21 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
 
     for actor in [&alice, &bob, &carol] {
         actor.assert_nothing_private_was_printed();
-        // No plaintext is kept in the state file.
-        let state = fs::read_to_string(actor.dir.join("state.json")).expect("state");
+        // No message text is kept in the state, and the file on disk holds neither the seed, a
+        // stored secret, nor the principal in readable form.
+        let state = actor.state_file();
         for marker in ["SECRET-AFTER-REMOVAL", "hello bob", "welcome back"] {
-            assert!(!state.contains(marker));
+            assert!(!state.to_string().contains(marker));
         }
+        let raw = fs::read(actor.sealed()).expect("sealed state");
+        let seed = state["seed_b64"].as_str().expect("seed");
+        assert!(!contains(&raw, seed.as_bytes()));
+        assert!(!contains(&raw, actor.name.as_bytes()));
+        for entry in state["storage"].as_array().expect("storage") {
+            let value = entry[1].as_str().expect("value");
+            assert!(value.len() < 24 || !contains(&raw, value.as_bytes()));
+        }
+        assert!(!actor.dir.join("state.json").exists());
     }
 }
 
@@ -557,12 +650,8 @@ fn state_is_created_private_and_loose_permissions_are_refused() {
     alice.init(&relay);
     let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
     assert_eq!(mode(&alice.dir), 0o700);
-    assert_eq!(mode(&alice.dir.join("state.json")), 0o600);
-    fs::set_permissions(
-        alice.dir.join("state.json"),
-        fs::Permissions::from_mode(0o640),
-    )
-    .expect("chmod");
+    assert_eq!(mode(&alice.sealed()), 0o600);
+    fs::set_permissions(alice.sealed(), fs::Permissions::from_mode(0o640)).expect("chmod");
     alice.fails("show", &[], "state_permissions_invalid");
 }
 
@@ -619,7 +708,7 @@ fn wrong_or_damaged_state_directories_are_refused() {
     bob.init(&relay);
 
     // Another process holds the state.
-    let held = StateDir::open(&alice.dir).expect("hold lock");
+    let held = StateDir::open(&alice.dir, protection()).expect("hold lock");
     alice.fails("show", &[], "state_locked");
     drop(held);
     alice.ok("show", &[]);
@@ -636,11 +725,12 @@ fn wrong_or_damaged_state_directories_are_refused() {
     // that is not loopback, and plain damage are all refused without touching the relay.
     alice.ok("join", &[]);
     let good = alice.state_file();
-    let state_path = alice.dir.join("state.json");
+    let good_file = fs::read(alice.sealed()).expect("sealed");
+    let alice_dir = alice.dir.clone();
     let write = |edit: &dyn Fn(&mut Value)| {
         let mut state = good.clone();
         edit(&mut state);
-        fs::write(&state_path, state.to_string()).expect("write state");
+        write_state(&alice_dir, &state);
     };
     write(&|state| state["principal"] = json!("mallory"));
     alice.fails("show", &[], "state_error");
@@ -661,9 +751,16 @@ fn wrong_or_damaged_state_directories_are_refused() {
             "commit_b64": "AAAA", "commit_sha256": "00", "welcome": null});
     });
     alice.fails("show", &[], "state_corrupt");
-    fs::write(&state_path, b"{").expect("write");
+    // Damage to the encrypted file, and plaintext planted in its place, are refused.
+    let mut flipped = good_file.clone();
+    *flipped.last_mut().expect("byte") ^= 1;
+    fs::write(alice.sealed(), &flipped).expect("write");
+    alice.fails("show", &[], "state_decrypt_failed");
+    fs::write(alice.sealed(), &good_file[..40]).expect("write");
     alice.fails("show", &[], "state_corrupt");
-    fs::write(&state_path, good.to_string()).expect("restore");
+    fs::write(alice.sealed(), good.to_string()).expect("write");
+    alice.fails("show", &[], "state_plaintext_refused");
+    fs::write(alice.sealed(), &good_file).expect("restore");
     assert_eq!(alice.ok("show", &[])["group"]["epoch"], 1);
 }
 
@@ -813,8 +910,9 @@ fn oversize_input_and_an_unreachable_or_read_only_relay_fail_with_fixed_codes() 
 fn two_members(root: &Path, relay: &Relay) -> (PathBuf, PathBuf) {
     let alice_dir = root.join("alice");
     let bob_dir = root.join("bob");
-    let mut alice = Participant::init(&alice_dir, "alice", &relay.origin).expect("alice");
-    let mut bob = Participant::init(&bob_dir, "bob", &relay.origin).expect("bob");
+    let mut alice =
+        Participant::init(&alice_dir, "alice", &relay.origin, protection()).expect("alice");
+    let mut bob = Participant::init(&bob_dir, "bob", &relay.origin, protection()).expect("bob");
     bob.publish_key_package(Suite::DEFAULT).expect("publish");
     alice.create_group(GROUP, Suite::DEFAULT).expect("create");
     alice.add("bob").expect("add");
@@ -823,7 +921,7 @@ fn two_members(root: &Path, relay: &Relay) -> (PathBuf, PathBuf) {
 }
 
 fn open(dir: &Path) -> Participant {
-    Participant::open(dir).expect("open participant")
+    Participant::open(dir, protection()).expect("open participant")
 }
 
 fn plaintexts(events: &[Event]) -> Vec<Vec<u8>> {
@@ -932,7 +1030,7 @@ fn a_commit_staged_before_the_process_died_is_offered_again() {
     let relay = Relay::start();
     let (alice_dir, bob_dir) = two_members(root.path(), &relay);
     let carol_dir = root.path().join("carol");
-    Participant::init(&carol_dir, "carol", &relay.origin)
+    Participant::init(&carol_dir, "carol", &relay.origin, protection())
         .expect("carol")
         .publish_key_package(Suite::DEFAULT)
         .expect("publish");
@@ -1262,7 +1360,7 @@ fn a_lying_relay_cannot_keep_a_commit_staged_forever_or_misfile_a_welcome() {
     let relay = Relay::start();
     let (alice_dir, _bob_dir) = two_members(root.path(), &relay);
     let carol_dir = root.path().join("carol");
-    Participant::init(&carol_dir, "carol", &relay.origin)
+    Participant::init(&carol_dir, "carol", &relay.origin, protection())
         .expect("carol")
         .publish_key_package(Suite::DEFAULT)
         .expect("publish");
@@ -1279,11 +1377,9 @@ fn a_lying_relay_cannot_keep_a_commit_staged_forever_or_misfile_a_welcome() {
         "blob_b64": honest.blob_b64, "blob_sha256": honest.blob_sha256}]});
     let liar = lying_relay(misfiled);
     let rebind = |dir: &Path| {
-        let path = dir.join("state.json");
-        let mut state: Value =
-            serde_json::from_slice(&fs::read(&path).expect("state")).expect("json");
+        let mut state = read_state(dir);
         state["relay"] = json!(liar.origin);
-        fs::write(&path, state.to_string()).expect("write");
+        write_state(dir, &state);
     };
     rebind(&alice_dir);
     rebind(&carol_dir);
@@ -1318,15 +1414,254 @@ fn a_lying_relay_cannot_keep_a_commit_staged_forever_or_misfile_a_welcome() {
 fn store_errors_surface_through_the_participant() {
     let root = tempfile::tempdir().expect("tempdir");
     assert_eq!(
-        Participant::open(&root.path().join("absent")).err(),
+        Participant::open(&root.path().join("absent"), protection()).err(),
         Some(Failure::Store(StoreError::NotFound))
     );
     assert_eq!(
-        Participant::init(&root.path().join("a"), "alice", "http://example.com").err(),
+        Participant::init(
+            &root.path().join("a"),
+            "alice",
+            "http://example.com",
+            protection()
+        )
+        .err(),
         Some(Failure::Client(ClientError::Relay {
             status: None,
             code: "relay_origin_not_loopback".to_owned()
         }))
     );
     assert!(!root.path().join("a").exists());
+}
+
+/// Write `contents` to a new file readable only by its owner.
+fn private_file(path: &Path, contents: &[u8]) {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .and_then(|mut file| file.write_all(contents))
+        .expect("private file");
+}
+
+#[test]
+fn state_is_encrypted_by_default_and_each_passphrase_source_works() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let init = ["--principal", "alice", "--relay", relay.origin.as_str()];
+
+    // With no passphrase source there is no state at all, rather than plaintext state.
+    let (status, document) = alice.bare("init", &init);
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("passphrase_required"))
+    );
+    assert!(!alice.dir.exists());
+    let (status, document) = alice.run_with("init", &init, Some("too short"), b"");
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("passphrase_invalid"))
+    );
+    assert!(!alice.dir.exists());
+
+    // A passphrase file must be a private regular file.
+    let file = root.path().join("passphrase");
+    private_file(&file, format!("{PASSPHRASE}\n").as_bytes());
+    let file_flag = ["--passphrase-file", file.to_str().expect("path")];
+    let loose = root.path().join("loose");
+    fs::write(&loose, PASSPHRASE).expect("write");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&loose, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let loose_flag = ["--passphrase-file", loose.to_str().expect("path")];
+        let (status, document) = alice.bare("init", &[&init[..], &loose_flag[..]].concat());
+        assert_eq!(
+            (status, document["code"].as_str()),
+            (1, Some("passphrase_permissions_invalid"))
+        );
+    }
+    let missing = ["--passphrase-file", "/nonexistent/agentciv-passphrase"];
+    let (status, document) = alice.bare("init", &[&init[..], &missing[..]].concat());
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("passphrase_unavailable"))
+    );
+    for bad in [
+        [&file_flag[..], &["--passphrase-fd", "0"][..]].concat(),
+        vec!["--passphrase-fd", "x"],
+        [&file_flag[..], &["--insecure-plaintext-state"][..]].concat(),
+    ] {
+        let (status, document) = alice.bare("init", &[&init[..], &bad[..]].concat());
+        assert_eq!(
+            (status, document["code"].as_str()),
+            (2, Some("usage")),
+            "{bad:?}"
+        );
+    }
+
+    // The file flag (with its final newline dropped) and the environment name the same key.
+    let created = alice.bare("init", &[&init[..], &file_flag[..]].concat()).1;
+    assert_eq!(created["outcome"], "created");
+    assert_eq!(created["state_at_rest"], encrypted_at_rest());
+    let raw = fs::read(alice.sealed()).expect("sealed");
+    assert!(!contains(&raw, b"alice"));
+    assert!(!contains(&raw, PASSPHRASE.as_bytes()));
+    assert_eq!(alice.ok("show", &[])["principal"], "alice");
+    // Standard input as the descriptor; the environment is not needed then.
+    let (status, shown) = alice.run_with(
+        "show",
+        &["--passphrase-fd", "0"],
+        None,
+        PASSPHRASE.as_bytes(),
+    );
+    assert_eq!((status, shown["outcome"].as_str()), (0, Some("state")));
+    // A flag wins over the environment.
+    let (status, _) = alice.run_with("show", &file_flag, Some("a different passphrase"), b"");
+    assert_eq!(status, 0);
+
+    // A wrong passphrase reads nothing.
+    let (status, document) = alice.run_with("show", &[], Some("a different passphrase"), b"");
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("state_decrypt_failed"))
+    );
+
+    // Opting out never reads or rewrites encrypted state.
+    let before = fs::read(alice.sealed()).expect("sealed");
+    let (status, document) = alice.bare("show", &["--insecure-plaintext-state"]);
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("state_encrypted"))
+    );
+    alice.fails(
+        "show",
+        &["--insecure-plaintext-state"],
+        "passphrase_conflict",
+    );
+    assert_eq!(fs::read(alice.sealed()).expect("sealed"), before);
+
+    // A plaintext state file planted beside the encrypted one is refused, not read.
+    let planted = alice.dir.join("state.json");
+    private_file(&planted, alice.state_file().to_string().as_bytes());
+    alice.fails("show", &[], "state_plaintext_refused");
+    fs::remove_file(&planted).expect("remove");
+
+    // Rotate the data key, then change the passphrase; the old passphrase stops working.
+    let rotated = alice.ok("rekey-state", &[]);
+    assert_eq!(rotated["outcome"], "rekeyed");
+    assert_eq!(rotated["passphrase_changed"], false);
+    assert_eq!(rotated["state_at_rest"], encrypted_at_rest());
+    assert_ne!(fs::read(alice.sealed()).expect("sealed"), before);
+    let new_file = root.path().join("new-passphrase");
+    private_file(&new_file, b"the new passphrase for alice");
+    let new_flag = ["--new-passphrase-file", new_file.to_str().expect("path")];
+    let changed = alice.ok("rekey-state", &new_flag);
+    assert_eq!(changed["passphrase_changed"], true);
+    alice.fails("show", &[], "state_decrypt_failed");
+    let (status, document) = alice.run_with("show", &[], Some("the new passphrase for alice"), b"");
+    assert_eq!((status, document["principal"].as_str()), (0, Some("alice")));
+    let (status, document) = alice.bare("rekey-state", &["--insecure-plaintext-state"]);
+    assert_eq!((status, document["code"].as_str()), (2, Some("usage")));
+    let both = [&new_flag[..], &["--new-passphrase-fd", "0"][..]].concat();
+    let (status, document) = alice.run_with(
+        "rekey-state",
+        &both,
+        Some("the new passphrase for alice"),
+        b"",
+    );
+    assert_eq!((status, document["code"].as_str()), (2, Some("usage")));
+    alice.assert_printed_no_passphrase(&["the new passphrase for alice", PASSPHRASE]);
+}
+
+#[test]
+fn plaintext_state_is_migrated_on_request_and_then_runs_encrypted_across_processes() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    alice.init(&relay);
+
+    // Bob's state was made unencrypted, with the loudly named opt-out.
+    let (status, created) = bob.bare(
+        "init",
+        &[
+            "--principal",
+            "bob",
+            "--relay",
+            &relay.origin,
+            "--insecure-plaintext-state",
+        ],
+    );
+    assert_eq!(status, 0);
+    assert_eq!(
+        created["state_at_rest"],
+        json!({"protection": "insecure_plaintext"})
+    );
+    assert!(bob.dir.join("state.json").exists());
+    assert!(!bob.sealed().exists());
+    let (status, _) = bob.bare("publish-key-package", &["--insecure-plaintext-state"]);
+    assert_eq!(status, 0);
+    alice.ok("create-group", &["--group-id", GROUP]);
+    alice.ok("add", &["--principal", "bob"]);
+    let (status, _) = bob.bare("join", &["--insecure-plaintext-state"]);
+    assert_eq!(status, 0);
+    alice.ok("send", &["--text", "before migration"]);
+
+    // Once a passphrase is given, the plaintext is refused until it is migrated.
+    bob.fails("receive", &[], "state_plaintext_refused");
+    let (status, document) =
+        bob.run_with("migrate-state", &["--insecure-plaintext-state"], None, b"");
+    assert_eq!((status, document["code"].as_str()), (2, Some("usage")));
+    let (status, document) = bob.bare("migrate-state", &[]);
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("passphrase_required"))
+    );
+    let plaintext = fs::read(bob.dir.join("state.json")).expect("plaintext");
+    let migrated = bob.ok("migrate-state", &[]);
+    assert_eq!(migrated["outcome"], "migrated");
+    assert!(!bob.dir.join("state.json").exists());
+    assert!(bob.sealed().exists());
+    let seed = serde_json::from_slice::<Value>(&plaintext).expect("json")["seed_b64"]
+        .as_str()
+        .expect("seed")
+        .to_owned();
+    assert!(!contains(
+        &fs::read(bob.sealed()).expect("sealed"),
+        seed.as_bytes()
+    ));
+    assert_eq!(bob.ok("show", &[])["state_at_rest"], encrypted_at_rest());
+    assert_eq!(bob.ok("migrate-state", &[])["outcome"], "already_encrypted");
+    // The opt-out cannot reopen it as plaintext.
+    let (status, document) = bob.bare("receive", &["--insecure-plaintext-state"]);
+    assert_eq!(
+        (status, document["code"].as_str()),
+        (1, Some("state_encrypted"))
+    );
+
+    // A migration that died before removing the plaintext is finished by running it again.
+    private_file(&bob.dir.join("state.json"), &plaintext);
+    bob.fails("show", &[], "state_plaintext_refused");
+    assert_eq!(bob.ok("migrate-state", &[])["outcome"], "completed");
+    assert!(!bob.dir.join("state.json").exists());
+
+    // The migrated member keeps its group across separate encrypted processes.
+    assert_eq!(
+        Actor::texts(&bob.ok("receive", &[])),
+        vec![pair("alice", "before migration")]
+    );
+    bob.ok("send", &["--text", "after migration"]);
+    assert_eq!(
+        Actor::texts(&alice.ok("receive", &[])),
+        vec![pair("bob", "after migration")]
+    );
+    assert_eq!(bob.ok("update", &[])["epoch"], 2);
+    assert_eq!(alice.ok("receive", &[])["group"]["epoch"], 2);
+    for actor in [&alice, &bob] {
+        actor.assert_nothing_private_was_printed();
+        actor.assert_printed_no_passphrase(&[PASSPHRASE]);
+    }
 }
