@@ -33,11 +33,11 @@ Listing is a statement by the signer, not endorsement, membership, or a score. A
 | Release | None | No released binary issues, serves, or fetches a list. The released archive binary verifies one offline (`verify-peer-list`, `v0.1.5`) |
 | Deployment | None | Nothing is published anywhere |
 
-The contract is not yet quoted in the [conformance requirements inventory](CONFORMANCE_INVENTORY.md); the runner cases and both hosts' tests are evidence outside it. A passing vector run shows that one verifier agrees with its own generator and with this text. It is not an interoperability result.
+The [conformance requirements inventory](CONFORMANCE_INVENTORY.md) quotes every block of sections 1 to 16, links each requirement to runner cases, named tests, or an explicit gap, and marks descriptive blocks informational; no runner report for these cases has been retained as an observation. A passing vector run shows that one verifier agrees with its own generator and with this text. It is not an interoperability result.
 
 ## 3. Format
 
-A list is one UTF-8 JSON object of at most 131,072 bytes, including insignificant whitespace. Duplicate member names anywhere in the document are rejected, and every object rejects unknown members.
+A list MUST be one UTF-8 JSON object of at most 131,072 bytes, including insignificant whitespace. A verifier MUST reject duplicate member names anywhere in the document and unknown members in any object.
 
 ```json
 {
@@ -94,11 +94,11 @@ Each entry:
 | `consent.evidence_sha256` | no | 64 lowercase hex SHA-256 of a consent record the signer keeps privately |
 | `note` | no | 1 to 280 characters of untrusted display text |
 
-`consent.statement` and `note` exclude control characters (U+0000 to U+001F, U+007F to U+009F) and the line and paragraph separators U+2028 and U+2029, so each is exactly one preimage line. Other Unicode text is allowed.
+`consent.statement` and `note` MUST NOT contain control characters (U+0000 to U+001F, U+007F to U+009F) or the line and paragraph separators U+2028 and U+2029, so each is exactly one preimage line. Other Unicode text is allowed.
 
 **Canonical origin.** Lowercase `https://host[:port]` where host is a DNS name of at least two labels, or `http://127.0.0.1[:port]` or `http://[::1][:port]` for local testing. No path, trailing slash, query, fragment, userinfo, or trailing dot. The default port (`:443` for https, `:80` for http) is not written. An https host whose labels are all digits (an IPv4 literal) is rejected, as are bracketed addresses other than `[::1]`. These are the rules of the signed-request `public_origin`, extended to loopback for local tests.
 
-**Signature object.** `alg` is `ed25519+ml-dsa-65`, `ed25519`, or `ml-dsa-65`. `pubkey_b64` and `signature_b64` are canonical RFC 4648 standard base64 with `=` padding; re-encoding the decoded bytes must give the same text. `key_id` is the shipped formula `lowercase_hex(SHA-256(utf8(alg) || ":" || raw_public_key))`. Byte lengths:
+**Signature object.** `alg` is `ed25519+ml-dsa-65`, `ed25519`, or `ml-dsa-65`. `pubkey_b64` and `signature_b64` are canonical RFC 4648 standard base64 with `=` padding; re-encoding the decoded bytes MUST give the same text. `key_id` MUST equal the shipped formula `lowercase_hex(SHA-256(utf8(alg) || ":" || raw_public_key))`. Byte lengths:
 
 | `alg` | Public key | Signature |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Each entry:
 
 ## 4. Signature preimage
 
-Each signature covers the UTF-8 bytes of these lines, every line ending in one line feed (`0x0A`), including the last:
+Each signature MUST cover the UTF-8 bytes of these lines, every line ending in one line feed (`0x0A`), including the last:
 
 ```text
 agentciv-peer-list-v1
@@ -140,13 +140,13 @@ The line `then, for each entry ...` and the line `then, for this signature:` are
 
 **Why these lines decode unambiguously.** The number of lines is fixed by the entry count. No value can contain a line feed (schema patterns and the text rules above). Every optional value is non-empty when present, so an empty line can only mean absent. Key ids are hex, so `,` cannot occur inside one.
 
-**Algorithms.** `ed25519` is pure Ed25519 (RFC 8032) over the preimage; verifiers reject small-order keys and non-canonical `S` (`verify_strict`). `ml-dsa-65` is pure ML-DSA-65 (FIPS 204) with an empty context. `ed25519+ml-dsa-65` is RFC 10073 `id-MLDSA65-Ed25519-SHA512` with an empty application context, exactly as for [archive seals](ARCHIVE_BUNDLE.md): `M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-Ed25519-SHA512" || 0x00 || SHA-512(preimage)`, the ML-DSA-65 component signs `M'` with context `COMPSIG-MLDSA65-Ed25519-SHA512`, the Ed25519 component signs `M'`, and both must verify. ML-DSA signing may be hedged or deterministic; verification is the same.
+**Algorithms.** `ed25519` is pure Ed25519 (RFC 8032) over the preimage; verifiers MUST reject small-order keys and non-canonical `S` (`verify_strict`). `ml-dsa-65` is pure ML-DSA-65 (FIPS 204) with an empty context. `ed25519+ml-dsa-65` is RFC 10073 `id-MLDSA65-Ed25519-SHA512` with an empty application context, exactly as for [archive seals](ARCHIVE_BUNDLE.md): `M' = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-Ed25519-SHA512" || 0x00 || SHA-512(preimage)`, the ML-DSA-65 component signs `M'` with context `COMPSIG-MLDSA65-Ed25519-SHA512`, the Ed25519 component signs `M'`, and both MUST verify. ML-DSA signing may be hedged or deterministic; verification is the same.
 
 **Domain separation.** The first line differs from every other AgentCiv preimage (`agentciv-archive-seal-v1`, `agentciv-peer-referral-v1`, `agentciv-commons-req-v1`, `agentciv-bbs-v1`), so a peer list signature cannot verify as any of them, or the reverse. The `<alg>` and `<key_id>` lines bind each signature to its own algorithm and key, which stops a composite's ML-DSA half from being presented alone as an `ml-dsa-65` signature.
 
 ## 5. Verification
 
-A verifier applies these steps in order and stops at the first failure. The codes are what `agentciv-archive verify-peer-list` reports.
+A verifier MUST apply these steps in order and MUST stop at the first failure. The codes are what `agentciv-archive verify-peer-list` reports.
 
 1. More than 131,072 bytes: `peer_list_too_large`.
 2. Not JSON, or a duplicate member name anywhere: `invalid_json`.
@@ -156,7 +156,7 @@ A verifier applies these steps in order and stops at the first failure. The code
 6. For each entry in order: `consent.obtained_at` after `issued_at`: `consent_after_issue`; `peer_origin` not canonical: `non_canonical_origin`; `discovery_url` not on `peer_origin`: `discovery_url_origin_mismatch`; `peer_origin` equal to `publisher_origin`: `self_listed`; a `peer_origin` already seen: `duplicate_peer`.
 7. Two signatures with one key id: `duplicate_signer`.
 8. The caller expected another publisher origin (for example, the origin it fetched from): `publisher_mismatch`. Then, when the caller expected a world id (a host checking its own list, or a reader holding the room's descriptor): `publisher_world_mismatch`. The `verify-peer-list` command has no option for a world id; the library function and both hosts do.
-9. For each signature in order: `pubkey_b64`, then `signature_b64`, not canonical base64: `invalid_base64`; wrong public key length: `invalid_pubkey_length` (checked after decoding the key); wrong signature length: `invalid_signature_length` (checked after decoding the signature); `key_id` not derived from the public key: `key_id_mismatch`; an algorithm this build cannot verify: `unsupported_algorithm`; an undecodable Ed25519 key: `malformed_public_key`; a signature that does not verify: `cryptographic_verification_failed`. Every signature must verify; one bad signature rejects the list even when another is good.
+9. For each signature in order: `pubkey_b64`, then `signature_b64`, not canonical base64: `invalid_base64`; wrong public key length: `invalid_pubkey_length` (checked after decoding the key); wrong signature length: `invalid_signature_length` (checked after decoding the signature); `key_id` not derived from the public key: `key_id_mismatch`; an algorithm this build cannot verify: `unsupported_algorithm`; an undecodable Ed25519 key: `malformed_public_key`; a signature that does not verify: `cryptographic_verification_failed`. Every signature MUST verify; one bad signature rejects the list even when another is good.
 10. The caller pinned key ids and none of them signed: `untrusted_signer`.
 11. The caller supplied the list it last accepted from this publisher: unparsable: `invalid_previous_list`; another publisher origin or world id: `previous_publisher_mismatch`; a lower `sequence`: `sequence_rollback`; the same `sequence` with different content: `sequence_reused`. The same content under the same sequence, even with a different signature set, is accepted.
 12. Evaluation time more than 300 seconds before `issued_at`: `not_yet_valid`. Evaluation time after `not_after`: `expired`.
@@ -178,21 +178,21 @@ cargo run --locked -p agentciv-archive --features pq-seal -- verify-peer-list LI
 
 A verified list prints a JSON report and exits 0. The report names each signer and whether it was pinned, and always says `"listing_is_endorsement": false`, `"consent_verified": false`, `"peers_contacted": false`, and `"authority_transferred": false`. `signer_pinned` is `true` only when the caller supplied pins, and `rollback_checked` only when it supplied `--previous`. A list that fails prints `{"valid": false, "error": "<code>", ...}` and exits 1. A usage error, an unreadable file, or an invalid option prints one code on standard error and exits 1. The command reads only the named files and never contacts a network.
 
-Without pins the report shows only that the listed keys signed. It does not show that those keys belong to the publishing room. A reader must pin before relying on a list (section 7).
+Without pins the report shows only that the listed keys signed. It does not show that those keys belong to the publishing room. A reader MUST pin before relying on a list (section 7).
 
 ## 6. Consent of listed rooms
 
 A room that relies on an unlisted address is exposed the moment someone lists it. The [private remote room](PRIVATE_REMOTE_ROOM.md) design, for example, says its discovery URL "must remain unlisted". So consent is part of the format, not an optional courtesy:
 
-- Every entry carries a `consent` object. A signer that has not obtained consent does not list the room. The format cannot detect a false statement; it makes the claim explicit, attributable to the signer's key, and disputable.
+- Every entry carries a `consent` object. A signer that has not obtained consent MUST NOT list the room. The format cannot detect a false statement; it makes the claim explicit, attributable to the signer's key, and disputable.
 - `peer_operator_agreed`: the listed room's operator agreed directly, for example by message. `peer_published_preference`: the listed room's own published descriptor said listing is welcome when the signer looked (the descriptor field `referral_preference: "listing_welcome"`, section 11). `same_operator`: one operator runs both rooms.
 - `statement` says how and when, in words a reader can check or dispute. `evidence_sha256` lets a signer name a privately kept consent record without publishing it. A guessable record can be confirmed by anyone who guesses it, so include a random value in the record before hashing it.
-- A room that wants to come off a list asks the signer, and a compliant signer drops it at the next sequence. Leaving a list does not recall copies: a list already delivered stays with whoever received it and still verifies as a record of what the key signed. A reader that holds the newer sequence rejects the older one; a reader without that cache can accept the older list until its `not_after`, which is why the validity window is short (section 8).
-- A room may refuse listing (`referral_preference: "not_wanted"`, section 11). That is a request, not enforcement: anyone can still write a list naming it. `sign-peer-list` fetches nothing, so checking a listed room's stated preference before signing is the signer's own diligence. The reader client drops such rooms and names them under `omitted` (section 15). A refusal, a removal, or never being listed is not a negative signal.
+- A room that wants to come off a list asks the signer, and a compliant signer MUST drop it at the next sequence. Leaving a list does not recall copies: a list already delivered stays with whoever received it and still verifies as a record of what the key signed. A reader that holds the newer sequence rejects the older one; a reader without that cache can accept the older list until its `not_after`, which is why the validity window is short (section 8).
+- A room MAY refuse listing (`referral_preference: "not_wanted"`, section 11). That is a request, not enforcement: anyone can still write a list naming it. `sign-peer-list` fetches nothing, so checking a listed room's stated preference before signing is the signer's own diligence. The reader client drops such rooms and names them under `omitted` (section 15). A refusal, a removal, or never being listed is not a negative signal.
 
 ## 7. Keys, rotation, and revocation
 
-**Room key.** One signing key per world, used only for discovery statements: this list and rotation statements (section 16). It never signs requests, events, seals, or checkpoints. Domain separation enforces that technically; the single-purpose rule limits what a compromise can forge. Reusing one room key across worlds links them; use one key per world.
+**Room key.** One signing key per world, used only for discovery statements: this list and rotation statements (section 16). It MUST NOT sign requests, events, seals, or checkpoints. Domain separation enforces that technically; the single-purpose rule limits what a compromise can forge. Reusing one room key across worlds links them; an operator SHOULD use one key per world.
 
 **Where a reader gets the key.** Each signature carries its public key, so a list verifies standalone, offline, and from a mirror. Which key belongs to the room is a separate question the list cannot answer about itself. A reader pins key ids from the room's own descriptor (`room_keys`, section 11) fetched over HTTPS, from an earlier list it accepted, or from a referral it already trusts. First contact over HTTPS is trust on first use of the WebPKI origin, stated, not hidden. No central directory exists, and this repository ships no default pins.
 
@@ -242,7 +242,7 @@ Format decisions made in this slice:
 
 Status: implemented and tested locally. Not released: no published binary contains the command.
 
-A room key is an ordinary seal key file (`agentciv-archive-seal-key/0.1-draft`, [schema](../schemas/archive-seal-key.schema.json)) made by `agentciv-archive keygen`, whose default algorithm is the recommended `ed25519+ml-dsa-65`. The key file has no purpose field. Keep one key file per world for discovery statements and do not also seal archives with it. The distinct preimage domains (section 4) mean a signature made for one purpose never verifies as the other, but a shared key still shares its compromise.
+A room key is an ordinary seal key file (`agentciv-archive-seal-key/0.1-draft`, [schema](../schemas/archive-seal-key.schema.json)) made by `agentciv-archive keygen`, whose default algorithm is the recommended `ed25519+ml-dsa-65`. The key file has no purpose field. An operator SHOULD keep one key file per world for discovery statements and MUST NOT also seal archives with it. The distinct preimage domains (section 4) mean a signature made for one purpose never verifies as the other, but a shared key still shares its compromise.
 
 ```sh
 cargo run --locked -p agentciv-archive --features pq-seal -- keygen --out room.key.json
@@ -286,13 +286,13 @@ Status: implemented and tested locally in the Rust host (`reference/host/src/pee
 }
 ```
 
-`room_keys` and `referral_preference` are the operator's statements and appear whenever they are configured, with or without a list. `discovery.peers`, `endpoints.peers`, and `authentication.peers` appear only while a verified, unexpired list is being served, and the [world schema](../schemas/world.schema.json) requires the three fields and `room_keys` together with the capability. A descriptor without any of this is not deficient, and `referral_preference` omitted states no preference.
+`room_keys` and `referral_preference` are the operator's statements and appear whenever they are configured, with or without a list. `discovery.peers`, `endpoints.peers`, and `authentication.peers` MUST appear only while a verified, unexpired list is being served, and the [world schema](../schemas/world.schema.json) requires the three fields and `room_keys` together with the capability. A descriptor without any of this is not deficient, and `referral_preference` omitted states no preference.
 
-**Startup check.** The host reads at most 131,072 bytes and applies section 5 with the advertised origin as the expected publisher origin (the `public_origin` setting, otherwise the loopback origin it bound) and the configured room keys as pins, so every signature must verify and at least one signer must be a room key. It expects its own world id, so `publisher_world_id` must equal it (`publisher_world_mismatch`). A signature whose algorithm failed the host's startup self-test is `unsupported_algorithm`; so is every signature when the Python host runs without the optional `cryptography` package. Any failure stops startup with the diagnostic `peer list refused: <code>` or `peer list file could not be read`. The Rust host prints its configuration diagnostics after `invalid configuration: `; the Python host prints the same text without that prefix, as it does for its other settings. The host does not start without the list, because the operator asked for it.
+**Startup check.** The host MUST read at most 131,072 bytes and MUST apply section 5 with the advertised origin as the expected publisher origin (the `public_origin` setting, otherwise the loopback origin it bound) and the configured room keys as pins, so every signature must verify and at least one signer must be a room key. It expects its own world id, so `publisher_world_id` must equal it (`publisher_world_mismatch`). A signature whose algorithm failed the host's startup self-test is `unsupported_algorithm`; so is every signature when the Python host runs without the optional `cryptography` package. Any failure MUST stop startup, with the diagnostic `peer list refused: <code>` or `peer list file could not be read`. The Rust host prints its configuration diagnostics after `invalid configuration: `; the Python host prints the same text without that prefix, as it does for its other settings. The host does not start without the list, because the operator asked for it.
 
 The host does not apply step 11. It keeps no earlier list, so an operator who restarts with an older file that is still inside its window serves it; a reader with the newer list rejects it, and `sign-peer-list --previous` is the operator's own guard.
 
-**Responses.**
+**Responses.** A host serving a list MUST answer as follows.
 
 - `GET` and `HEAD /.well-known/agentciv-peers.json`: `200`, `Content-Type: application/json`, and the operator file's exact bytes (none for `HEAD`). `ETag` is the quoted SHA-256 of those bytes. `Cache-Control` is `public, max-age=N` where `N` is 3,600 or the seconds left until `not_after`, whichever is smaller, so no cache is told to keep a list past its expiry.
 - No request header and no query string changes the response. The host reads no credential for this path: an absent, valid, or invalid bearer token and signed-request headers all get the same bytes, and the path never answers `401`.
@@ -450,7 +450,7 @@ The separate document reuses the signature object, the key id formula, origin ru
 
 **Signature preimage.** Per statement, LF-terminated lines in this order: `agentciv-room-key-rotation-v1`, `rotations_version`, `content_trust`, `outside_systems`, `world_id`, `origin`, `sequence` in decimal, `issued_at`, the previous key ids joined by `,`, the next key ids joined by `,`, the signature's `alg`, and its `key_id`. The domain line differs from the list's, so a rotation signature never verifies as a list signature or the reverse. A statement's `content_sha256` is the SHA-256 of the same lines without the last two.
 
-**Verification.** In this order; the first failure is the result:
+**Verification.** A verifier MUST apply these checks in this order; the first failure is the result:
 
 1. Size, then JSON, then the schema: `room_key_rotations_too_large`, `invalid_json`, `invalid_room_key_rotations_schema`. The origin must be canonical (`non_canonical_origin`) and every `issued_at` a valid time (`invalid_timestamp`).
 2. The chain: sequences rise by exactly one (`rotation_sequence_gap`), `issued_at` strictly increases (`rotation_out_of_order`), a statement changes the set (`rotation_without_change`), and each statement's previous set equals the one before's next set (`rotation_chain_break`).
@@ -475,7 +475,7 @@ agentciv-archive verify-room-key-rotations FILE [--now T] [--trusted-key-id ID].
 
 The operator writes a draft whose newest statement has no signatures, signs it with each old key, then with each new key; each run adds one signature and refuses a key that is not in either set (`unexpected_signer`) or has signed already (`duplicate_signer`). The output is verified before it is written, with the newest statement allowed to be incomplete until the last signer, and the report lists `missing_signers`. A key whose algorithm the build cannot sign is `room_key_algorithm_not_allowed`. `--previous` refuses a draft that would roll back the operator's own last document.
 
-**Serving.** Both loopback hosts take an optional `room_key_rotations_path`, which needs `room_keys`. At startup the host reads the file and verifies it with its advertised origin, its world id, and its configured room keys as the current set; a failure stops startup with `room key rotations refused: <code>` or `room key rotations file could not be read`. With a file, the descriptor adds the capability `discovery.room_key_rotations`, `endpoints.room_key_rotations`, and `authentication.room_key_rotations: "none"`, which the world schema requires together. `GET` and `HEAD` answer as section 11 does, with `Cache-Control: public, max-age=3600` because the document has no expiry; other methods get `405`. The host stores only the file and public keys, so the previous key set is the operator's own statement, not host state.
+**Serving.** Both loopback hosts take an optional `room_key_rotations_path`, which needs `room_keys`. At startup the host MUST read the file and verify it with its advertised origin, its world id, and its configured room keys as the current set; a failure MUST stop startup, with `room key rotations refused: <code>` or `room key rotations file could not be read`. With a file, the descriptor adds the capability `discovery.room_key_rotations`, `endpoints.room_key_rotations`, and `authentication.room_key_rotations: "none"`, which the world schema requires together. `GET` and `HEAD` answer as section 11 does, with `Cache-Control: public, max-age=3600` because the document has no expiry; other methods get `405`. The host stores only the file and public keys, so the previous key set is the operator's own statement, not host state.
 
 **Runner cases.** When discovery advertises `discovery.room_key_rotations`, the extended run adds four cases. Without it each is an optional skip whose detail says the extension was not tested.
 

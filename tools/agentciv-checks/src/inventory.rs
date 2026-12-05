@@ -12,12 +12,13 @@ use crate::CheckResult;
 
 const INVENTORY: &str = "conformance/requirements.json";
 const PART_DIRECTORY: &str = "conformance/requirements/";
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
     "PROTOCOL.md",
     "docs/COLLABORATION_PROFILE.md",
     "docs/PREFIX_VIEW.md",
     "docs/COLLABORATION_REFERENCES.md",
     "docs/SIGNED_REQUESTS.md",
+    "docs/PEER_LIST.md",
 ];
 /// Each inventory file, the root and every part, is bounded separately.
 const MAX_INVENTORY_BYTES: u64 = 262_144;
@@ -171,11 +172,18 @@ fn clauses(text: &str, collaboration: bool) -> Vec<String> {
             fenced = !fenced;
         } else if !fenced && line.starts_with('#') {
             flush(&mut pending, &mut result);
-            if line.starts_with("## ") {
+            if let Some(heading) = line.strip_prefix("## ") {
+                // A numbered heading such as `## 17. References` names the same section.
+                let title = heading
+                    .split_once(". ")
+                    .filter(|(number, _)| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map_or(heading, |(_, title)| title);
                 active = if collaboration {
-                    !matches!(line, "## References")
+                    !matches!(title, "References")
                 } else {
-                    !matches!(line, "## Test setup and limits" | "## References")
+                    !matches!(title, "Test setup and limits" | "References")
                 };
             }
         } else if !fenced && active {
