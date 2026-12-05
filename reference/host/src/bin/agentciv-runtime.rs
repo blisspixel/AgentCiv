@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agentciv_host::runtime::{
-    Decision, DispatchRequest, ExecutorFailure, Gate, Scope, SeatContinuity,
+    ChildExit, Decision, DispatchRequest, ExecutorFailure, Gate, Scope, SeatContinuity,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -300,16 +300,25 @@ fn dispatch(
             .map_err(|_| ExecutorFailure::NotStarted)?;
         Ok((child, frozen))
     }))?;
-    let child = outcome
+    let waited = outcome
         .executor_value
         .map(|(child, _frozen)| wait_child(child, config.max_child_seconds));
+    // Only an exit this adapter reaped is recorded. A stop never causes one.
+    let exit_record = waited.as_ref().map(|(_, exit)| {
+        match exit.map(|exit| gate.record_exit(&scope, &request.invitation_id, exit)) {
+            Some(Ok(_)) => "recorded",
+            Some(Err(_)) => "not_recorded",
+            None => "exit_unobserved",
+        }
+    });
+    let child = waited.map(|(child, _)| child);
     Ok(
-        json!({"outcome":"ok", "dispatch": outcome.receipt, "child": child,
+        json!({"outcome":"ok", "dispatch": outcome.receipt, "child": child, "exit_record": exit_record,
         "history_authority":"operator_attested_current_permitted_history", "decision_source":"scripted"}),
     )
 }
 
-fn wait_child(mut child: Child, seconds: u64) -> Value {
+fn wait_child(mut child: Child, seconds: u64) -> (Value, Option<ChildExit>) {
     let stdout = child.stdout.take();
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -326,19 +335,28 @@ fn wait_child(mut child: Child, seconds: u64) -> Value {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
-                let _ = child.wait();
-                break None;
+                break Err(child.wait().is_ok());
             }
         }
     };
     let bytes = reader.join().ok().and_then(Result::ok);
-    let Some(status) = status else {
-        return json!({"status":"timeout"});
+    let status = match status {
+        Ok(status) => status,
+        Err(reaped) => {
+            return (
+                json!({"status":"timeout"}),
+                reaped.then_some(ChildExit::KilledAtDeadline),
+            );
+        }
     };
+    (classify(status, bytes), Some(ChildExit::Exited))
+}
+
+fn classify(status: std::process::ExitStatus, bytes: Option<Vec<u8>>) -> Value {
     let parsed: Option<Value> = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let Some(parsed) = parsed else {
         return json!({"status":"invalid_result"});
@@ -414,11 +432,14 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
             if !authorized(&token, &selected.control_token) {
                 require_admin(config, &token)?;
             }
-            let state = core(gate.inspect(&Scope {
+            let scope = Scope {
                 participant,
                 activity,
-            }))?;
-            Ok(json!({"outcome":"ok", "scope":state}))
+            };
+            let state = core(gate.inspect(&scope))?;
+            // Shown before joining and after stop: what a stop does and does not end.
+            let stop_scope = core(gate.stop_scope(&scope))?;
+            Ok(json!({"outcome":"ok", "scope":state, "stop_scope":stop_scope}))
         }
         Request::Stop {
             token,
@@ -441,17 +462,16 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
                 return Err("unauthorized");
             }
             public_label(config, &command_id)?;
-            let receipt = core(gate.control(
-                &Scope {
-                    participant,
-                    activity,
-                },
-                &command_id,
-                expected_revision,
-                decision,
-                generation,
-            ))?;
-            Ok(json!({"outcome":"ok", "control":receipt}))
+            let scope = Scope {
+                participant,
+                activity,
+            };
+            let receipt =
+                core(gate.control(&scope, &command_id, expected_revision, decision, generation))?;
+            // The receipt is committed. The current effect is read separately and
+            // is null if it cannot be read; it never replaces the receipt.
+            let stop_scope = gate.stop_scope(&scope).ok();
+            Ok(json!({"outcome":"ok", "control":receipt, "stop_scope":stop_scope}))
         }
         Request::Dispatch {
             token,
@@ -477,16 +497,26 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
     }
 }
 
-fn run() -> Result<Value, &'static str> {
+fn run() -> Result<Value, Value> {
+    let failed = |code: &str| json!({"outcome":"failed", "code":code});
     let args: Vec<String> = env::args().skip(1).collect();
     if args.len() != 4 || args[0] != "--config" || args[2] != "--request" {
-        return Err("invalid_arguments");
+        return Err(failed("invalid_arguments"));
     }
-    let config = checked_config(Path::new(&args[1]))?;
-    let path = private_path(Path::new(&args[3]), true)?;
-    let request: Request =
-        serde_json::from_slice(&read_bounded(&path)?).map_err(|_| "invalid_request")?;
-    execute(&config, request)
+    let config = checked_config(Path::new(&args[1])).map_err(failed)?;
+    let path = private_path(Path::new(&args[3]), true).map_err(failed)?;
+    let request: Request = serde_json::from_slice(&read_bounded(&path).map_err(failed)?)
+        .map_err(|_| failed("invalid_request"))?;
+    let control = matches!(request, Request::Stop { .. } | Request::Resume { .. });
+    execute(&config, request).map_err(|code| {
+        let mut result = failed(code);
+        if control {
+            // A request without a committed receipt changes nothing. It is
+            // never presented as an enforced stop or resume.
+            result["control"] = json!("not_committed");
+        }
+        result
+    })
 }
 
 fn main() -> ExitCode {
@@ -495,8 +525,8 @@ fn main() -> ExitCode {
             println!("{result}");
             ExitCode::SUCCESS
         }
-        Err(code) => {
-            println!("{}", json!({"outcome":"failed", "code":code}));
+        Err(result) => {
+            println!("{result}");
             ExitCode::FAILURE
         }
     }
@@ -527,7 +557,14 @@ mod tests {
     impl ReadyChild {
         fn wait(mut self, seconds: u64) -> Value {
             fs::write(self.directory.path().join("release"), b"fixture").unwrap();
-            wait_child(self.child.take().unwrap(), seconds)
+            let (value, exit) = wait_child(self.child.take().unwrap(), seconds);
+            let expected = if value == json!({"status":"timeout"}) {
+                ChildExit::KilledAtDeadline
+            } else {
+                ChildExit::Exited
+            };
+            assert_eq!(exit, Some(expected));
+            value
         }
     }
 

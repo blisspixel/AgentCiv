@@ -1,6 +1,8 @@
 //! Optional local dispatch admission. Trusted adapters must hold this gate through
 //! their actual spawn; HTTP records and caller-supplied principals grant no authority.
 //! This stops future launches and does not cancel a process already started.
+//! An adapter that waits for its child may record the observed exit, so a stop
+//! report can distinguish a fenced future from a child that may still be running.
 
 mod storage;
 
@@ -11,6 +13,11 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+/// The only stop policy this gate implements. It fences future launches.
+pub const STOP_POLICY: &str = "future_launches_only";
+/// A stop never ends a child that was already launched.
+pub const RUNNING_CHILDREN: &str = "not_cancelled_by_stop";
 
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 const MAX_ROWS: i64 = 4096;
@@ -140,6 +147,54 @@ pub struct DispatchReceipt {
     pub revision: u64,
     pub status: LaunchStatus,
     pub reason: String,
+}
+
+/// How the adapter that waited for a launched child observed it end. Neither
+/// value is caused by a participant stop; this gate never cancels a child.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildExit {
+    /// The adapter reaped a child that ended on its own.
+    Exited,
+    /// The adapter killed and reaped the child because its per-invocation
+    /// deadline expired or it could no longer poll the child.
+    KilledAtDeadline,
+}
+
+impl ChildExit {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Exited => "exited",
+            Self::KilledAtDeadline => "killed_at_deadline",
+        }
+    }
+}
+
+/// What the current decision changes for one scope, derived from durable
+/// records when inspected. It is not stored and not part of a control receipt.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopScope {
+    pub state: ScopeState,
+    /// Always [`STOP_POLICY`].
+    pub policy: String,
+    /// `fenced` while an acknowledged stop is the current decision, otherwise
+    /// `not_fenced`. Only a committed receipt fences; a request alone does not.
+    pub future_launches: String,
+    /// Launches confirmed by the adapter callback in this scope.
+    pub launches: u64,
+    /// Reservations whose launch outcome was never confirmed. A child may exist.
+    pub unconfirmed_launches: u64,
+    /// Launched or unconfirmed invitations reserved at or after the current
+    /// stop's revision. A committed stop keeps this at zero.
+    pub launches_after_stop: u64,
+    /// Exits that the waiting adapter recorded.
+    pub exits_observed: u64,
+    /// Launched or unconfirmed invitations without a recorded exit. Their
+    /// children may still be running after a stop.
+    pub exits_unobserved: u64,
+    /// Always [`RUNNING_CHILDREN`].
+    pub running_children: String,
 }
 
 #[derive(Debug)]
@@ -331,7 +386,7 @@ impl Gate {
                 || receipt.state.ready != (decision == Decision::Resume)
                 || receipt.decision != decision
                 || receipt.command_id != command_id
-                || receipt.policy != "future_launches_only"
+                || receipt.policy != STOP_POLICY
                 || (decision == Decision::Resume
                     && (receipt.state.generation != generation || generation == 0))
                 || (receipt.state.revision == state.revision
@@ -357,12 +412,70 @@ impl Gate {
             state: storage::state(&tx, self, scope)?.ok_or(Error::UnknownScope)?,
             decision,
             command_id: command_id.to_owned(),
-            policy: "future_launches_only".to_owned(),
+            policy: STOP_POLICY.to_owned(),
         };
         let bytes = serde_json::to_string(&receipt).map_err(|_| Error::StateUnavailable)?;
         tx.execute("INSERT INTO commands(participant,activity,command_id,request,receipt) VALUES(?1,?2,?3,?4,?5)", params![scope.participant,scope.activity,command_id,request,bytes])?;
         tx.commit()?;
         Ok(receipt)
+    }
+
+    /// Reports what the current decision fences and which launched children have
+    /// no observed exit. Reading it changes no decision, readiness, or grant.
+    pub fn stop_scope(&self, scope: &Scope) -> Result<StopScope, Error> {
+        checked_scope(scope)?;
+        let _locked = self.lock()?;
+        let connection = self.connection()?;
+        let state = storage::state(&connection, self, scope)?.ok_or(Error::UnknownScope)?;
+        storage::stop_scope(&connection, state)
+    }
+
+    /// Records the exit observed by the adapter that waited for this invitation's
+    /// child. Only a launched or unconfirmed invitation can have one exit. An
+    /// exact retry returns the same value; a different exit conflicts.
+    pub fn record_exit(
+        &self,
+        scope: &Scope,
+        invitation_id: &str,
+        exit: ChildExit,
+    ) -> Result<ChildExit, Error> {
+        checked_scope(scope)?;
+        checked_text(invitation_id)?;
+        let _locked = self.lock()?;
+        let mut connection = self.connection()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        storage::state(&tx, self, scope)?.ok_or(Error::UnknownScope)?;
+        let status: Option<String> = tx
+            .query_row(
+                "SELECT status FROM invitations WHERE participant=?1 AND activity=?2 AND invitation_id=?3",
+                params![scope.participant, scope.activity, invitation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if !matches!(
+            status.as_deref(),
+            Some("launched" | "reserved" | "uncertain")
+        ) {
+            return Err(Error::Conflict);
+        }
+        if let Some(previous) = storage::exit(&tx, scope, invitation_id)? {
+            return if previous == exit {
+                Ok(previous)
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        tx.execute(
+            "INSERT INTO exits(participant,activity,invitation_id,exit) VALUES(?1,?2,?3,?4)",
+            params![
+                scope.participant,
+                scope.activity,
+                invitation_id,
+                exit.code()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(exit)
     }
 
     /// Holds the same OS lock through reservation commit and the actual executor

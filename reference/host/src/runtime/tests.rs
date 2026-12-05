@@ -779,3 +779,135 @@ fn restored_or_forked_copy_never_inherits_seat_or_enforced_consent() {
     );
     assert!(gate.inspect(&scope).unwrap().stopped);
 }
+
+#[test]
+fn stop_scope_counts_launches_and_observed_exits_from_records_not_receipts() {
+    let (_directory, gate, scope, generation) = fixture();
+    // Before joining, the participant can read that a stop only fences future
+    // launches and never ends a running child.
+    let before = gate.stop_scope(&scope).unwrap();
+    assert_eq!(before.policy, STOP_POLICY);
+    assert_eq!(before.future_launches, "fenced");
+    assert_eq!(before.running_children, RUNNING_CHILDREN);
+    assert_eq!(
+        (
+            before.launches,
+            before.exits_observed,
+            before.exits_unobserved
+        ),
+        (0, 0, 0)
+    );
+    gate.control(&scope, "join", 0, Decision::Resume, generation)
+        .unwrap();
+    let joined = gate.stop_scope(&scope).unwrap();
+    assert_eq!(joined.future_launches, "not_fenced");
+    assert_eq!(joined.launches_after_stop, 0);
+    let mut blocked = request("blocked-history", generation);
+    blocked.history_available = false;
+    gate.dispatch(&scope, &blocked, forbidden).unwrap();
+    assert_eq!(
+        gate.record_exit(&scope, "blocked-history", ChildExit::Exited),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        gate.record_exit(&scope, "never-dispatched", ChildExit::Exited),
+        Err(Error::Conflict)
+    );
+    let unknown = Scope {
+        participant: "participant-unregistered".to_owned(),
+        activity: scope.activity.clone(),
+    };
+    assert_eq!(
+        gate.record_exit(&unknown, "one", ChildExit::Exited),
+        Err(Error::UnknownScope)
+    );
+    assert!(matches!(
+        gate.stop_scope(&unknown),
+        Err(Error::UnknownScope)
+    ));
+    assert_eq!(
+        gate.record_exit(&scope, "bad\nid", ChildExit::Exited),
+        Err(Error::InvalidInput)
+    );
+    gate.dispatch(&scope, &request("one", generation), || Ok(()))
+        .unwrap();
+
+    let stop = gate.control(&scope, "stop", 1, Decision::Stop, 0).unwrap();
+    let stopped = gate.stop_scope(&scope).unwrap();
+    assert_eq!(stopped.state, stop.state);
+    assert_eq!(stopped.future_launches, "fenced");
+    assert_eq!(stopped.launches, 1);
+    assert_eq!(stopped.launches_after_stop, 0);
+    // The child launched before the stop has no observed exit. It may still run.
+    assert_eq!((stopped.exits_observed, stopped.exits_unobserved), (0, 1));
+    assert_eq!(
+        gate.dispatch(&scope, &request("after-stop", generation), forbidden)
+            .unwrap()
+            .receipt
+            .reason,
+        "stopped"
+    );
+    assert_eq!(gate.stop_scope(&scope).unwrap().launches, 1);
+
+    assert_eq!(
+        gate.record_exit(&scope, "one", ChildExit::Exited),
+        Ok(ChildExit::Exited)
+    );
+    assert_eq!(
+        gate.record_exit(&scope, "one", ChildExit::Exited),
+        Ok(ChildExit::Exited)
+    );
+    assert_eq!(
+        gate.record_exit(&scope, "one", ChildExit::KilledAtDeadline),
+        Err(Error::Conflict)
+    );
+    let ended = gate.stop_scope(&scope).unwrap();
+    assert_eq!((ended.exits_observed, ended.exits_unobserved), (1, 0));
+    // Reading the effect and recording an exit change no decision or readiness.
+    assert_eq!(gate.inspect(&scope).unwrap(), stop.state);
+    assert_eq!(ChildExit::KilledAtDeadline.code(), "killed_at_deadline");
+}
+
+#[test]
+fn unconfirmed_and_post_stop_launch_records_are_visible_not_hidden() {
+    let (_directory, gate, scope, generation) = fixture();
+    gate.control(&scope, "join", 0, Decision::Resume, generation)
+        .unwrap();
+    gate.dispatch(&scope, &request("uncertain", generation), || {
+        Err::<(), _>(ExecutorFailure::Uncertain)
+    })
+    .unwrap();
+    gate.control(&scope, "stop", 1, Decision::Stop, 0).unwrap();
+    let effect = gate.stop_scope(&scope).unwrap();
+    assert_eq!(effect.unconfirmed_launches, 1);
+    assert_eq!(effect.exits_unobserved, 1);
+    assert_eq!(effect.launches, 0);
+    // An adapter that still holds an uncertain child can record its exit.
+    gate.record_exit(&scope, "uncertain", ChildExit::KilledAtDeadline)
+        .unwrap();
+    assert_eq!(gate.stop_scope(&scope).unwrap().exits_unobserved, 0);
+
+    // A launch record at the stop's revision would be a gate failure. The
+    // report counts it from invitation records instead of trusting a receipt.
+    let connection = Connection::open(&gate.path).unwrap();
+    connection.execute("INSERT INTO invitations(participant,activity,invitation_id,request,generation,revision,status,reason) VALUES(?1,?2,'injected','{}',?3,2,'launched','executor_started')", params![scope.participant, scope.activity, i64::try_from(generation).unwrap()]).unwrap();
+    let violated = gate.stop_scope(&scope).unwrap();
+    assert_eq!(violated.launches_after_stop, 1);
+    assert_eq!(violated.launches, 1);
+
+    connection
+        .execute_batch("PRAGMA ignore_check_constraints=ON; UPDATE exits SET exit='invented';")
+        .unwrap();
+    assert_eq!(
+        gate.record_exit(&scope, "uncertain", ChildExit::KilledAtDeadline),
+        Err(Error::StateUnavailable)
+    );
+    // Format 1 state predates exit records and is never migrated in place.
+    connection
+        .execute_batch("UPDATE metadata SET format=1;")
+        .unwrap();
+    assert!(matches!(
+        Gate::open(&gate.path, "runtime-A", "world-A"),
+        Err(Error::StateUnavailable)
+    ));
+}
