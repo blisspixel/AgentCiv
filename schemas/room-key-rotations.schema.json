@@ -92,7 +92,10 @@
         },
         "next_key_ids": {
           "$ref": "#/$defs/key_ids",
-          "description": "The complete key set the room publishes in room_keys after this rotation."
+          "description": "The complete key set the room publishes in room_keys after this rotation. previous_key_ids may equal it only in a statement that adds the chain's first next_key_commitment."
+        },
+        "next_key_commitment": {
+          "$ref": "#/$defs/next_key_commitment"
         },
         "signatures": {
           "type": "array",
@@ -102,6 +105,35 @@
             "$ref": "#/$defs/signature"
           },
           "description": "Exactly one signature by each key in previous_key_ids and next_key_ids. A verifier refuses a missing or extra signer."
+        }
+      },
+      "additionalProperties": false
+    },
+    "next_key_commitment": {
+      "type": "object",
+      "description": "Optional pre-rotation commitment to the key set after next_key_ids: a digest of that set's public keys (docs/PEER_LIST.md section 16). Once a statement carries one, every later statement must carry one, and the next statement's next_key_ids must be exactly the committed keys.",
+      "required": [
+        "digest_alg",
+        "key_count",
+        "digest_hex"
+      ],
+      "properties": {
+        "digest_alg": {
+          "enum": [
+            "sha256",
+            "sha3-256"
+          ]
+        },
+        "key_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "How many keys the committed set holds."
+        },
+        "digest_hex": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex of digest_alg over the commitment preimage."
         }
       },
       "additionalProperties": false

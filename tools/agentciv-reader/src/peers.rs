@@ -575,6 +575,16 @@ pub struct RotationStatus {
     pub pins_moved: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rollback_checked: Option<bool>,
+    /// `committed` when the newest statement commits to the room's next key set, else `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prerotation: Option<String>,
+    /// Statements held to an earlier commitment, in the document or the cached one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commitments_satisfied: Option<u64>,
+    /// False when the first statement's predecessor was neither served nor cached, so a
+    /// commitment it may carry was not checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prior_commitment_visible: Option<bool>,
 }
 
 impl RotationStatus {
@@ -588,6 +598,9 @@ impl RotationStatus {
             head_key_ids: None,
             pins_moved: None,
             rollback_checked: None,
+            prerotation: None,
+            commitments_satisfied: None,
+            prior_commitment_visible: None,
         }
     }
 }
@@ -971,6 +984,11 @@ impl<F: Fetcher> Crawl<'_, F> {
                     head_key_ids: Some(report.head_key_ids.clone()),
                     pins_moved: Some(moved),
                     rollback_checked: Some(report.rollback_checked),
+                    prior_commitment_visible: Some(
+                        report.statements[0].prior_commitment != "not_visible",
+                    ),
+                    prerotation: Some(report.prerotation),
+                    commitments_satisfied: Some(report.commitments_satisfied),
                 };
                 (status, Some(report.head_key_ids))
             }

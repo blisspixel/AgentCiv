@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
+  "source_lock_sha256": "69302ca2346c2359dee104df2b889fad85b82a0b7c8cb09215dcd1d36720f93b",
   "toolchain_file_sha256": "18ba2a6862e6dc1c566a4edf402f74ce7119b89196bc853ef2a18b19b0cca385",
   "notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
   "scope": "All 392 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.0 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -7300,7 +7300,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -13097,7 +13097,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
@@ -17612,5 +17612,22 @@
     "included_in_native_windows_metadata": "Unchanged for every entry. As recorded in dependency_review_2026_12_02_fips205, that flag follows default-feature metadata, so sha2 0.10.9, sha3 0.10.9, keccak 0.1.6 and fips205 0.5.0 stay false although the archive and now the reader release binaries link them.",
     "rustsec_review": "No new registry packages. The maintenance_v0_1_5 review reported no advisory for ml-dsa 0.1.2 or fips205 0.5.0; cargo deny check advisories is the CI gate.",
     "release_scope": "Release build enabled on main; it ships with the next release after v0.1.5. The v0.1.5 reader binary was built without pq-seal and still refuses ml-dsa-65 and ed25519+ml-dsa-65 room keys with unsupported_algorithm. Native audit, candidate build products and publication remain separate gates."
+  },
+  "dependency_review_2026_12_04_archive_sha3": {
+    "reviewed": "2026-12-04",
+    "reason": "tools/agentciv-archive (agentciv-archive) now depends directly on sha3 =0.10.9 with default features off, to compute SHA3-256 room key pre-rotation commitments (docs/PEER_LIST.md section 16, issue #205, slice D7). sha3 0.10.9 was already locked and inventoried through fips205 0.5.0 behind the archive's optional pq-seal feature. Only one workspace-internal dependency edge changed in Cargo.lock: sha3 in the dependency list of agentciv-archive. No registry package was added, removed, or updated, and no version or checksum changed, so THIRD_PARTY_NOTICES.txt is unchanged.",
+    "previous_lock_sha256": "05cd25367950f9d2253a740df8fb25d25b13aaef22c6069718bbc176de1c2519",
+    "current_lock_sha256": "69302ca2346c2359dee104df2b889fad85b82a0b7c8cb09215dcd1d36720f93b",
+    "previous_notices_sha256": "a69d3d7493ee2e929fecddce265ebb2801fee2f858dff0a87e013dad565a6ace",
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "included_in_native_windows_metadata": "sha3 0.10.9 and keccak 0.1.6 are now in the default-feature metadata (cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc), so their flags change from false to true. digest 0.10.7 and the other packages under sha3 were already true. fips205 0.5.0 and sha2 0.10.9 stay false.",
+    "linked_crypto": {
+      "method": "cargo metadata and cargo tree --locked -e normal on this lock. This describes dependency graphs, not a per-symbol reading of the linked binaries.",
+      "agentciv-archive": "Gains sha3 0.10.9 (with keccak 0.1.6 and digest 0.10.7) at default features. With pq-seal, as the release builds it, the graph is unchanged: fips205 already brought the same packages.",
+      "agentciv-host, agentciv-conformance, agentciv-reader": "Each links the agentciv-archive library at its default features, so each gains sha3 0.10.9, keccak 0.1.6 and digest 0.10.7, all already locked and inventoried with their notices. The reader built with pq-seal already had them through fips205."
+    },
+    "rustsec_review": "No new registry packages. sha3 0.10.9 and keccak 0.1.6 are already in the release graph of the agentciv-archive binary built with pq-seal; cargo deny check advisories is the CI gate.",
+    "release_scope": "Not released. Native audit, candidate build products and publication remain separate gates."
   }
 }

@@ -1294,10 +1294,17 @@ def load_served_peers(
 # the recorded vectors and schema fixtures hold both to one answer. A rotation is the key
 # holders' statement: it cannot tell the operator from a thief holding every key of an earlier
 # set, and it grants nothing.
+#
+# A statement may carry `next_key_commitment`, a digest of the public keys the room will rotate
+# to after its next set (pre-rotation). Once a chain commits, each later statement must move to
+# exactly the committed keys and carry a commitment of its own.
 ROOM_KEYS_PATH = "/.well-known/agentciv-room-keys.json"
 ROTATIONS_VERSION = "agentciv-room-key-rotations/0.1-draft"
 ROTATIONS_CONTENT_TRUST = "untrusted_room_key_statement"
 ROTATION_DOMAIN = "agentciv-room-key-rotation-v1"
+COMMITTED_ROTATION_DOMAIN = "agentciv-room-key-rotation-v2"
+COMMITMENT_DOMAIN = "agentciv-room-key-commitment-v1"
+COMMITMENT_DIGESTS = frozenset({"sha256", "sha3-256"})
 MAX_ROTATIONS_BYTES = 256 * 1024
 MAX_ROTATIONS = 16
 MAX_ROTATION_SIGNATURES = 8
@@ -1319,13 +1326,31 @@ def _schema_key_ids(value: object) -> bool:
     )
 
 
+def _schema_commitment(value: object) -> bool:
+    commitment = _members(value, ("digest_alg", "key_count", "digest_hex"))
+    if commitment is None:
+        return False
+    key_count = commitment["key_count"]
+    return (
+        commitment["digest_alg"] in COMMITMENT_DIGESTS
+        and type(key_count) is int
+        and 1 <= key_count <= 4
+        and _matches("key_id", commitment["digest_hex"])
+    )
+
+
 def _schema_rotation(value: object) -> bool:
-    rotation = _members(value, ("sequence", "issued_at", "previous_key_ids", "next_key_ids", "signatures"))
+    rotation = _members(
+        value,
+        ("sequence", "issued_at", "previous_key_ids", "next_key_ids", "signatures"),
+        ("next_key_commitment",),
+    )
     if rotation is None:
         return False
     sequence, signatures = rotation["sequence"], rotation["signatures"]
     return (
-        type(sequence) is int
+        ("next_key_commitment" not in rotation or _schema_commitment(rotation["next_key_commitment"]))
+        and type(sequence) is int
         and 1 <= sequence <= MAX_PEER_LIST_SEQUENCE
         and _schema_timestamp(rotation["issued_at"])
         and _schema_key_ids(rotation["previous_key_ids"])
@@ -1373,10 +1398,16 @@ def rotation_required_signers(rotation: JsonObject) -> list[str]:
     return required
 
 
+def _commitment_of(rotation: JsonObject) -> JsonObject | None:
+    return as_object(rotation.get("next_key_commitment"))
+
+
 def rotation_content(document: JsonObject, rotation: JsonObject) -> str:
-    """The signed content of one statement: each preimage line except `<alg>` and `<key_id>`."""
+    """The signed content of one statement: each preimage line except `<alg>` and `<key_id>`.
+    A statement with a commitment has its own domain line and three more lines."""
+    commitment = _commitment_of(rotation)
     lines = [
-        ROTATION_DOMAIN,
+        ROTATION_DOMAIN if commitment is None else COMMITTED_ROTATION_DOMAIN,
         _text_of(document, "rotations_version"),
         _text_of(document, "content_trust"),
         _text_of(document, "outside_systems"),
@@ -1387,7 +1418,66 @@ def rotation_content(document: JsonObject, rotation: JsonObject) -> str:
         ",".join(_key_ids_of(rotation, "previous_key_ids")),
         ",".join(_key_ids_of(rotation, "next_key_ids")),
     ]
+    if commitment is not None:
+        lines += [
+            _text_of(commitment, "digest_alg"),
+            str(commitment.get("key_count")),
+            _text_of(commitment, "digest_hex"),
+        ]
     return "".join(line + "\n" for line in lines)
+
+
+def commitment_preimage(digest_alg: str, world_id: str, origin: str, keys: Sequence[tuple[str, str, str]]) -> bytes:
+    """The bytes a commitment digests: its domain, the digest algorithm, world id, origin, and
+    key count, then `<alg> <public_key_b64>` per key in increasing key id order. `keys` holds
+    `(key_id, alg, public_key_b64)` triples whose ids are already known to match."""
+    lines = [COMMITMENT_DOMAIN, digest_alg, world_id, origin, str(len(keys))]
+    lines += [f"{alg} {public}" for _, alg, public in sorted(keys)]
+    return "".join(line + "\n" for line in lines).encode("utf-8")
+
+
+def commitment_digest(digest_alg: str, preimage: bytes) -> str:
+    """Lowercase hex of the named digest. Only schema-valid algorithm names reach this."""
+    if digest_alg == "sha3-256":
+        return hashlib.sha3_256(preimage).hexdigest()
+    return hashlib.sha256(preimage).hexdigest()
+
+
+def _check_change(before: JsonObject | None, rotation: JsonObject) -> None:
+    """A statement changes the key set, unless it adds a chain's first commitment."""
+    unchanged = set(_key_ids_of(rotation, "previous_key_ids")) == set(_key_ids_of(rotation, "next_key_ids"))
+    commits_first = _commitment_of(rotation) is not None and (before is None or _commitment_of(before) is None)
+    if unchanged and not commits_first:
+        raise RotationRefused("rotation_without_change")
+
+
+def _check_commitment_shape(before: JsonObject, rotation: JsonObject) -> None:
+    """Once `before` commits, `rotation` commits too and moves to a set of the committed size."""
+    commitment = _commitment_of(before)
+    if commitment is None:
+        return
+    if _commitment_of(rotation) is None:
+        raise RotationRefused("rotation_commitment_dropped")
+    if commitment.get("key_count") != len(_key_ids_of(rotation, "next_key_ids")):
+        raise RotationRefused("rotation_commitment_size_mismatch")
+
+
+def _prior_commitment(document: JsonObject, before: JsonObject, rotation: JsonObject) -> str:
+    """Hold `rotation`'s next set to the commitment of `before`: `none` or `satisfied`."""
+    commitment = _commitment_of(before)
+    if commitment is None:
+        return "none"
+    keys: list[tuple[str, str, str]] = []
+    for key_id in _key_ids_of(rotation, "next_key_ids"):
+        signer = next(entry for entry in _objects_of(rotation, "signatures") if entry.get("key_id") == key_id)
+        keys.append((key_id, _text_of(signer, "alg"), _text_of(signer, "pubkey_b64")))
+    digest_alg = _text_of(commitment, "digest_alg")
+    preimage = commitment_preimage(
+        digest_alg, _text_of(document, "world_id"), _text_of(document, "origin"), keys
+    )
+    if commitment_digest(digest_alg, preimage) != commitment.get("digest_hex"):
+        raise RotationRefused("rotation_commitment_mismatch")
+    return "satisfied"
 
 
 def rotation_preimage(document: JsonObject, rotation: JsonObject, alg: str, key_id: str) -> bytes:
@@ -1425,10 +1515,11 @@ def parse_room_key_rotations(body: bytes) -> JsonObject:
                 raise RotationRefused("rotation_sequence_gap")
             if issued_at <= earlier[1]:
                 raise RotationRefused("rotation_out_of_order")
-        if previous_ids == set(_key_ids_of(rotation, "next_key_ids")):
-            raise RotationRefused("rotation_without_change")
-        if earlier is not None and set(_key_ids_of(earlier[0], "next_key_ids")) != previous_ids:
-            raise RotationRefused("rotation_chain_break")
+        _check_change(None if earlier is None else earlier[0], rotation)
+        if earlier is not None:
+            if set(_key_ids_of(earlier[0], "next_key_ids")) != previous_ids:
+                raise RotationRefused("rotation_chain_break")
+            _check_commitment_shape(earlier[0], rotation)
         required = rotation_required_signers(rotation)
         seen: set[str] = set()
         for signature in _objects_of(rotation, "signatures"):
@@ -1452,6 +1543,14 @@ class VerifiedRotations:
     head_key_ids: tuple[str, ...]
     # With pins: the sequence after which a pinned key is in the room's key set.
     anchor_sequence: int | None
+    # `committed` when the newest statement commits to the next key set, else `none`.
+    prerotation: str = "none"
+    # Each statement's `prior_commitment`: `none`, `satisfied`, or `not_visible`.
+    prior_commitments: tuple[str, ...] = ()
+
+    @property
+    def commitments_satisfied(self) -> int:
+        return sum(1 for word in self.prior_commitments if word == "satisfied")
 
 
 def _rotation_anchor(rotations: Sequence[JsonObject], pins: Sequence[str]) -> int | None:
@@ -1500,6 +1599,8 @@ def verify_room_key_rotations(
     for rotation in rotations:
         for entry in _objects_of(rotation, "signatures"):
             _rotation_signature_check(document, rotation, entry, VERIFIERS if verifiers is None else verifiers)
+    prior = ["none" if _sequence_of(rotations[0]) == 1 else "not_visible"]
+    prior += [_prior_commitment(document, before, rotation) for before, rotation in zip(rotations, rotations[1:])]
     head = rotations[-1]
     head_ids = _key_ids_of(head, "next_key_ids")
     if current_key_ids is not None and set(current_key_ids) != set(head_ids):
@@ -1526,9 +1627,22 @@ def verify_room_key_rotations(
             content = ours.get(_sequence_of(earlier))
             if content is not None and content != rotation_content(accepted, earlier):
                 raise RotationRefused("rotation_sequence_reused")
+        # The statement just before this document's first one, when the caller kept it.
+        before = next((item for item in earlier_rotations if _sequence_of(item) + 1 == first_sequence), None)
+        if before is not None:
+            _check_change(before, rotations[0])
+            _check_commitment_shape(before, rotations[0])
+            prior[0] = _prior_commitment(document, before, rotations[0])
     if now < _rotation_time(_text_of(head, "issued_at")) - ROTATION_FUTURE_SKEW_SECONDS:
         raise RotationRefused("not_yet_valid")
-    return VerifiedRotations(first_sequence, last_sequence, tuple(head_ids), anchor_sequence)
+    return VerifiedRotations(
+        first_sequence,
+        last_sequence,
+        tuple(head_ids),
+        anchor_sequence,
+        "none" if _commitment_of(head) is None else "committed",
+        tuple(prior),
+    )
 
 
 @dataclass(frozen=True)

@@ -261,10 +261,17 @@ def generated_key(archive: Path, path: Path, alg: str) -> dict[str, object]:
 def signed_rotation(directory: Path, archive: Path, origin: str, room_key_id: str) -> str:
     """Sign, as an operator would and offline, a rotation from an earlier `ed25519` key made
     for this run to the room's current key, and return the earlier key's id. Both keys sign:
-    the earlier one endorses the move, the current one shows it is held. Writes
-    `room-keys.json` beside the list."""
+    the earlier one endorses the move, the current one shows it is held. The statement also
+    commits (pre-rotation, SHA3-256) to a next composite key made for this run, given to the
+    signing command as its public key only. Writes `room-keys.json` beside the list."""
     earlier = generated_key(archive, directory / "earlier.key.json", "ed25519")
     earlier_id = str(earlier["key_id"])
+    following = generated_key(archive, directory / "next.key.json", "ed25519+ml-dsa-65")
+    next_public = directory / "next.pub.json"
+    next_public.write_text(json.dumps({
+        "alg": following["alg"], "key_id": following["key_id"], "public_key_b64": following["pubkey_b64"],
+    }), encoding="utf-8")
+    commit = ["--commit-next-key", str(next_public), "--commit-digest-alg", "sha3-256"]
     issued_at = utc(datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=60))
     draft_path = directory / "room-keys.draft.json"
     draft_path.write_text(json.dumps({
@@ -279,12 +286,12 @@ def signed_rotation(directory: Path, archive: Path, origin: str, room_key_id: st
         }],
     }), encoding="utf-8")
     half = directory / "room-keys.half.json"
-    for source, key_file, out in (
-        (draft_path, directory / "earlier.key.json", half),
-        (half, directory / "room.key.json", directory / "room-keys.json"),
+    for source, key_file, out, extra in (
+        (draft_path, directory / "earlier.key.json", half, commit),
+        (half, directory / "room.key.json", directory / "room-keys.json", []),
     ):
         signed = subprocess.run(
-            [str(archive), "sign-room-key-rotation", str(source), str(key_file), "--out", str(out)],
+            [str(archive), "sign-room-key-rotation", str(source), str(key_file), "--out", str(out), *extra],
             cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
         )
         if signed.returncode != 0:
@@ -565,6 +572,8 @@ def checked_peer_walk(text: str, returncode: int, seed: str, peer: str, cached: 
         moved = origin == seed
         if rotation.get("pins_moved") is not moved or rotation.get("anchor_sequence") != (0 if moved else 1):
             raise ValidationFailure("a room key rotation moved the reader's pins unexpectedly")
+        if (rotation.get("prerotation"), rotation.get("prior_commitment_visible")) != ("committed", True):
+            raise ValidationFailure("a room's rotation did not show its commitment to the next key")
     if object_of(rooms[GARDEN].get("descriptor")).get("code") != "non_loopback_not_implemented":
         raise ValidationFailure("a room off loopback must be named and not contacted")
     return {

@@ -9,11 +9,14 @@
 use agentciv_archive::issue::files::write_new;
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use agentciv_archive::peer_list::PeerListSignature;
+use agentciv_archive::room_key_commitment::{
+    CommitmentDigest, CommittedKey, NextKeyCommitment, commit_to_keys, commitment_preimage,
+};
 use agentciv_archive::room_key_rotation::{
-    MAX_ROTATIONS_BYTES, ROTATION_PREIMAGE_VERSION, ROTATIONS_CONTENT_TRUST, ROTATIONS_VERSION,
-    RoomKeyRotation, RoomKeyRotations, RotationError, RotationOptions, RotationReport,
-    build_rotation_preimage, parse_room_key_rotations, rotation_content_sha256,
-    verify_room_key_rotations, verify_room_key_rotations_bytes,
+    COMMITTED_ROTATION_PREIMAGE_VERSION, MAX_ROTATIONS_BYTES, ROTATION_PREIMAGE_VERSION,
+    ROTATIONS_CONTENT_TRUST, ROTATIONS_VERSION, RoomKeyRotation, RoomKeyRotations, RotationError,
+    RotationOptions, RotationReport, build_rotation_preimage, parse_room_key_rotations,
+    rotation_content_sha256, verify_room_key_rotations, verify_room_key_rotations_bytes,
     verify_room_key_rotations_with_default_verifier,
 };
 use agentciv_archive::room_key_rotation_issue::{
@@ -115,8 +118,66 @@ fn statement(
         issued_at: issued_at.to_owned(),
         previous_key_ids: ids(from),
         next_key_ids: ids(to),
+        next_key_commitment: None,
         signatures: Vec::new(),
     }
+}
+
+fn committed_key(key: &SealKey) -> CommittedKey {
+    CommittedKey {
+        alg: key.alg(),
+        public_key_b64: encode_base64(key.pubkey()),
+    }
+}
+
+/// A commitment to `keys` for `world` at the vectors' origin.
+fn commitment_in(world: &str, digest: CommitmentDigest, keys: &[&SealKey]) -> NextKeyCommitment {
+    let keys: Vec<CommittedKey> = keys.iter().map(|key| committed_key(key)).collect();
+    commit_to_keys(digest, world, ORIGIN, &keys).unwrap()
+}
+
+fn commitment(digest: CommitmentDigest, keys: &[&SealKey]) -> NextKeyCommitment {
+    commitment_in(WORLD, digest, keys)
+}
+
+/// `statement` with a commitment to the key set after its next set.
+fn committing(
+    sequence: u64,
+    issued_at: &str,
+    from: &[&SealKey],
+    to: &[&SealKey],
+    commitment: NextKeyCommitment,
+) -> RoomKeyRotation {
+    let mut rotation = statement(sequence, issued_at, from, to);
+    rotation.next_key_commitment = Some(commitment);
+    rotation
+}
+
+/// The commitment preimage of `rotation`'s next set, from the public keys its signers show.
+fn next_set_preimage(
+    document: &RoomKeyRotations,
+    rotation: &RoomKeyRotation,
+    digest: CommitmentDigest,
+) -> String {
+    let keys: Vec<(String, CommittedKey)> = rotation
+        .next_key_ids
+        .iter()
+        .map(|id| {
+            let signature = rotation
+                .signatures
+                .iter()
+                .find(|signature| &signature.key_id == id)
+                .unwrap();
+            (
+                id.clone(),
+                CommittedKey {
+                    alg: signature.alg,
+                    public_key_b64: signature.pubkey_b64.clone(),
+                },
+            )
+        })
+        .collect();
+    commitment_preimage(digest, &document.world_id, &document.origin, &keys)
 }
 
 fn document(rotations: Vec<RoomKeyRotation>) -> RoomKeyRotations {
@@ -194,6 +255,8 @@ struct Case {
     expect_origin: Option<&'static str>,
     expect_world_id: Option<&'static str>,
     expected: Result<Option<u64>, &'static str>,
+    /// For pre-rotation cases: each statement's expected `prior_commitment`.
+    prior: Option<Vec<&'static str>>,
 }
 
 impl Case {
@@ -224,7 +287,13 @@ impl Case {
             expect_origin: None,
             expect_world_id: None,
             expected: Ok(None),
+            prior: None,
         }
+    }
+
+    fn priors(mut self, prior: &[&'static str]) -> Self {
+        self.prior = Some(prior.to_vec());
+        self
     }
 
     fn pinned(mut self, trusted: &[&SealKey], anchor: u64) -> Self {
@@ -238,7 +307,31 @@ impl Case {
         self
     }
 
-    fn value(&self) -> Value {
+    /// The commitment that binds statement `index`: the one before it in this document, or in
+    /// the document of the case the caller accepted earlier.
+    fn binding_commitment(&self, index: usize, all: &[Self]) -> NextKeyCommitment {
+        let document = parse_room_key_rotations(&self.json).unwrap();
+        if index > 0 {
+            return document.rotations[index - 1]
+                .next_key_commitment
+                .clone()
+                .unwrap();
+        }
+        let earlier = all
+            .iter()
+            .find(|case| Some(case.id) == self.previous)
+            .unwrap();
+        let earlier = parse_room_key_rotations(&earlier.json).unwrap();
+        let sequence = document.rotations[0].sequence - 1;
+        earlier
+            .rotations
+            .iter()
+            .find(|rotation| rotation.sequence == sequence)
+            .and_then(|rotation| rotation.next_key_commitment.clone())
+            .unwrap()
+    }
+
+    fn value(&self, all: &[Self]) -> Value {
         let requires = if self.requires_pq {
             Value::from(PQ)
         } else {
@@ -272,9 +365,13 @@ impl Case {
                     })
                     .collect();
                 let head = document.rotations.last().unwrap();
-                json!({"valid": true, "head_key_ids": head.next_key_ids,
+                let mut expected = json!({"valid": true, "head_key_ids": head.next_key_ids,
                     "last_sequence": head.sequence, "anchor_sequence": anchor,
-                    "statements": statements})
+                    "statements": statements});
+                if let Some(prior) = &self.prior {
+                    self.record_prerotation(&document, prior, all, &mut expected);
+                }
+                expected
             }
             Err(code) => json!({"valid": false, "error": code}),
         };
@@ -294,6 +391,43 @@ impl Case {
             },
             "expected": expected,
         })
+    }
+
+    /// Add the pre-rotation outcome to a valid case's expectation: the head's state, how many
+    /// commitments were satisfied, and for each satisfied statement the exact commitment
+    /// preimage of its next set and the digest it gave.
+    fn record_prerotation(
+        &self,
+        document: &RoomKeyRotations,
+        prior: &[&'static str],
+        all: &[Self],
+        expected: &mut Value,
+    ) {
+        assert_eq!(prior.len(), document.rotations.len(), "{}", self.id);
+        let head = document.rotations.last().unwrap();
+        expected["prerotation"] = json!(if head.next_key_commitment.is_some() {
+            "committed"
+        } else {
+            "none"
+        });
+        expected["commitments_satisfied"] =
+            json!(prior.iter().filter(|word| **word == "satisfied").count());
+        for (index, word) in prior.iter().enumerate() {
+            let entry = &mut expected["statements"][index];
+            entry["prior_commitment"] = json!(word);
+            if let Some(own) = &document.rotations[index].next_key_commitment {
+                entry["next_key_commitment"] = serde_json::to_value(own).unwrap();
+            }
+            if *word == "satisfied" {
+                let binding = self.binding_commitment(index, all);
+                let preimage =
+                    next_set_preimage(document, &document.rotations[index], binding.digest_alg);
+                let digest = binding.digest_alg.hex(preimage.as_bytes());
+                assert_eq!(digest, binding.digest_hex, "{}", self.id);
+                entry["commitment_preimage_utf8"] = json!(preimage);
+                entry["commitment_digest_hex"] = json!(digest);
+            }
+        }
     }
 }
 
@@ -616,6 +750,9 @@ fn generate() -> Generated {
         .fails("invalid_json"),
     );
 
+    let e5 = ed25519_key("key_e5", &mut keys);
+    generate_prerotation(&mut cases, [&e1, &e2, &e3, &e4, &e5]);
+
     #[cfg(feature = "pq-seal")]
     generate_pq(&mut keys, &mut cases, &e1);
 
@@ -623,8 +760,248 @@ fn generate() -> Generated {
     cases.sort_by_key(|case| case.id != "valid-upgrade-to-composite");
     Generated {
         keys,
-        cases: cases.iter().map(Case::value).collect(),
+        cases: cases.iter().map(|case| case.value(&cases)).collect(),
     }
+}
+
+/// Pre-rotation cases. e5 stands for a key a thief chose; every other key is the operator's.
+#[allow(clippy::too_many_lines)]
+fn generate_prerotation(cases: &mut Vec<Case>, keys: [&SealKey; 5]) {
+    let [e1, e2, e3, e4, e5] = keys;
+    let all = [e1, e2, e3, e4, e5];
+    let sha2 = CommitmentDigest::Sha256;
+    let sha3 = CommitmentDigest::Sha3_256;
+    let s1 = || committing(1, FIRST, &[e1], &[e2], commitment(sha2, &[e3]));
+    let chain = sign_all(
+        document(vec![
+            s1(),
+            committing(2, SECOND, &[e2], &[e3], commitment(sha3, &[e4])),
+        ]),
+        &all,
+    );
+    let mut case = Case::new(
+        "valid-committed-chain",
+        "e1 to e2 committing to e3 (SHA-256), then e2 to e3 committing to e4 (SHA3-256)",
+        &chain,
+    )
+    .pinned(&[e1], 0)
+    .priors(&["none", "satisfied"]);
+    case.current = Some(ids(&[e3]));
+    cases.push(case);
+
+    let first = sign_all(document(vec![s1()]), &all);
+    cases.push(
+        Case::new(
+            "valid-committed-first",
+            "e1 to e2 committing to e3: the commitment binds the next statement",
+            &first,
+        )
+        .pinned(&[e1], 0)
+        .priors(&["none"]),
+    );
+    let mut case = Case::new(
+        "valid-committed-extends-accepted",
+        "the committed chain offered after the caller accepted its first statement alone",
+        &chain,
+    )
+    .pinned(&[e2], 1)
+    .priors(&["none", "satisfied"]);
+    case.previous = Some("valid-committed-first");
+    cases.push(case);
+    let pruned = sign_all(
+        document(vec![committing(
+            2,
+            SECOND,
+            &[e2],
+            &[e3],
+            commitment(sha3, &[e4]),
+        )]),
+        &all,
+    );
+    let mut case = Case::new(
+        "valid-committed-pruned",
+        "statement 1 was dropped; the caller kept it, so its commitment still binds statement 2",
+        &pruned,
+    )
+    .pinned(&[e2], 1)
+    .priors(&["satisfied"]);
+    case.previous = Some("valid-committed-first");
+    cases.push(case);
+
+    let inception = sign_all(
+        document(vec![
+            committing(1, FIRST, &[e1], &[e1], commitment(sha2, &[e2])),
+            committing(2, SECOND, &[e1], &[e2], commitment(sha2, &[e3])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "valid-inception-commitment",
+            "a room that never rotated keeps e1 and commits to e2, then rotates to e2",
+            &inception,
+        )
+        .pinned(&[e1], 1)
+        .priors(&["none", "satisfied"]),
+    );
+
+    let stolen = sign_all(
+        document(vec![
+            s1(),
+            committing(2, SECOND, &[e2], &[e5], commitment(sha2, &[e5])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "commitment-mismatch",
+            "whoever holds e2 rotates to e5, a key statement 1 did not commit to",
+            &stolen,
+        )
+        .fails("rotation_commitment_mismatch"),
+    );
+    let dropped = sign_all(
+        document(vec![s1(), statement(2, SECOND, &[e2], &[e3])]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "commitment-dropped",
+            "statement 2 moves to the committed e3 but carries no commitment of its own",
+            &dropped,
+        )
+        .fails("rotation_commitment_dropped"),
+    );
+    let mut mislabelled = commitment(sha2, &[e3]);
+    mislabelled.digest_alg = sha3;
+    let wrong_digest = sign_all(
+        document(vec![
+            committing(1, FIRST, &[e1], &[e2], mislabelled),
+            committing(2, SECOND, &[e2], &[e3], commitment(sha2, &[e4])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "commitment-wrong-digest-algorithm",
+            "statement 1's digest was made with SHA-256 but names sha3-256",
+            &wrong_digest,
+        )
+        .fails("rotation_commitment_mismatch"),
+    );
+    let wrong_size = sign_all(
+        document(vec![
+            committing(1, FIRST, &[e1], &[e2], commitment(sha2, &[e3, e4])),
+            committing(2, SECOND, &[e2], &[e3], commitment(sha2, &[e4])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "commitment-size-mismatch",
+            "statement 1 commits to two keys; statement 2 moves to one of them",
+            &wrong_size,
+        )
+        .fails("rotation_commitment_size_mismatch"),
+    );
+    let other_world = sign_all(
+        document(vec![
+            committing(
+                1,
+                FIRST,
+                &[e1],
+                &[e2],
+                commitment_in("civ:another-room.01", sha2, &[e3]),
+            ),
+            committing(2, SECOND, &[e2], &[e3], commitment(sha2, &[e4])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "commitment-cross-world",
+            "statement 1's commitment to e3 was made for another world id",
+            &other_world,
+        )
+        .fails("rotation_commitment_mismatch"),
+    );
+    let recommit = sign_all(
+        document(vec![
+            s1(),
+            committing(2, SECOND, &[e2], &[e2], commitment(sha2, &[e5])),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "recommit-without-change",
+            "whoever holds e2 keeps it and replaces the commitment with one to e5",
+            &recommit,
+        )
+        .fails("rotation_without_change"),
+    );
+    let mut tampered = first.clone();
+    tampered.rotations[0]
+        .next_key_commitment
+        .as_mut()
+        .unwrap()
+        .digest_hex = commitment(sha2, &[e5]).digest_hex;
+    cases.push(
+        Case::new(
+            "commitment-tampered",
+            "statement 1's commitment replaced after signing",
+            &tampered,
+        )
+        .fails("cryptographic_verification_failed"),
+    );
+    let mut stripped = first.clone();
+    stripped.rotations[0].next_key_commitment = None;
+    cases.push(
+        Case::new(
+            "commitment-stripped",
+            "statement 1's commitment removed after signing",
+            &stripped,
+        )
+        .fails("cryptographic_verification_failed"),
+    );
+
+    let stolen_alone = sign_all(
+        document(vec![committing(
+            2,
+            SECOND,
+            &[e2],
+            &[e5],
+            commitment(sha2, &[e5]),
+        )]),
+        &all,
+    );
+    let mut case = Case::new(
+        "commitment-mismatch-against-previous",
+        "statement 1 is left out of the offered document, but the caller kept it",
+        &stolen_alone,
+    )
+    .fails("rotation_commitment_mismatch");
+    case.trusted = ids(&[e2]);
+    case.previous = Some("valid-committed-first");
+    cases.push(case);
+    cases.push(
+        Case::new(
+            "commitment-not-visible",
+            "the same document to a caller that pinned e2 and kept nothing: it cannot check",
+            &stolen_alone,
+        )
+        .pinned(&[e2], 1)
+        .priors(&["not_visible"]),
+    );
+    let dropped_alone = sign_all(document(vec![statement(2, SECOND, &[e2], &[e3])]), &all);
+    let mut case = Case::new(
+        "commitment-dropped-against-previous",
+        "statement 2 alone without a commitment, after the caller accepted committed statement 1",
+        &dropped_alone,
+    )
+    .fails("rotation_commitment_dropped");
+    case.previous = Some("valid-committed-first");
+    cases.push(case);
 }
 
 #[cfg(feature = "pq-seal")]
@@ -664,6 +1041,34 @@ fn generate_pq(keys: &mut Map<String, Value>, cases: &mut Vec<Case>, e1: &SealKe
     );
     let mut flipped = upgrade.clone();
     flip_signature_byte(&mut flipped, 1, 0);
+    let committed = sign_all(
+        document(vec![
+            committing(
+                1,
+                FIRST,
+                &[e1],
+                &[&c1],
+                commitment(CommitmentDigest::Sha3_256, &[&c2]),
+            ),
+            committing(
+                2,
+                SECOND,
+                &[&c1],
+                &[&c2],
+                commitment(CommitmentDigest::Sha3_256, &[e1, &c1]),
+            ),
+        ]),
+        &all,
+    );
+    cases.push(
+        Case::new(
+            "valid-committed-composite",
+            "ed25519 e1 to composite c1 committing to composite c2, then c1 to c2",
+            &committed,
+        )
+        .pinned(&[e1], 0)
+        .priors(&["none", "satisfied"]),
+    );
     cases.push(
         Case::new(
             "composite-ml-dsa-component-flip",
@@ -691,7 +1096,7 @@ fn recorded_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
         assert!(writable, "write vectors with --features pq-seal");
         file = json!({
             "format": FORMAT,
-            "note": "Generated and checked by tools/agentciv-archive/tests/room_key_rotation.rs. Regenerate with AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS=1 cargo test -p agentciv-archive --features pq-seal --test room_key_rotation. Keys are public test keys derived from fixed labels; never use them for a real room. Ed25519 and ML-DSA-65 signing are deterministic (ML-DSA-65 with rnd = 32 zero bytes), so every byte regenerates. Each case's input is document_json followed by document_json_suffix_spaces ASCII spaces. previous_case names the case whose document_json the caller accepted earlier. current_key_ids, when not null, is the room's current key set. All example origins are synthetic.",
+            "note": "Generated and checked by tools/agentciv-archive/tests/room_key_rotation.rs. Regenerate with AGENTCIV_WRITE_ROOM_KEY_ROTATION_VECTORS=1 cargo test -p agentciv-archive --features pq-seal --test room_key_rotation. Keys are public test keys derived from fixed labels; never use them for a real room. Ed25519 and ML-DSA-65 signing are deterministic (ML-DSA-65 with rnd = 32 zero bytes), so every byte regenerates. Each case's input is document_json followed by document_json_suffix_spaces ASCII spaces. previous_case names the case whose document_json the caller accepted earlier. current_key_ids, when not null, is the room's current key set. Pre-rotation cases add prerotation, commitments_satisfied, and each statement's prior_commitment to a valid expectation; a statement that satisfied an earlier commitment also records commitment_preimage_utf8, the commitment preimage of its next key set, and the digest it gives. All example origins are synthetic.",
             "contract": "docs/PEER_LIST.md section 16",
             "keys": generated.keys,
             "cases": generated.cases,
@@ -719,7 +1124,7 @@ fn recorded_vectors_regenerate_byte_for_byte_from_fixed_seeds() {
         .cloned()
         .collect();
     assert_eq!(recorded_cases, generated.cases);
-    assert_eq!(file["cases"].as_array().unwrap().len(), 34);
+    assert_eq!(file["cases"].as_array().unwrap().len(), 51);
 }
 
 fn case_input(case: &Value) -> String {
@@ -816,8 +1221,39 @@ fn recorded_cases_give_their_expected_results() {
         );
         let statements = expected["statements"].as_array().unwrap();
         assert_eq!(statements.len(), report.statements.len());
+        if expected.get("prerotation").is_some() {
+            assert_eq!(expected["prerotation"], report.prerotation.as_str());
+            assert_eq!(
+                expected["commitments_satisfied"],
+                report.commitments_satisfied
+            );
+        } else {
+            assert_eq!(report.prerotation, "none", "{}", case["id"]);
+            assert_eq!(report.commitments_satisfied, 0);
+        }
         for (recorded, reported) in statements.iter().zip(&report.statements) {
             assert_eq!(recorded["content_sha256"], reported.content_sha256.as_str());
+            if let Some(word) = recorded["prior_commitment"].as_str() {
+                assert_eq!(word, reported.prior_commitment, "{}", case["id"]);
+            }
+            assert_eq!(
+                recorded
+                    .get("next_key_commitment")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                serde_json::to_value(&reported.next_key_commitment).unwrap()
+            );
+            if let Some(preimage) = recorded["commitment_preimage_utf8"].as_str() {
+                assert!(preimage.starts_with("agentciv-room-key-commitment-v1\n"));
+                let digest = recorded["commitment_digest_hex"].as_str().unwrap();
+                let alg = preimage.lines().nth(1).unwrap();
+                assert_eq!(
+                    CommitmentDigest::parse(alg)
+                        .unwrap()
+                        .hex(preimage.as_bytes()),
+                    digest
+                );
+            }
             for (signed, signer) in recorded["signed_preimages"]
                 .as_array()
                 .unwrap()
@@ -826,13 +1262,18 @@ fn recorded_cases_give_their_expected_results() {
             {
                 assert_eq!(signed["key_id"], signer.key_id.as_str());
                 let preimage = signed["preimage_utf8"].as_str().unwrap();
-                assert!(preimage.starts_with(&format!("{ROTATION_PREIMAGE_VERSION}\n")));
+                let domain = if reported.next_key_commitment.is_some() {
+                    COMMITTED_ROTATION_PREIMAGE_VERSION
+                } else {
+                    ROTATION_PREIMAGE_VERSION
+                };
+                assert!(preimage.starts_with(&format!("{domain}\n")));
                 assert!(preimage.ends_with(&format!("{}\n", signer.key_id)));
                 assert_eq!(sha256_hex(preimage.as_bytes()), signed["preimage_sha256"]);
             }
         }
     }
-    assert!(checked >= 31);
+    assert!(checked >= 47);
 }
 
 #[test]
@@ -1032,6 +1473,9 @@ fn error_codes_are_distinct_and_displayed() {
         RotationError::OutOfOrder,
         RotationError::WithoutChange,
         RotationError::ChainBreak,
+        RotationError::CommitmentDropped,
+        RotationError::CommitmentSizeMismatch,
+        RotationError::CommitmentMismatch,
         RotationError::DuplicateSigner,
         RotationError::UnexpectedSigner,
         RotationError::MissingSignature,
@@ -1055,6 +1499,7 @@ fn error_codes_are_distinct_and_displayed() {
     assert_eq!(codes.len(), errors.len());
     for code in [
         RotationIssueError::KeyAlgorithmNotAllowed.code(),
+        RotationIssueError::CommitmentConflict.code(),
         RotationIssueError::Rotation(RotationError::Rollback).code(),
         RotationIssueError::Signing(agentciv_archive::IssueError::RandomnessUnavailable).code(),
     ] {
@@ -1096,6 +1541,7 @@ fn vector_key(name: &str) -> SealKey {
 
 fn test_options(previous: Option<&str>) -> SignRotationOptions<'_> {
     SignRotationOptions {
+        commitment: None,
         now: now(),
         previous,
         randomness: MlDsaRandomness::ZeroForTestVectors,

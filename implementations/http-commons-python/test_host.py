@@ -2754,7 +2754,7 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
     def test_every_recorded_vector_gives_its_expected_result(self) -> None:
         cases = rotation_cases()
         by_id = {case["id"]: case for case in cases}
-        self.assertEqual(len(cases), 34)
+        self.assertEqual(len(cases), 51)
         checked = 0
         for case in cases:
             with self.subTest(case=case["id"]):
@@ -2789,9 +2789,22 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
                 self.assertEqual(verified.anchor_sequence, expected["anchor_sequence"])
                 self.assertEqual(verified.last_sequence, expected["last_sequence"])
                 self.assertEqual(list(verified.head_key_ids), expected["head_key_ids"])
+                self.assertEqual(verified.prerotation, expected.get("prerotation", "none"))
+                self.assertEqual(verified.commitments_satisfied, expected.get("commitments_satisfied", 0))
                 document = expect_dict(json.loads(rotation_case_body(case)))
-                for rotation, statement in zip(expect_list(document["rotations"]), expect_list(expected["statements"])):
+                statements = expect_list(expected["statements"])
+                for rotation, statement, prior in zip(
+                    expect_list(document["rotations"]), statements, verified.prior_commitments, strict=True
+                ):
                     rotation_object, statement_object = expect_dict(rotation), expect_dict(statement)
+                    if "prior_commitment" in statement_object:
+                        self.assertEqual(prior, statement_object["prior_commitment"])
+                    if "commitment_preimage_utf8" in statement_object:
+                        preimage = str(statement_object["commitment_preimage_utf8"]).encode("utf-8")
+                        digest_alg = preimage.split(b"\n")[1].decode("ascii")
+                        self.assertEqual(
+                            host.commitment_digest(digest_alg, preimage), statement_object["commitment_digest_hex"]
+                        )
                     content = host.rotation_content(document, rotation_object).encode("utf-8")
                     self.assertEqual(hashlib.sha256(content).hexdigest(), statement_object["content_sha256"])
                     for signed in expect_list(statement_object["signed_preimages"]):
@@ -2802,7 +2815,7 @@ class RoomKeyRotationVectorTests(unittest.TestCase):
                         self.assertEqual(preimage.decode("utf-8"), signed_object["preimage_utf8"])
                 checked += 1
         if HAS_ED25519_VERIFIER and HAS_PQ_VERIFIERS:
-            self.assertEqual(checked, 34)
+            self.assertEqual(checked, 51)
 
     def test_schema_fixtures(self) -> None:
         paths = sorted(ROTATION_INVALID_FIXTURES.iterdir())
@@ -2994,6 +3007,28 @@ class RoomKeyRotationHttpTests(unittest.TestCase):
         self.assert_refused_at_startup(self.settings(), "room key rotations refused: invalid_room_key_rotations_schema")
         self.file.write_bytes(b" " * (host.MAX_ROTATIONS_BYTES + 1))
         self.assert_refused_at_startup(self.settings(), "room key rotations refused: room_key_rotations_too_large")
+        # Pre-rotation: statement 1 of each recorded chain committed to e3, so a move to e5, a
+        # statement without its own commitment, or a committed set of another size stops startup.
+        vector_room = {
+            "world_id": "civ:example-commons.01",
+            "public_origin": "https://commons.example.org",
+            "database_path": self.directory / "vectors.sqlite",
+        }
+        for case_id, head, code in (
+            ("commitment-mismatch", "key_e5", "rotation_commitment_mismatch"),
+            ("commitment-dropped", "key_e3", "rotation_commitment_dropped"),
+            ("commitment-size-mismatch", "key_e3", "rotation_commitment_size_mismatch"),
+        ):
+            self.file.write_bytes(rotation_case_body(rotation_case(case_id)))
+            self.assert_refused_at_startup(
+                self.settings(room_keys=(Ed25519TestKey(head).room_key(),), **vector_room),
+                f"room key rotations refused: {code}",
+            )
+        self.file.write_bytes(rotation_case_body(rotation_case("valid-committed-chain")))
+        committed = self.start(self.settings(room_keys=(Ed25519TestKey("key_e3").room_key(),), **vector_room))
+        self.assertEqual(self.exchange(committed, "GET", ROTATION_PATH)[0], 200)
+        committed.shutdown()
+        committed.server_close()
         # The listener was released each time, so a corrected chain starts on the same port.
         self.write()
         server = self.start(self.settings())

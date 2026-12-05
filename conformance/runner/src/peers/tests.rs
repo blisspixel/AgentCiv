@@ -991,33 +991,111 @@ fn the_runner_backend_gives_every_recorded_vector_its_expected_result() {
 
 const ROTATIONS_PATH: &str = "/.well-known/agentciv-room-keys.json";
 
-/// A complete rotation from `old` to `new` for `world` at `origin`, issued a minute ago and
-/// signed by the published signing code.
-fn signed_rotation(world: &str, origin: &str, old: &SealKey, new: &SealKey) -> Vec<u8> {
+/// A commitment to `key` as the room's next key for `world` at `origin`.
+fn commitment_to(
+    world: &str,
+    origin: &str,
+    key: &SealKey,
+) -> agentciv_archive::room_key_commitment::NextKeyCommitment {
+    use agentciv_archive::room_key_commitment::{CommitmentDigest, CommittedKey, commit_to_keys};
+    let public = CommittedKey {
+        alg: key.alg(),
+        public_key_b64: agentciv_archive::encode_base64(key.pubkey()),
+    };
+    commit_to_keys(CommitmentDigest::Sha3_256, world, origin, &[public]).unwrap()
+}
+
+/// A complete chain of rotations for `world` at `origin`, each step `(old, new, commitment)`,
+/// issued a minute apart up to a minute ago and signed by the published signing code.
+fn signed_chain(
+    world: &str,
+    origin: &str,
+    steps: &[(
+        &SealKey,
+        &SealKey,
+        Option<agentciv_archive::room_key_commitment::NextKeyCommitment>,
+    )],
+) -> Vec<u8> {
     use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
     let now = now_unix();
-    let mut text = json!({
+    let mut document = json!({
         "rotations_version": "agentciv-room-key-rotations/0.1-draft",
         "content_trust": "untrusted_room_key_statement",
         "outside_systems": "not_granted",
         "world_id": world,
         "origin": origin,
-        "rotations": [{
-            "sequence": 1,
-            "issued_at": stamp(now - 60),
+        "rotations": []
+    });
+    for (index, (old, new, commitment)) in steps.iter().enumerate() {
+        let back = i64::try_from(steps.len() - index).unwrap() * 60;
+        document["rotations"].as_array_mut().unwrap().push(json!({
+            "sequence": index + 1,
+            "issued_at": stamp(now - back),
             "previous_key_ids": [old.key_id()],
             "next_key_ids": [new.key_id()]
-        }]
-    })
-    .to_string();
-    let options = SignRotationOptions {
-        now,
-        ..SignRotationOptions::default()
-    };
-    for key in [old, new] {
-        text = sign_room_key_rotation(&text, key, &options).unwrap().file;
+        }));
+        let options = SignRotationOptions {
+            now,
+            commitment: commitment.as_ref(),
+            ..SignRotationOptions::default()
+        };
+        let mut text = document.to_string();
+        for key in [*old, *new] {
+            text = match sign_room_key_rotation(&text, key, &options) {
+                Ok(signed) => signed.file,
+                // The signing code refuses a statement that breaks an earlier commitment, so a
+                // host that serves one is built by hand, over the same preimage.
+                Err(error) if error.code() == "rotation_commitment_mismatch" => {
+                    forge_last_signature(&text, key)
+                }
+                Err(error) => panic!("{error}"),
+            };
+        }
+        document = serde_json::from_str(&text).unwrap();
     }
+    let mut text = serde_json::to_string_pretty(&document).unwrap();
+    text.push('\n');
     text.into_bytes()
+}
+
+/// Add `key`'s signature to the newest statement of `text` without the signing code's checks.
+fn forge_last_signature(text: &str, key: &SealKey) -> String {
+    use agentciv_archive::issue::MlDsaRandomness;
+    use agentciv_archive::peer_list::PeerListSignature;
+    use agentciv_archive::room_key_rotation::{RoomKeyRotations, build_rotation_preimage};
+    let mut document: RoomKeyRotations = serde_json::from_str(text).unwrap();
+    let head = document.rotations.last().unwrap();
+    let preimage = build_rotation_preimage(&document, head, key.alg(), key.key_id());
+    let signature = key
+        .sign(preimage.as_bytes(), MlDsaRandomness::Hedged)
+        .unwrap();
+    document
+        .rotations
+        .last_mut()
+        .unwrap()
+        .signatures
+        .push(PeerListSignature {
+            alg: key.alg(),
+            key_id: key.key_id().to_owned(),
+            pubkey_b64: encode_base64(key.pubkey()),
+            signature_b64: encode_base64(&signature),
+        });
+    serde_json::to_string(&document).unwrap()
+}
+
+/// A complete rotation from `old` to `new` that commits to `next` as the following key.
+fn signed_rotation(
+    world: &str,
+    origin: &str,
+    old: &SealKey,
+    new: &SealKey,
+    next: &SealKey,
+) -> Vec<u8> {
+    signed_chain(
+        world,
+        origin,
+        &[(old, new, Some(commitment_to(world, origin, next)))],
+    )
 }
 
 fn rotation_descriptor(origin: &str, room_keys: Value) -> Value {
@@ -1048,7 +1126,8 @@ fn rotation_host(
         let document = served.get().expect("signed before any request");
         change(method, target, head, document).unwrap_or_else(|| correct(method, document))
     });
-    slot.set(signed_rotation(WORLD, &host.origin, &old, &new))
+    let next = test_key("next room");
+    slot.set(signed_rotation(WORLD, &host.origin, &old, &new, &next))
         .unwrap();
     (host, keys)
 }
@@ -1112,6 +1191,8 @@ fn a_correct_rotation_host_passes_every_case() {
     let chain = cases[2].evidence.as_ref().unwrap();
     assert_eq!(chain["last_sequence"], 1);
     assert_eq!(chain["pinned"], false);
+    assert_eq!(chain["prerotation"], "committed");
+    assert_eq!(chain["commitments_satisfied"], 0);
     assert_eq!(
         cases[3].evidence.as_ref().unwrap()["same_bytes_for"]
             .as_array()
@@ -1162,6 +1243,53 @@ fn each_rotation_fault_fails_its_own_case() {
     let cases = rotation_cases(&world, origin);
     assert_eq!(cases[1].status, CaseStatus::Failed);
     assert_eq!(cases[2].status, CaseStatus::Skipped);
+
+    // A rotation to a key the earlier statement did not commit to fails the chain case.
+    let (old, new, next, intruder) = (
+        test_key("old room"),
+        test_key("room"),
+        test_key("next room"),
+        test_key("intruder"),
+    );
+    for (to, detail) in [
+        (&next, None),
+        (
+            &intruder,
+            Some("room key rotations refused: rotation_commitment_mismatch"),
+        ),
+    ] {
+        let slot: Arc<std::sync::OnceLock<Vec<u8>>> = Arc::new(std::sync::OnceLock::new());
+        let served = Arc::clone(&slot);
+        let host = mock(move |method, _, _| correct(method, served.get().unwrap()));
+        let step_two = Some(commitment_to(WORLD, &host.origin, &old));
+        slot.set(signed_chain(
+            WORLD,
+            &host.origin,
+            &[
+                (&old, &new, Some(commitment_to(WORLD, &host.origin, &next))),
+                (&new, to, step_two),
+            ],
+        ))
+        .unwrap();
+        let cases = rotation_cases(
+            &rotation_descriptor(&host.origin, json!([room_key(to)])),
+            &host.origin,
+        );
+        let chain = cases
+            .iter()
+            .find(|case| case.id == "peers.rotations_chain")
+            .unwrap();
+        match detail {
+            None => {
+                assert_eq!(chain.status, CaseStatus::Passed, "{}", chain.detail);
+                assert_eq!(chain.evidence.as_ref().unwrap()["commitments_satisfied"], 1);
+            }
+            Some(detail) => assert_eq!(
+                (chain.status, chain.detail.as_str()),
+                (CaseStatus::Failed, detail)
+            ),
+        }
+    }
 
     // The chain must end at the descriptor's keys.
     let (host, _) = rotation_host(|_, _, _, _| None);

@@ -1338,6 +1338,7 @@ fn rotation_document(n: u32, world_id: &str, steps: &[Step<'_>]) -> String {
                 &text,
                 key,
                 &SignRotationOptions {
+                    commitment: None,
                     now: now(),
                     previous: None,
                     randomness: MlDsaRandomness::Hedged,
@@ -1530,6 +1531,157 @@ fn forged_cross_world_rolled_back_and_forked_rotations_are_refused() {
         rotation(&outcome.view, 0).code,
         Some("rotation_sequence_reused")
     );
+}
+
+/// One committed rotation step: the key set before, the set after, and the keys the statement
+/// commits to as the set after that, if any.
+type CommittedStep<'a> = (
+    &'a [&'a SealKey],
+    &'a [&'a SealKey],
+    Option<&'a [&'a SealKey]>,
+);
+
+/// A rotation document for `world` at room `n`'s origin whose statements start at `first`.
+/// Each step moves `from` to `to`, is signed by every key of both sets, and commits to
+/// `commit` when given. The signing code checks every earlier commitment it can see.
+fn committed_document(n: u32, world_id: &str, first: u64, steps: &[CommittedStep<'_>]) -> String {
+    use agentciv_archive::room_key_commitment::{CommitmentDigest, CommittedKey, commit_to_keys};
+    use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
+    let ids = |keys: &[&SealKey]| -> Vec<String> {
+        keys.iter().map(|key| key.key_id().to_owned()).collect()
+    };
+    let mut document = json!({
+        "rotations_version": "agentciv-room-key-rotations/0.1-draft",
+        "content_trust": "untrusted_room_key_statement",
+        "outside_systems": "not_granted",
+        "world_id": world_id,
+        "origin": origin(n),
+        "rotations": []
+    });
+    for (index, (from, to, commit)) in steps.iter().enumerate() {
+        let sequence = first + u64::try_from(index).unwrap();
+        document["rotations"].as_array_mut().unwrap().push(json!({
+            "sequence": sequence,
+            "issued_at": utc(now() - 10 * DAY + i64::try_from(sequence).unwrap() * DAY),
+            "previous_key_ids": ids(from),
+            "next_key_ids": ids(to),
+        }));
+        let commitment = commit.map(|keys| {
+            let keys: Vec<CommittedKey> = keys
+                .iter()
+                .map(|key| CommittedKey {
+                    alg: key.alg(),
+                    public_key_b64: encode_base64(key.pubkey()),
+                })
+                .collect();
+            commit_to_keys(CommitmentDigest::Sha256, world_id, &origin(n), &keys).unwrap()
+        });
+        let mut every: Vec<&SealKey> = from.to_vec();
+        every.extend(
+            to.iter()
+                .filter(|key| !from.iter().any(|old| old.key_id() == key.key_id())),
+        );
+        let mut text = document.to_string();
+        for key in every {
+            text = sign_room_key_rotation(
+                &text,
+                key,
+                &SignRotationOptions {
+                    commitment: commitment.as_ref(),
+                    now: now(),
+                    previous: None,
+                    randomness: MlDsaRandomness::Hedged,
+                },
+            )
+            .unwrap()
+            .file;
+        }
+        document = serde_json::from_str(&text).unwrap();
+    }
+    serde_json::to_string_pretty(&document).unwrap()
+}
+
+#[test]
+fn a_cached_commitment_stops_a_thief_holding_the_current_key() {
+    let old = room_key(0);
+    let new = key("0-rotated");
+    let next = key("0-committed-next");
+    let after = key("0-committed-after");
+    let thief = key("0-thief");
+    let names = [origin(1)];
+    let serve = |graph: &mut Graph, head: &SealKey, document: String| {
+        graph.set(discovery(0), rotating_descriptor(0, &[head]));
+        graph.set(
+            list_url(0),
+            sign(&draft(0, &names, 2, now() - DAY, now() + DAY), head, now()),
+        );
+        graph.set(rotations_url(0), document);
+    };
+    let mut graph = Graph::default();
+    graph.leaf(1);
+
+    // The operator rotates old to new and commits to `next`, kept offline.
+    let first = committed_document(0, &world(0), 1, &[(&[&old], &[&new], Some(&[&next]))]);
+    serve(&mut graph, &new, first);
+    let accepted = run(&pinned(0, &[&old]), &mut graph);
+    let status = rotation(&accepted.view, 0);
+    assert_eq!(status.outcome, "verified");
+    assert_eq!(status.prerotation.as_deref(), Some("committed"));
+    assert_eq!(status.commitments_satisfied, Some(0));
+    assert_eq!(status.prior_commitment_visible, Some(true));
+
+    // Whoever holds `new` serves a rotation to their own key, leaving statement 1 out. The
+    // cached statement 1 committed to `next`, so the reader refuses and keeps its cache.
+    let stolen = committed_document(0, &world(0), 2, &[(&[&new], &[&thief], Some(&[&thief]))]);
+    serve(&mut graph, &thief, stolen.clone());
+    let outcome = run_with(&config(&[0]), &accepted.cache, &mut graph);
+    let status = rotation(&outcome.view, 0);
+    assert_eq!(
+        (status.outcome, status.code),
+        ("refused", Some("rotation_commitment_mismatch"))
+    );
+    assert_eq!(
+        room(&outcome.view, 0).peer_list.code,
+        Some("untrusted_signer")
+    );
+    assert_eq!(outcome.cache, accepted.cache);
+    // Dropping the commitment does not help.
+    let dropped = committed_document(0, &world(0), 2, &[(&[&new], &[&thief], None)]);
+    serve(&mut graph, &thief, dropped);
+    let outcome = run_with(&config(&[0]), &accepted.cache, &mut graph);
+    assert_eq!(
+        rotation(&outcome.view, 0).code,
+        Some("rotation_commitment_dropped")
+    );
+    // A reader that pinned `new` by hand and kept nothing cannot see statement 1: it follows
+    // the thief, and the view says the earlier commitment was not visible.
+    serve(&mut graph, &thief, stolen);
+    let fresh = run(&pinned(0, &[&new]), &mut graph);
+    let status = rotation(&fresh.view, 0);
+    assert_eq!(status.outcome, "verified");
+    assert_eq!(status.prior_commitment_visible, Some(false));
+
+    // The operator's own rotation to the committed `next` verifies against the cache and moves
+    // the pins, and it commits again.
+    let honest = committed_document(
+        0,
+        &world(0),
+        1,
+        &[
+            (&[&old], &[&new], Some(&[&next])),
+            (&[&new], &[&next], Some(&[&after])),
+        ],
+    );
+    serve(&mut graph, &next, honest.clone());
+    let outcome = run_with(&config(&[0]), &accepted.cache, &mut graph);
+    let status = rotation(&outcome.view, 0);
+    assert_eq!(status.outcome, "verified", "{:?}", status.code);
+    assert_eq!(status.commitments_satisfied, Some(1));
+    assert_eq!(status.pins_moved, Some(true));
+    assert_eq!(room(&outcome.view, 0).peer_list.outcome, "verified");
+    let cached = outcome.cache.get(&origin(0)).unwrap();
+    assert_eq!(cached.rotations_utf8.as_deref(), Some(honest.as_str()));
+    assert_eq!(cached.pinned_key_ids, [next.key_id().to_owned()]);
 }
 
 #[test]
