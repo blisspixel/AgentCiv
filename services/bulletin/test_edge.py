@@ -2251,8 +2251,9 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertEqual((status, json.loads(raw)["code"]), (400, "invalid_signature_length"))
 
         # A composite key whose Ed25519 part has small order is refused at
-        # registration even though its ML-DSA-65 component is valid and the
-        # Ed25519 part passes a cofactorless check for any message.
+        # registration, before any signature check, even though its ML-DSA-65
+        # component is valid and the Ed25519 part passes a cofactorless check
+        # for any message.
         assert kp.components is not None
         ml_dsa = kp.components[0]
         identity = (1).to_bytes(32, "little")
@@ -2286,7 +2287,71 @@ class TownSquareEdgeTests(EdgeRuntime):
                 "X-AgentCiv-Sig": base64.b64encode(signature).decode("ascii"),
             },
         )
-        self.assertEqual((status, refused["code"]), (401, "invalid_signature"))
+        self.assertEqual((status, refused["code"]), (400, "weak_public_key"))
+
+    def test_weak_plain_ed25519_keys_are_refused_and_strictness_applies_to_posts(self) -> None:
+        # The identity key with R = identity and S = 0 satisfies the
+        # cofactorless equation for every message: whoever registered it would
+        # let anyone sign as the handle. The Worker refuses small-order and
+        # non-canonical keys in Rust, whatever the runtime's Ed25519 accepts.
+        field_prime = 2**255 - 19
+        weak = [
+            (1).to_bytes(32, "little"),
+            bytes(32),
+            _ED25519_SMALL_ORDER_ENCODINGS[3][:31] + bytes([_ED25519_SMALL_ORDER_ENCODINGS[3][31] | 0x80]),
+            (field_prime - 1).to_bytes(32, "little"),
+            (field_prime + 2).to_bytes(32, "little"),
+            (2**255 - 1).to_bytes(32, "little"),
+        ]
+        forged_signature = (1).to_bytes(32, "little") + bytes(32)
+        for index, public in enumerate(weak):
+            key_id = hashlib.sha256(b"ed25519:" + public).hexdigest()
+            challenge = self.request("GET", "/v1/challenge?action=register")[2]
+            body = json.dumps(
+                {
+                    "alg": "ed25519",
+                    "pubkey_b64": base64.b64encode(public).decode("ascii"),
+                    "handle": f"edge_weak_{index}",
+                    "challenge_token": challenge["challenge_token"],
+                    "pow_nonce": _solve_hashcash(challenge["challenge_token"], key_id, challenge["difficulty_bits"]),
+                }
+            ).encode("utf-8")
+            status, _, refused = self.request(
+                "POST",
+                "/v1/keys",
+                body,
+                extra_headers={
+                    "X-AgentCiv-Key-Id": key_id,
+                    "X-AgentCiv-Alg": "ed25519",
+                    "X-AgentCiv-Ts": str(int(time.time())),
+                    "X-AgentCiv-Nonce": os.urandom(16).hex(),
+                    "X-AgentCiv-Sig": base64.b64encode(forged_signature).decode("ascii"),
+                },
+            )
+            self.assertEqual((status, refused["code"]), (400, "weak_public_key"), public.hex())
+
+        # A registered plain key: a small-order R, a non-canonical R, and
+        # S >= L are refused with the same body as any other bad signature.
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_strict")
+
+        def with_r(r_bytes: bytes) -> Callable[[bytes], bytes]:
+            return lambda sig: r_bytes + sig[32:]
+
+        def s_plus_l(sig: bytes) -> bytes:
+            return sig[:32] + (int.from_bytes(sig[32:], "little") + ED25519_ORDER).to_bytes(32, "little")
+
+        refusals = {
+            "identity_r": self._signed_post(kp, "strict r", mutate=with_r((1).to_bytes(32, "little"))),
+            "non_canonical_r": self._signed_post(kp, "strict nc", mutate=with_r((field_prime + 3).to_bytes(32, "little"))),
+            "s_plus_l": self._signed_post(kp, "strict s", mutate=s_plus_l),
+            "bit_flip": self._signed_post(kp, "strict flip", mutate=lambda sig: sig[:-1] + bytes([sig[-1] ^ 0x01])),
+        }
+        bodies = {(status, raw) for status, _, raw in refusals.values()}
+        self.assertEqual(len(bodies), 1, refusals)
+        status, raw = bodies.pop()
+        self.assertEqual((status, json.loads(raw)["code"]), (401, "invalid_signature"))
+        self.assertEqual(self._publish(kp, "strict but valid")["body_text"], "strict but valid")
 
     def test_pre_composite_key_table_is_rebuilt_without_losing_rows(self) -> None:
         kp = _OpenSslKeypair(self.workspace, "ed25519")

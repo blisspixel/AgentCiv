@@ -104,6 +104,7 @@ pub enum TownSquareError {
     InvalidAlgorithm,
     InvalidBase64,
     InvalidPublicKeyLength,
+    WeakPublicKey,
     InvalidSignatureLength,
     InvalidKeyId,
     KeyIdMismatch,
@@ -159,6 +160,7 @@ impl TownSquareError {
             Self::InvalidAlgorithm
             | Self::InvalidBase64
             | Self::InvalidPublicKeyLength
+            | Self::WeakPublicKey
             | Self::InvalidSignatureLength
             | Self::InvalidKeyId
             | Self::KeyIdMismatch
@@ -213,6 +215,7 @@ impl TownSquareError {
             Self::InvalidAlgorithm => "invalid_algorithm",
             Self::InvalidBase64 => "invalid_base64",
             Self::InvalidPublicKeyLength => "invalid_public_key_length",
+            Self::WeakPublicKey => "weak_public_key",
             Self::InvalidSignatureLength => "invalid_signature_length",
             Self::InvalidKeyId => "invalid_key_id",
             Self::KeyIdMismatch => "key_id_mismatch",
@@ -608,6 +611,133 @@ pub fn validate_signature_b64(alg: Algorithm, sig_b64: &str) -> Result<Vec<u8>, 
         return Err(TownSquareError::InvalidSignatureLength);
     }
     Ok(decoded)
+}
+
+/// Decode 64 lowercase hex digits at compile time.
+const fn hex32(text: &str) -> [u8; 32] {
+    const fn nibble(digit: u8) -> u8 {
+        match digit {
+            b'0'..=b'9' => digit - b'0',
+            b'a'..=b'f' => digit - b'a' + 10,
+            _ => panic!("not a lowercase hex digit"),
+        }
+    }
+    let raw = text.as_bytes();
+    assert!(raw.len() == 64, "expected 64 hex digits");
+    let mut out = [0_u8; 32];
+    let mut index = 0;
+    while index < 32 {
+        out[index] = (nibble(raw[2 * index]) << 4) | nibble(raw[2 * index + 1]);
+        index += 1;
+    }
+    out
+}
+
+/// The Ed25519 group order L, little-endian.
+const ED25519_ORDER_LE: [u8; 32] =
+    hex32("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+
+/// The field prime p = 2^255 - 19, little-endian.
+const ED25519_FIELD_PRIME_LE: [u8; 32] =
+    hex32("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+
+/// Every 32-byte encoding, sign bit ignored, whose y coordinate reduced
+/// modulo p belongs to a point of order 1, 2, 4, or 8: y = 0, 1, p - 1, the
+/// two order-8 values, and the non-canonical y = p and p + 1. This is the
+/// libsodium blocklist, the same list the composite check in `cloudflare.rs`
+/// carries; `conformance/vectors/test_town_square_composite_vectors.py`
+/// checks both lists against curve arithmetic.
+pub const ED25519_SMALL_ORDER: [[u8; 32]; 7] = [
+    hex32("0000000000000000000000000000000000000000000000000000000000000000"),
+    hex32("0100000000000000000000000000000000000000000000000000000000000000"),
+    hex32("26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05"),
+    hex32("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a"),
+    hex32("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+    hex32("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+    hex32("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"),
+];
+
+/// Whether the little-endian 256-bit value `left` is less than `right`.
+fn le_less_than(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    for index in (0..32).rev() {
+        if left[index] != right[index] {
+            return left[index] < right[index];
+        }
+    }
+    false
+}
+
+/// Whether 32 bytes are an Ed25519 point encoding strict verification
+/// accepts as a public key or as `R`: canonical (y < p, RFC 8032 section
+/// 5.1.3) and not one of the eight small-order points under any sign bit.
+///
+/// This is a fixed byte comparison, independent of the runtime's Ed25519
+/// implementation. It does not decide whether y names a curve point at all;
+/// WebCrypto refuses such a key or `R` when it verifies, so a key that is
+/// not a point can register but never sign.
+pub fn ed25519_point_acceptable(encoding: &[u8]) -> bool {
+    let Ok(encoding) = <&[u8; 32]>::try_from(encoding) else {
+        return false;
+    };
+    let mut y = *encoding;
+    y[31] &= 0x7f;
+    le_less_than(&y, &ED25519_FIELD_PRIME_LE) && !ED25519_SMALL_ORDER.contains(&y)
+}
+
+/// What strict Ed25519 verification refuses beyond the verification
+/// equation: a public key or `R` that is non-canonical or of small order, or
+/// `S >= L`. `true` means the signature may go on to the equation.
+pub fn ed25519_strict_precheck(public_key: &[u8], signature: &[u8]) -> bool {
+    let Ok(signature) = <&[u8; 64]>::try_from(signature) else {
+        return false;
+    };
+    let mut s = [0_u8; 32];
+    s.copy_from_slice(&signature[32..]);
+    ed25519_point_acceptable(public_key)
+        && ed25519_point_acceptable(&signature[..32])
+        && le_less_than(&s, &ED25519_ORDER_LE)
+}
+
+/// The Ed25519 part of a key or signature for `alg`: all of a plain
+/// `ed25519` value, the tail of a composite, none for `ml-dsa-65`. `None`
+/// as well when the length is wrong for `alg`.
+fn ed25519_part(alg: Algorithm, bytes: &[u8], ed25519_len: usize, total: usize) -> Option<&[u8]> {
+    match alg {
+        Algorithm::MlDsa65 => None,
+        Algorithm::Ed25519 | Algorithm::Ed25519MlDsa65 if bytes.len() == total => {
+            Some(&bytes[total - ed25519_len..])
+        }
+        _ => Some(&[]),
+    }
+}
+
+/// Refuse at key registration a key whose Ed25519 part (all of an
+/// `ed25519` key, the last 32 bytes of an `ed25519+ml-dsa-65` key) is
+/// non-canonical or of small order: `400 weak_public_key`. A small-order key
+/// would let anyone sign for the handle. `ml-dsa-65` keys pass unchanged.
+pub fn validate_registered_public_key(
+    alg: Algorithm,
+    pubkey_bytes: &[u8],
+) -> Result<(), TownSquareError> {
+    match ed25519_part(alg, pubkey_bytes, ED25519_PUBKEY_LEN, alg.public_key_len()) {
+        None => Ok(()),
+        Some(part) if ed25519_point_acceptable(part) => Ok(()),
+        Some(_) => Err(TownSquareError::WeakPublicKey),
+    }
+}
+
+/// The strict Ed25519 precheck for any algorithm, run before the runtime
+/// verifier on every signed request: for `ed25519` and the Ed25519
+/// component of `ed25519+ml-dsa-65`, [`ed25519_strict_precheck`]; for
+/// `ml-dsa-65`, nothing. A key registered before the registration check
+/// existed is refused here too.
+pub fn strict_signature_precheck(alg: Algorithm, pubkey_bytes: &[u8], sig_bytes: &[u8]) -> bool {
+    let key = ed25519_part(alg, pubkey_bytes, ED25519_PUBKEY_LEN, alg.public_key_len());
+    let sig = ed25519_part(alg, sig_bytes, ED25519_SIG_LEN, alg.signature_len());
+    match (key, sig) {
+        (Some(key), Some(sig)) => ed25519_strict_precheck(key, sig),
+        _ => true,
+    }
 }
 
 fn full_fingerprint_bytes(alg: Algorithm, pubkey_bytes: &[u8]) -> [u8; 32] {
@@ -2269,6 +2399,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         now: i64,
     ) -> Result<KeyRecord, TownSquareError> {
         let pubkey_bytes = validate_public_key_b64(req.alg, &req.pubkey_b64)?;
+        validate_registered_public_key(req.alg, &pubkey_bytes)?;
         let derived_key_id = derive_key_id(req.alg, &pubkey_bytes);
         if !is_lower_hex(&req.key_id, 64) {
             return Err(TownSquareError::InvalidKeyId);

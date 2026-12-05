@@ -21,7 +21,7 @@ both components sign `M' = Prefix || Label || 0x00 || SHA-512(preimage)`, the
 ML-DSA-65 component with FIPS 204 `context = Label`. The composite public key
 is the ML-DSA-65 key followed by the Ed25519 key, and the signature is the
 ML-DSA-65 signature followed by the Ed25519 signature. Ed25519 is checked
-strictly: small-order public keys and `R` values and non-canonical `S` fail.
+strictly: small-order or non-canonical public keys and `R` values and non-canonical `S` fail.
 
 Ed25519 signatures are deterministic and always recomputed. ML-DSA-65 signing
 in `cryptography` is hedged, so `--write` keeps a stored signature while it
@@ -186,8 +186,15 @@ def ed25519_small_order(point: tuple[int, int]) -> bool:
     return point == (0, 1)
 
 
+def ed25519_canonical(encoding: bytes) -> bool:
+    """Whether 32 bytes encode y below p (RFC 8032 section 5.1.3); the sign bit is not part of y."""
+    return len(encoding) == 32 and int.from_bytes(encoding, "little") & ((1 << 255) - 1) < ED25519_P
+
+
 def ed25519_strict(public_key: bytes, signature: bytes) -> bool:
-    """What strict Ed25519 refuses beyond the equation: a small-order key or `R`, or `S >= L`."""
+    """What strict Ed25519 refuses beyond the equation: a non-canonical or small-order key or `R`, or `S >= L`."""
+    if not (ed25519_canonical(public_key) and ed25519_canonical(signature[:32])):
+        return False
     key_point = ed25519_decode(public_key)
     commitment = ed25519_decode(signature[:32])
     if key_point is None or ed25519_small_order(key_point):
@@ -230,11 +237,13 @@ def verify_composite(public_key: bytes, signature: bytes, message: bytes, constr
 
 
 def reference_verify(alg: str, public_key: bytes, signature: bytes, message: bytes) -> bool:
-    """The Worker's signature check: pure ML-DSA-65 with an empty context, the composite, or Ed25519.
+    """The Worker's signature check: strict Ed25519, pure ML-DSA-65 with an empty context, or the composite.
 
-    This reference applies strict Ed25519 to a pure `ed25519` key as well. The Worker applies its
-    strict checks only to the composite's Ed25519 component; a pure `ed25519` key keeps the
-    runtime's WebCrypto verification (docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md)."""
+    Like this reference, the Worker applies strict Ed25519 to a pure `ed25519` key and to the
+    composite's Ed25519 component: a small-order or non-canonical key or `R`, or `S >= L`, fails
+    before the runtime's WebCrypto check runs (`strict_signature_precheck` in
+    services/bulletin/src/town_square.rs; docs/EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md). The
+    Worker also refuses a small-order or non-canonical key at registration."""
     if alg == COMPOSITE:
         return verify_composite(public_key, signature, message)
     if alg == "ml-dsa-65":
