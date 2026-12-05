@@ -8,7 +8,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::{Store, StoreError, meta, put_meta, unix_to_rfc3339};
+use super::{Store, StoreError, meta, put_meta};
 
 pub const MAX_CHARTER_BYTES: usize = 65_536;
 
@@ -35,20 +35,7 @@ impl Store {
         charter: Option<(&[u8], &str)>,
     ) -> Result<bool, StoreError> {
         self.with_write(|conn| {
-            conn.execute_batch("BEGIN IMMEDIATE")
-                .map_err(|_| StoreError::Storage)?;
-            let outcome = sync_tx(conn, world_id, charter);
-            match outcome {
-                Ok(changed) => {
-                    conn.execute_batch("COMMIT")
-                        .map_err(|_| StoreError::Storage)?;
-                    Ok(changed)
-                }
-                Err(error) => {
-                    let _ = conn.execute_batch("ROLLBACK");
-                    Err(error)
-                }
-            }
+            super::operator::in_transaction(conn, |conn| sync_tx(conn, world_id, charter))
         })
     }
 
@@ -136,22 +123,6 @@ fn sync_tx(
         )
         .map_err(|_| StoreError::Storage)?;
     }
-    let now: i64 = conn
-        .query_row("SELECT unixepoch('now')", [], |row| row.get(0))
-        .map_err(|_| StoreError::Storage)?;
-    let timestamp = unix_to_rfc3339(now).ok_or(StoreError::Storage)?;
-    let sequence: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(|_| StoreError::Storage)?;
-    let id: String = conn
-        .query_row("SELECT 'event:' || lower(hex(randomblob(16)))", [], |row| {
-            row.get(0)
-        })
-        .map_err(|_| StoreError::Storage)?;
     let body = json!({"charter": {
         "sha256": next.as_ref().map(|(digest, _, _)| digest.clone()),
         "previous_sha256": previous,
@@ -159,25 +130,7 @@ fn sync_tx(
         "media_type": next.as_ref().map(|(_, _, media)| (*media).to_owned()),
         "byte_length": next.as_ref().map(|(_, bytes, _)| bytes.len())
     }});
-    let event = json!({
-        "protocol_version": "0.1-draft",
-        "type": "event",
-        "id": id,
-        "world": world_id,
-        "sequence": sequence,
-        "timestamp": timestamp,
-        "kind": "charter.changed",
-        "actor": null,
-        "body": body
-    });
-    let leaf = crate::merkle::encode_hex(&crate::merkle::sha256_bytes(body.to_string().as_bytes()));
-    // An empty actor column marks an operator event; `visible_to` shows it to every reader.
-    conn.execute(
-        "INSERT INTO events (sequence, id, actor, event_json, message_json, original_record_sha256) VALUES (?1, ?2, '', ?3, '{}', ?4)",
-        params![sequence, id, event.to_string(), leaf],
-    )
-    .map_err(|_| StoreError::Storage)?;
-    super::record_change(conn, sequence, "recorded", now)?;
+    let timestamp = super::operator::append(conn, world_id, "charter.changed", &body)?;
     let digest = next
         .as_ref()
         .map(|(digest, _, _)| digest.clone())

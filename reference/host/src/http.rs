@@ -46,6 +46,8 @@ pub struct App {
     pub peers: Option<Arc<ServedPeers>>,
     /// The verified room key rotation document, when one is configured.
     pub room_key_rotations: Option<Arc<ServedRotations>>,
+    /// Whether a `room_key.changed` event was ever recorded (`discovery.room_key_history`).
+    pub room_key_history: bool,
     pub clock: Clock,
     pub store: Store,
 }
@@ -157,6 +159,13 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
             capabilities.push(json!("discovery.room_key_rotations"));
         }
+    }
+    // `room_key.changed` events are read at the events endpoint; the capability tells a reader
+    // to look, and stays after the keys are removed. It adds no endpoint.
+    if app.room_key_history
+        && let Some(capabilities) = descriptor["capabilities"].as_array_mut()
+    {
+        capabilities.push(json!("discovery.room_key_history"));
     }
     if !app.signing_keys.is_empty() {
         let mut algorithms = Vec::new();

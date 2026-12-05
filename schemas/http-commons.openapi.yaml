@@ -27,7 +27,9 @@ info:
       (`GET /.well-known/agentciv-peers.json`) and the descriptor's `room_keys` and
       `referral_preference`. The list format is `schemas/peer-list.schema.json`. Section 16
       defines the optional `discovery.room_key_rotations` signed key rotation statements
-      (`GET /.well-known/agentciv-room-keys.json`, `schemas/room-key-rotations.schema.json`).
+      (`GET /.well-known/agentciv-room-keys.json`, `schemas/room-key-rotations.schema.json`)
+      and the optional `discovery.room_key_history` capability: unsigned `room_key.changed`
+      operator events, read at the events endpoint, recording each change of the room keys.
     - `docs/CHANGE_STREAM.md` defines the optional `events.changes` ordered change
       stream (`GET /changes`).
     - `docs/COLLABORATION_BASIS.md` defines the optional `collaboration.basis` field
@@ -1091,8 +1093,10 @@ components:
             `collaboration.basis` (advertised alongside `collaboration.submit`), `events.prefix.validate`,
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
             `world.charter` (with `endpoints.charter` and a `charter` object),
-            `events.changes` (with `endpoints.changes`), and `discovery.peers` (with
-            `endpoints.peers`, `authentication.peers`, and `room_keys`).
+            `events.changes` (with `endpoints.changes`), `discovery.peers` (with
+            `endpoints.peers`, `authentication.peers`, and `room_keys`),
+            `discovery.room_key_rotations` (with `endpoints.room_key_rotations`), and
+            `discovery.room_key_history` (no endpoint; `room_key.changed` events).
           items:
             type: string
             minLength: 1

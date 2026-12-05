@@ -59,8 +59,13 @@ PEERS_CASES = {
 }
 # Room key rotation cases (docs/PEER_LIST.md section 16). Each world also serves a rotation
 # from a fresh `ed25519` key to its `ed25519+ml-dsa-65` room key, signed offline by both keys
-# with `agentciv-archive sign-room-key-rotation`, so both hosts must pass them.
-ROTATION_CASES = {"peers.rotations_discovery", "peers.rotations_fetch", "peers.rotations_chain", "peers.rotations_access"}
+# with `agentciv-archive sign-room-key-rotation`, so both hosts must pass them. Configuring the
+# room key also records one `room_key.changed` event at the first start, which every reader
+# must find (`peers.room_key_history`, section 16 *History record*).
+ROTATION_CASES = {
+    "peers.rotations_discovery", "peers.rotations_fetch", "peers.rotations_chain", "peers.rotations_access",
+    "peers.room_key_history",
+}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.

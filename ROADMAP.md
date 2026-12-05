@@ -31,7 +31,7 @@ This page orders dependencies and evidence, not participants' purposes, and give
 
 | Item | Acceptance check | Depends on |
 | --- | --- | --- |
-| [#205](https://github.com/blisspixel/AgentCiv/issues/205) remaining discovery slices | A `room_key.changed` operator event; fetching from rooms on other machines; WebFinger and DNS-SD serving ([planned slices](docs/PEER_LIST.md)) | Signing and serving on both hosts and runner `peers.*` cases merged (#298, #302); the loopback-only reader client and signed room key rotation statements with optional pre-rotation commitments (section 16) are implemented and tested locally |
+| [#205](https://github.com/blisspixel/AgentCiv/issues/205) remaining discovery slices | Fetching from rooms on other machines; WebFinger and DNS-SD serving ([planned slices](docs/PEER_LIST.md)) | Signing and serving on both hosts and runner `peers.*` cases merged (#298, #302); the loopback-only reader client, signed room key rotation statements with optional pre-rotation commitments, and the unsigned `room_key.changed` history record (section 16, decision K) are implemented and tested locally, not released or deployed |
 | Composite signed requests on Town Square | The deployed runtime is shown to honor the ML-DSA `context` parameter as local `workerd` does; the Worker verifies `ed25519+ml-dsa-65`; `/v1/info` lists it only after a runtime self-check | Worker verification, self-check, and `/v1/info` `self_checks` implemented and tested in source, not deployed; a later deploy, then a GET of `/v1/info` |
 
 ## Operator-gated

@@ -584,7 +584,8 @@ fn start_loopback(
 #[test]
 fn the_public_runner_passes_every_peers_case_against_this_host() {
     use agentciv_conformance::{
-        CaseStatus, PEERS_CASES, ROOM_KEY_ROTATION_CASES, SigningSeeds, run_extended_signed,
+        CaseStatus, PEERS_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES, SigningSeeds,
+        run_extended_signed,
     };
     let directory = tempdir().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -605,7 +606,13 @@ fn the_public_runner_passes_every_peers_case_against_this_host() {
         .collect();
     assert_eq!(
         peers.iter().map(|case| case.id).collect::<Vec<_>>(),
-        [PEERS_CASES.as_slice(), ROOM_KEY_ROTATION_CASES.as_slice()].concat()
+        // The history case reads events beside `charter.history`, before the peer list cases.
+        [
+            ROOM_KEY_HISTORY_CASES.as_slice(),
+            PEERS_CASES.as_slice(),
+            ROOM_KEY_ROTATION_CASES.as_slice()
+        ]
+        .concat()
     );
     for case in &peers {
         assert_eq!(
@@ -618,7 +625,14 @@ fn the_public_runner_passes_every_peers_case_against_this_host() {
         assert!(case.required, "{}", case.id);
     }
     // The report says which request shapes were compared, including a valid signature.
-    let compared = peers[6].evidence.as_ref().unwrap()["same_bytes_for"].clone();
+    let compared = peers
+        .iter()
+        .find(|case| case.id == "peers.credential_independent")
+        .unwrap()
+        .evidence
+        .as_ref()
+        .unwrap()["same_bytes_for"]
+        .clone();
     assert_eq!(
         compared,
         json!([

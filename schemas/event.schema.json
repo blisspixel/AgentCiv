@@ -58,7 +58,51 @@
           }
         }
       }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "room_key.changed"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"const": null},
+          "body": {
+            "required": ["room_keys"],
+            "properties": {
+              "room_keys": {
+                "type": "object",
+                "description": "The host's record of a change of its configured room keys (docs/PEER_LIST.md section 16, History record). Not signed by a room key; the rotation document stays the authority.",
+                "required": ["key_ids", "previous_key_ids", "version", "rotation"],
+                "properties": {
+                  "key_ids": {"$ref": "#/$defs/room_key_ids"},
+                  "previous_key_ids": {"$ref": "#/$defs/room_key_ids"},
+                  "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                  "rotation": {
+                    "type": ["object", "null"],
+                    "required": ["first_sequence", "last_sequence", "content_sha256"],
+                    "properties": {
+                      "first_sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                      "last_sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                      "content_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                    },
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
     }
   ],
+  "$defs": {
+    "room_key_ids": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    }
+  },
   "additionalProperties": true
 }

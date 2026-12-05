@@ -422,14 +422,12 @@ fn run_authorized_cases(
         .map_err(|error| format!("authorized event request failed: {error}"))
         .and_then(|response| check_page(response, world_id))
         .and_then(|page| {
-            // A fresh world holds no participant records. It may hold operator
-            // `charter.changed` events (`world.charter`), which have no actor.
+            // A fresh world holds no participant records. It may hold operator events
+            // (`charter.changed`, `room_key.changed`), which have no actor.
             if page["has_more"] == false
-                && page["events"].as_array().is_some_and(|events| {
-                    events
-                        .iter()
-                        .all(|event| event["kind"] == "charter.changed" && event["actor"].is_null())
-                })
+                && page["events"]
+                    .as_array()
+                    .is_some_and(|events| events.iter().all(is_operator_event))
             {
                 Ok(page["next_cursor"]
                     .as_str()
@@ -1084,6 +1082,15 @@ fn run_extended_cases(
     peers::run_rotations(&peers_input, cases);
 }
 
+/// An operator event the host appends for its own configuration: `charter.changed`
+/// (`world.charter`) or `room_key.changed` (`discovery.room_key_history`). It has no actor.
+fn is_operator_event(event: &Value) -> bool {
+    matches!(
+        event["kind"].as_str(),
+        Some("charter.changed" | "room_key.changed")
+    ) && event["actor"].is_null()
+}
+
 fn expect_problem(response: Response, status: StatusCode, code: &str) -> Result<(), String> {
     if response.status() != status {
         return Err(format!(
@@ -1241,12 +1248,12 @@ fn check_pagination(
     }) {
         return Err("second page repeated an event from the first".to_owned());
     }
-    // Operator `charter.changed` events from a fresh `world.charter` world are not participant
-    // records; the 101 submitted messages must still all be covered.
+    // Operator events from a fresh world are not participant records; the 101 submitted
+    // messages must still all be covered.
     let operator = events_first
         .iter()
         .chain(events_second)
-        .filter(|event| event["kind"] == "charter.changed" && event["actor"].is_null())
+        .filter(|event| is_operator_event(event))
         .count();
     if first_ids.len() + events_second.len() != 101 + operator {
         return Err("pages did not cover the 101 recorded events".to_owned());
@@ -1335,6 +1342,9 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
         for id in COLLABORATION_CASES {
             cases.push(Case::skipped_optional(id, NO_COLLABORATION));
         }
+        // The room key history case reads events beside `charter.history`; it is reported, not
+        // dropped, when that section does not run.
+        cases.extend(ROOM_KEY_HISTORY_CASES.map(|id| Case::skipped_optional(id, NO_COLLABORATION)));
         return;
     }
     if !collaboration_auth_is_bearer(input.world) {
@@ -1347,6 +1357,11 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
             &COLLABORATION_CASES[1..],
             "collaboration authentication is not bearer",
         );
+        skip_ids(
+            cases,
+            &ROOM_KEY_HISTORY_CASES,
+            "collaboration authentication is not bearer",
+        );
         return;
     }
     let collaborate = match endpoint_url(input.discovery, input.world, "collaborate") {
@@ -1356,6 +1371,11 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
             skip_ids(
                 cases,
                 &COLLABORATION_CASES[1..],
+                "collaboration endpoint is not usable",
+            );
+            skip_ids(
+                cases,
+                &ROOM_KEY_HISTORY_CASES,
                 "collaboration endpoint is not usable",
             );
             return;
@@ -1403,6 +1423,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     boundaries::collaboration(input.world, &ctx, &submit, cases);
     references::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
+    peers::run_room_key_history(input.world, input.discovery, &ctx, cases);
     changes::run(input.world, input.discovery, &ctx, cases);
     basis::run(input.world, input.discovery, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {
@@ -2399,7 +2420,10 @@ mod race_recovery;
 mod references;
 mod retention;
 mod signature;
-pub use peers::{PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_ROTATION_CASES, run_peers_expiry};
+pub use peers::{
+    PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES,
+    run_peers_expiry,
+};
 pub use retention::run_retention;
 pub use signature::{EXPIRED_NOT_AFTER, SIGNATURE_CASES, SigningSeeds};
 mod revisions;

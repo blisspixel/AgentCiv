@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::signature::{self, SignatureAlg};
+use crate::store::RotationLink;
 
 /// Path of the served list on the discovery origin.
 pub const PEERS_PATH: &str = "/.well-known/agentciv-peers.json";
@@ -267,10 +268,11 @@ pub struct RotationExpectation<'a> {
 /// Verify a rotation document with the shared verifier, as the host checks its own: bound to
 /// its world and origin, ending at its configured room keys, and not dated in the future. The
 /// host pins nothing and keeps no earlier document; pins and rollback are a reader's checks.
+/// Returns the verified statements, oldest first, as a `room_key.changed` event cites them.
 pub fn verify_rotations(
     bytes: &[u8],
     expected: &RotationExpectation<'_>,
-) -> Result<u64, RotationError> {
+) -> Result<Vec<RotationLink>, RotationError> {
     verify_room_key_rotations_bytes(
         bytes,
         &RotationOptions {
@@ -285,7 +287,24 @@ pub fn verify_rotations(
             unavailable: expected.unavailable,
         },
     )
-    .map(|report| report.last_sequence)
+    .map(|report| {
+        report
+            .statements
+            .into_iter()
+            .map(|statement| {
+                let ordered = |mut ids: Vec<String>| {
+                    ids.sort_unstable();
+                    ids
+                };
+                RotationLink {
+                    sequence: statement.sequence,
+                    previous_key_ids: ordered(statement.previous_key_ids),
+                    next_key_ids: ordered(statement.next_key_ids),
+                    content_sha256: statement.content_sha256,
+                }
+            })
+            .collect()
+    })
 }
 
 /// A verified rotation document held in memory: the operator file's exact bytes. It has no
@@ -295,8 +314,8 @@ pub struct ServedRotations {
     pub bytes: Bytes,
     /// Quoted SHA-256 of the file bytes.
     pub etag: String,
-    /// The newest statement's sequence.
-    pub last_sequence: u64,
+    /// The verified statements, oldest first; the last one ends at the configured room keys.
+    pub links: Vec<RotationLink>,
 }
 
 impl ServedRotations {
@@ -309,12 +328,12 @@ impl ServedRotations {
                     .read_to_end(&mut bytes)
             })
             .map_err(|_| "room key rotations file could not be read".to_owned())?;
-        let last_sequence = verify_rotations(&bytes, expected)
+        let links = verify_rotations(&bytes, expected)
             .map_err(|refusal| format!("room key rotations refused: {}", refusal.code()))?;
         Ok(Self {
             etag: format!("\"{}\"", hex(&Sha256::digest(&bytes))),
             bytes: Bytes::from(bytes),
-            last_sequence,
+            links,
         })
     }
 }
