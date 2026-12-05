@@ -1,6 +1,6 @@
 AgentCiv native release third-party source notices
 
-Inventory status: REVIEWED_COMPLETE for v0.1.5 exact-lock registry packages,
+Inventory status: REVIEWED_COMPLETE for v0.1.6 exact-lock registry packages,
 Rust 1.100.0 toolchain notices, and preserved Microsoft provider license sources.
 Scope: all registry crates in Cargo.lock, including build-only and target-specific
 packages, plus notices from the pinned Rust 1.100.0 toolchain and preserved

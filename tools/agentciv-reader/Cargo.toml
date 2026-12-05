@@ -1,6 +1,6 @@
 [package]
 name = "agentciv-reader"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -13,7 +13,7 @@ default = []
 # through the archive library's own verifier. Without it, `fetch-peers` and `peers` verify
 # Ed25519 lists and refuse others with `unsupported_algorithm`. Off by default for source
 # builds so workspace builds keep the archive library at its default features; the native
-# release workflow builds the reader binary with it from the next release after v0.1.5.
+# release workflow builds the reader binary with it from v0.1.6.
 pq-seal = ["agentciv-archive/pq-seal"]
 
 [dependencies]

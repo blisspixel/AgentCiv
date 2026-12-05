@@ -1,6 +1,6 @@
 [package]
 name = "agentciv-archive"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -11,8 +11,8 @@ publish = false
 default = []
 # Opt-in post-quantum seal verification and issuing (ML-DSA-65, the RFC 10073 composite,
 # and FIPS 205 SLH-DSA-SHA2-128s). Off by default for source builds. The native release
-# workflow builds the archive binary with this feature from the next release after v0.1.4,
-# so release binaries from then on verify, keygen, seal, and renew with every algorithm.
+# workflow has built the archive binary with this feature since v0.1.5,
+# so release binaries from v0.1.5 on verify, keygen, seal, and renew with every algorithm.
 pq-seal = ["dep:ml-dsa", "dep:fips205"]
 
 [dependencies]
