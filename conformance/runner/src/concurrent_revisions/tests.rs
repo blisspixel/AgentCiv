@@ -352,7 +352,7 @@ fn public_concurrent_cases_detect_distinct_faults_and_keep_required_dependents()
 }
 
 #[test]
-fn missing_peer_fails_before_requests_and_keeps_all_case_rows() {
+fn missing_peer_is_untested_before_requests_and_keeps_all_case_rows() {
     let client = Client::builder()
         .timeout(Duration::from_millis(100))
         .build()
@@ -363,11 +363,7 @@ fn missing_peer_fails_before_requests_and_keeps_all_case_rows() {
     let mut cases = Vec::new();
     run(&ctx, &mut cases);
     assert_eq!(cases.len(), 3);
-    assert_eq!(cases[0].status, CaseStatus::Failed);
-    assert!(cases[0].detail.contains("distinct writing peer"));
-    assert!(
-        cases[1..]
-            .iter()
-            .all(|case| case.required && case.status == CaseStatus::Skipped)
-    );
+    assert!(cases.iter().all(|case| case.required
+        && case.status == CaseStatus::Skipped
+        && case.detail == MISSING_PEER));
 }

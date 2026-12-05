@@ -143,11 +143,11 @@ fn hidden_cases_skip_only_for_member_visibility_and_require_a_peer() {
     );
     cases.clear();
     run_hidden_cases(&context("addressed", &client, &url), &mut cases);
-    assert!(
-        cases
-            .iter()
-            .all(|case| case.status == CaseStatus::Failed && case.required)
-    );
+    // Without a peer the cases stay required and are reported as not tested.
+    assert_eq!(cases.len(), 5);
+    assert!(cases.iter().all(|case| case.status == CaseStatus::Skipped
+        && case.required
+        && case.detail == MISSING_PEER));
 }
 
 #[test]

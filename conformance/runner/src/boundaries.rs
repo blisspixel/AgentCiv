@@ -241,7 +241,7 @@ fn precedence(
 }
 
 fn retry_namespace(ctx: &CollaborationRun<'_>, submit: &Url) -> Result<(), String> {
-    let peer = ctx.peer.ok_or("retry namespace needs the writing peer")?;
+    let peer = ctx.peer.ok_or(MISSING_PEER)?;
     let peer_record = artifact_submission(
         ctx.world_id,
         peer.principal,

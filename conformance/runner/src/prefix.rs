@@ -171,11 +171,13 @@ fn exercise(ctx: &CollaborationRun<'_>, cases: &mut Vec<Case>) -> Result<(), Str
     }
     cursor = result["next_cursor"].as_str().map(str::to_owned);
     cases.push(Case::passed(IDS[1]));
-    if ctx.visibility == "members" || ctx.peer.is_none() {
+    if ctx.visibility == "members" {
         cases.push(Case::skipped_optional(
             IDS[2],
             "this setup has no hidden peer event",
         ));
+    } else if ctx.peer.is_none() {
+        cases.push(Case::skipped(IDS[2], MISSING_PEER));
     } else {
         let peer = ctx.peer.as_ref().ok_or("peer missing")?;
         let hidden = artifact_submission(

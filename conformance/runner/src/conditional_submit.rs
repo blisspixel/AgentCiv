@@ -237,11 +237,13 @@ fn exercise(ctx: &CollaborationRun<'_>, submit: &Url, cases: &mut Vec<Case>) -> 
     cases.push(Case::passed(IDS[4]));
 
     // Hidden-only append must not conflict when visibility restricts peer activity.
-    if ctx.visibility == "members" || ctx.peer.is_none() {
+    if ctx.visibility == "members" {
         cases.push(Case::skipped_optional(
             IDS[5],
             "this setup has no hidden peer event",
         ));
+    } else if ctx.peer.is_none() {
+        cases.push(Case::skipped(IDS[5], MISSING_PEER));
     } else {
         let (fresh_sha, fresh_cursor) = latest_prefix(ctx)?;
         let peer = ctx.peer.as_ref().ok_or("peer missing")?;
