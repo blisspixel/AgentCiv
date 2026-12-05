@@ -247,13 +247,25 @@ def _strict_b64(text: object) -> bytes:
     return decoded
 
 
+class _DuplicateMember(ValueError):
+    """A JSON object names one member twice."""
+
+
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse a repeated member, as the Rust key file reader does, instead of keeping the last."""
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise _DuplicateMember("duplicate member")
+    return document
+
+
 def parse_key_file(text: str) -> RequestKey:
     """Parse an `agentciv-archive keygen` key file and check it describes one request key."""
     if len(text.encode("utf-8")) > MAX_KEY_FILE_BYTES:
         raise SigningError("key_file_too_large")
     try:
-        document = json.loads(text)
-    except json.JSONDecodeError as error:
+        document = json.loads(text, object_pairs_hook=_unique_members)
+    except (json.JSONDecodeError, _DuplicateMember) as error:
         raise SigningError("invalid_key_file") from error
     names = {"key_file_version", "alg", "key_id", "created_at", "pubkey_b64", "private_key_b64"}
     if not isinstance(document, dict) or set(document) != names or document["key_file_version"] != KEY_FILE_VERSION:
@@ -299,7 +311,8 @@ def _check(method: str, origin: str, world: str, target: str, ts: int, nonce: st
         raise SigningError("invalid_world")
     if not is_request_target(target):
         raise SigningError("invalid_target")
-    if not 0 <= ts <= MAX_TIMESTAMP:
+    # `bool` is an `int` subclass and `float` formats with a point; neither is a timestamp.
+    if type(ts) is not int or not 0 <= ts <= MAX_TIMESTAMP:
         raise SigningError("invalid_timestamp")
     if not _is_lower_hex(nonce, 32):
         raise SigningError("invalid_nonce")
