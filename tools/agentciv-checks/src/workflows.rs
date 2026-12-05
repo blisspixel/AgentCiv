@@ -501,7 +501,7 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     let ci = fs::read_to_string(&ci_path)?;
     // The latest cargo-deny release, built from its own lock file. A frozen
     // `--version` would stop the gate from reading newer advisory formats.
-    if !Regex::new(r"(?m)cargo install cargo-deny --locked[ \t]*$")?.is_match(&ci) {
+    if !Regex::new(r"(?m)cargo install cargo-deny --locked[ \t]*\r?$")?.is_match(&ci) {
         issues.push(format!(
             "{}: install the latest cargo-deny release with `cargo install cargo-deny --locked` and no `--version` pin",
             ci_path.display()
@@ -800,6 +800,18 @@ mod tests {
         assert!(issues[0].contains("[advisories]"));
         assert!(issues[1].contains("latest cargo-deny"));
         assert!(issues[2].contains("check advisories"));
+    }
+
+    #[test]
+    fn advisory_gate_accepts_a_crlf_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir.path(),
+            "[advisories]\r\n",
+            &GATE_CI.replace('\n', "\r\n"),
+        );
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
