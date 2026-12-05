@@ -340,12 +340,20 @@ fn encrypted_at_rest() -> Value {
 
 fn hybrid_suite() -> Value {
     json!({"name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519", "id": "0x004f",
-        "pq_confidentiality": true, "pq_authentication": false, "codepoint": "provisional"})
+        "draft_id": "0x0010", "pq_confidentiality": true, "pq_authentication": false,
+        "codepoint": "provisional"})
+}
+
+fn mldsa65_suite() -> Value {
+    json!({"name": "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65", "id": "0x0051",
+        "draft_id": "0x0021", "pq_confidentiality": true, "pq_authentication": true,
+        "codepoint": "provisional"})
 }
 
 fn classical_suite() -> Value {
     json!({"name": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "id": "0x0001",
-        "pq_confidentiality": false, "pq_authentication": false, "codepoint": "rfc9420"})
+        "draft_id": "0x0001", "pq_confidentiality": false, "pq_authentication": false,
+        "codepoint": "rfc9420"})
 }
 
 fn pair(a: &str, b: &str) -> (String, String) {
@@ -647,7 +655,10 @@ fn three_processes_create_add_join_send_receive_remove_and_leave() {
         let raw = fs::read(actor.sealed()).expect("sealed state");
         let seed = state["seed_b64"].as_str().expect("seed");
         assert!(!contains(&raw, seed.as_bytes()));
-        assert!(!contains(&raw, actor.name.as_bytes()));
+        // The principal as readable state would hold it: a JSON string. The bare three-byte
+        // name `bob` can turn up by chance in random ciphertext of this size, failing the test.
+        let quoted = format!("\"{}\"", actor.name);
+        assert!(!contains(&raw, quoted.as_bytes()));
         for entry in state["storage"].as_array().expect("storage") {
             let value = entry[1].as_str().expect("value");
             assert!(value.len() < 24 || !contains(&raw, value.as_bytes()));
@@ -672,7 +683,10 @@ fn the_suite_is_chosen_per_group_and_never_mixed() {
             extra.extend(["--group-id", GROUP]);
         }
         let refused = alice.fails(command, &extra, "unsupported_ciphersuite");
-        assert_eq!(refused["supported"], json!(["hybrid", "classical"]));
+        assert_eq!(
+            refused["supported"],
+            json!(["hybrid", "mldsa65", "classical"])
+        );
     }
     assert_eq!(alice.ok("show", &[])["group"], Value::Null);
     // --suite belongs to the two commands that choose one.
@@ -714,6 +728,282 @@ fn the_suite_is_chosen_per_group_and_never_mixed() {
     );
     alice.assert_nothing_private_was_printed();
     bob.assert_nothing_private_was_printed();
+}
+
+#[test]
+fn an_ml_dsa_group_signs_every_mls_message_with_ml_dsa_and_still_attests() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    let mut carol = Actor::new(root.path(), "carol");
+    alice.init(&relay);
+    bob.init(&relay);
+    carol.init(&relay);
+
+    let group = alice.ok("create-group", &["--group-id", GROUP, "--suite", "mldsa65"]);
+    assert_eq!(group["group"]["ciphersuite"], mldsa65_suite());
+    // A hybrid KeyPackage cannot join an ML-DSA group, and is spent.
+    bob.ok("publish-key-package", &[]);
+    alice.fails("add", &["--principal", "bob"], "ciphersuite_mismatch");
+    let published = bob.ok("publish-key-package", &["--suite", "mldsa65"]);
+    assert_eq!(published["ciphersuite"], mldsa65_suite());
+    alice.ok("add", &["--principal", "bob"]);
+    let joined = bob.ok("join", &[]);
+    assert_eq!(joined["group"]["ciphersuite"], mldsa65_suite());
+    // The application-layer attestation still binds each member's long-term key and pins it.
+    assert_eq!(
+        Actor::kinds(&alice.ok("receive", &[])),
+        vec!["pq_attestation"]
+    );
+    alice.ok("send", &["--text", "signed with ML-DSA-65"]);
+    let received = bob.ok("receive", &[]);
+    assert_eq!(
+        Actor::texts(&received),
+        vec![pair("alice", "signed with ML-DSA-65")]
+    );
+    // A third member, a key update, and a removal all run under ML-DSA-65 signatures.
+    carol.ok("publish-key-package", &["--suite", "mldsa65"]);
+    alice.ok("add", &["--principal", "carol"]);
+    carol.ok("join", &[]);
+    bob.ok("receive", &[]);
+    alice.ok("receive", &[]);
+    bob.ok("update", &[]);
+    alice.ok("receive", &[]);
+    carol.ok("receive", &[]);
+    alice.ok("remove", &["--principal", "carol"]);
+    let after = bob.ok("receive", &[]);
+    assert_eq!(after["group"]["members"], json!(["alice", "bob"]));
+    bob.ok("send", &["--text", "after the removal"]);
+    assert_eq!(
+        Actor::texts(&alice.ok("receive", &[])),
+        vec![pair("bob", "after the removal")]
+    );
+    alice.assert_nothing_private_was_printed();
+    bob.assert_nothing_private_was_printed();
+}
+
+/// Fixtures written by the client at commit `43790ae` (`openmls` 0.9.2,
+/// `openmls_libcrux_crypto` 0.4.0) with its own `agentciv-mls` binary against a loopback relay,
+/// before this crate moved to `openmls` 0.10. Test-only identities: the seeds and keys inside
+/// protect nothing.
+///
+/// - `alice-hybrid-group.state.sealed`: Alice's encrypted state after creating a hybrid group,
+///   adding Bob, receiving his attestation, and sending one message (passphrase below).
+/// - `dave-key-package.state.json`: Dave's unencrypted state after publishing one hybrid
+///   KeyPackage, so it holds that KeyPackage's private keys.
+/// - `carol-hybrid.key-package.json`: the relay record of a hybrid KeyPackage Carol published.
+const OPENMLS_0_9_FIXTURES: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/openmls-0.9.2");
+const OPENMLS_0_9_PASSPHRASE: &str = "test-only fixture passphrase 0.9";
+const OPENMLS_0_9_DIGESTS: [(&str, &str); 3] = [
+    (
+        "alice-hybrid-group.state.sealed",
+        "c34fa74ea96507627425ad9c6ad52efbf5d25e5376997e2d97feafa7f4790bfa",
+    ),
+    (
+        "dave-key-package.state.json",
+        "73bc379a3b2d98a04fd3f7b1ad89428f84c1ad894a9c665ade04aec9e8371be1",
+    ),
+    (
+        "carol-hybrid.key-package.json",
+        "5cd1c54ee831707e9e10347d38000f0789eb8e755685720338bbea1085602f03",
+    ),
+];
+
+fn fixture(name: &str) -> Vec<u8> {
+    let bytes = fs::read(Path::new(OPENMLS_0_9_FIXTURES).join(name)).expect("fixture");
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let expected = OPENMLS_0_9_DIGESTS
+        .iter()
+        .find(|(file, _)| *file == name)
+        .expect("listed fixture")
+        .1;
+    assert_eq!(digest, expected, "{name} is not the frozen fixture");
+    bytes
+}
+
+/// A private state directory holding one fixture file under `file`.
+fn fixture_dir(root: &Path, name: &str, fixture_name: &str, file: &str) -> PathBuf {
+    let dir = root.join(name);
+    fs::create_dir(&dir).expect("dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+    private_file(&dir.join(file), &fixture(fixture_name));
+    dir
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_join_works() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+
+    // Encrypted 0.9 state: every command that reads it gets the same receipt, and the file is
+    // left exactly as it was. No fallback reads the old group.
+    let old = fixture_dir(
+        root.path(),
+        "alice-0.9",
+        "alice-hybrid-group.state.sealed",
+        "state.sealed",
+    );
+    let before = fs::read(old.join("state.sealed")).expect("state");
+    let old_dir = old.to_str().expect("utf-8");
+    for args in [
+        vec!["show"],
+        vec!["receive"],
+        vec!["send", "--text", "after the upgrade"],
+        vec!["attest"],
+        vec!["update"],
+        vec!["publish-key-package"],
+        vec!["rekey-state"],
+        vec!["migrate-state"],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", old_dir]);
+        let (status, document) = mls_with(&full, Some(OPENMLS_0_9_PASSPHRASE), b"");
+        assert_eq!(status, 1, "{args:?}: {document}");
+        assert_eq!(
+            document,
+            json!({"outcome": "failed", "code": "state_incompatible",
+                "mls_engine": "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1",
+                "state_changed": false,
+                "next": "init a new identity in a new state directory, publish a KeyPackage, \
+                    and be added again; this build cannot read the earlier group"}),
+            "{args:?}"
+        );
+        assert_eq!(fs::read(old.join("state.sealed")).expect("state"), before);
+        assert_eq!(listing(&old), ["lock", "state.sealed"]);
+    }
+    // The library reports the same, and a wrong passphrase is still a decryption failure.
+    assert_eq!(
+        Participant::open(
+            &old,
+            Protection::Encrypted(
+                Passphrase::new(OPENMLS_0_9_PASSPHRASE.as_bytes().to_vec()).expect("passphrase")
+            )
+        )
+        .err(),
+        Some(Failure::Store(StoreError::Incompatible))
+    );
+    assert_eq!(
+        Participant::open(&old, protection()).err(),
+        Some(Failure::Store(StoreError::DecryptFailed))
+    );
+
+    // Unencrypted 0.9 state is refused the same way, and migrate-state encrypts nothing.
+    let plain = fixture_dir(
+        root.path(),
+        "dave-0.9",
+        "dave-key-package.state.json",
+        "state.json",
+    );
+    let plain_before = fs::read(plain.join("state.json")).expect("state");
+    let plain_dir = plain.to_str().expect("utf-8");
+    let (status, document) = mls_with(
+        &[
+            "show",
+            "--state-dir",
+            plain_dir,
+            "--insecure-plaintext-state",
+        ],
+        None,
+        b"",
+    );
+    assert_eq!(
+        (status, &document["code"]),
+        (1, &json!("state_incompatible"))
+    );
+    let (status, document) = mls_with(
+        &["migrate-state", "--state-dir", plain_dir],
+        Some(PASSPHRASE),
+        b"",
+    );
+    assert_eq!(
+        (status, &document["code"]),
+        (1, &json!("state_incompatible"))
+    );
+    assert_eq!(
+        fs::read(plain.join("state.json")).expect("state"),
+        plain_before
+    );
+    assert_eq!(listing(&plain), ["lock", "state.json"]);
+
+    // A 0.9 hybrid KeyPackage names the same suite and still carries a valid signature, but it is
+    // refused before it can be added, and the group does not move.
+    let record: Value =
+        serde_json::from_slice(&fixture("carol-hybrid.key-package.json")).expect("record");
+    assert_eq!(record["ciphersuite"], hybrid_suite()["name"]);
+    let old_key_package =
+        decode_base64(record["blob_b64"].as_str().expect("blob")).expect("base64");
+    let checker = Member::new("checker", [7; 32]).expect("member");
+    assert_eq!(
+        checker
+            .validate_key_package(&old_key_package, "carol", Suite::Hybrid)
+            .err(),
+        Some(ClientError::IncompatibleKeyPackage)
+    );
+    let mut alice = Actor::new(root.path(), "alice");
+    alice.init(&relay);
+    alice.ok("create-group", &["--group-id", GROUP]);
+    relay
+        .client()
+        .publish_key_package("kp-from-0-9", "carol", Suite::Hybrid, &old_key_package)
+        .expect("publish the old KeyPackage");
+    let refused = alice.fails("add", &["--principal", "carol"], "key_package_incompatible");
+    assert_eq!(
+        refused["next"],
+        "the peer publishes a KeyPackage from an upgraded client"
+    );
+    let shown = alice.ok("show", &[]);
+    assert_eq!(shown["group"]["epoch"], 0);
+    assert_eq!(shown["group"]["members"], json!(["alice"]));
+    assert_eq!(shown["pending_commit"], Value::Null);
+
+    // A fresh identity in a new directory joins with explicit current authorization: Alice adds
+    // it from a KeyPackage it publishes now, and it verifies Alice before sending.
+    let mut carol = Actor::new(root.path(), "carol");
+    carol.init(&relay);
+    carol.ok("publish-key-package", &[]);
+    alice.ok("add", &["--principal", "carol"]);
+    let joined = carol.ok("join", &[]);
+    assert_eq!(joined["group"]["members"], json!(["alice", "carol"]));
+    assert_eq!(
+        Actor::kinds(&alice.ok("receive", &[])),
+        vec!["pq_attestation"]
+    );
+    alice.ok("send", &["--text", "welcome back"]);
+    assert_eq!(
+        Actor::texts(&carol.ok("receive", &[])),
+        vec![pair("alice", "welcome back")]
+    );
+    // The fresh state records the engine that wrote it.
+    let state = carol.state_file();
+    assert_eq!(state["format"], "agentciv-mls-state/0.2");
+    assert_eq!(
+        state["mls_engine"],
+        "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1"
+    );
 }
 
 #[cfg(unix)]
@@ -959,7 +1249,8 @@ fn oversize_input_and_an_unreachable_or_read_only_relay_fail_with_fixed_codes() 
         let text = String::from_utf8_lossy(&help.stdout).into_owned();
         assert!(help.status.success());
         assert!(text.contains("Post-quantum member authentication (--pq-auth, default required)"));
-        assert!(text.contains("Provisional code point 0x004f"));
+        assert!(text.contains("openmls 0.10.0-rc.1's provisional code points"));
+        assert!(text.contains("(0x004f and 0x0051"));
         assert!(text.contains("loopback"));
     }
 

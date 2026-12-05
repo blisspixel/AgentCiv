@@ -4,7 +4,7 @@
   "serialNumber": "urn:uuid:f8882174-7a34-4a52-8648-0a67dfc88bfd",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-04T00:00:00Z",
+    "timestamp": "2026-12-05T00:00:00Z",
     "component": {
       "type": "application",
       "bom-ref": "agentciv",
@@ -2399,7 +2399,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-aes-128-gcm",
       "name": "AES-128-GCM",
-      "description": "Both MLS client suites, 0x004F and 0x0001.",
+      "description": "MLS client suites 0x004F and 0x0001.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2438,7 +2438,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-sha-256",
       "name": "SHA-256",
-      "description": "Both MLS client suites, 0x004F and 0x0001.",
+      "description": "MLS client suites 0x004F and 0x0001.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2476,7 +2476,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-ed25519",
       "name": "Ed25519",
-      "description": "Credentials in both MLS client suites, 0x004F and 0x0001; MLS authentication is classical.",
+      "description": "Credentials and leaf signatures in MLS client suites 0x004F and 0x0001; MLS authentication there is classical.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2515,7 +2515,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-ml-kem-768",
       "name": "ML-KEM-768",
-      "description": "FIPS 203 ML-KEM-768, the lattice half of X-Wing in the MLS client's hybrid suite 0x004F (libcrux-kem 0.0.9).",
+      "description": "FIPS 203 ML-KEM-768: the lattice half of X-Wing in the hybrid suite 0x004F (libcrux-kem 0.0.11), and the whole KEM of the pure post-quantum suite 0x0051 (libcrux-ml-kem 0.0.12).",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2556,7 +2556,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-x-wing",
       "name": "X-Wing",
-      "description": "X-Wing draft-06 hybrid KEM (ML-KEM-768 + X25519), HPKE KEM 0x647a in hpke-rs 0.7.0; the KEM of the MLS client's default suite 0x004F.",
+      "description": "X-Wing draft-06 hybrid KEM (ML-KEM-768 + X25519), HPKE KEM 0x647a in hpke-rs 0.8.1; the KEM of the MLS client's default suite 0x004F.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2631,7 +2631,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:mls-suite-0x004f",
       "name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
-      "description": "Default MLS client suite under openmls 0.9.2's provisional code point 0x004F (draft-ietf-mls-pq-ciphersuites-08 requests 0x0010 from IANA). Hybrid key establishment, classical Ed25519 authentication; not interoperable.",
+      "description": "Default MLS client suite under openmls 0.10.0-rc.1's provisional code point 0x004F (draft-ietf-mls-pq-ciphersuites-08 requests 0x0010 from IANA). Hybrid key establishment, classical Ed25519 authentication; not interoperable.",
       "cryptoProperties": {
         "assetType": "protocol",
         "protocolProperties": {
@@ -2655,6 +2655,161 @@
         {
           "name": "agentciv:class",
           "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-aes-256-gcm",
+      "name": "AES-256-GCM",
+      "description": "MLS client suite 0x0051.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "algorithmFamily": "AES",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.1.46"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "symmetric"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-sha-384",
+      "name": "SHA-384",
+      "description": "MLS client suite 0x0051: transcript hash and HKDF-SHA384.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "algorithmFamily": "SHA-2",
+          "parameterSetIdentifier": "384",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "digest"
+          ]
+        },
+        "oid": "2.16.840.1.101.3.4.2.2"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hash"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "FIPS 204 ML-DSA-65 credentials and leaf signatures in the opt-in MLS client suite 0x0051, empty context; signed through agentciv-archive (ml-dsa 0.1.2, hedged), verified by openmls_libcrux_crypto (libcrux-ml-dsa 0.0.12).",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:mls-suite-0x0051",
+      "name": "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65",
+      "description": "Opt-in pure post-quantum MLS client suite under openmls 0.10.0-rc.1's provisional code point 0x0051 (draft-ietf-mls-pq-ciphersuites-08 requests 0x0021 from IANA). Post-quantum key establishment and authentication with no classical component; not interoperable.",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "draft-ietf-mls-pq-ciphersuites",
+          "cryptoRefArray": [
+            "crypto:mls-ml-kem-768",
+            "crypto:mls-aes-256-gcm",
+            "crypto:mls-sha-384",
+            "crypto:mls-ml-dsa-65"
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "MLS client"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
         },
         {
           "name": "agentciv:status",
@@ -3442,15 +3597,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/chacha20poly1305@0.10.1",
-      "name": "chacha20poly1305",
-      "version": "0.10.1",
-      "purl": "pkg:cargo/chacha20poly1305@0.10.1",
-      "scope": "excluded",
-      "description": "Locked only as a dependency of hpke-rs-rust-crypto 0.7.0, an optional hpke-rs backend that the mls-client build does not enable. No workspace build links it."
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:cargo/chacha20poly1305@0.11.0",
       "name": "chacha20poly1305",
       "version": "0.11.0",
@@ -3507,17 +3653,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls@0.9.2",
+      "bom-ref": "pkg:cargo/openmls@0.10.0-rc.1",
       "name": "openmls",
-      "version": "0.9.2",
-      "purl": "pkg:cargo/openmls@0.9.2"
+      "version": "0.10.0-rc.1",
+      "purl": "pkg:cargo/openmls@0.10.0-rc.1"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.4.0",
+      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.1",
       "name": "openmls_libcrux_crypto",
-      "version": "0.4.0",
-      "purl": "pkg:cargo/openmls_libcrux_crypto@0.4.0"
+      "version": "0.5.0-rc.1",
+      "purl": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.1"
     }
   ],
   "dependencies": [
@@ -3584,7 +3730,8 @@
         "crypto:release-seal-composite",
         "crypto:release-seal-ml-dsa-65",
         "crypto:mls-attest-composite",
-        "crypto:mls-attest-ml-dsa-65"
+        "crypto:mls-attest-ml-dsa-65",
+        "crypto:mls-ml-dsa-65"
       ]
     },
     {
@@ -3633,22 +3780,27 @@
       ]
     },
     {
-      "ref": "pkg:cargo/openmls@0.9.2",
+      "ref": "pkg:cargo/openmls@0.10.0-rc.1",
       "provides": [
         "crypto:mls-suite-0x0001",
-        "crypto:mls-suite-0x004f"
+        "crypto:mls-suite-0x004f",
+        "crypto:mls-suite-0x0051"
       ]
     },
     {
-      "ref": "pkg:cargo/openmls_libcrux_crypto@0.4.0",
+      "ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.1",
       "provides": [
         "crypto:mls-x25519",
         "crypto:mls-ml-kem-768",
         "crypto:mls-x-wing",
         "crypto:mls-aes-128-gcm",
         "crypto:mls-sha-256",
+        "crypto:mls-aes-256-gcm",
+        "crypto:mls-sha-384",
+        "crypto:mls-ml-dsa-65",
         "crypto:mls-suite-0x0001",
-        "crypto:mls-suite-0x004f"
+        "crypto:mls-suite-0x004f",
+        "crypto:mls-suite-0x0051"
       ]
     },
     {

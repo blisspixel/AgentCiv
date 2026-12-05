@@ -27,3 +27,6 @@ conformance/evidence/native-release-2026-10-11/** -text whitespace=trailing-spac
 # checkout. The fixture seal binds the SHA-256 of its exact LF bytes, so a CRLF
 # checkout on Windows runners would report bundle_digest_mismatch.
 conformance/fixtures/valid/archive-bundle.json text eol=lf
+
+# Frozen openmls 0.9.2 client state and KeyPackage fixtures; tests check their SHA-256.
+reference/mls-client/tests/fixtures/** -text

@@ -49,5 +49,5 @@ Development tracks `stable`, but a release needs one exact toolchain. The releas
 ## Limits
 
 - Updates can still be held back upstream: a crate that pins an exact version of its own dependency, or Cargo's resolver keeping crates compatible with the workspace `rust-version`.
-- `openmls` and its `openmls_*` crates are exact requirements in `reference/mls-client`, pending the separate openmls 0.10 upgrade.
+- `openmls` and its `openmls_*` crates are caret requirements at the 0.10 release candidates, so a lock update can reach the final 0.10 releases. Saved MLS client state names the exact releases that wrote it (`mls_engine`), and a test fails until that label matches `Cargo.lock`, so moving to a release with different key derivation or storage is a reviewed change rather than a silent one.
 - CI on a moving toolchain can start failing without a repository change, for example on a new Clippy lint. The fix is a code change in the next pull request.

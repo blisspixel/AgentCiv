@@ -49,7 +49,19 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// Format tag inside the state document.
-pub const STATE_FORMAT: &str = "agentciv-mls-state/0.1";
+pub const STATE_FORMAT: &str = "agentciv-mls-state/0.2";
+/// Format tag of state written by the client built on `openmls` 0.9.2 and
+/// `openmls_libcrux_crypto` 0.4.0. That state is refused with [`StoreError::Incompatible`].
+pub const PREVIOUS_STATE_FORMAT: &str = "agentciv-mls-state/0.1";
+/// The exact MLS library releases whose storage entries and key derivation this build writes and
+/// reads, recorded in every saved state as `mls_engine`. `Cargo.toml` asks for these releases as
+/// minimums, so a lock update can move to a later one; a test then fails until this value names
+/// the locked releases and someone decides whether the earlier value stays compatible.
+pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1";
+/// Every `mls_engine` value this build loads. Another value is refused with
+/// [`StoreError::Incompatible`]: an upgrade adds an earlier value here only after a test shows
+/// that state written by that release still works.
+pub const COMPATIBLE_MLS_ENGINES: &[&str] = &[MLS_ENGINE];
 /// Largest state document read or written, before encryption.
 pub const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Fewest bytes accepted in a passphrase (NIST SP 800-63B-4 asks 15 characters of a password
@@ -157,6 +169,10 @@ pub enum StoreError {
     TooLarge,
     /// The state file is not a state document this version reads.
     Corrupt,
+    /// The state is a well-formed document from another MLS library release (`openmls` 0.9.2, or
+    /// an `mls_engine` not in [`COMPATIBLE_MLS_ENGINES`]). Its keys and group state cannot be used
+    /// by this build. Nothing was changed: the file stays as it was.
+    Incompatible,
     /// The directory or state file could not be written.
     WriteFailed,
     /// The passphrase is shorter than [`MIN_PASSPHRASE_BYTES`] or longer than
@@ -189,6 +205,7 @@ impl StoreError {
             Self::Unreadable => "state_unreadable",
             Self::TooLarge => "state_too_large",
             Self::Corrupt => "state_corrupt",
+            Self::Incompatible => "state_incompatible",
             Self::WriteFailed => "state_write_failed",
             Self::PassphraseInvalid => "passphrase_invalid",
             Self::DecryptFailed => "state_decrypt_failed",
@@ -342,6 +359,8 @@ pub struct SavedPin {
 pub struct SavedState {
     /// Must equal [`STATE_FORMAT`].
     pub format: String,
+    /// The MLS library releases that wrote this state; must be in [`COMPATIBLE_MLS_ENGINES`].
+    pub mls_engine: String,
     /// Relay `principal_id` in the participant's credential.
     pub principal: String,
     /// Canonical base64 of the 32-byte Ed25519 seed.
@@ -687,12 +706,26 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>, StoreErro
     Ok(bytes)
 }
 
+/// The fields read before the rest of a state document, so state from another MLS library
+/// release is named as such whatever else it holds.
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    #[serde(default)]
+    mls_engine: Option<String>,
+}
+
 fn parse(bytes: &[u8]) -> Result<SavedState, StoreError> {
-    let state: SavedState = serde_json::from_slice(bytes).map_err(|_| StoreError::Corrupt)?;
-    if state.format != STATE_FORMAT {
-        return Err(StoreError::Corrupt);
+    let header: Header = serde_json::from_slice(bytes).map_err(|_| StoreError::Corrupt)?;
+    match (header.format.as_str(), header.mls_engine.as_deref()) {
+        (PREVIOUS_STATE_FORMAT, _) => return Err(StoreError::Incompatible),
+        (STATE_FORMAT, Some(engine)) if !COMPATIBLE_MLS_ENGINES.contains(&engine) => {
+            return Err(StoreError::Incompatible);
+        }
+        (STATE_FORMAT, _) => {}
+        _ => return Err(StoreError::Corrupt),
     }
-    Ok(state)
+    serde_json::from_slice(bytes).map_err(|_| StoreError::Corrupt)
 }
 
 /// Which state files a directory holds, checked to be regular files.
@@ -955,6 +988,7 @@ mod tests {
     fn sample() -> SavedState {
         SavedState {
             format: STATE_FORMAT.to_owned(),
+            mls_engine: MLS_ENGINE.to_owned(),
             principal: "alice".to_owned(),
             seed_b64: "U0VDUkVULVNFRUQtTUFSS0VS".to_owned(),
             relay: "http://127.0.0.1:1".to_owned(),
@@ -1165,6 +1199,32 @@ mod tests {
         let mut other = sample();
         other.format = "agentciv-mls-state/9".to_owned();
         fs::write(&file, serde_json::to_vec(&other).expect("json")).expect("write");
+        assert_eq!(dir.load().err(), Some(StoreError::Corrupt));
+        // State of the previous format, or of an MLS engine this build was not tested against, is
+        // named as incompatible, not as corrupt, whatever else it holds.
+        let mut previous = serde_json::to_value(sample()).expect("json");
+        previous["format"] = serde_json::json!(PREVIOUS_STATE_FORMAT);
+        previous
+            .as_object_mut()
+            .expect("object")
+            .remove("mls_engine");
+        fs::write(&file, previous.to_string()).expect("write");
+        assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
+        previous["surprise"] = serde_json::json!(1);
+        fs::write(&file, previous.to_string()).expect("write");
+        assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
+        let mut engine = sample();
+        engine.mls_engine = "openmls 0.9.2; openmls_libcrux_crypto 0.4.0".to_owned();
+        fs::write(&file, serde_json::to_vec(&engine).expect("json")).expect("write");
+        assert_eq!(dir.load().err(), Some(StoreError::Incompatible));
+        let mut missing = serde_json::to_value(sample()).expect("json");
+        missing
+            .as_object_mut()
+            .expect("object")
+            .remove("mls_engine");
+        fs::write(&file, missing.to_string()).expect("write");
+        assert_eq!(dir.load().err(), Some(StoreError::Corrupt));
+        fs::write(&file, br#"{"format": 7}"#).expect("write");
         assert_eq!(dir.load().err(), Some(StoreError::Corrupt));
         let mut extra = serde_json::to_value(sample()).expect("json");
         extra["surprise"] = serde_json::json!(1);
@@ -1624,6 +1684,7 @@ mod tests {
             StoreError::Unreadable,
             StoreError::TooLarge,
             StoreError::Corrupt,
+            StoreError::Incompatible,
             StoreError::WriteFailed,
             StoreError::PassphraseInvalid,
             StoreError::DecryptFailed,
@@ -1634,5 +1695,37 @@ mod tests {
         let codes: std::collections::BTreeSet<String> =
             all.iter().map(ToString::to_string).collect();
         assert_eq!(codes.len(), all.len());
+    }
+
+    #[test]
+    fn the_engine_label_names_the_locked_mls_releases() {
+        let lock = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
+        )
+        .unwrap();
+        let locked = |name: &str| -> Vec<String> {
+            lock.split("[[package]]")
+                .filter(|block| block.contains(&format!("\nname = \"{name}\"\n")))
+                .filter_map(|block| {
+                    block
+                        .lines()
+                        .find_map(|line| line.strip_prefix("version = \""))
+                        .map(|v| v.trim_end_matches('"').to_owned())
+                })
+                .collect()
+        };
+        let openmls = locked("openmls");
+        let provider = locked("openmls_libcrux_crypto");
+        assert_eq!(openmls.len(), 1, "{openmls:?}");
+        assert_eq!(provider.len(), 1, "{provider:?}");
+        assert_eq!(
+            MLS_ENGINE,
+            format!(
+                "openmls {}; openmls_libcrux_crypto {}",
+                openmls[0], provider[0]
+            ),
+            "Cargo.lock moved the MLS libraries: update MLS_ENGINE and decide whether state \
+             written under the earlier value stays in COMPATIBLE_MLS_ENGINES"
+        );
     }
 }
