@@ -1,7 +1,11 @@
 //! Private capability boundary and actual fixed gathering process tests.
 use std::fs;
+use std::io::ErrorKind;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use agentciv_host::{Credential, HostConfig, Visibility, start_test_host};
 use serde_json::{Value, json};
@@ -411,4 +415,160 @@ fn restored_or_forked_copy_is_never_seated_as_same_participant() {
         "restored_copy_cannot_inherit_seat"
     );
     assert!(after_stop["child"].is_null());
+}
+
+fn stop_request(command_id: &str, expected_revision: u64) -> Value {
+    json!({"op":"stop","token":CONTROL,"participant":"agent:one","activity":"activity:test",
+        "command_id":command_id,"expected_revision":expected_revision,"generation":1})
+}
+
+fn assert_no_cancellation_claim(result: &Value) {
+    // The only cancellation statement a response may carry is the negative one.
+    let text = result.to_string().replace("not_cancelled_by_stop", "");
+    for claim in ["cancel", "terminat", "killed"] {
+        assert!(!text.contains(claim), "unexpected claim {claim}: {result}");
+    }
+}
+
+#[test]
+fn participant_sees_stop_scope_before_joining_and_failed_stop_is_not_committed() {
+    let fixture = Fixture::new();
+    fixture.prepare();
+    fixture.successful(
+        json!({"op":"register","token":ADMIN,"participant":"agent:two","activity":"activity:test"}),
+    );
+    fixture.successful(
+        json!({"op":"resume","token":OTHER,"participant":"agent:two","activity":"activity:test",
+        "command_id":"resume:two","expected_revision":0,"generation":1}),
+    );
+    let inspect_two =
+        json!({"op":"inspect","token":OTHER,"participant":"agent:two","activity":"activity:test"});
+    let two_before = fixture.successful(inspect_two.clone());
+
+    // Before joining, the participant's own inspection states the scope.
+    let before = fixture.successful(json!({"op":"inspect","token":CONTROL,"participant":"agent:one","activity":"activity:test"}));
+    assert_eq!(before["stop_scope"]["policy"], "future_launches_only");
+    assert_eq!(before["stop_scope"]["future_launches"], "fenced");
+    assert_eq!(
+        before["stop_scope"]["running_children"],
+        "not_cancelled_by_stop"
+    );
+    assert_eq!(before["stop_scope"]["launches"], 0);
+    let joined = fixture.successful(
+        json!({"op":"resume","token":CONTROL,"participant":"agent:one","activity":"activity:test",
+        "command_id":"resume:one","expected_revision":0,"generation":1}),
+    );
+    assert_eq!(joined["stop_scope"]["future_launches"], "not_fenced");
+    assert_eq!(
+        joined["stop_scope"]["running_children"],
+        "not_cancelled_by_stop"
+    );
+
+    // A stop that cannot commit is reported as not committed and fences nothing.
+    let mut connection =
+        rusqlite::Connection::open(fixture.directory.path().join("runtime.sqlite")).unwrap();
+    let writer = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let (success, failed) = fixture.command(stop_request("stop:blocked", 1));
+    writer.rollback().unwrap();
+    assert!(!success);
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["control"], "not_committed");
+    assert!(failed.get("stop_scope").is_none());
+    assert_no_cancellation_claim(&failed);
+    let unconfirmed = fixture.successful(json!({"op":"inspect","token":CONTROL,"participant":"agent:one","activity":"activity:test"}));
+    assert_eq!(unconfirmed["scope"]["stopped"], false);
+    assert_eq!(unconfirmed["stop_scope"]["future_launches"], "not_fenced");
+
+    // After a committed stop, the response repeats what did and did not stop.
+    let stopped = fixture.successful(stop_request("stop:one", 1));
+    assert_eq!(stopped["control"]["state"]["stopped"], true);
+    assert_eq!(stopped["stop_scope"]["future_launches"], "fenced");
+    assert_eq!(stopped["stop_scope"]["launches_after_stop"], 0);
+    assert_eq!(
+        stopped["stop_scope"]["running_children"],
+        "not_cancelled_by_stop"
+    );
+    assert_no_cancellation_claim(&stopped);
+
+    // Another participant's grant and ordinary inspection are unchanged.
+    assert_eq!(fixture.successful(inspect_two), two_before);
+    let (success, denied) = fixture.command(json!({"op":"resume","token":OTHER,"participant":"agent:one",
+        "activity":"activity:test","command_id":"resume:by-other","expected_revision":2,"generation":1}));
+    assert!(!success);
+    assert_eq!(denied["code"], "unauthorized");
+    assert_eq!(denied["control"], "not_committed");
+}
+
+fn accept_within(listener: &TcpListener, limit: Duration) -> Option<TcpStream> {
+    let started = Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return Some(stream),
+            Err(error) if error.kind() == ErrorKind::WouldBlock && started.elapsed() < limit => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return None,
+            Err(error) => panic!("listener failed: {error}"),
+        }
+    }
+}
+
+#[test]
+fn stop_during_a_running_child_fences_dispatch_but_reports_the_child_until_reaped() {
+    let fixture = Fixture::new();
+    fixture.prepare();
+    fixture.resume();
+    // An inert loopback listener accepts the child's first request and never
+    // answers until released. Each accepted connection is an independent
+    // observation that a child actually started; no world or model is involved.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fixture.child_config(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "civ:test",
+    );
+    let dispatch = json!({"op":"dispatch","token":ADMIN,"participant":"agent:one","activity":"activity:test",
+        "generation":1,"invitation_id":"invitation:running","history_available":true});
+    thread::scope(|threads| {
+        let adapter = threads.spawn(|| fixture.successful(dispatch.clone()));
+        let held = accept_within(&listener, Duration::from_secs(60)).expect("child never started");
+
+        let stopped = fixture.successful(stop_request("stop:during", 1));
+        assert_eq!(stopped["stop_scope"]["future_launches"], "fenced");
+        assert_eq!(stopped["stop_scope"]["launches"], 1);
+        assert_eq!(stopped["stop_scope"]["exits_observed"], 0);
+        assert_eq!(stopped["stop_scope"]["exits_unobserved"], 1);
+        assert_eq!(
+            stopped["stop_scope"]["running_children"],
+            "not_cancelled_by_stop"
+        );
+        assert_no_cancellation_claim(&stopped);
+        assert!(
+            !adapter.is_finished(),
+            "stop acknowledgement ended the child"
+        );
+
+        let blocked = fixture.dispatch("invitation:after-stop", true);
+        assert_eq!(blocked["dispatch"]["reason"], "stopped");
+        assert!(blocked["child"].is_null());
+        assert!(blocked["exit_record"].is_null());
+
+        // Release the child. The waiting adapter reaps and records its exit.
+        drop(held);
+        let finished = adapter.join().unwrap();
+        assert_eq!(finished["dispatch"]["status"], "launched");
+        assert_eq!(finished["child"]["status"], "failed");
+        assert_eq!(finished["exit_record"], "recorded");
+    });
+    let after = fixture.successful(json!({"op":"inspect","token":CONTROL,"participant":"agent:one","activity":"activity:test"}));
+    assert_eq!(after["stop_scope"]["exits_observed"], 1);
+    assert_eq!(after["stop_scope"]["exits_unobserved"], 0);
+    assert_eq!(after["stop_scope"]["launches"], 1);
+    // Exact retry and coordinator restart start no second child.
+    let retry = fixture.dispatch("invitation:running", true);
+    assert!(retry["child"].is_null());
+    fixture.successful(json!({"op":"claim","token":ADMIN}));
+    assert!(accept_within(&listener, Duration::from_millis(500)).is_none());
 }
