@@ -2,20 +2,99 @@
 //! [--previous FILE] [--expect-origin ORIGIN]`: offline verification of a saved room key
 //! rotation document.
 //!
-//! `sign-room-key-rotation DRAFT KEYFILE --out FILE [--now TIME] [--previous FILE]`: add one
-//! signature to the newest statement, check the result with the same verifier, and write a new
-//! file. It prints public values only and never contacts a network.
+//! `sign-room-key-rotation DRAFT KEYFILE --out FILE [--now TIME] [--previous FILE]
+//! [--commit-next-key PUBKEYFILE]... [--commit-digest-alg sha256|sha3-256]`: add one signature
+//! to the newest statement, check the result with the same verifier, and write a new file. With
+//! `--commit-next-key`, the newest statement first commits to the room's following key set,
+//! given as public keys only (each file a `room_keys` entry: `alg`, `public_key_b64`, and
+//! optionally `key_id`). It prints public values only and never contacts a network.
 
 use agentciv_archive::Result;
+use agentciv_archive::SealAlgorithm;
 use agentciv_archive::issue::files::{ensure_absent, read_key_file, write_new};
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
+use agentciv_archive::peer_list_issue::peer_list_algorithm_allowed;
+use agentciv_archive::room_key_commitment::{
+    CommitmentDigest, CommittedKey, MAX_COMMITTED_KEYS, NextKeyCommitment, commit_to_keys,
+};
 use agentciv_archive::room_key_rotation::{
     MAX_ROTATION_CALLER_KEY_IDS, MAX_ROTATIONS_BYTES, RotationError, RotationOptions,
     verify_room_key_rotations_with_default_verifier,
 };
 use agentciv_archive::room_key_rotation_issue::{SignRotationOptions, sign_room_key_rotation};
 use agentciv_archive::timestamp::parse_utc_seconds;
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// Largest public key file `--commit-next-key` reads: one composite public key in base64 and a
+/// key id fit well inside it.
+const MAX_PUBLIC_KEY_FILE_BYTES: usize = 8 * 1024;
+const INVALID_COMMITMENT_KEY: &str = "invalid_commitment_key";
+
+/// A public key file for `--commit-next-key`: a world descriptor's `room_keys` entry. A key
+/// file that holds a private key has other members and is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublicKeyFile {
+    alg: SealAlgorithm,
+    public_key_b64: String,
+    key_id: Option<String>,
+}
+
+fn read_public_key(path: &str) -> Result<CommittedKey> {
+    let text = super::read_bounded(path, MAX_PUBLIC_KEY_FILE_BYTES, INVALID_COMMITMENT_KEY)?;
+    let file: PublicKeyFile = serde_json::from_str(&text).map_err(|_| INVALID_COMMITMENT_KEY)?;
+    if !peer_list_algorithm_allowed(file.alg) {
+        return Err("room_key_algorithm_not_allowed");
+    }
+    let key = CommittedKey {
+        alg: file.alg,
+        public_key_b64: file.public_key_b64,
+    };
+    let key_id = key.key_id().map_err(|_| INVALID_COMMITMENT_KEY)?;
+    if file.key_id.is_some_and(|stated| stated != key_id) {
+        return Err(INVALID_COMMITMENT_KEY);
+    }
+    Ok(key)
+}
+
+/// The commitment `--commit-next-key` asks for, bound to the draft's world and origin.
+fn requested_commitment(
+    draft: &str,
+    key_paths: &[&String],
+    digest: Option<&String>,
+) -> Result<Option<NextKeyCommitment>> {
+    if key_paths.is_empty() {
+        return if digest.is_some() {
+            Err(super::USAGE)
+        } else {
+            Ok(None)
+        };
+    }
+    let digest = match digest {
+        Some(name) => CommitmentDigest::parse(name).ok_or("unsupported_digest_algorithm")?,
+        None => CommitmentDigest::Sha256,
+    };
+    if key_paths.len() > MAX_COMMITTED_KEYS {
+        return Err("too_many_key_ids");
+    }
+    let keys = key_paths
+        .iter()
+        .map(|path| read_public_key(path))
+        .collect::<Result<Vec<_>>>()?;
+    // The draft is parsed only for its world and origin; the signing library checks the rest.
+    let room: RoomScope =
+        serde_json::from_str(draft).map_err(|_| "invalid_room_key_rotations_schema")?;
+    commit_to_keys(digest, &room.world_id, &room.origin, &keys)
+        .map(Some)
+        .ok_or(INVALID_COMMITMENT_KEY)
+}
+
+#[derive(Deserialize)]
+struct RoomScope {
+    world_id: String,
+    origin: String,
+}
 
 #[derive(Default)]
 struct Arguments<'a> {
@@ -126,10 +205,15 @@ pub fn run(args: &[String]) -> Result<(Value, bool)> {
 pub fn run_sign(args: &[String]) -> Result<(Value, bool)> {
     let mut positional = Vec::new();
     let (mut out, mut now, mut previous) = (None, None, None);
+    let (mut commit_keys, mut digest) = (Vec::new(), None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--out" if out.is_none() => out = Some(rest.next().ok_or(super::USAGE)?),
+            "--commit-next-key" => commit_keys.push(rest.next().ok_or(super::USAGE)?),
+            "--commit-digest-alg" if digest.is_none() => {
+                digest = Some(rest.next().ok_or(super::USAGE)?);
+            }
             "--now" if now.is_none() => {
                 let text = rest.next().ok_or(super::USAGE)?;
                 now = Some(parse_utc_seconds(text).ok_or("invalid_evaluation_time")?);
@@ -150,11 +234,13 @@ pub fn run_sign(args: &[String]) -> Result<(Value, bool)> {
     let key = SealKey::parse_key_file(&key_text).map_err(|error| error.code())?;
     let draft = super::read_bounded(draft, MAX_ROTATIONS_BYTES, RotationError::TooLarge.code())?;
     let previous = read_previous(previous.map(String::as_str))?;
+    let commitment = requested_commitment(&draft, &commit_keys, digest)?;
     let now = match now {
         Some(seconds) => seconds,
         None => super::now_seconds()?,
     };
     let options = SignRotationOptions {
+        commitment: commitment.as_ref(),
         now,
         previous: previous.as_deref(),
         randomness: MlDsaRandomness::Hedged,

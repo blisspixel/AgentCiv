@@ -172,6 +172,29 @@ async fn a_rotation_document_is_served_byte_for_byte_whatever_the_request_carrie
 }
 
 #[tokio::test]
+async fn a_committed_chain_is_served_unchanged() {
+    // Pre-rotation needs nothing new from the host: it checks the commitments at startup with
+    // the shared verifier and serves the operator's bytes.
+    let directory = tempdir().unwrap();
+    let document = vector_document("valid-committed-chain");
+    let host = start_host(
+        settings(directory.path(), &document, vec![vector_key("key_e3")]),
+        &[],
+        at(NOW),
+    )
+    .await
+    .unwrap();
+    let url = format!("{}{ROOM_KEYS_PATH}", base_of(&host));
+    let served = tokio::task::spawn_blocking(move || {
+        client().get(url).send().unwrap().bytes().unwrap().to_vec()
+    })
+    .await
+    .unwrap();
+    assert_eq!(served, document);
+    drop(host);
+}
+
+#[tokio::test]
 async fn without_the_setting_nothing_is_advertised_or_served() {
     let directory = tempdir().unwrap();
     let mut settings = config(directory.path(), Visibility::SenderOnly);
@@ -205,7 +228,7 @@ async fn without_the_setting_nothing_is_advertised_or_served() {
 #[tokio::test]
 async fn every_startup_refusal_has_a_fixed_diagnostic() {
     // Each case gets its own directory: a store remembers the world it belongs to.
-    let directories: Vec<_> = (0..8).map(|_| tempdir().unwrap()).collect();
+    let directories: Vec<_> = (0..11).map(|_| tempdir().unwrap()).collect();
     let mut next = directories.iter().map(tempfile::TempDir::path);
     let chain = vector_document("valid-ed25519-chain");
     let head = || vec![vector_key("key_e3")];
@@ -255,6 +278,35 @@ async fn every_startup_refusal_has_a_fixed_diagnostic() {
             ),
             NOW,
             "room key rotations refused: missing_rotation_signature",
+        ),
+        // Pre-rotation: statement 1 committed to e3, so a move to e5, a statement without its
+        // own commitment, or a committed set of another size stops startup.
+        (
+            settings(
+                next.next().unwrap(),
+                &vector_document("commitment-mismatch"),
+                vec![vector_key("key_e5")],
+            ),
+            NOW,
+            "room key rotations refused: rotation_commitment_mismatch",
+        ),
+        (
+            settings(
+                next.next().unwrap(),
+                &vector_document("commitment-dropped"),
+                head(),
+            ),
+            NOW,
+            "room key rotations refused: rotation_commitment_dropped",
+        ),
+        (
+            settings(
+                next.next().unwrap(),
+                &vector_document("commitment-size-mismatch"),
+                head(),
+            ),
+            NOW,
+            "room key rotations refused: rotation_commitment_size_mismatch",
         ),
         (
             settings(next.next().unwrap(), &[b' '; 262_145], head()),

@@ -86,6 +86,8 @@ fn check_chain(
         "first_sequence": report.first_sequence,
         "last_sequence": report.last_sequence,
         "head_key_ids": report.head_key_ids,
+        "prerotation": report.prerotation,
+        "commitments_satisfied": report.commitments_satisfied,
         "pinned": false,
         "rollback_checked": false
     }))

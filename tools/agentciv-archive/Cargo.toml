@@ -23,6 +23,9 @@ ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "r
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151", features = ["raw_value"] }
 sha2 = "=0.11.1"
+# SHA3-256 for room key pre-rotation commitments (docs/PEER_LIST.md section 16). Already locked
+# through fips205; this edge adds no registry package.
+sha3 = { version = "=0.10.9", default-features = false }
 zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }
 
 # Key generation reads the operating system CSPRNG. The wasm32 library build used by the

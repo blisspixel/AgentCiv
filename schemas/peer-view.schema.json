@@ -227,7 +227,16 @@
                 "anchor_sequence": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
                 "head_key_ids": {"$ref": "#/$defs/key_ids"},
                 "pins_moved": {"type": "boolean"},
-                "rollback_checked": {"type": "boolean"}
+                "rollback_checked": {"type": "boolean"},
+                "prerotation": {
+                  "enum": ["committed", "none"],
+                  "description": "committed when the newest statement commits to the room's next key set (pre-rotation), so a later rotation must move to exactly those keys."
+                },
+                "commitments_satisfied": {"type": "integer", "minimum": 0, "maximum": 16},
+                "prior_commitment_visible": {
+                  "type": "boolean",
+                  "description": "false when the first statement's predecessor was neither served nor cached, so a commitment it may carry was not checked."
+                }
               }
             }
           }

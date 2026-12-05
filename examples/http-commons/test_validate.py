@@ -227,14 +227,21 @@ class ReportTests(unittest.TestCase):
             expires = datetime.strptime(draft["not_after"], "%Y-%m-%dT%H:%M:%SZ")
             self.assertEqual((expires - issued).total_seconds(), 30)
             self.assertEqual([call[1] for call in calls],
-                             ["keygen", "sign-peer-list", "keygen", "sign-room-key-rotation", "sign-room-key-rotation"])
+                             ["keygen", "sign-peer-list", "keygen", "keygen", "sign-room-key-rotation",
+                              "sign-room-key-rotation"])
             self.assertEqual(calls[1][2:], [str(directory / "peers.draft.json"), str(directory / "room.key.json"),
                                             "--out", str(directory / "peers.json")])
-            # The earlier key signs first, then the current room key adds its signature.
-            self.assertEqual(calls[3][2:], [str(directory / "room-keys.draft.json"), str(directory / "earlier.key.json"),
-                                            "--out", str(directory / "room-keys.half.json")])
-            self.assertEqual(calls[4][2:], [str(directory / "room-keys.half.json"), str(directory / "room.key.json"),
+            # The earlier key signs first and commits the statement to the next key's public
+            # key; then the current room key adds its signature.
+            self.assertEqual(calls[3][2:], ["--alg", "ed25519+ml-dsa-65", "--out", str(directory / "next.key.json")])
+            self.assertEqual(calls[4][2:], [str(directory / "room-keys.draft.json"), str(directory / "earlier.key.json"),
+                                            "--out", str(directory / "room-keys.half.json"),
+                                            "--commit-next-key", str(directory / "next.pub.json"),
+                                            "--commit-digest-alg", "sha3-256"])
+            self.assertEqual(calls[5][2:], [str(directory / "room-keys.half.json"), str(directory / "room.key.json"),
                                             "--out", str(directory / "room-keys.json")])
+            self.assertEqual(json.loads((directory / "next.pub.json").read_text(encoding="utf-8")),
+                             {"alg": "ed25519+ml-dsa-65", "key_id": "c" * 64, "public_key_b64": "cHVibGlj"})
             self.assertEqual(settings["room_key_rotations_path"], str(directory / "room-keys.json"))
             rotation = json.loads((directory / "room-keys.draft.json").read_text(encoding="utf-8"))
             self.assertEqual(rotation["origin"], f"http://127.0.0.1:{port}")
@@ -248,7 +255,8 @@ class ReportTests(unittest.TestCase):
             [(1, good)], [(0, "not JSON")], [(0, "[]")], [(0, json.dumps({"alg": "ed25519", "pubkey_b64": "a"}))],
             [(0, json.dumps({"alg": "ed25519+ml-dsa-65"}))], [(0, good), (1, "")],
             [(0, good), (0, "{}"), (1, "")], [(0, good), (0, "{}"), (0, good)],
-            [(0, good), (0, "{}"), (0, earlier), (1, "")], [(0, good), (0, "{}"), (0, earlier), (0, "{}"), (1, "")],
+            [(0, good), (0, "{}"), (0, earlier), (1, "")], [(0, good), (0, "{}"), (0, earlier), (0, good), (1, "")],
+            [(0, good), (0, "{}"), (0, earlier), (0, good), (0, "{}"), (1, "")],
         )
         for outcome in outcomes:
             results = [subprocess.CompletedProcess(["archive"], code, stdout, "") for code, stdout in outcome]
@@ -391,7 +399,8 @@ class ReportTests(unittest.TestCase):
         def view(cached: bool) -> dict[str, object]:
             def rotation(moved: bool) -> dict[str, object]:
                 return {"outcome": "verified", "last_sequence": 1, "rollback_checked": cached,
-                        "pins_moved": moved, "anchor_sequence": 0 if moved else 1}
+                        "pins_moved": moved, "anchor_sequence": 0 if moved else 1,
+                        "prerotation": "committed", "prior_commitment_visible": True}
             seed_status = {"outcome": "verified", "rollback_checked": cached, "pin_source": "seed_key_ids",
                            "room_key_rotations": rotation(True)}
             status = {"outcome": "verified", "rollback_checked": cached,
@@ -424,7 +433,7 @@ class ReportTests(unittest.TestCase):
         broken: list[tuple[str, int]] = [("not JSON", 0), (json.dumps(view(False)), 1)]
         mutations: list[dict[str, object]] = []
         for change in ("format", "requests", "rooms", "duplicate", "extra", "path", "status", "pins", "garden",
-                       "rotation", "unmoved"):
+                       "rotation", "unmoved", "uncommitted"):
             value = view(False)
             rooms = rooms_of(value)
             if change == "format":
@@ -453,6 +462,10 @@ class ReportTests(unittest.TestCase):
                                          "room_key_rotations": {"outcome": "verified", "last_sequence": 1,
                                                                 "rollback_checked": False, "pins_moved": False,
                                                                 "anchor_sequence": 1}}
+            elif change == "uncommitted":
+                status = validate.object_of(rooms[1]["peer_list"])
+                rooms[1]["peer_list"] = {**status, "room_key_rotations": {
+                    **validate.object_of(status["room_key_rotations"]), "prerotation": "none"}}
             else:
                 rooms[2]["descriptor"] = {"outcome": "fetched"}
             mutations.append(value)

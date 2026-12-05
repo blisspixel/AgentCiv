@@ -11,8 +11,14 @@
 //! A verified chain shows only that those keys signed those statements. It does not show who
 //! operates the room, and it cannot tell a rotation by the operator from one by a thief who
 //! holds every key of an earlier set (the contract states this). Nothing here fetches a URL.
+//!
+//! A statement may also commit to the key set after the one it introduces (pre-rotation,
+//! [`crate::room_key_commitment`]). Once a chain carries a commitment, each later statement
+//! must move to exactly the committed keys and carry a commitment of its own, so a thief who
+//! holds only the current keys cannot rotate the room to keys of their choosing.
 
 use crate::peer_list::{PeerListSignature, check_origin};
+use crate::room_key_commitment::{CommittedKey, NextKeyCommitment, commitment_preimage};
 use crate::seal::{
     SealAlgorithm, SealError, SealVerifier, compute_key_id, decode_base64_canonical,
 };
@@ -26,6 +32,8 @@ use std::sync::OnceLock;
 
 pub const ROTATIONS_VERSION: &str = "agentciv-room-key-rotations/0.1-draft";
 pub const ROTATION_PREIMAGE_VERSION: &str = "agentciv-room-key-rotation-v1";
+/// First preimage line of a statement that carries `next_key_commitment`.
+pub const COMMITTED_ROTATION_PREIMAGE_VERSION: &str = "agentciv-room-key-rotation-v2";
 pub const ROTATIONS_CONTENT_TRUST: &str = "untrusted_room_key_statement";
 /// Largest accepted document, in bytes, including insignificant whitespace.
 pub const MAX_ROTATIONS_BYTES: usize = 256 * 1024;
@@ -49,12 +57,15 @@ pub enum RotationError {
     OutOfOrder,
     WithoutChange,
     ChainBreak,
+    CommitmentDropped,
+    CommitmentSizeMismatch,
     DuplicateSigner,
     UnexpectedSigner,
     MissingSignature,
     PublisherMismatch,
     PublisherWorldMismatch,
     Signature(SealError),
+    CommitmentMismatch,
     HeadMismatch,
     UntrustedSigner,
     InvalidPrevious,
@@ -76,6 +87,9 @@ impl RotationError {
             Self::OutOfOrder => "rotation_out_of_order",
             Self::WithoutChange => "rotation_without_change",
             Self::ChainBreak => "rotation_chain_break",
+            Self::CommitmentDropped => "rotation_commitment_dropped",
+            Self::CommitmentSizeMismatch => "rotation_commitment_size_mismatch",
+            Self::CommitmentMismatch => "rotation_commitment_mismatch",
             Self::DuplicateSigner => "duplicate_signer",
             Self::UnexpectedSigner => "unexpected_signer",
             Self::MissingSignature => "missing_rotation_signature",
@@ -110,6 +124,9 @@ pub struct RoomKeyRotation {
     pub issued_at: String,
     pub previous_key_ids: Vec<String>,
     pub next_key_ids: Vec<String>,
+    /// Optional pre-rotation commitment to the key set after `next_key_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_key_commitment: Option<NextKeyCommitment>,
     pub signatures: Vec<PeerListSignature>,
 }
 
@@ -173,6 +190,15 @@ pub struct RotationStatementReport {
     /// SHA-256 of the statement's signed content, independent of who signed.
     pub content_sha256: String,
     pub signers: Vec<RotationSigner>,
+    /// The statement's own commitment to the key set after its `next_key_ids`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_key_commitment: Option<NextKeyCommitment>,
+    /// What this statement's `next_key_ids` were held to: `satisfied` (the statement before it
+    /// committed to exactly these keys), `none` (the statement before it carries no
+    /// commitment, or this is sequence 1), `not_visible` (the statement before it is neither in
+    /// this document nor in the caller's previous one, so a commitment it may carry was not
+    /// checked), or `pending` (only while signing: a committed key has not signed yet).
+    pub prior_commitment: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +212,10 @@ pub struct RotationReport {
     pub last_sequence: u64,
     /// The newest key set: the newest statement's `next_key_ids`.
     pub head_key_ids: Vec<String>,
+    /// `committed` when the newest statement commits to the room's next key set, else `none`.
+    pub prerotation: String,
+    /// How many statements were held to an earlier commitment and satisfied it.
+    pub commitments_satisfied: u64,
     pub statements: Vec<RotationStatementReport>,
     /// With pins: the sequence after which a pinned key is in the room's key set (one less
     /// than the first statement's sequence when a pin is only in its `previous_key_ids`).
@@ -252,6 +282,88 @@ fn check_signers(rotation: &RoomKeyRotation, allow_incomplete: bool) -> Result<(
     Ok(())
 }
 
+/// A statement must change the key set, with one exception: a statement that keeps its set
+/// and adds a commitment, when the statement before it (if known) carries none. That is how a
+/// room that has not rotated yet commits to its next keys. Once committed, a statement that
+/// keeps the set could only replace the commitment, which is what pre-rotation forbids.
+fn check_change(
+    before: Option<&RoomKeyRotation>,
+    rotation: &RoomKeyRotation,
+) -> Result<(), RotationError> {
+    let unchanged = set(&rotation.previous_key_ids) == set(&rotation.next_key_ids);
+    let commits_first = rotation.next_key_commitment.is_some()
+        && before.is_none_or(|before| before.next_key_commitment.is_none());
+    if unchanged && !commits_first {
+        return Err(RotationError::WithoutChange);
+    }
+    Ok(())
+}
+
+/// The checks of a commitment that need no key: once `before` commits, `rotation` carries a
+/// commitment too, and its next set has the committed size.
+fn check_commitment_shape(
+    before: &RoomKeyRotation,
+    rotation: &RoomKeyRotation,
+) -> Result<(), RotationError> {
+    let Some(commitment) = &before.next_key_commitment else {
+        return Ok(());
+    };
+    if rotation.next_key_commitment.is_none() {
+        return Err(RotationError::CommitmentDropped);
+    }
+    if commitment.key_count != rotation.next_key_ids.len() as u64 {
+        return Err(RotationError::CommitmentSizeMismatch);
+    }
+    Ok(())
+}
+
+/// Whether `rotation`'s next set is the set `commitment` names. `None` when a key of that set
+/// has not signed yet, so its public key is not known (a statement still being signed).
+fn commitment_satisfied(
+    document: &RoomKeyRotations,
+    commitment: &NextKeyCommitment,
+    rotation: &RoomKeyRotation,
+) -> Option<bool> {
+    let mut keys = Vec::new();
+    for key_id in &rotation.next_key_ids {
+        let signature = rotation
+            .signatures
+            .iter()
+            .find(|signature| &signature.key_id == key_id)?;
+        keys.push((
+            key_id.clone(),
+            CommittedKey {
+                alg: signature.alg,
+                public_key_b64: signature.pubkey_b64.clone(),
+            },
+        ));
+    }
+    let preimage = commitment_preimage(
+        commitment.digest_alg,
+        &document.world_id,
+        &document.origin,
+        &keys,
+    );
+    Some(commitment.digest_alg.hex(preimage.as_bytes()) == commitment.digest_hex)
+}
+
+/// Hold `rotation` to the commitment of `before`, the statement just before it. Returns the
+/// statement's `prior_commitment` word.
+fn check_prior_commitment(
+    document: &RoomKeyRotations,
+    before: &RoomKeyRotation,
+    rotation: &RoomKeyRotation,
+) -> Result<&'static str, RotationError> {
+    let Some(commitment) = &before.next_key_commitment else {
+        return Ok("none");
+    };
+    match commitment_satisfied(document, commitment, rotation) {
+        Some(true) => Ok("satisfied"),
+        Some(false) => Err(RotationError::CommitmentMismatch),
+        None => Ok("pending"),
+    }
+}
+
 fn parse_document(
     input: &str,
     allow_incomplete_last: bool,
@@ -278,13 +390,12 @@ fn parse_document(
                 return Err(RotationError::OutOfOrder);
             }
         }
-        if set(&rotation.previous_key_ids) == set(&rotation.next_key_ids) {
-            return Err(RotationError::WithoutChange);
-        }
-        if let Some((before, _)) = earlier
-            && set(&before.next_key_ids) != set(&rotation.previous_key_ids)
-        {
-            return Err(RotationError::ChainBreak);
+        check_change(earlier.map(|(before, _)| before), rotation)?;
+        if let Some((before, _)) = earlier {
+            if set(&before.next_key_ids) != set(&rotation.previous_key_ids) {
+                return Err(RotationError::ChainBreak);
+            }
+            check_commitment_shape(before, rotation)?;
         }
         check_signers(rotation, allow_incomplete_last && index == last)?;
         earlier = Some((rotation, issued_at));
@@ -309,8 +420,13 @@ fn push_line(output: &mut String, line: &str) {
 /// except the final `<alg>` and `<key_id>` lines.
 pub fn rotation_content(document: &RoomKeyRotations, rotation: &RoomKeyRotation) -> String {
     let mut output = String::new();
+    let domain = if rotation.next_key_commitment.is_some() {
+        COMMITTED_ROTATION_PREIMAGE_VERSION
+    } else {
+        ROTATION_PREIMAGE_VERSION
+    };
     for line in [
-        ROTATION_PREIMAGE_VERSION,
+        domain,
         &document.rotations_version,
         &document.content_trust,
         &document.outside_systems,
@@ -322,6 +438,11 @@ pub fn rotation_content(document: &RoomKeyRotations, rotation: &RoomKeyRotation)
         &rotation.next_key_ids.join(","),
     ] {
         push_line(&mut output, line);
+    }
+    if let Some(commitment) = &rotation.next_key_commitment {
+        push_line(&mut output, commitment.digest_alg.as_str());
+        push_line(&mut output, &commitment.key_count.to_string());
+        push_line(&mut output, &commitment.digest_hex);
     }
     output
 }
@@ -404,6 +525,15 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
                 .map_err(RotationError::Signature)?;
         }
     }
+    let first_sequence = document.rotations[0].sequence;
+    let mut prior: Vec<&'static str> = vec![if first_sequence == 1 {
+        "none"
+    } else {
+        "not_visible"
+    }];
+    for pair in document.rotations.windows(2) {
+        prior.push(check_prior_commitment(&document, &pair[0], &pair[1])?);
+    }
     let head = document
         .rotations
         .last()
@@ -414,7 +544,6 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
     {
         return Err(RotationError::HeadMismatch);
     }
-    let first_sequence = document.rotations[0].sequence;
     let anchor_sequence = if options.trusted_key_ids.is_empty() {
         None
     } else {
@@ -444,6 +573,18 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
                 return Err(RotationError::SequenceReused);
             }
         }
+        // The statement just before this document's first one, when the caller kept it: the
+        // operator may have dropped it since, but its commitment still binds.
+        if let Some(before) = previous
+            .rotations
+            .iter()
+            .find(|earlier| earlier.sequence.checked_add(1) == Some(first_sequence))
+        {
+            let first = &document.rotations[0];
+            check_change(Some(before), first)?;
+            check_commitment_shape(before, first)?;
+            prior[0] = check_prior_commitment(&document, before, first)?;
+        }
     }
     if options.now < parse_time(&head.issued_at)? - ROTATION_FUTURE_SKEW_SECONDS {
         return Err(RotationError::NotYetValid);
@@ -462,10 +603,18 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
         first_sequence,
         last_sequence: head.sequence,
         head_key_ids: head.next_key_ids.clone(),
+        prerotation: if head.next_key_commitment.is_some() {
+            "committed"
+        } else {
+            "none"
+        }
+        .to_owned(),
+        commitments_satisfied: prior.iter().filter(|word| **word == "satisfied").count() as u64,
         statements: document
             .rotations
             .iter()
-            .map(|rotation| RotationStatementReport {
+            .zip(&prior)
+            .map(|(rotation, prior)| RotationStatementReport {
                 sequence: rotation.sequence,
                 issued_at: rotation.issued_at.clone(),
                 previous_key_ids: rotation.previous_key_ids.clone(),
@@ -479,6 +628,8 @@ pub(crate) fn verify_document<V: SealVerifier + ?Sized>(
                         key_id: sig.key_id.clone(),
                     })
                     .collect(),
+                next_key_commitment: rotation.next_key_commitment.clone(),
+                prior_commitment: (*prior).to_owned(),
             })
             .collect(),
         anchor_sequence,

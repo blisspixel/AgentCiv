@@ -7,12 +7,18 @@
 //! use, and then checks the result with the shared verifier, allowing only the newest
 //! statement to be missing signers. A statement is complete once every key of its previous
 //! set and every key of its next set has signed. Nothing here fetches a URL.
+//!
+//! The caller may also commit the newest statement to the room's following key set
+//! ([`SignRotationOptions::commitment`], made from public keys only by
+//! [`crate::room_key_commitment::commit_to_keys`]). The commitment is part of what every key
+//! signs, so it can be added only before the first signature.
 
 use crate::issue::{IssueError, MlDsaRandomness, SealKey};
 use crate::json;
 use crate::peer_list::PeerListSignature;
 use crate::peer_list_issue::{RoomKeyEntry, peer_list_algorithm_allowed};
 use crate::renewal::seal_file_sha256;
+use crate::room_key_commitment::NextKeyCommitment;
 use crate::room_key_rotation::{
     MAX_ROTATIONS_BYTES, RoomKeyRotations, RotationError, RotationOptions, RotationSigner,
     build_rotation_preimage, verify_document,
@@ -32,6 +38,9 @@ pub enum RotationIssueError {
     Signing(IssueError),
     /// The draft, or the signed result, failed the rotation verifier with this code.
     Rotation(RotationError),
+    /// A commitment was requested for a newest statement that already carries another one,
+    /// or that already has signatures over content without it.
+    CommitmentConflict,
 }
 
 impl RotationIssueError {
@@ -40,6 +49,7 @@ impl RotationIssueError {
             Self::KeyAlgorithmNotAllowed => "room_key_algorithm_not_allowed",
             Self::Signing(error) => error.code(),
             Self::Rotation(error) => error.code(),
+            Self::CommitmentConflict => "rotation_commitment_conflict",
         }
     }
 }
@@ -55,6 +65,10 @@ impl std::error::Error for RotationIssueError {}
 /// Caller-supplied signing inputs. None of them is read from the draft.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SignRotationOptions<'a> {
+    /// A commitment to put on the newest statement before it is signed: a digest of the public
+    /// keys the room will rotate to after this statement's next set. When the statement already
+    /// carries exactly this commitment, nothing changes.
+    pub commitment: Option<&'a NextKeyCommitment>,
     /// Evaluation time in POSIX seconds. A statement issued more than the contract's skew
     /// ahead of it is refused.
     pub now: i64,
@@ -76,6 +90,13 @@ pub struct RotationIssueReport {
     pub next_key_ids: Vec<String>,
     /// SHA-256 of the newest statement's signed content.
     pub content_sha256: String,
+    /// The newest statement's commitment to the following key set, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_key_commitment: Option<NextKeyCommitment>,
+    /// `satisfied`, `none`, `not_visible`, or `pending`, as the verifier reports it for the
+    /// newest statement. `pending` means a committed key has not signed yet, so the commitment
+    /// is checked when it does.
+    pub prior_commitment: String,
     /// SHA-256 of the exact written file bytes.
     pub file_sha256: String,
     pub signed_with: RotationSigner,
@@ -129,6 +150,20 @@ pub fn sign_room_key_rotation(
         .or_insert_with(|| Value::Array(Vec::new()));
     let mut document: RoomKeyRotations =
         serde_json::from_value(value).map_err(|_| refused(RotationError::InvalidSchema))?;
+    if let Some(commitment) = options.commitment {
+        let newest = document
+            .rotations
+            .last_mut()
+            .expect("a draft with a newest statement was required above");
+        match &newest.next_key_commitment {
+            Some(existing) if existing == commitment => {}
+            Some(_) => return Err(RotationIssueError::CommitmentConflict),
+            None if !newest.signatures.is_empty() => {
+                return Err(RotationIssueError::CommitmentConflict);
+            }
+            None => newest.next_key_commitment = Some(commitment.clone()),
+        }
+    }
     let head = document
         .rotations
         .last()
@@ -180,6 +215,8 @@ pub fn sign_room_key_rotation(
         previous_key_ids: newest.previous_key_ids.clone(),
         next_key_ids: newest.next_key_ids.clone(),
         content_sha256: newest.content_sha256.clone(),
+        next_key_commitment: newest.next_key_commitment.clone(),
+        prior_commitment: newest.prior_commitment.clone(),
         file_sha256: seal_file_sha256(&file),
         signed_with: RotationSigner {
             alg: key.alg(),
