@@ -647,7 +647,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:request-sign-ed25519",
       "name": "Ed25519",
-      "description": "Conformance runner and vector script.",
+      "description": "agentciv-archive sign-request and request_signing, the Python reference signer, the conformance runner, and the vector script.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -687,9 +687,51 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:request-sign-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 request signing with an empty application context: the keygen and sign-request default, the Python reference signer with cryptography ML-DSA, and the runner's hybrid cases.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "keygen",
+            "sign"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed request client signing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:request-sign-ml-dsa-65",
       "name": "ML-DSA-65",
-      "description": "Deterministic signing, empty context.",
+      "description": "Empty context; hedged in sign-request and the Python signer, deterministic in the runner.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -3359,6 +3401,7 @@
         "crypto:self-test-ed25519",
         "crypto:self-test-composite",
         "crypto:request-sign-ed25519",
+        "crypto:request-sign-composite",
         "crypto:seal-verify-ed25519",
         "crypto:seal-verify-composite",
         "crypto:renewal-verify-ed25519",
@@ -3390,6 +3433,7 @@
         "crypto:self-test-ml-dsa-65",
         "crypto:self-test-composite",
         "crypto:request-sign-ml-dsa-65",
+        "crypto:request-sign-composite",
         "crypto:seal-verify-ml-dsa-65",
         "crypto:seal-verify-composite",
         "crypto:renewal-verify-ml-dsa-65",
