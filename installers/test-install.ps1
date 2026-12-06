@@ -198,6 +198,46 @@ Describe 'Native PowerShell installer' {
         Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -Remove
         $script:userPath | Should -Be $preexistingPath
     }
+    It 'does not add a second PATH entry when an unexpanded entry already names the directory' {
+        $env:AGENTCIV_TEST_FIXTURE_ROOT = $script:fixtureRoot
+        try {
+            $separator = [IO.Path]::DirectorySeparatorChar
+            $script:userPath = 'C:\existing tools;%AGENTCIV_TEST_FIXTURE_ROOT%' + $separator + 'installation with spaces' + $separator + 'bin'
+            $preexistingPath = $script:userPath
+            Invoke-AgentCivInstall -InstallPrefix $script:installPrefix
+            $script:userPath | Should -BeExactly $preexistingPath
+            Test-Path -LiteralPath (Join-Path $script:installPrefix 'path-owned') | Should -Be $false
+            Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -Remove
+            $script:userPath | Should -BeExactly $preexistingPath
+        } finally { Remove-Item Env:AGENTCIV_TEST_FIXTURE_ROOT }
+    }
+    It 'removes its staging directory when a staging copy fails' {
+        Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.1.0 -SkipPath
+        $script:failingCopy = 2
+        $script:copies = 0
+        Mock Copy-Item {
+            $script:copies++
+            if ($script:copies -eq $script:failingCopy) { throw 'disposable fixture copy failure' }
+            Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
+        }
+        { Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.2.0 -SkipPath } | Should -Throw -ExpectedMessage '*disposable fixture copy failure*'
+        $script:copies | Should -Be 2
+        @(Get-ChildItem -LiteralPath (Join-Path $script:installPrefix 'versions') -Force | ForEach-Object { $_.Name }) | Should -Be @('v0.1.0')
+        [IO.File]::ReadAllText((Join-Path $script:installPrefix 'current')).Trim() | Should -Be 'v0.1.0'
+        Test-Path -LiteralPath (Join-Path $script:installPrefix '.install-lock') | Should -Be $false
+        # The same prefix installs normally once copies succeed again.
+        $script:failingCopy = 0
+        Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.2.0 -SkipPath
+        [IO.File]::ReadAllText((Join-Path $script:installPrefix 'current')).Trim() | Should -Be 'v0.2.0'
+        # A first installation that fails while staging leaves no staging directory either.
+        $fresh = Join-Path $script:fixtureRoot 'fresh prefix'
+        $script:failingCopy = $script:copies + 1
+        { Invoke-AgentCivInstall -InstallPrefix $fresh -RequestedVersion v0.1.0 -SkipPath } | Should -Throw -ExpectedMessage '*disposable fixture copy failure*'
+        @(Get-ChildItem -LiteralPath (Join-Path $fresh 'versions') -Force).Count | Should -Be 0
+        $script:failingCopy = 0
+        Invoke-AgentCivInstall -InstallPrefix $fresh -RequestedVersion v0.1.0 -SkipPath
+        [IO.File]::ReadAllText((Join-Path $fresh 'current')).Trim() | Should -Be 'v0.1.0'
+    }
     It 'does not overwrite an unowned shim or traverse a junction' {
         Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -SkipPath
         $foreign = Join-Path $script:installPrefix 'bin/agentciv-host.cmd'
@@ -229,6 +269,60 @@ Describe 'Native PowerShell installer' {
         [IO.File]::ReadAllText($lock) | Should -Be 'other installer'
         [IO.File]::ReadAllText((Join-Path $script:installPrefix 'current')).Trim() | Should -Be 'v0.1.0'
         Remove-Item -LiteralPath $lock -Force
+    }
+}
+
+Describe 'User PATH registry value' {
+    BeforeEach {
+        $script:pathKeyRoot = 'Software\AgentCivInstallerTests-' + [Guid]::NewGuid().ToString('N')
+        $script:pathKey = $script:pathKeyRoot + '\Environment'
+        $script:broadcasts = 0
+        Mock Send-AgentCivEnvironmentChange { $script:broadcasts++ }
+        function Get-FixturePathValue {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:pathKey)
+            try {
+                return [PSCustomObject]@{
+                    Kind = $key.GetValueKind('Path')
+                    Text = $key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                }
+            } finally { $key.Dispose() }
+        }
+        function Set-FixturePathValue([string]$Text, [Microsoft.Win32.RegistryValueKind]$Kind) {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:pathKey)
+            try { $key.SetValue('Path', $Text, $Kind) } finally { $key.Dispose() }
+        }
+    }
+    AfterEach {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($script:pathKeyRoot, $false)
+    }
+    It 'reads and rewrites %VAR% entries without expanding them and keeps the expandable type' {
+        $original = '%USERPROFILE%\tools;%AGENTCIV_NOT_DEFINED%\bin;C:\other'
+        Set-FixturePathValue $original ([Microsoft.Win32.RegistryValueKind]::ExpandString)
+        Get-AgentCivUserPath -KeyPath $script:pathKey | Should -BeExactly $original
+        Set-AgentCivUserPath -Value ($original + ';C:\AgentCiv\bin') -KeyPath $script:pathKey
+        $written = Get-FixturePathValue
+        $written.Kind | Should -Be ([Microsoft.Win32.RegistryValueKind]::ExpandString)
+        $written.Text | Should -BeExactly ($original + ';C:\AgentCiv\bin')
+        $script:broadcasts | Should -Be 1
+    }
+    It 'keeps a plain text value plain and creates a missing value as plain text' {
+        Get-AgentCivUserPath -KeyPath $script:pathKey | Should -BeExactly ''
+        Set-AgentCivUserPath -Value 'C:\AgentCiv\bin' -KeyPath $script:pathKey
+        $written = Get-FixturePathValue
+        $written.Kind | Should -Be ([Microsoft.Win32.RegistryValueKind]::String)
+        $written.Text | Should -BeExactly 'C:\AgentCiv\bin'
+        Set-FixturePathValue 'C:\plain;%NOT_EXPANDED%' ([Microsoft.Win32.RegistryValueKind]::String)
+        Get-AgentCivUserPath -KeyPath $script:pathKey | Should -BeExactly 'C:\plain;%NOT_EXPANDED%'
+        Set-AgentCivUserPath -Value 'C:\plain;%NOT_EXPANDED%;C:\AgentCiv\bin' -KeyPath $script:pathKey
+        $written = Get-FixturePathValue
+        $written.Kind | Should -Be ([Microsoft.Win32.RegistryValueKind]::String)
+        $written.Text | Should -BeExactly 'C:\plain;%NOT_EXPANDED%;C:\AgentCiv\bin'
+        $script:broadcasts | Should -Be 2
+    }
+    It 'does not write or broadcast under WhatIf' {
+        Set-AgentCivUserPath -Value 'C:\AgentCiv\bin' -KeyPath $script:pathKey -WhatIf
+        [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:pathKey) | Should -Be $null
+        $script:broadcasts | Should -Be 0
     }
 }
 

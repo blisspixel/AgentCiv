@@ -112,11 +112,35 @@ function Get-AgentCivBinaryVersion([string]$Path) {
     if ($LASTEXITCODE -ne 0) { throw 'binary version command failed' }
     return $result
 }
-function Get-AgentCivUserPath { return [string][Environment]::GetEnvironmentVariable('Path', 'User') }
+# The user PATH is read and written as the registry holds it. The .NET
+# environment API expands %VAR% references on read and writes plain text, so a
+# read followed by a write through it would freeze every such entry at its
+# current value. The value keeps its type: expandable stays expandable.
+function Get-AgentCivUserPath([string]$KeyPath = 'Environment') {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($KeyPath)
+    if ($null -eq $key) { return '' }
+    try { return [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+    finally { $key.Dispose() }
+}
+function Send-AgentCivEnvironmentChange {
+    # Deleting a user variable that does not exist changes nothing, and the
+    # runtime still broadcasts the environment change that lets new terminals
+    # see the PATH written above. No native call or compiled helper is needed.
+    [Environment]::SetEnvironmentVariable('AGENTCIV_INSTALL_PATH_REFRESH', $null, 'User')
+}
 function Set-AgentCivUserPath {
     [CmdletBinding(SupportsShouldProcess)]
-    param([string]$Value)
-    if ($PSCmdlet.ShouldProcess('User PATH', 'Write scoped installer PATH entry')) { [Environment]::SetEnvironmentVariable('Path', $Value, 'User') }
+    param([string]$Value, [string]$KeyPath = 'Environment')
+    if (-not $PSCmdlet.ShouldProcess('User PATH', 'Write scoped installer PATH entry')) { return }
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($KeyPath)
+    try {
+        $kind = [Microsoft.Win32.RegistryValueKind]::String
+        if (@($key.GetValueNames()) -contains 'Path' -and $key.GetValueKind('Path') -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+            $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+        }
+        $key.SetValue('Path', $Value, $kind)
+    } finally { $key.Dispose() }
+    Send-AgentCivEnvironmentChange
 }
 function Invoke-AgentCivInstall {
     [CmdletBinding()]
@@ -141,6 +165,7 @@ function Invoke-AgentCivInstall {
     $owned = [ordered]@{}
     $installLock = $null
     $temporary = $null
+    $stage = $null
     try {
     if (Test-Path -LiteralPath $root) {
         if (-not (Test-Path -LiteralPath $statePath) -or [IO.File]::ReadAllText($statePath).Trim() -ne 'agentciv-install/1') {
@@ -280,6 +305,7 @@ function Invoke-AgentCivInstall {
                 foreach ($resource in 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'NOTICE_INVENTORY.json') { Copy-Item -LiteralPath (Join-Path $temporary $resource) -Destination $stage }
                 Set-AgentCivFile (Join-Path $stage 'components') (($components -join ' ') + "`n")
                 [IO.Directory]::Move($stage, $destination)
+                $stage = $null
             }
         }
         foreach ($component in $components) {
@@ -309,7 +335,8 @@ function Invoke-AgentCivInstall {
         Set-AgentCivFile (Join-Path $root 'current') "$resolvedVersion`n"
         if (-not $SkipPath) {
             $userPath = Get-AgentCivUserPath
-            if (@($userPath -split ';' | Where-Object { $_ -ieq $bin }).Count -eq 0) {
+            # An entry written with %VAR% references counts when it names this directory.
+            if (@($userPath -split ';' | Where-Object { $_ -ieq $bin -or [Environment]::ExpandEnvironmentVariables($_) -ieq $bin }).Count -eq 0) {
                 Set-AgentCivUserPath (($userPath.TrimEnd(';') + ';' + $bin).TrimStart(';'))
                 Set-AgentCivFile (Join-Path $root 'path-owned') "user-path/1`n"
             }
@@ -323,6 +350,12 @@ function Invoke-AgentCivInstall {
             # The generated temporary directory is fixed for this invocation.
             foreach ($file in Get-ChildItem -LiteralPath $temporary -File) { Remove-Item -LiteralPath $file.FullName }
             Remove-Item -LiteralPath $temporary
+        }
+        if ($null -ne $stage -and (Test-Path -LiteralPath $stage)) {
+            # A staging directory this run created and did not activate holds only
+            # its own copies. Remove them by name, without recursion.
+            foreach ($file in Get-ChildItem -LiteralPath $stage -File -Force) { Remove-Item -LiteralPath $file.FullName -Force }
+            Remove-Item -LiteralPath $stage -Force
         }
         if ($null -ne $installLock) {
             $installLock.Dispose()

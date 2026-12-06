@@ -432,26 +432,24 @@ struct CheckoutStep {
     indent: usize,
     checkout_line: Option<usize>,
     keeps_no_credentials: bool,
-    names_a_token: bool,
 }
 
 impl CheckoutStep {
     fn report(&self, path: &Path, issues: &mut Vec<String>) {
         if let Some(line_number) = self.checkout_line
             && !self.keeps_no_credentials
-            && !self.names_a_token
         {
             issues.push(format!(
-                "{}:{line_number}: actions/checkout must set `persist-credentials: false` unless the step passes its own `token`",
+                "{}:{line_number}: actions/checkout must set `persist-credentials: false`; a step that pushes passes its token to the push itself",
                 path.display()
             ));
         }
     }
 }
 
-/// Check that a checkout does not leave the workflow token in `.git/config` for the
-/// commands that run after it. A step that passes its own `token` is the one stated
-/// exception: it is a checkout that exists to push, and it names the credential it keeps.
+/// Check that a checkout does not leave a token in `.git/config` for the commands that run
+/// after it. There is no exception for a step that passes its own `token`: a job that
+/// pushes gives the credential to the push command, after the other commands have run.
 fn check_checkout_credentials(path: &Path, content: &str) -> Vec<String> {
     let mut issues = Vec::new();
     let mut block_scalar_indent: Option<usize> = None;
@@ -499,7 +497,6 @@ fn check_checkout_credentials(path: &Path, content: &str) -> Vec<String> {
                 open.checkout_line = Some(index + 1);
             }
             "persist-credentials" => open.keeps_no_credentials = value == "false",
-            "token" => open.names_a_token = !value.is_empty(),
             _ => {}
         }
     }
@@ -905,11 +902,11 @@ mod tests {
     }
 
     #[test]
-    fn checkout_must_drop_credentials_unless_it_names_a_token() {
-        let good = "name: Good\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n        with:\n          persist-credentials: false # none kept\n      - name: Push checkout\n        uses: actions/checkout@0123456789abcdef\n        with:\n          ref: main\n          token: ${{ secrets.PUSH_TOKEN }}\n      - with:\n          persist-credentials: 'false'\n        uses: actions/checkout@0123456789abcdef\n      - run: |\n          echo 'uses: actions/checkout@x'\n      - uses: actions/setup-python@0123456789abcdef\n";
+    fn checkout_must_drop_credentials_even_when_it_names_a_token() {
+        let good = "name: Good\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n        with:\n          persist-credentials: false # none kept\n      - name: Push checkout\n        uses: actions/checkout@0123456789abcdef\n        with:\n          ref: main\n          token: ${{ secrets.PUSH_TOKEN }}\n          persist-credentials: false\n      - with:\n          persist-credentials: 'false'\n        uses: actions/checkout@0123456789abcdef\n      - run: |\n          echo 'uses: actions/checkout@x'\n      - uses: actions/setup-python@0123456789abcdef\n";
         assert!(check_checkout_credentials(Path::new("good.yml"), good).is_empty());
 
-        let bad = "name: Bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n      - name: Kept on purpose\n        uses: actions/checkout@0123456789abcdef\n        with:\n          persist-credentials: true\n      - uses: actions/checkout@0123456789abcdef\n        with:\n          path: source\n  b:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n        with:\n          persist-credentials: false\n      - uses: \"actions/checkout@0123456789abcdef\"\n";
+        let bad = "name: Bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n      - name: Kept on purpose\n        uses: actions/checkout@0123456789abcdef\n        with:\n          persist-credentials: true\n      - uses: actions/checkout@0123456789abcdef\n        with:\n          path: source\n  b:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n        with:\n          persist-credentials: false\n      - uses: \"actions/checkout@0123456789abcdef\"\n      - name: Push checkout\n        uses: actions/checkout@0123456789abcdef\n        with:\n          token: ${{ secrets.PUSH_TOKEN }}\n";
         let issues = check_checkout_credentials(Path::new("bad.yml"), bad);
         let lines: Vec<&str> = issues
             .iter()
@@ -917,7 +914,13 @@ mod tests {
             .collect();
         assert_eq!(
             lines,
-            ["bad.yml:7", "bad.yml:9", "bad.yml:12", "bad.yml:21"]
+            [
+                "bad.yml:7",
+                "bad.yml:9",
+                "bad.yml:12",
+                "bad.yml:21",
+                "bad.yml:23"
+            ]
         );
         assert!(issues[0].contains("persist-credentials: false"));
     }

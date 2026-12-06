@@ -57,6 +57,10 @@ hash_file() {
     elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1" | cut -d ' ' -f 1
     else fail 'sha256sum or shasum required'; fi
 }
+# Every operation reads or records owned-file hashes. Inside a command
+# substitution the failure above ends only that subshell, so check once here,
+# before anything is built, created, or removed.
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail 'sha256sum or shasum required'
 safe_owned() {
     printf '%s\n' "$1" | LC_ALL=C grep -Eq '^(bin/agentciv-(archive|reader|host|conformance)|versions/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?|source-[0-9a-f]{40})/(agentciv-(archive|reader|host|conformance)|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))$'
 }

@@ -3485,3 +3485,162 @@ fn rust_small_order_list_matches_the_worker_composite_blocklist() {
         .collect();
     assert_eq!(javascript, rust);
 }
+
+fn post_input(
+    key_id: &str,
+    post_id: &str,
+    parent_id: Option<&str>,
+    n: u64,
+    now: i64,
+) -> PublishPostInput {
+    PublishPostInput {
+        post_id: post_id.to_owned(),
+        parent_id: parent_id.map(str::to_owned),
+        key_id: key_id.to_owned(),
+        alg: Algorithm::Ed25519,
+        body_text: format!("post {n}"),
+        raw_body_sha256: sha256_hex(b"{}"),
+        signed_ts: now,
+        signed_nonce: nonce_hex(60_000 + n),
+        sig_b64: fake_sig_b64(Algorithm::Ed25519, 3),
+        challenge_salt_hex: salt_hex(60_000 + n),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: 18,
+    }
+}
+
+#[test]
+fn an_expired_challenge_is_refused_by_the_store_once_its_salt_can_be_pruned() {
+    // The edge checks expiry with a clock read before it reads the request body, and the
+    // alarm deletes a salt once it has expired. The store's own clock must refuse the
+    // challenge from that moment, or a solved challenge could be spent a second time.
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let expires_at = now + 120;
+    let key_id = register_test_key(&store, 31, now);
+    let first = post_input(&key_id, &uuid_v7(1), None, 1, now);
+    store.publish_post(&first, now).unwrap();
+
+    let later = expires_at + 1;
+    store.prune_expired(later).unwrap();
+    db.reset_writes();
+    let mut replay = post_input(&key_id, &uuid_v7(2), None, 2, later);
+    replay
+        .challenge_salt_hex
+        .clone_from(&first.challenge_salt_hex);
+    replay.challenge_expires_at = expires_at;
+    assert_eq!(
+        store.publish_post(&replay, later).err(),
+        Some(TownSquareError::ChallengeExpired)
+    );
+    let (other_id, other_key) = ed25519_pubkey_b64(32);
+    assert_eq!(
+        store
+            .register_key(
+                &RegisterKeyInput {
+                    key_id: other_id,
+                    alg: Algorithm::Ed25519,
+                    pubkey_b64: other_key,
+                    handle: "late_challenge".into(),
+                    signed_ts: later,
+                    signed_nonce: nonce_hex(3),
+                    challenge_salt_hex: first.challenge_salt_hex.clone(),
+                    challenge_expires_at: expires_at,
+                    challenge_difficulty_bits: 18,
+                },
+                later,
+            )
+            .err(),
+        Some(TownSquareError::ChallengeExpired)
+    );
+    assert_eq!(
+        store
+            .submit_report(
+                &SubmitReportInput {
+                    report_id: uuid_v7(3),
+                    post_id: first.post_id.clone(),
+                    reason: ReportReason::Spam,
+                    note_text: "late challenge".into(),
+                    challenge_salt_hex: first.challenge_salt_hex.clone(),
+                    challenge_expires_at: expires_at,
+                    challenge_difficulty_bits: 18,
+                },
+                later,
+            )
+            .err(),
+        Some(TownSquareError::ChallengeExpired)
+    );
+    assert_eq!(db.write_count(), 0);
+
+    // A challenge is still good at its exact expiry second, as it is at the edge.
+    let mut boundary = post_input(&key_id, &uuid_v7(4), None, 4, later);
+    boundary.challenge_expires_at = later;
+    store.publish_post(&boundary, later).unwrap();
+}
+
+#[test]
+fn a_pruned_post_id_cannot_be_reissued_while_replies_or_reports_still_name_it() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let t0 = 1_795_651_200;
+    let author = register_test_key(&store, 41, t0);
+    let replier = register_test_key(&store, 42, t0);
+    let other = register_test_key(&store, 43, t0);
+    let parent_id = uuid_v7(1);
+    let reported_id = uuid_v7(2);
+    store
+        .publish_post(&post_input(&author, &parent_id, None, 1, t0), t0)
+        .unwrap();
+    store
+        .publish_post(&post_input(&author, &reported_id, None, 2, t0), t0)
+        .unwrap();
+    submit_test_report(&store, &reported_id, 1, t0);
+
+    // A reply late in the parent's life outlives it by almost a day.
+    let reply_at = t0 + 86_000;
+    let reply_id = uuid_v7(3);
+    store
+        .publish_post(
+            &post_input(&replier, &reply_id, Some(&parent_id), 3, reply_at),
+            reply_at,
+        )
+        .unwrap();
+    let parent_gone = t0 + 86_400;
+    store.prune_expired(parent_gone).unwrap();
+    assert_eq!(
+        text_rows(&db, "SELECT post_id FROM ts_posts ORDER BY seq"),
+        [reply_id]
+    );
+
+    // Reissued, either id would put new text where a signed reply or a kept report points.
+    db.reset_writes();
+    for (n, id) in [(4, &parent_id), (5, &reported_id)] {
+        assert_eq!(
+            store
+                .publish_post(&post_input(&other, id, None, n, parent_gone), parent_gone)
+                .err(),
+            Some(TownSquareError::PostAlreadyExists),
+            "{id}"
+        );
+    }
+    assert_eq!(db.write_count(), 0);
+
+    // Once nothing retained names the id, it is an ordinary unused id again.
+    let reply_gone = reply_at + 86_400;
+    store.prune_expired(reply_gone).unwrap();
+    store
+        .publish_post(
+            &post_input(&other, &parent_id, None, 6, reply_gone),
+            reply_gone,
+        )
+        .unwrap();
+    let report_gone = t0 + 8 * 86_400;
+    store.prune_expired(report_gone).unwrap();
+    store
+        .publish_post(
+            &post_input(&other, &reported_id, None, 7, report_gone),
+            report_gone,
+        )
+        .unwrap();
+}

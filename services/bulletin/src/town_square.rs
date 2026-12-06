@@ -1205,6 +1205,17 @@ pub const fn required_difficulty_bits(posts_24h: i64) -> Result<u32, TownSquareE
     }
 }
 
+/// Refuse a challenge the store's own clock says has expired. The edge checks expiry too,
+/// but with a clock read before the request body arrives, and the alarm deletes a salt once
+/// `expires_at < now`. Checking here keeps a spent salt from being accepted again after
+/// that deletion. A challenge is still good at its exact expiry second, as at the edge.
+fn check_challenge_unexpired(expires_at: i64, now: i64) -> Result<(), TownSquareError> {
+    if now > expires_at {
+        return Err(TownSquareError::ChallengeExpired);
+    }
+    Ok(())
+}
+
 /// DO-enforced difficulty monotonicity check.
 pub const fn check_difficulty_monotonicity(
     challenge_bits: u32,
@@ -2413,6 +2424,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         if !is_lower_hex(&req.challenge_salt_hex, 32) {
             return Err(TownSquareError::InvalidChallenge);
         }
+        check_challenge_unexpired(req.challenge_expires_at, now)?;
 
         let posts_24h = self.current_posts_24h_count(now)?;
         let required_bits = match difficulty_tier(posts_24h).required_bits {
@@ -2502,6 +2514,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         if !is_lower_hex(&req.challenge_salt_hex, 32) {
             return Err(TownSquareError::InvalidChallenge);
         }
+        check_challenge_unexpired(req.challenge_expires_at, now)?;
 
         let key = self
             .get_key(&req.key_id)?
@@ -2515,6 +2528,17 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             vec![Binding::Text(req.post_id.clone())],
         )?;
         if !existing_post.is_empty() {
+            return Err(TownSquareError::PostAlreadyExists);
+        }
+        // An id whose own row has expired stays taken while a retained reply or report still
+        // names it, so new text cannot appear where an earlier signed reply or a kept report
+        // points. Both tables are bounded by the daily caps and their retention.
+        let still_named = self.exec(
+            "SELECT 1 AS found FROM ts_posts WHERE parent_id = ?1
+             UNION ALL SELECT 1 AS found FROM ts_reports WHERE post_id = ?1 LIMIT 1",
+            vec![Binding::Text(req.post_id.clone())],
+        )?;
+        if !still_named.is_empty() {
             return Err(TownSquareError::PostAlreadyExists);
         }
 
@@ -2791,6 +2815,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         if !is_lower_hex(&req.challenge_salt_hex, 32) {
             return Err(TownSquareError::InvalidChallenge);
         }
+        check_challenge_unexpired(req.challenge_expires_at, now)?;
         check_difficulty_monotonicity(req.challenge_difficulty_bits, DIFFICULTY_REPORT_BITS)?;
 
         let existing_report = self.exec(

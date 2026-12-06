@@ -43,6 +43,13 @@ pub const MAX_CACHED_PUBLISHERS: usize = 1024;
 pub const MAX_PATHS_PER_ROOM: usize = 32;
 /// Bound on the path search for one room, so a dense graph cannot make it unbounded.
 const MAX_PATH_STEPS: usize = 4096;
+/// The longest world id a view records, in bytes. The world descriptor schema sets no limit and
+/// the view schema allows 1024 characters, so a longer id is refused when it is read.
+pub const MAX_WORLD_ID_BYTES: usize = 1024;
+/// Recorded fetches one contacted room can cost: its descriptor, its rotation document, and
+/// its peer list. The view schema allows this many for each of the 256 origins a budget can
+/// name.
+pub const MAX_FETCHES_PER_ROOM: usize = 3;
 const DISCOVERY_PATH: &str = "/.well-known/agentciv";
 const CAPABILITY: &str = "discovery.peers";
 const ROTATION_CAPABILITY: &str = "discovery.room_key_rotations";
@@ -504,11 +511,18 @@ impl PeerCache {
     /// Read a cache file. A file that does not exist yet is no cache: the first run has
     /// nothing to compare against, and the view says so. Any other read failure stops the run.
     pub fn load(path: &Path) -> Result<Option<Self>> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
+        use std::io::Read as _;
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Error::InputUnavailable),
         };
+        // Read one byte past the limit at most, so a huge file, a device, or a pipe named as
+        // the cache is refused without being held in memory.
+        let mut bytes = Vec::new();
+        file.take(MAX_INPUT_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::InputUnavailable)?;
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(Error::InputLimit);
         }
@@ -935,6 +949,11 @@ impl<F: Fetcher> Crawl<'_, F> {
             }
         };
         let world_id = descriptor["id"].as_str().unwrap_or_default().to_owned();
+        // One room's id must not make the whole view fail its schema.
+        if world_id.len() > MAX_WORLD_ID_BYTES {
+            node.descriptor = Descriptor::without("refused", "invalid_discovery");
+            return;
+        }
         if seed
             .and_then(|seed| seed.world.as_deref())
             .is_some_and(|world| world != world_id)
@@ -1239,6 +1258,16 @@ impl<F: Fetcher> Crawl<'_, F> {
             };
             // A list cannot name its own publisher, so the target is always another room.
             if let Some(target) = self.nodes.get_mut(&target) {
+                // A loopback room is read because a loopback list named it, so it is read at
+                // the address that list gave. A list on another machine that named the room
+                // first must not have chosen the path requested on this machine.
+                if publisher_loopback
+                    && !target.loopback_parent
+                    && target.seed.is_none()
+                    && loopback_origin(&target.origin)
+                {
+                    target.discovery_url.clone_from(&listing.discovery_url);
+                }
                 target.listed_by.push(listing);
                 target.loopback_parent |= publisher_loopback;
             }

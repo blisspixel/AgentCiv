@@ -2122,3 +2122,171 @@ fn a_cached_rotation_document_must_parse_and_name_the_same_room() {
         json!(rotation_document(0, &world(7), &[(&[&old], &[&new], None)]));
     assert_eq!(refused(&elsewhere), Some(Error::InvalidPeerCache));
 }
+
+// ---------------------------------------------------------------------------
+// Hostile lists and descriptors that must not reach past their own room
+// ---------------------------------------------------------------------------
+
+/// A current list by public room `publisher` whose one entry names loopback room `n` at a
+/// path of the publisher's choosing.
+fn public_list_with_path(publisher: &str, n: u32, path: &str, key: &SealKey) -> String {
+    let issued = utc(now() - DAY);
+    let draft = json!({
+        "list_version": "agentciv-peer-list/0.1-draft", "content_trust": "untrusted_peer_list",
+        "outside_systems": "not_granted", "publisher_world_id": public_world(publisher),
+        "publisher_origin": publisher, "sequence": 1, "issued_at": issued,
+        "not_after": utc(now() + 6 * DAY),
+        "entries": [{
+            "peer_origin": origin(n), "discovery_url": format!("{}{path}", origin(n)),
+            "consent": {"method": "peer_operator_agreed", "obtained_at": issued,
+                        "statement": "Synthetic test entry."},
+        }],
+    });
+    sign(&draft.to_string(), key, now())
+}
+
+#[test]
+fn a_public_list_cannot_choose_the_path_read_on_a_loopback_room() {
+    // Seed 0 names public alpha first and loopback room 2 second. Alpha names loopback room
+    // 1 at a path it chose; room 2 then names room 1 at its descriptor. Room 1 is read
+    // because room 2, on this machine, named it, so it is read where room 2 said.
+    let chosen = format!("{}/admin/export", origin(1));
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    graph.set(
+        list_url(0),
+        current_list(0, &[ALPHA.to_owned(), origin(2)], 1),
+    );
+    let alpha_key = key(ALPHA);
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv"),
+        public_descriptor(ALPHA, &alpha_key, None),
+    );
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv-peers.json"),
+        public_list_with_path(ALPHA, 1, "/admin/export", &alpha_key),
+    );
+    graph.room(2, &[1]);
+    graph.leaf(1);
+    // The path alpha chose would answer, so only the reader's own rule keeps it unread.
+    graph.set(
+        chosen.clone(),
+        descriptor_value(1, false, &[&room_key(1)], None).to_string(),
+    );
+    let view = run(&public_config(&[0], &[], true), &mut graph).view;
+    assert_eq!(named(&view, ALPHA).peer_list.outcome, "verified");
+    assert!(!graph.requested.contains(&chosen), "{:?}", graph.requested);
+    assert!(graph.requested.contains(&discovery(1)));
+    assert_eq!(room(&view, 1).descriptor.outcome, "fetched");
+    assert_eq!(room(&view, 1).discovery_url, discovery(1));
+    assert_eq!(paths(&view, 1).len(), 2);
+    // What alpha said stays in the record of who listed the room.
+    assert!(
+        room(&view, 1)
+            .listed_by
+            .iter()
+            .any(|listing| listing.discovery_url == chosen)
+    );
+
+    // Named by alpha alone, the room is still not contacted at all.
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    graph.set(list_url(0), current_list(0, &[ALPHA.to_owned()], 1));
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv"),
+        public_descriptor(ALPHA, &alpha_key, None),
+    );
+    graph.set(
+        format!("{ALPHA}/.well-known/agentciv-peers.json"),
+        public_list_with_path(ALPHA, 1, "/admin/export", &alpha_key),
+    );
+    let view = run(&public_config(&[0], &[], true), &mut graph).view;
+    assert_eq!(
+        room(&view, 1).descriptor.code,
+        Some("loopback_named_remotely")
+    );
+    assert!(!graph.contacted(1));
+}
+
+#[test]
+fn a_descriptor_with_an_overlong_world_id_is_refused_without_losing_the_view() {
+    let mut graph = Graph::default();
+    graph.room(0, &[1, 2]);
+    graph.leaf(1);
+    let mut hostile = descriptor_value(2, false, &[&room_key(2)], None);
+    hostile["id"] = json!(format!("civ:{}", "a".repeat(MAX_WORLD_ID_BYTES - 3)));
+    graph.set(discovery(2), hostile.to_string());
+    // `run` checks the view against the published schema, which the long id used to break
+    // for every room in the run.
+    let view = run(&config(&[0]), &mut graph).view;
+    assert_eq!(room(&view, 0).peer_list.outcome, "verified");
+    assert_eq!(room(&view, 1).descriptor.outcome, "fetched");
+    assert_eq!(room(&view, 2).descriptor.outcome, "refused");
+    assert_eq!(room(&view, 2).descriptor.code, Some("invalid_discovery"));
+    assert_eq!(room(&view, 2).descriptor.world_id, None);
+
+    // An id of exactly the limit is recorded.
+    let mut longest = descriptor_value(2, false, &[&room_key(2)], None);
+    longest["id"] = json!(format!("civ:{}", "a".repeat(MAX_WORLD_ID_BYTES - 4)));
+    graph.set(discovery(2), longest.to_string());
+    let view = run(&config(&[0]), &mut graph).view;
+    assert_eq!(room(&view, 2).descriptor.outcome, "fetched");
+    assert_eq!(
+        room(&view, 2).descriptor.world_id.as_ref().map(String::len),
+        Some(MAX_WORLD_ID_BYTES)
+    );
+}
+
+#[test]
+fn the_largest_origin_budget_still_produces_a_view_that_passes_its_schema() {
+    // 1 seed, 32 rooms it names, and 32 more named by each of those: more rooms than the
+    // largest origin budget, each advertising a peer list and a rotation document, so every
+    // contacted room costs three recorded fetches.
+    let mut graph = Graph::default();
+    let first: Vec<u32> = (1..=32).collect();
+    let advertise = |graph: &mut Graph, n: u32, names: &[u32]| {
+        graph.set(discovery(n), rotating_descriptor(n, &[&room_key(n)]));
+        let names: Vec<String> = names.iter().map(|name| origin(*name)).collect();
+        graph.set(list_url(n), current_list(n, &names, 1));
+    };
+    advertise(&mut graph, 0, &first);
+    for &n in &first {
+        let named: Vec<u32> = (0..32).map(|index| 100 + (n - 1) * 32 + index).collect();
+        advertise(&mut graph, n, &named);
+        for leaf in named {
+            graph.set(
+                discovery(leaf),
+                rotating_descriptor(leaf, &[&room_key(leaf)]),
+            );
+        }
+    }
+    let mut largest = config(&[0]);
+    largest.budgets.max_origins = 256;
+    largest.budgets.max_rooms = 1024;
+    largest.budgets.max_total_bytes = MAX_INPUT_BYTES;
+    largest.budgets.validate().unwrap();
+    let view = run(&largest, &mut graph).view;
+    assert_eq!(view.report.origins_contacted, 256);
+    assert_eq!(view.observation.fetches.len(), 3 * 256);
+    assert_eq!(MAX_FETCHES_PER_ROOM * 256, 768);
+}
+
+#[test]
+fn an_oversized_cache_file_is_refused_without_being_read_whole() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("peers.cache.json");
+    // One byte over the input limit is refused; a file of exactly the limit is read and
+    // then judged as a cache.
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(MAX_INPUT_BYTES as u64 + 1).unwrap();
+    assert_eq!(PeerCache::load(&path).err(), Some(Error::InputLimit));
+    file.set_len(MAX_INPUT_BYTES as u64).unwrap();
+    assert_eq!(PeerCache::load(&path).err(), Some(Error::InvalidJson));
+    // A source that never ends is read only up to the limit. Reading it whole before
+    // checking its size would never return.
+    #[cfg(unix)]
+    assert_eq!(
+        PeerCache::load(Path::new("/dev/zero")).err(),
+        Some(Error::InputLimit)
+    );
+}

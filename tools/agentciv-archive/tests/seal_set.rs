@@ -657,6 +657,54 @@ fn cli_verify_seal_set_reports_every_recorded_case() {
 }
 
 #[test]
+fn cli_verify_seal_refuses_a_policy_whose_weak_dates_it_would_not_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = write(dir.path(), "bundle.json", &bundle());
+    let a = write(dir.path(), "a.json", &seal("ed25519_a"));
+    let weak_policy = write(
+        dir.path(),
+        "weak-policy.json",
+        &json!({
+            "policy_version": POLICY_VERSION, "evaluation_time": EVALUATED,
+            "weak_algorithms": [{"alg": "ed25519", "weak_after": WEAK_FROM}],
+        })
+        .to_string(),
+    );
+    // One seal checked alone has no renewal to protect it, and `verify-seal` does not judge
+    // weak dates. It must not report success under a policy that marks an algorithm weak.
+    let output = cli(&["verify-seal", &bundle, &a, &weak_policy]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        stderr(&output),
+        "weak_algorithm_policy_requires_verify_seal_chain"
+    );
+    // The chain command applies the same policy and says the seal is not protected.
+    let chain = cli(&["verify-seal-chain", &bundle, &weak_policy, &a]);
+    assert!(!chain.status.success());
+    let report: Value = serde_json::from_slice(&chain.stdout).unwrap();
+    assert_eq!(report["policy_satisfied"], false);
+    assert_eq!(report["links"][0]["policy_status"], "unprotected");
+    // inspect-seal reports one seal's facts and judges no policy.
+    assert!(
+        cli(&["inspect-seal", &bundle, &a, &weak_policy])
+            .status
+            .success()
+    );
+    // A policy with no weak dates is still accepted for its trust roots.
+    let plain_policy = write(
+        dir.path(),
+        "plain-policy.json",
+        &json!({"policy_version": POLICY_VERSION, "evaluation_time": EVALUATED}).to_string(),
+    );
+    assert!(
+        cli(&["verify-seal", &bundle, &a, &plain_policy])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn cli_refuses_set_policies_outside_verify_seal_set_and_malformed_sets() {
     let dir = tempfile::tempdir().unwrap();
     let bundle = write(dir.path(), "bundle.json", &bundle());
