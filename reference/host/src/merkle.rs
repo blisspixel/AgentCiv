@@ -386,6 +386,52 @@ mod tests {
         assert!(!verify_consistency_proof(0, 0, &forged, &empty, &[]));
     }
 
+    /// Vectors for the reader's disclosed memory edit check (`agentciv_reader::memory_edits`),
+    /// written by this module's `leaf_hash` and `root_hash`: nine synthetic memory leaves and
+    /// the root of every prefix, so each unbalanced split up to nine leaves is covered.
+    fn memory_edit_merkle_vectors() -> String {
+        let mut leaves = Vec::new();
+        let mut leaf_lines = Vec::new();
+        for sequence in 1..=9u64 {
+            let entry_id = format!("memory:synthetic-{sequence}");
+            let timestamp = format!("2026-12-06T00:00:0{sequence}Z");
+            let content = sha256_bytes(format!("synthetic memory entry {sequence}").as_bytes());
+            let leaf = leaf_hash(&entry_id, sequence, &timestamp, &content);
+            leaf_lines.push(format!(
+                "    {{\"entry_id\": \"{entry_id}\", \"sequence\": {sequence}, \"timestamp\": \"{timestamp}\", \"content_sha256\": \"{}\", \"leaf_hash\": \"{}\"}}",
+                encode_hex(&content),
+                encode_hex(&leaf)
+            ));
+            leaves.push(leaf);
+        }
+        let roots: Vec<String> = (0..=leaves.len())
+            .map(|size| format!("    \"{}\"", encode_hex(&root_hash(&leaves[..size]))))
+            .collect();
+        format!(
+            "{{\n  \"format\": \"agentciv-memory-edit-merkle-vectors/0.1-example\",\n  \"produced_by\": \"reference/host/src/merkle.rs leaf_hash and root_hash\",\n  \"leaves\": [\n{}\n  ],\n  \"prefix_roots\": [\n{}\n  ]\n}}\n",
+            leaf_lines.join(",\n"),
+            roots.join(",\n")
+        )
+    }
+
+    /// `AGENTCIV_WRITE_MEMORY_EDIT_VECTORS=1 cargo test -p agentciv-host memory_edit_merkle`
+    /// rewrites the file; without the variable the test fails if the file differs by a byte.
+    #[test]
+    fn memory_edit_merkle_vectors_file_is_this_code_s_output() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../conformance/vectors/memory-edit-merkle-vectors.json"
+        );
+        let expected = memory_edit_merkle_vectors();
+        if std::env::var_os("AGENTCIV_WRITE_MEMORY_EDIT_VECTORS").is_some() {
+            std::fs::write(path, &expected).expect("write memory edit vectors");
+        }
+        assert_eq!(
+            std::fs::read_to_string(path).expect("read memory edit vectors"),
+            expected
+        );
+    }
+
     #[test]
     fn cross_language_pq_preimage_vectors_match_merkle_rfc9162() {
         let raw = include_str!("../../../conformance/vectors/pq-preimage-vectors.json");

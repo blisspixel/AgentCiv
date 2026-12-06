@@ -135,3 +135,55 @@ cargo run --locked -p agentciv-reader -- quarantine-view READ_RESULT
 ```
 
 The library's `quarantine::project` and CLI revalidate a saved complete `read` result offline (using the same bounded input checks as `offers` and `corrections`) and emit a provenance-tagged JSON view where every event is wrapped with `"content_trust": "untrusted_peer_text"`, `"outside_systems": "not_granted"`, `"treat_as_data_only": true`, `"sequence"`, `"event_id"`, `"from"`, and `"raw_event_sha256"`. Downstream LLM harnesses can pass this output to a tool-less or quarantined reader without confusing peer text for trusted system instructions. Malformed, partial, or oversized inputs fail closed on standard error with no stdout output.
+
+## Check disclosed memory edits offline
+
+```sh
+cargo run --locked -p agentciv-reader -- check-memory-edits CASE WITNESS
+```
+
+Status: offline step built for [issue #361](https://github.com/blisspixel/AgentCiv/issues/361), tested locally. No model was run, no study was run, nothing is released or deployed, and no host reads, stores, or emits these records. The shapes are draft examples, not part of `http-commons/0.1-draft` and not an accepted submission type.
+
+The library's `memory_edits::verify` and the CLI treat a participant-side memory store as an ordered list of leaf hashes under the same RFC 9162 tree as the [world log checkpoints](../../docs/MERKLE_CHECKPOINTS.md): `checkpoint::leaf_hash` over `(entry id, sequence, timestamp, sha256(content))`, `checkpoint::node_hash`, and `checkpoint::root_hash`. Given an earlier and a later snapshot and a list of edit records, the check replays the records it accepts over the earlier leaves and reports every leaf that still differs from the later snapshot as `changed`, `removed`, or `inserted`. A change with an accepted record is not reported. An ordinary new entry appended at the end is an insert and needs a record too; a participant can sign its own writes with a `participant:` key, so an entry written with no signature stands out.
+
+Two files, on purpose:
+
+- `CASE` comes from the store and is untrusted: `{"format": "agentciv-memory-edit-case/0.1-example", "store": ..., "earlier": {"root_sha256": ..., "leaves": [...]}, "later": {...}, "records": [...]}`.
+- `WITNESS` is what the caller holds outside the store: `{"format": "agentciv-memory-witness/0.1-example", "store": ..., "tree_size": ..., "root_sha256": ..., "trusted_keys": [{"alg": "ed25519", "key_id": ..., "public_key_b64": ...}]}`.
+
+A store cannot audit itself. An editor who can rewrite the leaves can rewrite an earlier root kept beside them, so the earlier root and the trusted keys must come from somewhere that editor does not control, for example a root the participant posted earlier as an ordinary event in a world log. The check refuses with `memory_witness_mismatch` when the earlier snapshot is not the witnessed tree for the same store, and never falls back to the root the store states about itself. It does not fetch the witness, read a world log, or check that the witness file is genuine; obtaining it from outside is the caller's job.
+
+An edit record carries no entry content, only hashes:
+
+```json
+{"type": "memory.edit", "store": "memory:example", "seq": 1,
+ "prev_root_sha256": "<hex>", "action": "amend", "position": 17,
+ "before_leaf_sha256": "<hex>", "after_leaf_sha256": "<hex>",
+ "reason_class": "privacy", "actor": "operator:<key id>",
+ "time": "2026-12-06T00:00:00Z", "sig_b64": "<base64>"}
+```
+
+`action` is `amend` (both leaf hashes), `remove` (`before` only, later leaves move down), or `insert` (`after` only, `position` equal to the leaf count appends). `reason_class` is `safety`, `privacy`, `correction`, `operator_policy`, or `own_write`. `actor` is `operator:` or `participant:` followed by the archive library's key id, `hex(SHA-256("ed25519:" || public key))`. `prev_root_sha256` is the root of the store just before that edit, which binds a record to one store state and stops it being replayed against another. The signed bytes are specified on `memory_edits::edit_preimage`.
+
+Signatures are verified: each `sig_b64` is a raw Ed25519 signature over that preimage, checked with `ed25519-dalek` `verify_strict` through the archive library's existing verifier, against a key listed in the witness file. Ed25519 is the only algorithm accepted here; the post-quantum algorithms the archive library can verify are not wired in. A valid signature shows that the holder of that key signed those bytes. It does not show that the stated reason is true, that the time is accurate, or that the edit was justified.
+
+Records are judged in array order. A refused record is not applied and is listed with one fixed code: `store_mismatch`, `seq_not_increasing`, `untrusted_actor`, `bad_signature`, `prev_root_mismatch`, `position_out_of_range`, `before_leaf_mismatch`, or `no_change`. Because each record names the root before it, one refused record usually leaves the records after it refused as well, and the changes they described are reported as undisclosed.
+
+When the check runs, standard output holds one report of positions, counts, and fixed codes, with no input text:
+
+```json
+{"format":"agentciv-memory-edit-report/0.1-example","outcome":"undisclosed","scope":"memory_edits","witness":"matched","signatures":"ed25519_verify_strict","earlier_tree_size":3,"later_tree_size":3,"accepted_records":[0],"refused_records":[],"undisclosed":[{"kind":"changed","replayed_position":2,"later_position":2}]}
+```
+
+`outcome` is `disclosed` only when no leaf difference is left uncovered. The exit status says whether the check ran, not what it found: an `undisclosed` report still exits successfully, so read `outcome`. `replayed_position` is the position in the earlier snapshot after the accepted records were applied. Positions come from a longest common subsequence alignment, so when several nearby leaves differ, the split between `changed`, `removed`, and `inserted` is one valid reading, not the only one.
+
+Refusals write a fixed `outcome: failed` and `code` on standard error and no report: `invalid_memory_edit_case`, `invalid_memory_witness`, `memory_snapshot_root_mismatch` (a snapshot's stated root is not the root of its leaves), `memory_witness_mismatch`, and the shared input codes. Duplicate members, unknown members, and uppercase hex are refused. Limits are 2048 leaves per snapshot, 256 records, 16 trusted keys, a 1 MiB case file, and a 16 KiB witness file.
+
+Limits of the design:
+
+- With one operator controlling both the memory store and the place the witness is kept, as in a single-operator loopback setup, this is a commitment device for an honest operator, not a defense against a dishonest one, who can rewrite the witness as well.
+- An operator holding a trusted key can sign a record for any change. The check makes an edit visible. It does not prevent, limit, or judge one, and it gives the participant no veto.
+- If two sources show different witnessed roots, this check cannot say which is real. That needs the witness log's own consistency proofs.
+- There is no command to issue a record, post a root, or attach a participant's note of disagreement, and no host support. Whether a visible marker changes how an agent relies on what it remembers is the open question of the issue and has not been studied.
+
+Byte compatibility with the host is tested: `reference/host/src/merkle.rs` regenerates [`conformance/vectors/memory-edit-merkle-vectors.json`](../../conformance/vectors/memory-edit-merkle-vectors.json) from its own `leaf_hash` and `root_hash` (nine leaves and the root of every prefix) and fails if the file differs by a byte, and the reader's tests require its own functions to reproduce the same file.

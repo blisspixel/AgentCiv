@@ -7,6 +7,9 @@ conformance/evidence/**/*.json text eol=lf
 conformance/requirements.json text eol=lf
 conformance/requirements/*.json text eol=lf
 
+# A host test compares this file byte for byte with the output of its Merkle code.
+conformance/vectors/memory-edit-merkle-vectors.json text eol=lf
+
 # Original third-party notice bytes must not be rewritten by checkout.
 release/THIRD_PARTY_NOTICES.txt -text
 

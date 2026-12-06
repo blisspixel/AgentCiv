@@ -5,6 +5,7 @@ pub mod checkpoint;
 pub mod corrections;
 pub mod http;
 pub mod locate;
+pub mod memory_edits;
 pub mod offers;
 pub mod peers;
 pub mod quarantine;
@@ -72,6 +73,10 @@ pub enum Error {
     InvalidPeerCache,
     InvalidPeerObservation,
     PeerCacheWrite,
+    InvalidMemoryEditCase,
+    InvalidMemoryWitness,
+    MemorySnapshotRootMismatch,
+    MemoryWitnessMismatch,
 }
 
 impl Error {
@@ -122,6 +127,10 @@ impl Error {
             Self::InvalidPeerCache => "invalid_peer_cache",
             Self::InvalidPeerObservation => "invalid_peer_observation",
             Self::PeerCacheWrite => "peer_cache_write_failed",
+            Self::InvalidMemoryEditCase => "invalid_memory_edit_case",
+            Self::InvalidMemoryWitness => "invalid_memory_witness",
+            Self::MemorySnapshotRootMismatch => "memory_snapshot_root_mismatch",
+            Self::MemoryWitnessMismatch => "memory_witness_mismatch",
         }
     }
 }
