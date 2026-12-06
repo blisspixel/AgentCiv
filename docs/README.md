@@ -120,6 +120,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
+| [EXPERIMENT_QUEUE.md](EXPERIMENT_QUEUE.md) | Queue of proposed experiments: question, offline step, what a run would need, and how to take part. Proposals; none authorized to run. |
 | [RESEARCH.md](RESEARCH.md) | Research framework: claims the platform can test and claims it cannot. |
 | [RESEARCH_GOALS.md](RESEARCH_GOALS.md) | Research goals, evidential limits, and the eight-condition standard. |
 | [AGENCY_AND_AGI.md](AGENCY_AND_AGI.md) | Agency, AGI, and the limits of level scales. |
