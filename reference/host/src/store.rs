@@ -86,6 +86,8 @@ pub enum CheckpointError {
     Forbidden,
     InvalidFromSize,
     Storage,
+    /// The configured checkpoint key could not sign the head.
+    Signing,
 }
 
 #[derive(Clone)]

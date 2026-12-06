@@ -21,6 +21,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use agentciv_archive::checkpoint_head::{MAX_HEAD_WORLD_BYTES, head_algorithm_allowed};
+use agentciv_archive::issue::{SealKey, files::read_key_file};
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -92,6 +94,10 @@ pub struct HostConfig {
     /// Optional `discovery.peers` settings: a signed peer list file, the room's public keys,
     /// and the room's referral preference. The default publishes nothing.
     pub discovery: DiscoveryConfig,
+    /// Optional seal key file (`agentciv-archive keygen`) the host signs its checkpoint
+    /// head with. `None`, the default, serves unsigned checkpoints exactly as before.
+    /// Needs `members` visibility, the only kind that serves checkpoints.
+    pub checkpoint_signing_key: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -143,6 +149,8 @@ struct ConfigFile {
     referral_preference: Option<String>,
     #[serde(default)]
     webfinger: bool,
+    #[serde(default)]
+    checkpoint_signing_key_path: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -257,6 +265,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             referral_preference,
             webfinger: file.webfinger,
         },
+        checkpoint_signing_key: file.checkpoint_signing_key_path,
     })
 }
 
@@ -286,6 +295,15 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
     {
         return Err(HostError::Config(
             "charter media type must be a type/subtype token".to_owned(),
+        ));
+    }
+    if config.checkpoint_signing_key.is_some()
+        && (config.visibility != Visibility::Members
+            || config.world_id.len() > MAX_HEAD_WORLD_BYTES)
+    {
+        return Err(HostError::Config(
+            "checkpoint signing needs members visibility and a world id of at most 1024 bytes"
+                .to_owned(),
         ));
     }
     peers::check_config(&config.discovery)
@@ -460,6 +478,10 @@ async fn bind(
         );
     }
     config.signing_keys.retain(|key| !failed.contains(&key.alg));
+    let checkpoint_key = match &config.checkpoint_signing_key {
+        Some(path) => load_checkpoint_key(path, &failed)?,
+        None => None,
+    };
     let grants = config
         .credentials
         .iter()
@@ -580,10 +602,35 @@ async fn bind(
         peers: served_peers.map(Arc::new),
         room_key_rotations: served_rotations.map(Arc::new),
         room_key_history,
+        checkpoint_key,
         clock,
         store,
     };
     Ok((listener, app, local))
+}
+
+/// Read the operator's checkpoint signing key. The file must be an owner-only seal key file
+/// whose algorithm may sign a head; anything else stops startup with a fixed diagnostic. A
+/// key whose algorithm failed the startup self-test is not used, so checkpoints are served
+/// unsigned and discovery names no checkpoint key.
+fn load_checkpoint_key(
+    path: &Path,
+    failed: &[SignatureAlg],
+) -> Result<Option<Arc<SealKey>>, HostError> {
+    let refuse = |code: &str| HostError::Config(format!("checkpoint signing key: {code}"));
+    let text = read_key_file(path).map_err(refuse)?;
+    let key = SealKey::parse_key_file(&text).map_err(|error| refuse(error.code()))?;
+    if !head_algorithm_allowed(key.alg()) {
+        return Err(refuse("unsupported_algorithm"));
+    }
+    if failed.iter().any(|alg| alg.as_str() == key.alg().as_str()) {
+        eprintln!(
+            "signature self-test failed for {}; checkpoints are served unsigned",
+            key.alg().as_str()
+        );
+        return Ok(None);
+    }
+    Ok(Some(Arc::new(key)))
 }
 
 /// A bounded read: a charter larger than `MAX_CHARTER_BYTES` is a configuration error.
@@ -681,5 +728,7 @@ mod room_key_history_tests;
 mod rotations_http_tests;
 #[cfg(test)]
 mod signature_http_tests;
+#[cfg(test)]
+mod signed_checkpoint_tests;
 #[cfg(test)]
 mod webfinger_http_tests;

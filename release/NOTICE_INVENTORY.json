@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "a71077b36769dd8525a76381328b60951df631b370024a15913be3f90af24e23",
+  "source_lock_sha256": "1e8dc5029bbd3d6b0ea9cacf55bcb7a043030d290d818c36eb17b4af608d8654",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "084a1e89e77506a521925d1e1b1ee2a130b6992ae75a1a82dcbe9cef232c9339",
   "scope": "All 391 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -17006,7 +17006,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-05",
+  "source_review_date": "2026-12-06",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -21606,5 +21606,23 @@
       "openmls_serialization_helpers:0.1.1-rc.1",
       "openmls_traits:0.7.0-rc.1"
     ]
+  },
+  "automated_refresh_2026_12_06": {
+    "refreshed": "2026-12-06",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "a71077b36769dd8525a76381328b60951df631b370024a15913be3f90af24e23",
+    "current_lock_sha256": "1e8dc5029bbd3d6b0ea9cacf55bcb7a043030d290d818c36eb17b4af608d8654",
+    "previous_notices_sha256": "084a1e89e77506a521925d1e1b1ee2a130b6992ae75a1a82dcbe9cef232c9339",
+    "previous_notices_bytes": 21412487,
+    "current_notices_bytes": 21412487,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
   }
 }

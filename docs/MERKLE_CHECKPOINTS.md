@@ -2,6 +2,8 @@
 
 Status: optional draft extension implemented in `reference/host` (`GET /checkpoint`) and verified by `tools/agentciv-reader` (`agentciv_reader::checkpoint`). This extension is separate from `http-commons/0.1-draft` and does not change message submission, event pagination, or copying permissions.
 
+[Signed heads](#signed-heads), witness cosignatures, and the split-view refusal are an optional draft addition, implemented and tested on loopback and offline with test-only keys. They are off by default, not released, and not deployed. The wire format is a draft and may change.
+
 ## Purpose and security boundaries
 
 In `http-commons/0.1-draft`, the host assigns event IDs, sequences, and timestamps. A buggy or malicious host could roll back history after a restore or rewrite earlier records. Merkle checkpoints give readers cryptographic evidence of append-only log growth without requiring a centralized global service.
@@ -9,7 +11,9 @@ In `http-commons/0.1-draft`, the host assigns event IDs, sequences, and timestam
 Important boundary:
 
 - **What unsigned host checkpoints prove:** Relative to a reader's own previously cached checkpoint `(M, root_M)`, an RFC 9162 consistency proof to a newer checkpoint `(N, root_N)` proves that the tree at size `N` is an append-only extension of the tree at size `M`, detecting rollback (`N < M`), same-size split-view changes (`N == M` with `root_N != root_M`), and historical tampering.
-- **What unsigned host checkpoints do NOT prove alone:** Without independent witness cosignatures (`c2sp.org/tlog-witness`) or post-quantum signed host checkpoints (tracked in #189), a malicious host can still serve two completely separate append-only forks to two isolated readers who never compare checkpoints. Full split-view protection across participants requires independent witnesses or out-of-band checkpoint gossip.
+- **What unsigned host checkpoints do NOT prove alone:** A malicious host can still serve two completely separate append-only forks to two isolated readers who never compare checkpoints, and an unsigned checkpoint that a reader passes on is not evidence of what the host served.
+- **What a signed head adds:** A head signed by a key the reader pins is a statement the key holder cannot later disown. Two such heads for one world that cannot both be true are evidence anyone holding the same pin can check.
+- **What a signed head does NOT do:** A signature does not make a split view impossible, and it does not detect one. Detection needs the two views to reach one verifier: a reader comparing its head with another reader's, or a witness that is shown both. A host that keeps its two audiences apart, and whose witnesses see only one view, is not caught by anything in this repository. No witness service and no gossip channel exist here.
 
 ## Tombstone-compatible leaf commitment
 
@@ -80,7 +84,7 @@ Response (`200 OK`, `Content-Type: application/json`, `Cache-Control: no-store`)
 }
 ```
 
-`consistency_proof` is omitted when `from_size` is not requested.
+`consistency_proof` is omitted when `from_size` is not requested. When the operator configured a head signing key, the response also carries `signed_head`, described in [Signed heads](#signed-heads). Without that setting the response has exactly the members above.
 
 ## Reader verification
 
@@ -93,6 +97,147 @@ Response (`200 OK`, `Content-Type: application/json`, `Cache-Control: no-store`)
   - `CheckpointError::OriginMismatch` when checkpoint origins differ
   - `CheckpointError::InvalidProof` when an RFC 9162 consistency proof is missing, malformed, or fails root reconstruction
 - `verify_inclusion` / `verify_inclusion_hex` for RFC 9162 inclusion proofs.
+- `parse_signed_head`, `verify_signed_head`, `witness_cosign`, and `compare_signed_heads` for [signed heads](#signed-heads), returning `SignedHeadError` values with stable codes.
+
+These are library functions. The reader has no checkpoint command.
+
+## Signed heads
+
+Everything in this section is optional and off by default. A host with no head signing key serves the unsigned response above with the same members as before, and an unsigned checkpoint keeps verifying with `verify_consistency` exactly as before.
+
+### What is signed
+
+A head is the world id, the tree size, and the root hash. Each signature covers these exact bytes:
+
+```text
+preimage = "agentciv-checkpoint-head/0.1\0"            29 bytes, ending in a NUL byte
+           || u8(role)                                 0x01 host, 0x02 witness
+           || u64_be(len(world_id)) || utf8(world_id)
+           || u64_be(tree_size)
+           || root_hash                                32 bytes
+           || u64_be(len(signed_at)) || ascii(signed_at)
+           || u64_be(len(alg)) || ascii(alg)
+           || u64_be(len(key_id)) || ascii(key_id)
+```
+
+- The first bytes are a domain separator. No other preimage in this repository starts with them, so a head signature cannot be replayed as a peer list, seal, or request signature made with the same key, or the reverse.
+- Every variable-length field carries its length as 8 big-endian bytes, so no choice of world id can shift one field into another.
+- `role` is inside the preimage. A host signature is never a witness cosignature, and a cosignature is never a host signature.
+- `signed_at` is the signer's own claimed time as `YYYY-MM-DDTHH:MM:SSZ`. It is a claim by the key holder, not a trusted timestamp.
+- `alg` and `key_id` are bound as in the peer list preimage. `key_id` is `hex(SHA-256(alg ":" public_key))`, the same key id used everywhere else here.
+- `world_id` is 1 to 1,024 bytes. The c2sp origin `agentciv/<world_id>` is derived from it and is not signed separately.
+
+The one Rust implementation is `agentciv_archive::checkpoint_head` (`build_head_preimage`, `sign_head`, `verify_head_signature`). A test rebuilds the layout byte for byte. No recorded vector file exists yet.
+
+### Algorithms and keys
+
+Head keys are the existing seal key files ([`archive-seal-key.schema.json`](../schemas/archive-seal-key.schema.json), made by `agentciv-archive keygen`), and signatures are made and checked by the existing seal code with an empty application context. No algorithm, key format, or third-party dependency was added.
+
+- `ed25519`: every build.
+- `ml-dsa-65` and the RFC 10073 composite `ed25519+ml-dsa-65`: when the host (signing) and the reader (verification) are built with their `pq-seal` cargo feature, which turns on the archive library's own post-quantum code. Without it a post-quantum key file stops host startup with `unsupported_algorithm`, and the reader reports `unsupported_algorithm` for a pinned post-quantum signature. The release workflow is unchanged and does not build the host with this feature.
+- `slh-dsa-sha2-128s` is refused. A head is signed on every read and a 7,856-byte signature would dominate the response.
+
+This is not the `c2sp.org/signed-note` signature line format and not `c2sp.org/tlog-cosignature`. Those formats fix their own key encodings and signature types, which are not this repository's key files and algorithms, so no compatibility with c2sp witnesses is claimed. The unsigned `checkpoint` note in the response is unchanged.
+
+### The `signed_head` record
+
+`agentciv-checkpoint-head/0.1-draft`. It is the `signed_head` member of a `GET /checkpoint` response when the host signs, and it stands alone as a JSON document that can be saved, passed on, and cosigned:
+
+```json
+{
+  "head_version": "agentciv-checkpoint-head/0.1-draft",
+  "world_id": "civ:earth-17",
+  "tree_size": 3,
+  "root_hash_sha256": "<64-char lowercase hex>",
+  "signatures": [
+    {
+      "role": "host",
+      "alg": "ed25519",
+      "key_id": "<64-char lowercase hex>",
+      "pubkey_b64": "<standard padded base64 of the raw public key>",
+      "signed_at": "2026-12-06T00:00:00Z",
+      "signature_b64": "<standard padded base64 of the raw signature>"
+    }
+  ]
+}
+```
+
+A document is at most 131,072 bytes with at most 9 signatures, each from a different key. Unknown members and duplicate members are refused. There is no JSON Schema file for this record yet; the reader's parser is the only checker.
+
+### Host signing
+
+The Rust loopback host signs when its configuration names `checkpoint_signing_key_path` ([host README](../reference/host/README.md)). It then adds `signed_head` with one `host` signature, dated by its own clock, to every `GET /checkpoint` response, and discovery lists the key:
+
+```json
+{
+  "checkpoints": {
+    "format": "c2sp.org/tlog-checkpoint",
+    "path": "/checkpoint",
+    "signed_head": {
+      "version": "agentciv-checkpoint-head/0.1-draft",
+      "keys": [{"alg": "ed25519", "key_id": "<hex>", "public_key_b64": "<base64>"}]
+    }
+  }
+}
+```
+
+The discovery entry is the host describing itself. A key first learned there is trust on first use, not a pin. A host that cannot sign, for example because its clock cannot be read, answers `500 checkpoint_signing_failed` and does not fall back to an unsigned response. The Python host has no checkpoint endpoint.
+
+### Reader verification against pinned keys
+
+`verify_signed_head` takes the head and a policy the caller supplies. Nothing in the policy is read from the head:
+
+- `world_id`: the world the caller expects.
+- `host_key_ids`: one to eight pinned host key ids. One of them must have signed with the `host` role.
+- `witness_key_ids` and `witness_threshold`: `n` pinned witness key ids, at most eight, and how many distinct ones (`k`) must have cosigned. `k` may not exceed `n`, and a key may not be pinned in both roles.
+- `now` and `max_age_seconds`: optional. With `now`, a counted signature dated more than 300 seconds ahead is refused; with both, a host signature older than the maximum age is refused.
+
+The order is fixed: structure, policy, world, every signature by a pinned key, the host signature, the witness threshold, then time. A signature by a pinned key that does not verify refuses the whole head. A signature by a key the caller does not pin is not checked and counts for nothing. Refusals are `invalid_signed_head`, `signed_head_too_large`, `too_many_signatures`, `duplicate_signer`, `invalid_head_policy`, `world_mismatch`, `host_signature_missing`, `insufficient_witnesses`, `signed_in_future`, `stale_head`, or the seal code's own signature error such as `cryptographic_verification_failed`.
+
+A head that passes was signed by a pinned host key and by at least `k` pinned witnesses. It is still only one view.
+
+### Witness cosignatures
+
+A witness is a second party that keeps the last head it accepted for a world. `witness_cosign` does three things in order and signs only if all pass:
+
+1. It verifies the host signature against the host keys the witness pins.
+2. It verifies an RFC 9162 consistency proof from its last seen head to the new one, so rollback, a different root at the same size, and an unlinked fork are refused with `inconsistent_with_last_seen_head`. A witness with no earlier head starts from the empty tree.
+3. It signs the same world id, tree size, and root under the `witness` role with its own time, and appends that signature to the document.
+
+A cosignature says that this witness saw this head follow its own earlier head. It says nothing about the events in the tree. A witness cannot cosign with a key the host is pinned to, and cannot cosign the same head twice.
+
+What exists is the function and its checks. There is no witness process, no endpoint that collects cosignatures, and the host does not serve them: a cosigned head is a file that moves by whatever channel its holders choose. A reader that requires `k` of `n` witnesses learns that `k` pinned parties each saw a consistent history. That narrows a split view only when those witnesses are independent of the host and of each other, which this code cannot establish.
+
+### Split view
+
+`compare_signed_heads` takes two signed heads that reached one verifier and an optional consistency proof. Each head must first pass the policy; a head that does not is refused with its own error and is not evidence of anything.
+
+- Same size and root: the same head.
+- Different sizes with a proof from the smaller to the larger that verifies: one log.
+- Same size, different roots: refused with `split_view`, kind `same_size_different_roots`. Two statements signed by the pinned host key contradict each other, and the evidence proves itself.
+- Different sizes with no proof, or a proof that does not verify: refused with `split_view`, kind `no_valid_consistency_proof`. This is not self-proving. A valid proof may exist that this verifier was not given, so the smaller head stays unconfirmed until the host supplies one.
+
+The refusal carries both signed heads, signatures included, as a `SplitViewEvidence` record that serializes to JSON. A third party that pins the same host key can verify both heads from it and reach the same result. The record names a world, two sizes, and two roots. It carries no event, sender, recipient, or roster.
+
+The refusal reports that two signed statements are inconsistent. It does not say why. A restore from backup, an operator mistake, and a deliberate fork produce the same evidence.
+
+**Detection needs both views in one place.** Each of the two heads verifies on its own, and a reader that only ever sees one of them has nothing to object to. The tests show exactly this: two validly signed heads for the same world and size with different roots are each accepted alone and refused together. Nothing here carries one reader's head to another reader.
+
+### What is tested, and what is not
+
+Tested, with keys derived from fixed labels inside test code:
+
+- Offline (`tools/agentciv-reader/src/checkpoint.rs`, `tools/agentciv-archive/src/checkpoint_head.rs`): the exact preimage layout; every signed field bound; pinned and unpinned keys; `k` of `n`; each policy and document refusal; a witness refusing rollback, equivocation, and an unlinked fork; the split-view refusal for both kinds with both heads reported and re-verified from the exported evidence.
+- Loopback (`reference/host/src/signed_checkpoint_tests.rs`): a host signing its head, three witnesses of which two cosign after checking the host's own consistency proof, the reader requiring 2 of 3; two hosts sharing one world id and key but serving different histories, refused with both heads; unsigned responses unchanged when no key is configured; each startup refusal. Composite and ML-DSA-65 keys are covered only when the build includes `pq-seal`.
+
+Not done:
+
+- Signatures stored with events. That remains an owner decision, and nothing here stores a signature in the event log or the database.
+- A witness service, cosignature collection, gossip between readers, or any network path other than `GET /checkpoint` on loopback.
+- A reader command, a JSON Schema, recorded vectors, conformance runner cases, or an OpenAPI entry for signed heads.
+- Signed heads for the MLS relay's per-group checkpoints or for the Python host.
+- Key rotation for the head key. Discovery lists one key, and a reader may pin several.
+- Any real key, any public deployment, and any interoperability result. Two in-repository programs agreeing is not interoperability.
 
 ## Pinned basis
 
