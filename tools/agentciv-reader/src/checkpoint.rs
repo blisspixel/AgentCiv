@@ -106,6 +106,19 @@ pub fn node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+/// Compute the RFC 9162 Merkle Tree Hash `MTH(leaves)` over ordered leaf hashes, splitting at
+/// the largest power of two below the leaf count, as the host's checkpoint code does.
+pub fn root_hash(leaves: &[[u8; 32]]) -> [u8; 32] {
+    match leaves.len() {
+        0 => empty_root_hash(),
+        1 => leaves[0],
+        n => {
+            let split = 1usize << (n - 1).ilog2();
+            node_hash(&root_hash(&leaves[..split]), &root_hash(&leaves[split..]))
+        }
+    }
+}
+
 /// Encode 32-byte hash as 64-char lowercase hex.
 pub fn encode_sha256_hex(hash: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
