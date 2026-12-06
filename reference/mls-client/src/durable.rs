@@ -38,7 +38,7 @@ use crate::engine::{
 use crate::pq::{self, Binding, PqError, PqKey, PqPolicy};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
 use crate::store::{
-    AtRest, Protection, STATE_FORMAT, SavedCommit, SavedPin, SavedState, SavedVerified,
+    AtRest, MLS_ENGINE, Protection, STATE_FORMAT, SavedCommit, SavedPin, SavedState, SavedVerified,
     SavedWelcome, StateDir, StoreError,
 };
 use crate::{decode_base64, encode_base64};
@@ -492,6 +492,7 @@ impl Participant {
             .collect();
         let mut state = SavedState {
             format: STATE_FORMAT.to_owned(),
+            mls_engine: MLS_ENGINE.to_owned(),
             principal: self.member.principal().to_owned(),
             seed_b64: encode_base64(&self.seed),
             relay: self.relay.base_url().to_owned(),
@@ -681,7 +682,7 @@ impl Participant {
         let exported = self
             .member
             .export_secret(pq::EXPORTER_LABEL, pq::EXPORTER_BYTES)?;
-        let signature_key = self.member.identity().public_key();
+        let signature_key = self.member.leaf_signature_key()?;
         let binding = Binding {
             group_id: &group_id,
             suite: self.member.suite()?.id(),

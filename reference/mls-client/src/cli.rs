@@ -20,8 +20,8 @@ use crate::encode_base64;
 use crate::engine::{ClientError, Suite};
 use crate::pq::{PqError, PqKey, PqPolicy};
 use crate::store::{
-    AEAD_NAME, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, Migration, Passphrase, Protection, StateDir,
-    is_private,
+    AEAD_NAME, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, MLS_ENGINE, Migration, Passphrase,
+    Protection, StateDir, StoreError, is_private,
 };
 
 /// Environment variable holding the passphrase when no passphrase flag is given.
@@ -44,9 +44,9 @@ all but migrate-state and rekey-state accept --insecure-plaintext-state instead"
 /// Full help text.
 pub const HELP: &str = "Usage:
   agentciv-mls init --state-dir DIR --principal ID --relay ORIGIN [--pq-key-file PATH]
-  agentciv-mls publish-key-package --state-dir DIR [--suite hybrid|classical]
-  agentciv-mls create-group --state-dir DIR --group-id ID [--suite hybrid|classical]
-                            [--pq-auth required|off]
+  agentciv-mls publish-key-package --state-dir DIR [--suite hybrid|mldsa65|classical]
+  agentciv-mls create-group --state-dir DIR --group-id ID
+                            [--suite hybrid|mldsa65|classical] [--pq-auth required|off]
   agentciv-mls add --state-dir DIR --principal ID
   agentciv-mls join --state-dir DIR [--pq-auth required|off]
   agentciv-mls attest --state-dir DIR
@@ -91,15 +91,25 @@ State at rest (encrypted by default):
   where encrypted state exists, and while AGENTCIV_MLS_PASSPHRASE is set.
 
 Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
-  hybrid     ML-KEM-768 + X25519 (X-Wing draft-06), AES-128-GCM, SHA-256, Ed25519.
-             Provisional code point 0x004f from openmls 0.9.2, not the draft's 0x0010:
-             interoperates with nothing else yet and will change. Group secrets stay
-             confidential if X25519 alone falls; authentication is classical Ed25519.
+  hybrid     ML-KEM-768 + X25519 hybrid KEM, AES-128-GCM, SHA-256, Ed25519.
+             Group secrets stay confidential if either X25519 or ML-KEM alone falls;
+             MLS authentication is classical Ed25519. About 41 members fit the
+             relay's 64 KiB blob limit.
+  mldsa65    ML-KEM-768, AES-256-GCM, SHA-384, ML-DSA-65. MLS authentication is
+             post-quantum, but neither KEM nor signature is hybrid. Large: about 8
+             members fit, and each message carries a 3,309-byte signature.
   classical  RFC 9420 0x0001: X25519, AES-128-GCM, SHA-256, Ed25519.
+  The two post-quantum suites use openmls 0.10.0-rc.1's provisional code points
+  (0x004f and 0x0051, not the 0x0010 and 0x0021 that draft-ietf-mls-pq-ciphersuites-08
+  requests and IANA has not yet assigned):
+  they interoperate with nothing else yet and will change. KeyPackages and state
+  made by the client on openmls 0.9.2 are refused (key_package_incompatible,
+  state_incompatible): make a new state directory and join again.
   A member can only be added from a KeyPackage of the group's suite.
 
 Post-quantum member authentication (--pq-auth, default required):
-  MLS signatures stay Ed25519. Each member also signs an attestation, sent inside the
+  Under hybrid and classical, MLS signatures are Ed25519; under mldsa65 they are
+  ML-DSA-65. In every suite, each member also signs an attestation, sent inside the
   group, with its post-quantum identity key (ed25519+ml-dsa-65 by default) over a value
   exported from the epoch's secrets. Under required, send is refused until every other
   member's attestation has verified under the key pinned for it; add, join, and a receive
@@ -152,7 +162,9 @@ const LOCAL_RELAY_CODES: &[&str] = &[
 
 fn suite_fields(suite: Suite) -> Value {
     json!({"name": suite.name(), "id": format!("0x{:04x}", suite.id()),
-        "pq_confidentiality": suite.pq_confidentiality(), "pq_authentication": false,
+        "draft_id": format!("0x{:04x}", suite.draft_id()),
+        "pq_confidentiality": suite.pq_confidentiality(),
+        "pq_authentication": suite.pq_authentication(),
         "codepoint": suite.codepoint_status()})
 }
 
@@ -184,6 +196,16 @@ fn failure(error: &Failure) -> Output {
         }
         Failure::PqUnverified(unverified) => {
             json!({"outcome": "failed", "code": error.code(), "unverified": unverified})
+        }
+        Failure::Store(StoreError::Incompatible) => {
+            json!({"outcome": "failed", "code": error.code(), "mls_engine": MLS_ENGINE,
+                "state_changed": false,
+                "next": "init a new identity in a new state directory, publish a KeyPackage, \
+                    and be added again; this build cannot read the earlier group"})
+        }
+        Failure::Client(ClientError::IncompatibleKeyPackage) => {
+            json!({"outcome": "failed", "code": error.code(), "mls_engine": MLS_ENGINE,
+                "next": "the peer publishes a KeyPackage from an upgraded client"})
         }
         other => json!({"outcome": "failed", "code": other.code()}),
     };

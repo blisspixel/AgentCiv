@@ -1,45 +1,77 @@
-//! One participant's MLS state for one of two ciphersuites: a hybrid post-quantum suite (the
-//! default) or RFC 9420 suite `0x0001`.
+//! One participant's MLS state for one of three ciphersuites: a hybrid-KEM post-quantum suite
+//! with Ed25519 signatures (the default), a post-quantum suite with ML-DSA-65 signatures, or RFC
+//! 9420 suite `0x0001`.
 
 use std::fmt;
 
+use agentciv_archive::issue::MlDsaRandomness;
+use agentciv_archive::{SealAlgorithm, SealKey};
 use ed25519_dalek::Signer as _;
 use openmls::prelude::tls_codec::Deserialize as _;
 use openmls::prelude::{
-    BasicCredential, Capabilities, Ciphersuite, CredentialWithKey, GroupId, KeyPackage,
-    KeyPackageIn, LeafNodeIndex, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig,
-    MlsMessageBodyIn, MlsMessageIn, ProcessedMessageContent, Proposal, ProtocolVersion, Sender,
-    StagedWelcome,
+    BasicCredential, Capabilities, Ciphersuite, CredentialType, CredentialWithKey, ExtensionType,
+    GroupId, KeyPackage, KeyPackageIn, LeafNodeIndex, LeafNodeLifetimePolicy, MlsGroup,
+    MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
+    ProcessedMessageContent, Proposal, ProtocolVersion, Sender, StagedWelcome,
 };
-use openmls::treesync::RatchetTree;
+use openmls::treesync::{LeafNode, RatchetTree};
 use openmls_libcrux_crypto::Provider;
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::random::OpenMlsRand as _;
 use openmls_traits::signatures::{Signer, SignerError};
 use openmls_traits::types::SignatureScheme;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 /// RFC 9420 `ProtocolVersion` `mls10`.
 const MLS10: u16 = 0x0001;
 /// RFC 9420 `WireFormat` `mls_key_package`.
 const WIRE_FORMAT_KEY_PACKAGE: u16 = 0x0005;
 
+/// Private-use extension type (RFC 9420 section 17.3, `0xF000` to `0xFFFF`) that every leaf this
+/// client builds lists in its capabilities. It names the key-derivation generation, not a
+/// protocol feature, and carries no extension data.
+///
+/// `openmls` 0.10 (`openmls_libcrux_crypto` 0.5) derives post-quantum HPKE key pairs from a
+/// secret differently from 0.9.2 (`openmls_libcrux_crypto` 0.4.0) while keeping the same suite
+/// code points. A leaf from the earlier client therefore names the same suite and still verifies,
+/// but its path keys do not match what this client derives, and the group breaks at the first
+/// Commit that touches it. The earlier client never listed this type, so its KeyPackages and
+/// leaves are refused up front under the post-quantum suites ([`ClientError::IncompatibleKeyPackage`]).
+pub const DERIVATION_GENERATION_EXTENSION: u16 = 0xF0A2;
+
+/// Fixed creation time recorded in the archive key that signs ML-DSA-65 leaves. The key never
+/// leaves this process as a key file; the time is only a field the archive key type requires.
+const LEAF_KEY_CREATED_AT: &str = "2026-12-05T00:00:00Z";
+
+/// Domain label for deriving the ML-DSA-65 leaf key seed from the participant seed.
+const MLDSA_LEAF_SEED_LABEL: &[u8] = b"agentciv-mls leaf ml-dsa-65 seed v1\n";
+
 /// An MLS ciphersuite this client offers and accepts. A group uses exactly one; it is fixed when
 /// the group is created, and every KeyPackage added to it must name the same suite.
+///
+/// The two post-quantum suites are the algorithm sets for which `draft-ietf-mls-pq-ciphersuites-08`
+/// (an Internet-Draft, not an RFC) requests `0x0010` and `0x0021` from IANA, which has not
+/// assigned them, but on the wire they carry the provisional code points `openmls` 0.10.0-rc.1
+/// uses, `0x004F` and `0x0051`. Their bytes interoperate with no other implementation, and will
+/// change when the numbers are assigned and `openmls` adopts them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Suite {
-    /// ML-KEM-768 + X25519 hybrid KEM (X-Wing draft-06, HPKE KEM `0x647a`), AES-128-GCM,
-    /// SHA-256, Ed25519. This is the suite `draft-ietf-mls-pq-ciphersuites` lists first, but under
-    /// the provisional code point `0x004F` that `openmls` 0.9.2 uses, not the draft's `0x0010`.
-    /// Confidentiality is hybrid post-quantum; authentication (Ed25519) is classical.
+    /// ML-KEM-768 + X25519 hybrid KEM (HPKE KEM `0x647a`, `MLKEM768-X25519` of
+    /// `draft-ietf-hpke-pq`), AES-128-GCM, SHA-256, Ed25519. Confidentiality is hybrid
+    /// post-quantum; MLS authentication (Ed25519) is classical. Draft `0x0010`, wire `0x004F`.
     Hybrid,
+    /// ML-KEM-768 (HPKE KEM `0x0041`), AES-256-GCM, SHA-384, ML-DSA-65. Confidentiality and MLS
+    /// authentication are both post-quantum and neither is hybrid: no classical component
+    /// remains if ML-KEM or ML-DSA is broken. Draft `0x0021`, wire `0x0051`.
+    MlDsa65,
     /// RFC 9420 `0x0001`: DHKEM(X25519), AES-128-GCM, SHA-256, Ed25519. Classical only.
     Classical,
 }
 
 impl Suite {
     /// Every suite this client offers, most preferred first.
-    pub const ALL: [Suite; 2] = [Suite::Hybrid, Suite::Classical];
+    pub const ALL: [Suite; 3] = [Suite::Hybrid, Suite::MlDsa65, Suite::Classical];
     /// The suite used for new groups and KeyPackages unless another is chosen.
     pub const DEFAULT: Suite = Suite::Hybrid;
 
@@ -47,6 +79,17 @@ impl Suite {
     pub const fn id(self) -> u16 {
         match self {
             Self::Hybrid => 0x004F,
+            Self::MlDsa65 => 0x0051,
+            Self::Classical => 0x0001,
+        }
+    }
+
+    /// The code point `draft-ietf-mls-pq-ciphersuites-08` requests from IANA for this suite's
+    /// algorithms (not yet assigned), or the RFC 9420 code point.
+    pub const fn draft_id(self) -> u16 {
+        match self {
+            Self::Hybrid => 0x0010,
+            Self::MlDsa65 => 0x0021,
             Self::Classical => 0x0001,
         }
     }
@@ -55,6 +98,7 @@ impl Suite {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Hybrid => "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
+            Self::MlDsa65 => "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65",
             Self::Classical => "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
         }
     }
@@ -63,32 +107,44 @@ impl Suite {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Hybrid => "hybrid",
+            Self::MlDsa65 => "mldsa65",
             Self::Classical => "classical",
         }
     }
 
-    /// Whether group secrets stay confidential if X25519 alone is broken (a hybrid KEM).
-    /// Authentication is Ed25519 in both suites, so it is never post-quantum here.
+    /// Whether group secrets stay confidential against a quantum attacker who records traffic.
     pub const fn pq_confidentiality(self) -> bool {
-        matches!(self, Self::Hybrid)
+        matches!(self, Self::Hybrid | Self::MlDsa65)
     }
 
-    /// Whether the code point is registered (`rfc9420`) or a provisional implementation choice
-    /// that a later release will change (`provisional`).
+    /// Whether MLS credentials and every MLS signature are post-quantum (ML-DSA-65).
+    pub const fn pq_authentication(self) -> bool {
+        matches!(self, Self::MlDsa65)
+    }
+
+    /// Whether the code point is assigned by RFC 9420 (`rfc9420`) or a provisional implementation
+    /// choice that a later release will change (`provisional`).
     pub const fn codepoint_status(self) -> &'static str {
         match self {
-            Self::Hybrid => "provisional",
+            Self::Hybrid | Self::MlDsa65 => "provisional",
             Self::Classical => "rfc9420",
         }
     }
 
-    /// Exact length of every HPKE public key (init and encryption keys) in this suite: X-Wing
-    /// draft-06 is an ML-KEM-768 key (1184 bytes) followed by an X25519 key (32 bytes).
+    /// Exact length of every HPKE public key (init and encryption keys) in this suite: the
+    /// hybrid key is an ML-KEM-768 key (1184 bytes) followed by an X25519 key (32 bytes).
     pub const fn hpke_public_key_len(self) -> usize {
         match self {
             Self::Hybrid => 1216,
+            Self::MlDsa65 => 1184,
             Self::Classical => 32,
         }
+    }
+
+    /// Whether `openmls` 0.10 derives this suite's HPKE key pairs differently from 0.9.2, so a
+    /// leaf from the earlier client is refused (see [`DERIVATION_GENERATION_EXTENSION`]).
+    pub const fn derivation_changed(self) -> bool {
+        matches!(self, Self::Hybrid | Self::MlDsa65)
     }
 
     /// The suite with code point `id`, if this client offers it.
@@ -109,15 +165,23 @@ impl Suite {
     fn ciphersuite(self) -> Ciphersuite {
         match self {
             Self::Hybrid => Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519,
+            Self::MlDsa65 => Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65,
             Self::Classical => Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
         }
     }
 
-    /// Leaf capabilities: every offered suite, so a KeyPackage advertises what this client
-    /// supports. A group still runs on exactly one suite.
+    /// Leaf capabilities: every offered suite, basic credentials, and the derivation generation
+    /// marker, so a KeyPackage advertises what this client supports. A group still runs on
+    /// exactly one suite.
     fn capabilities() -> Capabilities {
         let suites: Vec<Ciphersuite> = Self::ALL.into_iter().map(Self::ciphersuite).collect();
-        Capabilities::new(None, Some(&suites), None, None, None)
+        Capabilities::new(
+            None,
+            Some(&suites),
+            Some(&[ExtensionType::Unknown(DERIVATION_GENERATION_EXTENSION)]),
+            None,
+            Some(&[CredentialType::Basic]),
+        )
     }
 }
 
@@ -147,9 +211,10 @@ fn vl_prefix_len(bytes: &[u8]) -> Option<usize> {
 /// Check that a serialized structure whose first field is an HPKE public key (a `LeafNode`, a
 /// `ParentNode`, or an `HPKEPublicKey` itself) carries a key of exactly the suite's length.
 ///
-/// `libcrux-kem` 0.0.9 panics when it decodes an X-Wing public key shorter than 1184 bytes
-/// (RUSTSEC-2026-0331), and `hpke-rs-libcrux` 0.7.0 passes peer key bytes to it unchecked when
-/// encrypting. Every peer key this client may encrypt to passes this check first.
+/// `libcrux-kem` 0.0.9 panicked when it decoded an X-Wing public key shorter than 1184 bytes
+/// (RUSTSEC-2026-0331). The locked `libcrux-kem` 0.0.11 returns an error instead, but a wrong
+/// length is still refused here first, with a stated reason, for every peer key this client may
+/// encrypt to.
 fn check_hpke_key(serialized: &[u8], suite: Suite, what: &str) -> Result<(), String> {
     match vl_prefix_len(serialized) {
         Some(len) if len == suite.hpke_public_key_len() => Ok(()),
@@ -166,13 +231,36 @@ fn serialized(value: &impl openmls::prelude::tls_codec::Serialize) -> Result<Vec
     value.tls_serialize_detached().map_err(debug_detail)
 }
 
-/// Check every leaf and parent encryption key of a ratchet tree.
-fn check_tree(tree: &RatchetTree, suite: Suite) -> Result<(), String> {
+/// Whether a leaf lists [`DERIVATION_GENERATION_EXTENSION`] in its capabilities.
+fn has_generation_marker(leaf: &LeafNode) -> bool {
+    leaf.capabilities()
+        .extensions()
+        .contains(&ExtensionType::Unknown(DERIVATION_GENERATION_EXTENSION))
+}
+
+fn leaf_principal(leaf: &LeafNode) -> String {
+    String::from_utf8_lossy(leaf.credential().serialized_content()).into_owned()
+}
+
+/// Check every leaf and parent encryption key of a ratchet tree, and, under a suite whose key
+/// derivation changed, that every leaf comes from a client of this derivation generation.
+///
+/// A malformed key is reported through `key_error`; a leaf of the earlier generation as
+/// [`ClientError::IncompatibleMember`].
+fn check_tree(
+    tree: &RatchetTree,
+    suite: Suite,
+    key_error: fn(String) -> ClientError,
+) -> Result<(), ClientError> {
     for leaf in tree.leaves() {
-        check_hpke_key(&serialized(leaf)?, suite, "leaf")?;
+        check_hpke_key(&serialized(leaf).map_err(key_error)?, suite, "leaf").map_err(key_error)?;
+        if suite.derivation_changed() && !has_generation_marker(leaf) {
+            return Err(ClientError::IncompatibleMember(leaf_principal(leaf)));
+        }
     }
     for parent in tree.parents() {
-        check_hpke_key(&serialized(parent)?, suite, "parent")?;
+        check_hpke_key(&serialized(parent).map_err(key_error)?, suite, "parent")
+            .map_err(key_error)?;
     }
     Ok(())
 }
@@ -192,6 +280,13 @@ pub enum ClientError {
     InvalidKeyPackage(String),
     /// A KeyPackage's credential does not name the principal it was fetched for.
     KeyPackageIdentityMismatch,
+    /// A KeyPackage of a post-quantum suite comes from a client of the earlier key-derivation
+    /// generation (`openmls` 0.9.2): it names the same suite but its keys cannot work with this
+    /// client's. The peer has to publish a KeyPackage from an upgraded client.
+    IncompatibleKeyPackage,
+    /// A Welcome's or Commit's tree holds a leaf, named here, from a client of the earlier
+    /// key-derivation generation.
+    IncompatibleMember(String),
     /// No active group, or the member has been removed.
     NotInGroup,
     /// The member already holds a group.
@@ -220,6 +315,8 @@ impl ClientError {
             Self::CiphersuiteMismatch { .. } => "ciphersuite_mismatch",
             Self::InvalidKeyPackage(_) => "invalid_key_package",
             Self::KeyPackageIdentityMismatch => "key_package_identity_mismatch",
+            Self::IncompatibleKeyPackage => "key_package_incompatible",
+            Self::IncompatibleMember(_) => "member_incompatible",
             Self::NotInGroup => "not_in_group",
             Self::AlreadyInGroup => "already_in_group",
             Self::UnknownMember => "unknown_member",
@@ -239,6 +336,7 @@ impl fmt::Display for ClientError {
             | Self::InvalidKeyPackage(detail)
             | Self::Rejected(detail)
             | Self::WelcomeRejected(detail)
+            | Self::IncompatibleMember(detail)
             | Self::State(detail) => write!(formatter, "{}: {detail}", self.code()),
             Self::UnsupportedCiphersuite(suite) => {
                 write!(formatter, "{}: 0x{suite:04x}", self.code())
@@ -317,6 +415,111 @@ impl Signer for Ed25519Identity {
     }
 }
 
+/// An ML-DSA-65 (FIPS 204) signing identity used for MLS credentials and leaf signatures under
+/// [`Suite::MlDsa65`].
+///
+/// Its FIPS 204 key-generation seed is `SHA-256(label || seed)` of the participant's 32-byte
+/// seed, so the seed stays the one secret that recreates the participant. An attacker who
+/// recovers the Ed25519 signing scalar with a quantum computer does not learn the seed (it is
+/// hashed with SHA-512 before use) and so cannot derive this key. Signing is hedged (fresh
+/// randomness per signature) with an empty context, as MLS requires; the key and its encoding
+/// come from the archive crate's ML-DSA-65 code, and `openmls`'s libcrux provider verifies.
+pub struct MlDsa65Identity {
+    key: SealKey,
+}
+
+impl MlDsa65Identity {
+    /// Derive the leaf key from the participant's seed.
+    pub fn derive(seed: &[u8; 32]) -> Result<Self, ClientError> {
+        let mut hasher = Sha256::new();
+        hasher.update(MLDSA_LEAF_SEED_LABEL);
+        hasher.update(seed);
+        let derived: Zeroizing<[u8; 32]> = Zeroizing::new(hasher.finalize().into());
+        SealKey::from_private_key(
+            SealAlgorithm::MlDsa65,
+            derived.as_slice(),
+            LEAF_KEY_CREATED_AT,
+        )
+        .map(|key| Self { key })
+        .map_err(|error| ClientError::State(debug_detail(error)))
+    }
+
+    /// The 1,952-byte encoded ML-DSA-65 verification key.
+    pub fn public_key(&self) -> &[u8] {
+        self.key.pubkey()
+    }
+}
+
+impl Signer for MlDsa65Identity {
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, SignerError> {
+        self.key
+            .sign(payload, MlDsaRandomness::Hedged)
+            .map_err(|_| SignerError::SigningError)
+    }
+
+    fn signature_scheme(&self) -> SignatureScheme {
+        SignatureScheme::MLDSA65
+    }
+}
+
+/// The two signature keys of one participant; a suite selects which one signs.
+struct LeafKeys {
+    ed25519: Ed25519Identity,
+    mldsa65: MlDsa65Identity,
+}
+
+/// The signer a suite uses, borrowed from [`LeafKeys`].
+enum LeafSigner<'a> {
+    Ed25519(&'a Ed25519Identity),
+    MlDsa65(&'a MlDsa65Identity),
+}
+
+impl Signer for LeafSigner<'_> {
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, SignerError> {
+        match self {
+            Self::Ed25519(identity) => identity.sign(payload),
+            Self::MlDsa65(identity) => identity.sign(payload),
+        }
+    }
+
+    fn signature_scheme(&self) -> SignatureScheme {
+        match self {
+            Self::Ed25519(identity) => identity.signature_scheme(),
+            Self::MlDsa65(identity) => identity.signature_scheme(),
+        }
+    }
+}
+
+impl LeafKeys {
+    fn new(seed: [u8; 32]) -> Result<Self, ClientError> {
+        Ok(Self {
+            mldsa65: MlDsa65Identity::derive(&seed)?,
+            ed25519: Ed25519Identity::from_seed(seed),
+        })
+    }
+
+    fn signer(&self, suite: Suite) -> LeafSigner<'_> {
+        match suite {
+            Suite::MlDsa65 => LeafSigner::MlDsa65(&self.mldsa65),
+            Suite::Hybrid | Suite::Classical => LeafSigner::Ed25519(&self.ed25519),
+        }
+    }
+
+    fn public_key(&self, suite: Suite) -> Vec<u8> {
+        match suite {
+            Suite::MlDsa65 => self.mldsa65.public_key().to_vec(),
+            Suite::Hybrid | Suite::Classical => self.ed25519.public_key().to_vec(),
+        }
+    }
+
+    fn credential(&self, principal: &str, suite: Suite) -> CredentialWithKey {
+        CredentialWithKey {
+            credential: BasicCredential::new(principal.as_bytes().to_vec()).into(),
+            signature_key: self.public_key(suite).into(),
+        }
+    }
+}
+
 fn active(group: &mut Option<MlsGroup>) -> Result<&mut MlsGroup, ClientError> {
     match group {
         Some(group) if group.is_active() => Ok(group),
@@ -362,7 +565,7 @@ pub struct RosterEntry {
     pub leaf: u32,
     /// The relay `principal_id` in the leaf's credential.
     pub principal: String,
-    /// The leaf's Ed25519 signature key.
+    /// The leaf's MLS signature key: Ed25519, or ML-DSA-65 under [`Suite::MlDsa65`].
     pub signature_key: Vec<u8>,
 }
 
@@ -380,7 +583,7 @@ pub struct Processed {
     pub incoming: Incoming,
     /// The sending member's leaf, for a message sent by a member.
     pub sender_leaf: Option<RosterEntry>,
-    /// Principal and Ed25519 signature key of each member a Commit added.
+    /// Principal and MLS signature key of each member a Commit added.
     pub added: Vec<(String, Vec<u8>)>,
 }
 
@@ -396,12 +599,12 @@ pub fn generate_seed() -> Result<[u8; 32], ClientError> {
         .map_err(|error| ClientError::State(debug_detail(error)))
 }
 
-/// One participant: Ed25519 identity, `openmls` provider state, and at most one group.
+/// One participant: Ed25519 and ML-DSA-65 signature keys, `openmls` provider state, and at most
+/// one group.
 pub struct Member {
     principal: String,
-    identity: Ed25519Identity,
+    keys: LeafKeys,
     provider: Provider,
-    credential: CredentialWithKey,
     group: Option<MlsGroup>,
 }
 
@@ -409,17 +612,12 @@ impl Member {
     /// Create a participant whose credential identity is `principal`.
     pub fn new(principal: &str, seed: [u8; 32]) -> Result<Self, ClientError> {
         validate_principal(principal)?;
-        let identity = Ed25519Identity::from_seed(seed);
+        let keys = LeafKeys::new(seed)?;
         let provider = Provider::new().map_err(|error| ClientError::State(debug_detail(error)))?;
-        let credential = CredentialWithKey {
-            credential: BasicCredential::new(principal.as_bytes().to_vec()).into(),
-            signature_key: identity.public_key().to_vec().into(),
-        };
         Ok(Self {
             principal: principal.to_owned(),
-            identity,
+            keys,
             provider,
-            credential,
             group: None,
         })
     }
@@ -450,9 +648,11 @@ impl Member {
             )
             .map_err(|error| ClientError::State(debug_detail(error)))?
             .ok_or_else(|| ClientError::State("saved group state is missing".to_owned()))?;
+            let id = u16::from(group.ciphersuite());
+            let suite = Suite::from_id(id).ok_or(ClientError::UnsupportedCiphersuite(id))?;
             if group.own_leaf_node().is_some_and(|leaf| {
                 leaf.credential().serialized_content() != principal.as_bytes()
-                    || leaf.signature_key().as_slice() != member.identity.public_key()
+                    || leaf.signature_key().as_slice() != member.keys.public_key(suite)
             }) {
                 return Err(ClientError::State(
                     "saved group state belongs to another identity".to_owned(),
@@ -500,11 +700,12 @@ impl Member {
     /// A member cannot commit its own removal. The proposal takes effect when another member's
     /// Commit covers it.
     pub fn leave(&mut self) -> Result<Vec<u8>, ClientError> {
+        let suite = self.suite()?;
         let provider = &self.provider;
-        let identity = &self.identity;
+        let signer = self.keys.signer(suite);
         let group = active(&mut self.group)?;
         group
-            .leave_group(provider, identity)
+            .leave_group(provider, &signer)
             .map_err(|error| ClientError::State(debug_detail(error)))?
             .to_bytes()
             .map_err(|error| ClientError::State(debug_detail(error)))
@@ -555,23 +756,34 @@ impl Member {
         &self.principal
     }
 
-    /// The member's Ed25519 identity.
+    /// The member's Ed25519 identity, which signs under the hybrid and classical suites.
     pub fn identity(&self) -> &Ed25519Identity {
-        &self.identity
+        &self.keys.ed25519
+    }
+
+    /// The MLS signature key of this member's leaf in the held group: Ed25519, or ML-DSA-65 under
+    /// [`Suite::MlDsa65`]. Epoch attestations bind this key.
+    pub fn leaf_signature_key(&self) -> Result<Vec<u8>, ClientError> {
+        Ok(self.keys.public_key(self.suite()?))
+    }
+
+    /// The member's ML-DSA-65 identity, which signs under [`Suite::MlDsa65`].
+    pub fn mldsa65_identity(&self) -> &MlDsa65Identity {
+        &self.keys.mldsa65
     }
 
     /// Create a fresh single-use KeyPackage for `suite` as a serialized `MLSMessage`.
     ///
     /// Its leaf capabilities list every suite in [`Suite::ALL`]; its own suite (and HPKE init
-    /// key) is `suite`, so it can only join a group that uses `suite`.
+    /// key, and signature key) is `suite`, so it can only join a group that uses `suite`.
     pub fn key_package(&self, suite: Suite) -> Result<Vec<u8>, ClientError> {
         let bundle = KeyPackage::builder()
             .leaf_node_capabilities(Suite::capabilities())
             .build(
                 suite.ciphersuite(),
                 &self.provider,
-                &self.identity,
-                self.credential.clone(),
+                &self.keys.signer(suite),
+                self.keys.credential(&self.principal, suite),
             )
             .map_err(|error| ClientError::State(debug_detail(error)))?;
         openmls::prelude::MlsMessageOut::from(bundle.key_package().clone())
@@ -591,10 +803,10 @@ impl Member {
             .build();
         let group = MlsGroup::new_with_group_id(
             &self.provider,
-            &self.identity,
+            &self.keys.signer(suite),
             &config,
             GroupId::from_slice(group_id.as_bytes()),
-            self.credential.clone(),
+            self.keys.credential(&self.principal, suite),
         )
         .map_err(|error| ClientError::State(debug_detail(error)))?;
         self.group = Some(group);
@@ -618,7 +830,11 @@ impl Member {
     /// of them (see [`check_hpke_key`]).
     fn check_own_tree(&self) -> Result<(), ClientError> {
         let suite = self.suite()?;
-        check_tree(&self.group()?.export_ratchet_tree(), suite).map_err(ClientError::State)
+        check_tree(
+            &self.group()?.export_ratchet_tree(),
+            suite,
+            ClientError::State,
+        )
     }
 
     /// Current MLS epoch.
@@ -659,6 +875,7 @@ impl Member {
     pub fn export_secret(&self, label: &str, length: usize) -> Result<Vec<u8>, ClientError> {
         self.group()?
             .export_secret(self.provider.crypto(), label, &[], length)
+            .map(|secret| secret.as_ref().to_vec())
             .map_err(|error| ClientError::State(debug_detail(error)))
     }
 
@@ -721,6 +938,19 @@ impl Member {
                 "expected a KeyPackage".to_owned(),
             ));
         };
+        // Signature first, lifetime apart: a KeyPackage of the earlier derivation generation is
+        // refused as such whatever its lifetime, so the refusal does not change with the clock.
+        let signed: KeyPackage = key_package
+            .clone()
+            .validate_with_lifetime_policy(
+                self.provider.crypto(),
+                ProtocolVersion::Mls10,
+                LeafNodeLifetimePolicy::Skip,
+            )
+            .map_err(|error| ClientError::InvalidKeyPackage(debug_detail(error)))?;
+        if expected.derivation_changed() && !has_generation_marker(signed.leaf_node()) {
+            return Err(ClientError::IncompatibleKeyPackage);
+        }
         let key_package: KeyPackage =
             KeyPackageIn::validate(key_package, self.provider.crypto(), ProtocolVersion::Mls10)
                 .map_err(|error| ClientError::InvalidKeyPackage(debug_detail(error)))?;
@@ -744,14 +974,15 @@ impl Member {
         principal: &str,
         key_package: &[u8],
     ) -> Result<PendingCommit, ClientError> {
-        let key_package = self.validate_key_package(key_package, principal, self.suite()?)?;
+        let suite = self.suite()?;
+        let key_package = self.validate_key_package(key_package, principal, suite)?;
         self.check_own_tree()?;
         let from_epoch = self.epoch()?;
         let provider = &self.provider;
-        let identity = &self.identity;
+        let signer = self.keys.signer(suite);
         let group = active(&mut self.group)?;
         let (commit, welcome, _) = group
-            .add_members(provider, identity, &[key_package])
+            .add_members(provider, &signer, &[key_package])
             .map_err(|error| ClientError::State(debug_detail(error)))?;
         Ok(PendingCommit {
             from_epoch,
@@ -780,11 +1011,12 @@ impl Member {
         let leaf = self.leaf_of(principal)?;
         self.check_own_tree()?;
         let from_epoch = self.epoch()?;
+        let suite = self.suite()?;
         let provider = &self.provider;
-        let identity = &self.identity;
+        let signer = self.keys.signer(suite);
         let group = active(&mut self.group)?;
         let (commit, _, _) = group
-            .remove_members(provider, identity, &[leaf])
+            .remove_members(provider, &signer, &[leaf])
             .map_err(|error| ClientError::State(debug_detail(error)))?;
         Ok(PendingCommit {
             from_epoch,
@@ -799,11 +1031,12 @@ impl Member {
     pub fn self_update(&mut self) -> Result<PendingCommit, ClientError> {
         self.check_own_tree()?;
         let from_epoch = self.epoch()?;
+        let suite = self.suite()?;
         let provider = &self.provider;
-        let identity = &self.identity;
+        let signer = self.keys.signer(suite);
         let group = active(&mut self.group)?;
         let bundle = group
-            .self_update(provider, identity, Default::default())
+            .self_update(provider, &signer, Default::default())
             .map_err(|error| ClientError::State(debug_detail(error)))?;
         Ok(PendingCommit {
             from_epoch,
@@ -856,12 +1089,18 @@ impl Member {
         let mut group = StagedWelcome::new_from_welcome(&self.provider, &config, welcome, None)
             .and_then(|staged| staged.into_group(&self.provider))
             .map_err(|error| ClientError::WelcomeRejected(debug_detail(error)))?;
-        // A tree with a malformed key would make this member's first Commit fail: refuse it now.
-        if let Err(detail) = check_tree(&group.export_ratchet_tree(), suite) {
+        // A tree with a malformed key would make this member's first Commit fail, and a leaf of
+        // the earlier derivation generation would break the group at its first path update:
+        // refuse either now, before the group is kept.
+        if let Err(error) = check_tree(
+            &group.export_ratchet_tree(),
+            suite,
+            ClientError::WelcomeRejected,
+        ) {
             group
                 .delete(self.provider.storage())
                 .map_err(|error| ClientError::State(debug_detail(error)))?;
-            return Err(ClientError::WelcomeRejected(detail));
+            return Err(error);
         }
         let epoch = group.epoch().as_u64();
         self.group = Some(group);
@@ -870,11 +1109,12 @@ impl Member {
 
     /// Encrypt application bytes as a serialized `PrivateMessage` for the current epoch.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, ClientError> {
+        let suite = self.suite()?;
         let provider = &self.provider;
-        let identity = &self.identity;
+        let signer = self.keys.signer(suite);
         let group = active(&mut self.group)?;
         group
-            .create_message(provider, identity, plaintext)
+            .create_message(provider, &signer, plaintext)
             .map_err(|error| ClientError::State(debug_detail(error)))?
             .to_bytes()
             .map_err(|error| ClientError::State(debug_detail(error)))
@@ -928,7 +1168,7 @@ impl Member {
                     .export_ratchet_tree(provider.crypto(), group.export_ratchet_tree())
                     .map_err(|error| ClientError::Rejected(debug_detail(error)))?;
                 if let Some(tree) = tree {
-                    check_tree(&tree, suite).map_err(ClientError::Rejected)?;
+                    check_tree(&tree, suite, ClientError::Rejected)?;
                 }
                 let removed_self = staged.self_removed();
                 let added = staged
@@ -1023,7 +1263,7 @@ mod tests {
             .group
             .as_mut()
             .expect("group")
-            .propose_remove_member(&bob.provider, &bob.identity, carol_leaf)
+            .propose_remove_member(&bob.provider, &bob.keys.ed25519, carol_leaf)
             .expect("propose");
         let foreign = proposal.to_bytes().expect("bytes");
         assert!(matches!(
@@ -1044,7 +1284,7 @@ mod tests {
             .group
             .as_mut()
             .expect("group")
-            .propose_add_member(&carol.provider, &carol.identity, &key_package)
+            .propose_add_member(&carol.provider, &carol.keys.ed25519, &key_package)
             .expect("propose");
         assert!(matches!(
             alice.process(&proposal.to_bytes().expect("bytes")),
@@ -1225,7 +1465,7 @@ mod tests {
         content.extend_from_slice(label);
         content.extend(vl(tbs.len()));
         content.extend_from_slice(&tbs);
-        let signature = author.identity.key.sign(&content).to_bytes();
+        let signature = author.identity().key.sign(&content).to_bytes();
         let mut out = key_package[..4].to_vec();
         out.extend(tbs);
         out.extend(vl(signature.len()));
@@ -1244,11 +1484,21 @@ mod tests {
         }
         assert_eq!(Suite::DEFAULT, Suite::Hybrid);
         assert!(Suite::Hybrid.pq_confidentiality());
+        assert!(Suite::MlDsa65.pq_confidentiality());
         assert!(!Suite::Classical.pq_confidentiality());
+        assert!(Suite::MlDsa65.pq_authentication());
+        assert!(!Suite::Hybrid.pq_authentication());
+        assert!(!Suite::Classical.pq_authentication());
         assert_eq!(Suite::Hybrid.codepoint_status(), "provisional");
+        assert_eq!(Suite::MlDsa65.codepoint_status(), "provisional");
         assert_eq!(Suite::Classical.codepoint_status(), "rfc9420");
-        // The draft's requested 0x0010 is not what openmls 0.9.2 puts on the wire.
+        assert!(Suite::Hybrid.derivation_changed() && Suite::MlDsa65.derivation_changed());
+        assert!(!Suite::Classical.derivation_changed());
+        assert_eq!(Suite::ALL.map(Suite::draft_id), [0x0010, 0x0021, 0x0001]);
+        // The draft's requested 0x0010 and 0x0021 are not what openmls 0.10.0-rc.1 puts on the
+        // wire.
         assert_eq!(Suite::from_id(0x0010), None);
+        assert_eq!(Suite::from_id(0x0021), None);
         assert_eq!(
             Suite::from_name("MLS_128_DHKEMP256_AES128GCM_SHA256_P256"),
             None
@@ -1282,7 +1532,7 @@ mod tests {
     }
 
     #[test]
-    fn a_short_hybrid_init_key_is_refused_before_openmls_can_panic_on_it() {
+    fn a_short_hybrid_init_key_is_refused_by_length_before_openmls_sees_it() {
         let mut alice = member("alice");
         let bob = member("bob");
         alice
@@ -1305,9 +1555,10 @@ mod tests {
             .add_member("bob", &genuine)
             .expect("the genuine KeyPackage still adds");
 
-        // Tripwire: unguarded, openmls 0.9.2 with libcrux-kem 0.0.9 panics on the same bytes
-        // (RUSTSEC-2026-0331). When this stops panicking, the dependency is fixed: update
-        // deny.toml and docs/POST_QUANTUM.md.
+        // Unguarded, openmls 0.9.2 with libcrux-kem 0.0.9 panicked on the same bytes
+        // (RUSTSEC-2026-0331). libcrux-kem 0.0.11, which openmls_libcrux_crypto 0.5 requires,
+        // returns an error instead. The length check above stays as a cheap first refusal that
+        // names the problem; this asserts the library underneath no longer panics.
         let mut carol = member("carol");
         carol
             .create_group("room.unit", Suite::Hybrid)
@@ -1320,12 +1571,189 @@ mod tests {
             KeyPackageIn::validate(key_package, carol.provider.crypto(), ProtocolVersion::Mls10)
                 .expect("openmls itself accepts the short init key");
         let provider = &carol.provider;
-        let identity = &carol.identity;
+        let identity = &carol.keys.ed25519;
         let group = carol.group.as_mut().expect("group");
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             group.add_members(provider, identity, &[key_package])
         }));
-        assert!(outcome.is_err(), "expected the RUSTSEC-2026-0331 panic");
+        assert!(
+            matches!(outcome, Ok(Err(_))),
+            "the short key must be refused without a panic"
+        );
+    }
+
+    /// A KeyPackage built like the earlier client's: the same suite and a valid signature, but no
+    /// derivation generation marker in its capabilities.
+    fn unmarked_key_package(member: &Member, suite: Suite) -> Vec<u8> {
+        let suites: Vec<Ciphersuite> = Suite::ALL.into_iter().map(Suite::ciphersuite).collect();
+        let bundle = KeyPackage::builder()
+            .leaf_node_capabilities(Capabilities::new(
+                None,
+                Some(&suites),
+                None,
+                None,
+                Some(&[CredentialType::Basic]),
+            ))
+            .build(
+                suite.ciphersuite(),
+                &member.provider,
+                &member.keys.signer(suite),
+                member.keys.credential(&member.principal, suite),
+            )
+            .expect("bundle");
+        openmls::prelude::MlsMessageOut::from(bundle.key_package().clone())
+            .to_bytes()
+            .expect("bytes")
+    }
+
+    #[test]
+    fn key_packages_without_the_generation_marker_are_refused_under_post_quantum_suites() {
+        for suite in Suite::ALL {
+            let mut alice = member("alice");
+            let bob = member("bob");
+            alice.create_group("room.unit", suite).expect("create");
+            let unmarked = unmarked_key_package(&bob, suite);
+            let outcome = alice.add_member("bob", &unmarked);
+            if suite.derivation_changed() {
+                assert_eq!(outcome, Err(ClientError::IncompatibleKeyPackage), "{suite}");
+                assert_eq!(alice.members().expect("members"), ["alice"]);
+                assert!(!alice.has_pending_commit());
+                // A KeyPackage with the marker joins the same group.
+                let staged = alice
+                    .add_member("bob", &bob.key_package(suite).expect("kp"))
+                    .expect("add");
+                assert!(staged.welcome.is_some());
+            } else {
+                // Classical X25519 key derivation did not change: an unmarked leaf still works.
+                outcome.expect("classical KeyPackage without the marker");
+            }
+        }
+        // A forged signature is still reported as invalid, not as incompatible.
+        let alice = member("alice");
+        let mut forged = unmarked_key_package(&member("bob"), Suite::Hybrid);
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        assert!(matches!(
+            alice.validate_key_package(&forged, "bob", Suite::Hybrid),
+            Err(ClientError::InvalidKeyPackage(_))
+        ));
+        assert_eq!(
+            ClientError::IncompatibleKeyPackage.code(),
+            "key_package_incompatible"
+        );
+        assert_eq!(
+            ClientError::IncompatibleMember("old".to_owned()).to_string(),
+            "member_incompatible: old"
+        );
+    }
+
+    #[test]
+    fn a_welcome_into_a_tree_with_an_earlier_generation_leaf_is_refused_and_forgotten() {
+        for suite in [Suite::Hybrid, Suite::MlDsa65] {
+            // The creator's own leaf lacks the marker, as an openmls 0.9.2 client's would.
+            let mut old = member("old");
+            let mut bob = member("bob");
+            let config = MlsGroupCreateConfig::builder()
+                .ciphersuite(suite.ciphersuite())
+                .capabilities(Capabilities::new(
+                    None,
+                    Some(&[suite.ciphersuite()]),
+                    None,
+                    None,
+                    Some(&[CredentialType::Basic]),
+                ))
+                .use_ratchet_tree_extension(true)
+                .build();
+            let mut group = MlsGroup::new_with_group_id(
+                &old.provider,
+                &old.keys.signer(suite),
+                &config,
+                GroupId::from_slice(b"room.old"),
+                old.keys.credential("old", suite),
+            )
+            .expect("group");
+            let key_package = old
+                .validate_key_package(&bob.key_package(suite).expect("kp"), "bob", suite)
+                .expect("valid");
+            let (_, welcome, _) = group
+                .add_members(&old.provider, &old.keys.signer(suite), &[key_package])
+                .expect("add");
+            group.merge_pending_commit(&old.provider).expect("merge");
+            old.group = Some(group);
+            // This client refuses to commit from such a tree, too.
+            assert_eq!(
+                old.self_update().err(),
+                Some(ClientError::IncompatibleMember("old".to_owned()))
+            );
+            let welcome = welcome.to_bytes().expect("welcome");
+            assert_eq!(
+                bob.join(&welcome),
+                Err(ClientError::IncompatibleMember("old".to_owned()))
+            );
+            assert!(!bob.is_active());
+            assert_eq!(bob.group_id(), None);
+        }
+    }
+
+    #[test]
+    fn an_ml_dsa_group_uses_ml_dsa_leaf_keys_and_restores() {
+        let (mut alice, mut bob) = (member("alice"), member("bob"));
+        alice
+            .create_group("room.unit", Suite::MlDsa65)
+            .expect("create");
+        let key_package = bob.key_package(Suite::MlDsa65).expect("kp");
+        let staged = alice.add_member("bob", &key_package).expect("add");
+        alice.confirm_commit().expect("confirm");
+        bob.join(&staged.welcome.expect("welcome").1).expect("join");
+        for roster in [
+            alice.roster().expect("roster"),
+            bob.roster().expect("roster"),
+        ] {
+            assert!(roster.iter().all(|entry| entry.signature_key.len() == 1952));
+        }
+        assert_eq!(
+            alice.roster().expect("roster")[0].signature_key,
+            alice.mldsa65_identity().public_key()
+        );
+        // The leaf key is derived from the seed: the same seed gives the same key.
+        assert_eq!(
+            MlDsa65Identity::derive(&seed_of("alice"))
+                .expect("derive")
+                .public_key(),
+            alice.mldsa65_identity().public_key()
+        );
+        assert_ne!(
+            bob.mldsa65_identity().public_key(),
+            alice.mldsa65_identity().public_key()
+        );
+        let message = alice.encrypt(b"ml-dsa signed").expect("encrypt");
+        assert!(matches!(
+            bob.process(&message).expect("decrypt"),
+            Incoming::Application { plaintext, .. } if plaintext == b"ml-dsa signed"
+        ));
+        // Restored state checks the ML-DSA leaf key, and refuses another seed.
+        let entries = bob.export_state().expect("export");
+        let mut restored =
+            Member::restore("bob", seed_of("bob"), entries.clone(), Some("room.unit"))
+                .expect("restore");
+        assert_eq!(restored.suite(), Ok(Suite::MlDsa65));
+        let reply = restored.encrypt(b"after restore").expect("encrypt");
+        assert!(matches!(
+            alice.process(&reply).expect("decrypt"),
+            Incoming::Application { plaintext, .. } if plaintext == b"after restore"
+        ));
+        assert!(matches!(
+            Member::restore("bob", seed_of("mallory"), entries, Some("room.unit")),
+            Err(ClientError::State(_))
+        ));
+        // A tampered ML-DSA signature is rejected.
+        let mut forged = alice.encrypt(b"x").expect("encrypt");
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        assert!(matches!(
+            restored.process(&forged),
+            Err(ClientError::Rejected(_))
+        ));
     }
 
     #[test]
@@ -1333,6 +1761,9 @@ mod tests {
         for (group_suite, key_package_suite) in [
             (Suite::Hybrid, Suite::Classical),
             (Suite::Classical, Suite::Hybrid),
+            (Suite::MlDsa65, Suite::Hybrid),
+            (Suite::Hybrid, Suite::MlDsa65),
+            (Suite::Classical, Suite::MlDsa65),
         ] {
             let mut alice = member("alice");
             let bob = member("bob");

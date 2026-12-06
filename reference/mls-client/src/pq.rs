@@ -1,7 +1,9 @@
 //! Post-quantum member authentication at the AgentCiv layer, above unchanged MLS.
 //!
-//! MLS credentials and leaf signatures stay Ed25519 (no locked MLS provider signs or verifies
-//! ML-DSA). Each participant also holds a long-term post-quantum identity key from the archive
+//! Under the default hybrid suite and the classical suite, MLS credentials and leaf signatures
+//! are Ed25519; only the opt-in `mldsa65` suite signs inside MLS with ML-DSA-65, and it gives up
+//! the classical hedge and most of the group size. Attestations run under every suite. Each
+//! participant also holds a long-term post-quantum identity key from the archive
 //! crate ([`agentciv_archive::SealKey`]): `ed25519+ml-dsa-65` (the RFC 10073 composite, the
 //! default), `ml-dsa-65`, or `slh-dsa-sha2-128s`. Its `key_id` is the AgentCiv rule
 //! `hex(SHA-256(alg ":" pubkey))`, so the same key file can anchor a seal, a signed request, or a
@@ -9,7 +11,7 @@
 //!
 //! An **epoch attestation** is an ordinary MLS application message whose bytes start with
 //! [`ATTESTATION_MAGIC`]. It carries the sender's post-quantum public key and a signature over
-//! [`attestation_preimage`]: the group id, suite, epoch, the sender's principal and MLS Ed25519
+//! [`attestation_preimage`]: the group id, suite, epoch, the sender's principal and MLS leaf
 //! signature key, the post-quantum `key_id`, and a 32-byte value exported from the epoch's key
 //! schedule (RFC 9420 section 8.5). The exported value differs in every group and epoch and,
 //! under the hybrid KEM suite, stays secret from outsiders even against a quantum attacker. So a
@@ -171,7 +173,7 @@ pub struct Binding<'a> {
     pub suite: u16,
     pub epoch: u64,
     pub principal: &'a str,
-    /// The sender's MLS leaf Ed25519 signature key.
+    /// The sender's MLS leaf signature key (Ed25519, or ML-DSA-65 under `0x0051`).
     pub mls_signature_key: &'a [u8],
     /// Exported from the epoch's key schedule with [`EXPORTER_LABEL`]; secret to members.
     pub exported: &'a [u8],

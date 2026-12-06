@@ -5,17 +5,25 @@
 //! base64 inside the existing `/mls/v1/*` JSON endpoints; `openmls` types never cross the crate
 //! boundary.
 //!
-//! - [`engine::Member`] wraps one participant's `openmls` state for one of two suites
-//!   ([`engine::Suite`]). The default for new groups and KeyPackages is the hybrid suite
-//!   `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (ML-KEM-768 + X25519 through X-Wing
-//!   draft-06, Ed25519 credentials) under the provisional code point `0x004F` that `openmls`
-//!   0.9.2 uses; `draft-ietf-mls-pq-ciphersuites` requests `0x0010` for this suite, so the wire bytes
-//!   interoperate with no other implementation and will change. RFC 9420 `0x0001`
-//!   (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, classical) remains selectable. A group
-//!   uses exactly one suite. MLS signatures are classical Ed25519 in both; [`pq`] adds
-//!   post-quantum member authentication above MLS with epoch attestations.
+//! - [`engine::Member`] wraps one participant's `openmls` state for one of three suites
+//!   ([`engine::Suite`]), built on the release candidates `openmls` 0.10.0-rc.1 and
+//!   `openmls_libcrux_crypto` 0.5.0-rc.1. The default for new groups and KeyPackages is the hybrid
+//!   suite `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (ML-KEM-768 + X25519 through X-Wing
+//!   draft-06, Ed25519 credentials) under the provisional code point `0x004F`; the opt-in
+//!   `MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65` (pure ML-KEM-768 and ML-DSA-65) uses the
+//!   provisional `0x0051`. `draft-ietf-mls-pq-ciphersuites` requests `0x0010` and `0x0021` for
+//!   them from IANA, which has not assigned them, so the wire bytes interoperate with no other
+//!   implementation and will change. RFC 9420
+//!   `0x0001` (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, classical) remains selectable. A
+//!   group uses exactly one suite. [`pq`] adds post-quantum member authentication above MLS with
+//!   epoch attestations under every suite.
 //! - Credentials are RFC 9420 basic credentials whose identity is the relay `principal_id`,
-//!   signed with an Ed25519 key held by `ed25519-dalek`.
+//!   signed with an Ed25519 key held by `ed25519-dalek`, or under `0x0051` with an ML-DSA-65 key
+//!   derived from the participant seed and signed through the archive crate.
+//! - State and KeyPackages from the earlier `openmls` 0.9.2 client are refused with stated codes
+//!   (`state_incompatible`, `key_package_incompatible`, `member_incompatible`), never read or
+//!   converted: the two releases derive post-quantum HPKE keys differently under the same suite
+//!   numbers.
 //! - [`relay::RelayClient`] speaks the relay HTTP contract.
 //! - [`session::Session`] joins the two: it publishes KeyPackages, submits Commits with optimistic
 //!   epoch concurrency, and reads envelopes in relay order. Its state is in memory only.
@@ -26,8 +34,9 @@
 //!   `docs/MLS_CLIENT_CLI.md`.
 //!
 //! The relay sees only ciphertext, KeyPackages, and Welcomes. A KeyPackage is public by design: it
-//! carries the participant's `principal_id`, Ed25519 signature key, and HPKE init key. Decryption
-//! happens only in the client. Decrypted peer text is untrusted input, never an instruction.
+//! carries the participant's `principal_id`, MLS signature key (Ed25519, or ML-DSA-65 under
+//! `0x0051`), and HPKE init key. Decryption happens only in the client. Decrypted peer text is
+//! untrusted input, never an instruction.
 
 pub mod cli;
 pub mod durable;

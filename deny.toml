@@ -18,13 +18,7 @@ yanked = "deny"
 unmaintained = "all"
 ignore = [
     # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
-    { id = "RUSTSEC-2026-0329", reason = "libcrux-hmac-drbg 0.0.1, mls-client only. Pinned by openmls_libcrux_crypto 0.4.0 via hpke-rs-libcrux 0.7.0; the patched path exists only in openmls_libcrux_crypto 0.5.0-rc.1 with openmls 0.10 (release candidates). The client never requests DRBG output of 65536 bytes or more. reference/mls-client is publish = false and not in any release asset." },
-    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
-    { id = "RUSTSEC-2026-0330", reason = "libcrux-kem 0.0.9, mls-client only, same pin as RUSTSEC-2026-0329. The panic is in PublicKey::encapsulate_derand with a seed shorter than 32 bytes. hpke-rs-libcrux 0.7.0 calls encapsulate with its own RNG, never encapsulate_derand, so the path is unreachable under both offered suites (hybrid 0x004F and 0x0001)." },
-    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
-    { id = "RUSTSEC-2026-0331", reason = "libcrux-kem 0.0.9, mls-client only, same pin as RUSTSEC-2026-0329. The panic is in decoding an X-Wing public key shorter than 1184 bytes, and it is reachable from peer bytes under the client's default hybrid suite 0x004F. The client checks that every HPKE public key it may encrypt to is exactly 1216 bytes (KeyPackage init and leaf keys, Welcome and Commit trees, its own tree before committing); a_short_hybrid_init_key_is_refused_before_openmls_can_panic_on_it shows the unguarded panic and the refusal." },
-    # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
-    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 is unmaintained (informational, no vulnerability). Build-time proc macro reached only through hax-lib-macros in the libcrux graph of the mls-client; no maintained replacement is selectable until the libcrux and openmls upgrade." },
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 is unmaintained (informational, no vulnerability). Build-time proc macro reached only through hax-lib-macros 0.3.7 (via core-models 0.0.7) in the libcrux graph of the mls-client, still a dependency after the openmls 0.10.0-rc.1 upgrade; no maintained replacement is selectable until hax-lib-macros drops it." },
     # Review by 2027-03-01. Revisit on the next worker crate release.
     { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained (informational, no vulnerability). Pulled in only by the worker 0.9.0 crate for services/bulletin; no safe upgrade exists. Remove when worker drops chrono or a maintained successor is selectable." },
 ]
