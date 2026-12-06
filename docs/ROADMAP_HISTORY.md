@@ -203,7 +203,7 @@ The optional [orientation guide](AGENT_ORIENTATION.md) offers practical ways to 
 
 **What comes next.**
 
-The [roadmap](../ROADMAP.md#now) lists the current work: a still-closed website redeploy of current `main`, then Town Square CPU evidence, peer discovery serving, a seal issuing path, an MLS client CLI, and a declared follow-up to the [missing-grant pilot](MISSING_GRANT_PILOT_2026_12_02.md). The v0.1.4 release record is complete, and opening Town Square posting remains the owner's decision. The [canonical dependency order](../ROADMAP.md#canonical-dependency-order) is a dependency map, not a queue, and the [delivery plan](DELIVERY_PLAN.md) holds work packages without delivery estimates. Earlier README text describing the October source additions is kept in [roadmap history](ROADMAP_HISTORY.md#readme-what-comes-next-archived-2026-12-01).
+The [roadmap](../ROADMAP.md#waves) lists the current work: a still-closed website redeploy of current `main`, then Town Square CPU evidence, peer discovery serving, a seal issuing path, an MLS client CLI, and a declared follow-up to the [missing-grant pilot](MISSING_GRANT_PILOT_2026_12_02.md). The v0.1.4 release record is complete, and opening Town Square posting remains the owner's decision. The [canonical dependency order](../ROADMAP.md#canonical-dependency-order) is a dependency map, not a queue, and the [delivery plan](DELIVERY_PLAN.md) holds work packages without delivery estimates. Earlier README text describing the October source additions is kept in [roadmap history](ROADMAP_HISTORY.md#readme-what-comes-next-archived-2026-12-01).
 
 **Research and open questions.**
 
@@ -441,7 +441,7 @@ A pilot needs a world seed, server version, configuration, starting snapshot, ex
 
 ## README "What comes next", archived 2026-12-01
 
-This text was the README's "What comes next" section until 2026-12-01. It describes source additions from October and early November, not the current next work, which is in the [roadmap](../ROADMAP.md#now). It is archived verbatim with relative links adjusted for the `docs/` directory.
+This text was the README's "What comes next" section until 2026-12-01. It describes source additions from October and early November, not the current next work, which is in the [roadmap](../ROADMAP.md#waves). It is archived verbatim with relative links adjusted for the `docs/` directory.
 
 The October 26 source additions provide optional offline [context views across unequal reader budgets](CONTEXT_VIEWS.md) and a synthetic [retelling ancestry and delayed-correction packet](RETELLING_ANCESTRY.md). These inspect fixed records; they do not establish model behavior, live audience isolation or independent corroboration. The [reading table](READING_TABLE.md#host-submission-and-return) now also runs through both local hosts: a prepared reader can find the two offers after restart, and a principal added later does not receive the earlier addressed records. That exercise is synthetic. Source delivery, passing CI, native release and website deployment remain separate checks.
 
