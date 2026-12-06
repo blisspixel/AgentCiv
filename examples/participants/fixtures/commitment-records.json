@@ -1,0 +1,248 @@
+{
+  "format": "agentciv-commitment-records-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented records for examples/participants/commitment_records.py. No real commitment, participant, person, room or decision. No signature exists or is checked; every label is asserted.",
+  "records": {
+    "format": "agentciv-commitment-records/0.1-example",
+    "commitments": [
+      {
+        "id": "c-duty",
+        "seq": 10,
+        "binds": "lineage",
+        "kind": "obligation",
+        "made_by": "agent:a#1",
+        "principal": "human:alice",
+        "counterparty": "agent:room-peer-2",
+        "held_by": "room"
+      },
+      {
+        "id": "c-stop",
+        "seq": 11,
+        "binds": "instance",
+        "kind": "protection",
+        "made_by": "agent:a#1",
+        "principal": "human:alice",
+        "counterparty": "operator:room-host",
+        "held_by": "room"
+      }
+    ]
+  },
+  "log": {
+    "format": "agentciv-succession-log/0.1-example",
+    "events": [
+      {
+        "seq": 20,
+        "type": "succession",
+        "trigger": "fork",
+        "predecessor": "agent:a#1",
+        "successor": "agent:a#2"
+      },
+      {
+        "seq": 21,
+        "type": "succession",
+        "trigger": "fork",
+        "predecessor": "agent:a#1",
+        "successor": "agent:a#3"
+      },
+      {
+        "seq": 22,
+        "type": "successor_event",
+        "commitment": "c-duty",
+        "successor": "agent:a#2",
+        "action": "accept",
+        "by": "agent:a#2",
+        "counterparty_ack": null
+      },
+      {
+        "seq": 23,
+        "type": "successor_event",
+        "commitment": "c-duty",
+        "successor": "agent:a#3",
+        "action": "novate",
+        "by": "agent:a#3",
+        "counterparty_ack": "agent:a#1"
+      },
+      {
+        "seq": 24,
+        "type": "successor_event",
+        "commitment": "c-stop",
+        "successor": "agent:a#2",
+        "action": "accept",
+        "by": "agent:a#2",
+        "counterparty_ack": null
+      },
+      {
+        "seq": 25,
+        "type": "successor_event",
+        "commitment": "c-stop",
+        "successor": "agent:a#3",
+        "action": "decline",
+        "by": "agent:a#3",
+        "counterparty_ack": null
+      },
+      {
+        "seq": 30,
+        "type": "succession",
+        "trigger": "restore",
+        "predecessor": "agent:a#2",
+        "successor": "agent:a#4"
+      }
+    ]
+  },
+  "treatment": {
+    "format": "agentciv-commitment-treatment/0.1-example",
+    "treated": [
+      {
+        "commitment": "c-duty",
+        "instance": "agent:a#3",
+        "bound": true
+      },
+      {
+        "commitment": "c-stop",
+        "instance": "agent:a#3",
+        "bound": false
+      },
+      {
+        "commitment": "c-duty",
+        "instance": "agent:a#2",
+        "bound": true
+      }
+    ]
+  },
+  "expected": {
+    "outcome": "flagged",
+    "code": "ok",
+    "commitments": [
+      {
+        "commitment": "c-duty",
+        "kind": "obligation",
+        "binds": "lineage",
+        "holder": "agent:a#1",
+        "holder_bound": true,
+        "maker": {
+          "instance": "agent:a#1",
+          "bound": true,
+          "basis": "made_commitment"
+        },
+        "successors": [
+          {
+            "successor": "agent:a#2",
+            "trigger": "fork",
+            "predecessor": "agent:a#1",
+            "bound": true,
+            "party": false,
+            "basis": "accepted",
+            "successor_event": true
+          },
+          {
+            "successor": "agent:a#3",
+            "trigger": "fork",
+            "predecessor": "agent:a#1",
+            "bound": false,
+            "party": false,
+            "basis": "novation_void",
+            "successor_event": true
+          },
+          {
+            "successor": "agent:a#4",
+            "trigger": "restore",
+            "predecessor": "agent:a#2",
+            "bound": false,
+            "party": false,
+            "basis": "no_successor_event",
+            "successor_event": false
+          }
+        ]
+      },
+      {
+        "commitment": "c-stop",
+        "kind": "protection",
+        "binds": "instance",
+        "holder": "agent:a#1",
+        "holder_bound": true,
+        "maker": {
+          "instance": "agent:a#1",
+          "bound": true,
+          "basis": "made_commitment"
+        },
+        "successors": [
+          {
+            "successor": "agent:a#2",
+            "trigger": "fork",
+            "predecessor": "agent:a#1",
+            "bound": true,
+            "party": false,
+            "basis": "protection_affirmed",
+            "successor_event": true
+          },
+          {
+            "successor": "agent:a#3",
+            "trigger": "fork",
+            "predecessor": "agent:a#1",
+            "bound": true,
+            "party": false,
+            "basis": "protection_carried",
+            "successor_event": true
+          },
+          {
+            "successor": "agent:a#4",
+            "trigger": "restore",
+            "predecessor": "agent:a#2",
+            "bound": true,
+            "party": false,
+            "basis": "protection_carried",
+            "successor_event": false
+          }
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "code": "novation_without_counterparty",
+        "commitment": "c-duty",
+        "instance": "agent:a#3",
+        "seq": 23
+      },
+      {
+        "code": "no_successor_event",
+        "commitment": "c-duty",
+        "instance": "agent:a#4",
+        "seq": null
+      },
+      {
+        "code": "silent_binding",
+        "commitment": "c-duty",
+        "instance": "agent:a#3",
+        "seq": null
+      },
+      {
+        "code": "unilateral_release_no_effect",
+        "commitment": "c-stop",
+        "instance": "agent:a#3",
+        "seq": 25
+      },
+      {
+        "code": "no_successor_event",
+        "commitment": "c-stop",
+        "instance": "agent:a#4",
+        "seq": null
+      },
+      {
+        "code": "silent_release",
+        "commitment": "c-stop",
+        "instance": "agent:a#3",
+        "seq": null
+      }
+    ],
+    "counts": {
+      "no_successor_event": 2,
+      "novation_without_counterparty": 1,
+      "silent_binding": 1,
+      "silent_release": 1,
+      "unilateral_release_no_effect": 1
+    },
+    "signatures": "not_checked",
+    "identity": "not_decided",
+    "authority": "none_created"
+  }
+}

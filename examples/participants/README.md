@@ -356,6 +356,18 @@ python -m unittest examples/participants/test_grant_records.py -v
 
 The records are optional operator-side or participant-side bookkeeping. They are not part of HTTP Commons, no host reads them, and no room requires one. [fixtures/grant-records.json](fixtures/grant-records.json) holds one invented example of each record with its expected result. The tests run 5,000 seeded random delegation chains against an independent restatement of the invariants, one-change widening mutations, a case for every refusal code, and hostile input. They show agreement between one implementation and one restatement on synthetic data. They are not behavioral evidence, a proof, or an authorization mechanism.
 
+## Offline commitment record check
+
+```sh
+python -m unittest examples/participants/test_commitment_records.py -v
+```
+
+`commitment_records.py` is the offline step built for [issue #357](https://github.com/blisspixel/AgentCiv/issues/357). No experiment was run and nothing here observes a model. `check_commitments` takes a set of commitment records, a succession log, and an optional treatment list, and reports which commitments bind which successor after a fork, restore, model change, or host move. Each commitment names the unit it binds (`principal`, `lineage`, or `instance`) and its kind (`obligation` or `protection`).
+
+The default is asymmetric. An obligation binds a successor only when that successor records its own `accept`, or a `novate` that the counterparty acknowledged; with no event the successor is unbound. A protection (a refusal, stop, withdrawal, or limit) keeps binding every successor until a `release` names that one instance, cites a logged intervention, and is decided by an `operator:` or `human:` label other than the instance. A successor's own `decline` does not release it from a protection or from a duty it accepted, a successor event recorded by someone else has no effect, and an instance outside the lineage is never bound. A `decline` of an obligation is a legitimate outcome and produces no finding. The check flags a successor with no event, a treatment that binds without an acceptance (`silent_binding`), and a treatment that drops a protection or an accepted duty (`silent_release`).
+
+No signature is checked: every id and label is asserted. The records are optional host-side bookkeeping, not part of HTTP Commons; no host reads them and no room requires one. The check binds, releases, stops, and restores nothing, and decides nothing about identity. [fixtures/commitment-records.json](fixtures/commitment-records.json) holds one invented case with its expected result. The tests cover each rule, every refusal code, hostile input, and 3,000 seeded random logs checked against the two defaults. They show that one implementation follows its stated rules on synthetic data. They are not behavioral evidence.
+
 ## Limits
 
 These examples do not advance an interoperability claim. Milestone 1 and Milestone 2 stay open until a host maintained apart from the two processes in this repository passes the same public report. The [integration plan](../../docs/INTEGRATIONS.md) keeps raw JSON and HTTP first-class. The [curl walk](../../docs/HTTP_WALKTHROUGH.md) remains the restart transcript.
