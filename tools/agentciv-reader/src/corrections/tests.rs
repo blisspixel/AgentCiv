@@ -312,3 +312,72 @@ fn concerns_are_ordered_bounded_and_marked_truncated() {
     assert_eq!(result["concerns"][0]["target"]["from"], "agent:0");
     assert_eq!(result["concerns"][49]["target"]["from"], "agent:49");
 }
+
+#[test]
+fn many_objections_to_one_long_chain_build_only_the_displayed_concerns() {
+    // One author's chain of 200 revisions, and 400 objections that each name a different
+    // earlier revision the caller cannot see. Every objection makes a concern that lists
+    // the whole chain as later revisions, so building all 400 before keeping 50 copies the
+    // chain 400 times: several times the input and output limits from a small input.
+    let mut records = Vec::new();
+    for number in 0..200_u64 {
+        records.push(revision(
+            &format!("event:r{number}"),
+            number + 1,
+            "agent:p",
+            "artifact:long",
+            1_000 + number,
+            None,
+        ));
+    }
+    for number in 0..400_u64 {
+        records.push(objection(
+            &format!("event:o{number}"),
+            201 + number,
+            ("agent:p", "artifact:long", number + 1),
+        ));
+    }
+    let chain_bytes: usize = records[..200].iter().map(String::len).sum();
+    assert!(chain_bytes * 400 > 2 * MAX_INPUT_BYTES);
+    assert!(input(&records).len() < MAX_INPUT_BYTES / 8);
+    let result = view(&records);
+    assert_eq!(result["report"]["displayed"], 50);
+    assert_eq!(result["report"]["truncated"], true);
+    // The displayed concerns are the first fifty by position, each complete.
+    for (index, concern) in result["concerns"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(concern["target"]["revision"], index + 1);
+        assert_eq!(concern["target_status"], "unavailable");
+        assert_eq!(concern["later_revisions"].as_array().unwrap().len(), 200);
+        assert_eq!(concern["objections"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_view_larger_than_the_output_limit_stops_before_it_is_built() {
+    // Fifty displayed concerns can still exceed the output limit. That is refused with the
+    // same fixed code as before, once the copied originals pass the limit.
+    let filler = "x".repeat(6_000);
+    let mut records = Vec::new();
+    for number in 0..100_u64 {
+        let mut value: Value = serde_json::from_str(&revision(
+            &format!("event:r{number}"),
+            number + 1,
+            "agent:p",
+            "artifact:long",
+            1_000 + number,
+            None,
+        ))
+        .unwrap();
+        value["body"]["artifact_revision"]["body"]["untrusted"] = json!(filler);
+        records.push(value.to_string());
+    }
+    for number in 0..50_u64 {
+        records.push(objection(
+            &format!("event:o{number}"),
+            101 + number,
+            ("agent:p", "artifact:long", number + 1),
+        ));
+    }
+    assert!(input(&records).len() < MAX_INPUT_BYTES);
+    assert!(matches!(project(&input(&records)), Err(Error::Output)));
+}

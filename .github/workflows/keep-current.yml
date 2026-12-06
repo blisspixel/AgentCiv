@@ -42,7 +42,9 @@ jobs:
         if: env.TOKEN_PRESENT == 'true'
         with:
           ref: main
-          token: ${{ secrets.KEEP_CURRENT_TOKEN }}
+          # The token is not kept in the checkout: rustup, cargo and the refresh
+          # script run here before anything is pushed. Only the push step gets it.
+          persist-credentials: false
       - name: Install the current stable Rust toolchain
         if: env.TOKEN_PRESENT == 'true'
         shell: bash
@@ -70,7 +72,11 @@ jobs:
           git add Cargo.lock release/NOTICE_INVENTORY.json release/THIRD_PARTY_NOTICES.txt release/CBOM.cdx.json
           git commit -m 'chore(deps): refresh Cargo.lock and notice records to latest' \
             -m 'cargo update and release/refresh_notices.py from the scheduled keep-current workflow.'
-          git push --force origin "$branch"
+          # A credential helper hands this one push the token from the environment,
+          # so it is never written to .git/config or placed on a command line.
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f' \
+            push --force origin "$branch"
           if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
             gh pr create --base main --head "$branch" \
               --title 'chore(deps): refresh Cargo.lock and notice records to latest' \
@@ -93,7 +99,8 @@ jobs:
       # The refresh script and toolchain installer come from the base branch, not
       # from the pull request, so the pull request cannot change the code that
       # runs with the token. The script reads crate archives; it does not build
-      # or run them.
+      # or run them. Neither checkout keeps a credential: the toolchain install
+      # and the refresh run without the token, and only the push step gets it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.TOKEN_PRESENT == 'true'
         with:
@@ -105,20 +112,24 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           path: source
-          token: ${{ secrets.KEEP_CURRENT_TOKEN }}
+          persist-credentials: false
       - name: Install the current stable Rust toolchain
         if: env.TOKEN_PRESENT == 'true'
         shell: bash
         working-directory: source
         run: bash ../tooling/.github/scripts/install-rust-toolchain.sh
-      - name: Refresh the notice records and push them to the pull request
+      - name: Refresh the notice records
+        if: env.TOKEN_PRESENT == 'true'
+        working-directory: source
+        run: python3 ../tooling/release/refresh_notices.py --root "$PWD"
+      - name: Push the refreshed notice records to the pull request
         if: env.TOKEN_PRESENT == 'true'
         working-directory: source
         env:
+          GH_TOKEN: ${{ secrets.KEEP_CURRENT_TOKEN }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          python3 ../tooling/release/refresh_notices.py --root "$PWD"
           if git diff --quiet; then
             echo 'Notice records already match this pull request.'
             exit 0
@@ -128,4 +139,6 @@ jobs:
           git add release/NOTICE_INVENTORY.json release/THIRD_PARTY_NOTICES.txt release/CBOM.cdx.json
           git commit -m 'chore(deps): refresh notice records for the updated lock' \
             -m 'release/refresh_notices.py from the keep-current workflow.'
-          git push origin "HEAD:refs/heads/$HEAD_REF"
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f' \
+            push origin "HEAD:refs/heads/$HEAD_REF"

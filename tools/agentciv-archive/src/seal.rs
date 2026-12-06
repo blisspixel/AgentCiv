@@ -146,6 +146,7 @@ pub enum SealError {
     RenewalChainCycle,
     RenewalChainTooLong,
     SealSetPolicyNeedsSetVerification,
+    WeakAlgorithmPolicyNeedsChainVerification,
     SealSetPolicyWithoutRequiredKeys,
     SealSetMemberCount,
 }
@@ -191,6 +192,9 @@ impl SealError {
             Self::RenewalChainCycle => "renewal_chain_cycle",
             Self::RenewalChainTooLong => "renewal_chain_too_long",
             Self::SealSetPolicyNeedsSetVerification => "seal_set_policy_requires_verify_seal_set",
+            Self::WeakAlgorithmPolicyNeedsChainVerification => {
+                "weak_algorithm_policy_requires_verify_seal_chain"
+            }
             Self::SealSetPolicyWithoutRequiredKeys => "seal_set_policy_without_required_keys",
             Self::SealSetMemberCount => "seal_set_member_count",
         }

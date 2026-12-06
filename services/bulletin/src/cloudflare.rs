@@ -2583,8 +2583,24 @@ async fn handle_town_square_admin(
     do_internal_post(env, internal_path, &json!({ "post_id": post_id })).await
 }
 
+/// The Worker entry point. An error that no route turned into a response
+/// (a failed binding, asset fetch, or Durable Object call) would otherwise
+/// leave as the runtime's bare `500` with none of this service's headers.
+/// Answer it as a generic problem document instead; the cause goes to the
+/// operator log only and never into the response.
 #[event(fetch)]
-pub async fn fetch(mut request: Request, env: Env, _context: Context) -> Result<Response> {
+pub async fn fetch(request: Request, env: Env, _context: Context) -> Result<Response> {
+    let head = request.method() == Method::Head;
+    match route(request, env).await {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            worker::console_error!("{}", error);
+            strip_head_body(failure(Problem::new(500, "internal_error"))?, head)
+        }
+    }
+}
+
+async fn route(mut request: Request, env: Env) -> Result<Response> {
     let path = request.path();
     if path.starts_with("/v1/") {
         let measure = storage_metrics_enabled(&env);

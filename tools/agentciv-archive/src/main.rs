@@ -207,6 +207,15 @@ fn seal_report(args: &[String], strict: bool) -> Result<Outcome> {
     {
         return Err(SealError::SealSetPolicyNeedsSetVerification.code());
     }
+    // This command checks one seal and never judges weak dates. Reporting success under a
+    // policy that marks an algorithm weak would read as "still protected".
+    if strict
+        && policy
+            .as_ref()
+            .is_some_and(|policy| !policy.weak_algorithms.is_empty())
+    {
+        return Err(SealError::WeakAlgorithmPolicyNeedsChainVerification.code());
+    }
     let trust = policy.as_ref().map(|policy| &policy.trust);
     let (bundle, seal) = (read(bundle)?, read_seal(seal)?);
     let report = if strict {

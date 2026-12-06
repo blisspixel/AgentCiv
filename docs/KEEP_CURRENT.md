@@ -30,7 +30,7 @@ It records each run as an `automated_refresh_<date>` step. It records original b
 The [keep-current workflow](../.github/workflows/keep-current.yml) runs the tool in two places:
 
 - Daily, it runs `cargo update` and the refresh on `main` and opens or updates one pull request from `automation/keep-current`. This also covers indirect crates, which Dependabot does not update, and the compiler notices when a new stable Rust appears.
-- On a Dependabot pull request from this repository, it runs the refresh from the base branch's copy of the script and pushes the result to the pull request. It does not use `pull_request_target`, and the code that runs with the token comes from the base branch. The script reads crate archives and `cargo metadata`; it does not build or run crate code.
+- On a Dependabot pull request from this repository, it runs the refresh from the base branch's copy of the script and pushes the result to the pull request. It does not use `pull_request_target`, and the code that runs with the token comes from the base branch. The script reads crate archives and `cargo metadata`; it does not build or run crate code. Neither job keeps the token in its checkout: `rustup`, `cargo` and the refresh run without it, and only the final step, which runs `git push` (and `gh` in the daily job), receives it.
 
 A push or pull request made with the built-in `GITHUB_TOKEN` does not start other workflows, so CI could never check it. Both jobs therefore need an owner-provided secret, and they are inert until it exists.
 

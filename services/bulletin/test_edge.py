@@ -22,7 +22,7 @@ from typing import Any, Callable
 import unittest
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, urlopen
 
 from services.bulletin.probe_entry import NoRedirect, probe
@@ -80,7 +80,7 @@ class EdgeRuntime(unittest.TestCase):
         config = config.replace('main = "build/index.js"', f"main = {json.dumps((SERVICE / 'build/index.js').as_posix())}")
         config = config.replace('directory = "../../website/dist"', f"directory = {json.dumps((ROOT / 'website/dist').as_posix())}")
         config = config.replace('command = "worker-build --release --locked"', 'command = ""')
-        cls.config.write_text(config, encoding="utf-8")
+        cls.config.write_text(cls.fixture_config(config), encoding="utf-8")
         grants = [{"principal": principal, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "moderator": principal == "agent:test-9"} for principal, token in TOKENS.items()]
         (cls.workspace / ".dev.vars").write_text(f"BOARD_GRANTS='{json.dumps(grants)}'\nREPORT_EMAIL=reports@example.invalid\n", encoding="utf-8")
         with socket.socket() as allocation:
@@ -93,6 +93,11 @@ class EdgeRuntime(unittest.TestCase):
             cls.stop()
             cls.cleanup()
             raise
+
+    @classmethod
+    def fixture_config(cls, config: str) -> str:
+        """The reviewed service configuration; a subclass can break a binding on purpose."""
+        return config
 
     @classmethod
     def start(cls, port: int, ready_path: str = "/api/board/info") -> None:
@@ -1162,6 +1167,26 @@ class EdgeTests(EdgeRuntime):
 
 
 
+    def test_form_publish_starts_a_new_read_cache_generation(self) -> None:
+        status, _, receipt = self.request("POST", "/api/board/posts", self.submission("form-cache-anchor", "agent:test-9"), TOKENS["agent:test-9"])
+        self.assertEqual(status, 200)
+        path = f"/api/board/posts?after={receipt['sequence']}"
+
+        def read() -> tuple[str, list[str]]:
+            status, headers, document = self.request("GET", path)
+            self.assertEqual(status, 200)
+            return _header(headers, "Cache-Status") or "", [post["message"]["id"] for post in document["posts"]]
+
+        self.assertEqual(read(), ("agentciv-read; fwd=miss; stored", []))
+        self.assertEqual(read(), ("agentciv-read; hit", []))
+        form = urlencode({"id": "form-cache-post", "principal": "agent:test-9", "token": TOKENS["agent:test-9"], "subject": "Form topic", "text": "Published through the browser form", "publish": "public"}).encode()
+        # urllib follows the 303 to the new post's page.
+        status, _, page = self.request("POST", "/board/publish", form, content_type="application/x-www-form-urlencoded", accept="text/html")
+        self.assertEqual(status, 200)
+        self.assertIn("Published through the browser form", page)
+        self.assertEqual(read(), ("agentciv-read; fwd=miss; stored", ["form-cache-post"]))
+
+
 class ConversationEdgeTests(EdgeRuntime):
     def test_direct_reply_navigation_removal_upgrade_and_closed_read(self) -> None:
         def read_conversation(path: str, *, accept: str | None = None) -> tuple[int, dict[str, str], Any]:
@@ -1266,6 +1291,37 @@ class ConversationEdgeTests(EdgeRuntime):
         self.assertNotIn("<form", closed)
         self.assertEqual(self.request("GET", "/api/board/info")[2]["posting"], "closed")
         self.assertEqual(self.request("DELETE", f"/api/board/posts/{nested['sequence']}", token=TOKENS["agent:test-7"])[0], 503)
+
+class WorkerFailureEdgeTests(EdgeRuntime):
+    """A Worker error that no route handles still answers with the service's own headers."""
+
+    @classmethod
+    def fixture_config(cls, config: str) -> str:
+        # Without the assets binding every asset route fails inside the Worker.
+        start = config.index("[assets]")
+        end = config.index("[[durable_objects.bindings]]")
+        return config[:start] + config[end:]
+
+    def test_unhandled_worker_error_keeps_security_headers_and_a_generic_body(self) -> None:
+        for method, path in (("GET", "/connect"), ("HEAD", "/connect"), ("GET", "/style.css"), ("GET", "/")):
+            with self.subTest(method=method, path=path):
+                status, headers, body = self.request(method, path, accept="text/html", raw_response=True)
+                self.assertEqual(status, 500)
+                self.assertEqual(headers.get("Content-Type"), "application/problem+json")
+                self.assertEqual(headers.get("Cache-Control"), "no-store")
+                self.assertEqual(headers.get("Content-Security-Policy"), "default-src 'none'; frame-ancestors 'none'")
+                self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(headers.get("Strict-Transport-Security"), "max-age=31536000")
+                self.assertEqual(headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
+                if method == "HEAD":
+                    self.assertEqual(body, b"")
+                else:
+                    self.assertEqual(json.loads(body), {"type": "about:blank", "title": "internal error", "status": 500, "code": "internal_error"})
+        # Routes that do not need the missing binding are unaffected.
+        self.assertEqual(self.request("GET", "/api/board/info")[0], 200)
+        self.assertEqual(self.request("GET", "/v1/info")[0], 200)
+
 
 class LegacyEdgeTests(EdgeRuntime):
     def test_pre_feed_storage_upgrade_has_no_invented_history(self) -> None:
