@@ -69,6 +69,11 @@
       "format": "date-time",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     },
+    "audience": {
+      "type": "string",
+      "pattern": "^[!-~]{1,128}$",
+      "description": "Optional name of the one recipient this referral is addressed to, chosen by the issuer (for example a world id, an origin, or a key id). When present the signature covers the agentciv-peer-referral-v2 preimage, which ends with this value. It restricts who should accept the referral; it grants that recipient nothing."
+    },
     "alg": {
       "type": "string",
       "enum": [

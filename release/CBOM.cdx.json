@@ -1818,6 +1818,123 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-sign-verify-ed25519",
+      "name": "Ed25519",
+      "description": "Offline verify-referral and sign-referral in every build.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referral verification and issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-sign-verify-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Verification and hedged FIPS 204 signing, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referral verification and issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:referral-sign-verify-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 hybrid verification and signing, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Peer referral verification and issuing"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "crypto:peer-list-serve-ed25519",
       "name": "Ed25519",
       "description": "Startup verification of the operator's signed list; the host holds no private key.",
@@ -3687,7 +3804,9 @@
         "crypto:peer-list-ed25519",
         "crypto:peer-list-composite",
         "crypto:peer-list-issue-ed25519",
+        "crypto:referral-sign-verify-ed25519",
         "crypto:peer-list-issue-composite",
+        "crypto:referral-sign-verify-composite",
         "crypto:peer-list-serve-ed25519",
         "crypto:peer-list-serve-composite",
         "crypto:peer-list-runner-ed25519",
@@ -3720,7 +3839,9 @@
         "crypto:peer-list-ml-dsa-65",
         "crypto:peer-list-composite",
         "crypto:peer-list-issue-ml-dsa-65",
+        "crypto:referral-sign-verify-ml-dsa-65",
         "crypto:peer-list-issue-composite",
+        "crypto:referral-sign-verify-composite",
         "crypto:peer-list-serve-ml-dsa-65",
         "crypto:peer-list-serve-composite",
         "crypto:peer-list-runner-ml-dsa-65",

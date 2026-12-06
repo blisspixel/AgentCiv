@@ -6,6 +6,7 @@ pub mod issue;
 mod json;
 pub mod peer_list;
 pub mod peer_list_issue;
+pub mod referral;
 pub mod release_keys;
 pub mod release_trust;
 pub mod renewal;

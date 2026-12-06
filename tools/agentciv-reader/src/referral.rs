@@ -2,7 +2,8 @@
 //! Validates schema, canonical RFC 4648 base64, exact key/signature lengths,
 //! referrer_key_id digest, UTC timestamp ordering, and signing preimage digest.
 //! Does not perform cryptographic signature verification, network access, or
-//! authority transfer.
+//! authority transfer. `agentciv-archive verify-referral` verifies the signature
+//! against a key the caller pins; this inspector stays structural.
 
 use crate::{Error, Result};
 use agentciv_archive::{exact_integer_field, parse_unique};
@@ -147,7 +148,9 @@ fn expected_lengths(alg: &str) -> Option<(usize, usize)> {
 /// Inspect one bounded peer referral JSON document offline.
 /// Validates schema, exact integer retention, canonical base64, exact key/signature lengths,
 /// `referrer_key_id` SHA-256 binding, strict UTC timestamp ordering, and computes the
-/// 12-line LF-terminated `agentciv-peer-referral-v1` preimage digest.
+/// LF-terminated preimage digest: the 12-line `agentciv-peer-referral-v1` preimage, or the
+/// 13-line `agentciv-peer-referral-v2` preimage when the referral names an `audience`. The
+/// bytes come from the archive library's `build_referral_preimage`, the one implementation.
 /// Does not verify cryptographic signatures, contact endpoints, or grant authority.
 pub fn inspect(raw: &str) -> Result<Value> {
     if raw.len() > MAX_REFERRAL_BYTES {
@@ -162,12 +165,6 @@ pub fn inspect(raw: &str) -> Result<Value> {
         .as_str()
         .ok_or(Error::InvalidReferral)?;
     let referral_id = value["referral_id"]
-        .as_str()
-        .ok_or(Error::InvalidReferral)?;
-    let content_trust = value["content_trust"]
-        .as_str()
-        .ok_or(Error::InvalidReferral)?;
-    let outside_systems = value["outside_systems"]
         .as_str()
         .ok_or(Error::InvalidReferral)?;
     let world_id = value["world_id"].as_str().ok_or(Error::InvalidReferral)?;
@@ -218,9 +215,9 @@ pub fn inspect(raw: &str) -> Result<Value> {
         return Err(Error::InvalidReferral);
     }
 
-    let preimage = format!(
-        "agentciv-peer-referral-v1\n{referral_id}\n{content_trust}\n{outside_systems}\n{world_id}\n{profile}\n{endpoint_url}\n{retention_seconds}\n{issued_at}\n{expires_at}\n{alg}\n{referrer_key_id}\n"
-    );
+    let parsed: agentciv_archive::referral::Referral =
+        serde_json::from_value(value.clone()).map_err(|_| Error::InvalidReferral)?;
+    let preimage = agentciv_archive::referral::build_referral_preimage(&parsed);
     let preimage_sha256 = hex_lower(&Sha256::digest(preimage.as_bytes()));
 
     Ok(json!({
@@ -240,6 +237,8 @@ pub fn inspect(raw: &str) -> Result<Value> {
         "expires_at": expires_at,
         "alg": alg,
         "referrer_key_id": referrer_key_id,
+        "audience": parsed.audience,
+        "preimage_version": agentciv_archive::referral::referral_preimage_version(&parsed),
         "pubkey_bytes": pubkey_bytes.len(),
         "signature_bytes": signature_bytes.len(),
         "preimage_sha256": preimage_sha256,
