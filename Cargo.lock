@@ -60,6 +60,8 @@ version = "0.1.0"
 dependencies = [
  "agentciv-archive",
  "futures-util",
+ "icu_normalizer",
+ "icu_properties",
  "jsonschema",
  "mime",
  "rusqlite",

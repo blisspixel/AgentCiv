@@ -10,6 +10,11 @@
 //! SQLite (`rusqlite`).
 
 use crate::{Binding, Database, Problem};
+use icu_normalizer::ComposingNormalizerBorrowed;
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
+use icu_properties::{
+    CodePointMapData, CodePointMapDataBorrowed, CodePointSetData, CodePointSetDataBorrowed,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,6 +28,16 @@ pub const MAX_BODY_BYTES: usize = 8_192;
 pub const MAX_REQUEST_BYTES: usize = 16_384;
 pub const MAX_REPORT_NOTE_BYTES: usize = 512;
 pub const MAX_POW_NONCE_BYTES: usize = 64;
+/// Most combining marks (`Mn`, `Mc`, `Me`) allowed in a row (spec section 7.2).
+pub const MAX_CONSECUTIVE_COMBINING_MARKS: u32 = 2;
+
+// Unicode data compiled into ICU4X, the same tables the `url` crate already
+// links for IDNA. No table is loaded or allocated at run time.
+const NFC: ComposingNormalizerBorrowed<'static> = ComposingNormalizerBorrowed::new_nfc();
+const GENERAL_CATEGORY: CodePointMapDataBorrowed<'static, GeneralCategory> =
+    CodePointMapData::<GeneralCategory>::new();
+const DEFAULT_IGNORABLE: CodePointSetDataBorrowed<'static> =
+    CodePointSetData::new::<DefaultIgnorableCodePoint>();
 
 pub const RETENTION_SECONDS: i64 = 86_400;
 pub const CLOCK_SKEW_SECONDS: i64 = 300;
@@ -813,7 +828,9 @@ pub fn validate_uuid_v4_or_v7(raw: &str) -> Result<(), TownSquareError> {
     Ok(())
 }
 
-fn is_forbidden_text_char(ch: char) -> bool {
+/// Code points refused whatever the linked Unicode data says. This fixed floor
+/// predates the data tables and stays as a second check.
+fn is_forbidden_fixed(ch: char) -> bool {
     let cp = ch as u32;
     // C0 controls except LF (\n) per Spec Section 7.2
     if cp <= 0x001F && cp != 0x000A {
@@ -871,38 +888,55 @@ fn is_forbidden_text_char(ch: char) -> bool {
     false
 }
 
-fn is_combining_mark(ch: char) -> bool {
-    let cp = ch as u32;
+/// Section 7.2 by Unicode data: every control (`Cc`) except LF, every format
+/// character (`Cf`, which includes ZWJ `U+200D` and ZWNJ `U+200C`), private
+/// use, the line and paragraph separators, and every code point with the
+/// `Default_Ignorable_Code_Point` property (invisible by definition: the
+/// variation selectors, the Hangul fillers, the Mongolian free variation
+/// selectors and the like).
+///
+/// A code point the linked data does not assign (`Cn`) is refused too. The
+/// tables cannot say whether a later Unicode version makes it a format
+/// character or changes how it composes, so neither the `Cf` rule nor the NFC
+/// rule could be kept for it.
+fn is_forbidden_text_char(ch: char) -> bool {
+    if ch == '\n' {
+        return false;
+    }
+    if is_forbidden_fixed(ch) {
+        return true;
+    }
+    if ch.is_ascii() {
+        return false;
+    }
     matches!(
-        cp,
-        0x0300..=0x036F
-            | 0x0483..=0x0489
-            | 0x0591..=0x05BD
-            | 0x05BF
-            | 0x05C1..=0x05C2
-            | 0x05C4..=0x05C5
-            | 0x05C7
-            | 0x0610..=0x061A
-            | 0x064B..=0x065F
-            | 0x0670
-            | 0x06D6..=0x06ED
-            | 0x0900..=0x0903
-            | 0x093A..=0x094F
-            | 0x0951..=0x0957
-            | 0x0962..=0x0963
-            | 0x0E31
-            | 0x0E34..=0x0E3A
-            | 0x0E47..=0x0E4E
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE20..=0xFE2F
-            | 0x1D165..=0x1D169
-            | 0x1D16D..=0x1D172
-            | 0x1D17B..=0x1D182
-            | 0x1D185..=0x1D18B
-            | 0x1D1AA..=0x1D1AD
-    )
+        GENERAL_CATEGORY.get(ch),
+        GeneralCategory::Control
+            | GeneralCategory::Format
+            | GeneralCategory::PrivateUse
+            | GeneralCategory::Surrogate
+            | GeneralCategory::Unassigned
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+    ) || DEFAULT_IGNORABLE.contains(ch)
+}
+
+/// A combining mark: general category `Mn`, `Mc` or `Me`.
+fn is_combining_mark(ch: char) -> bool {
+    !ch.is_ascii()
+        && matches!(
+            GENERAL_CATEGORY.get(ch),
+            GeneralCategory::NonspacingMark
+                | GeneralCategory::SpacingMark
+                | GeneralCategory::EnclosingMark
+        )
+}
+
+/// Whether `text` is already in Unicode Normalization Form C. The server never
+/// normalizes: the client signs exact bytes, so text in any other form is
+/// refused instead of rewritten.
+pub fn is_nfc(text: &str) -> bool {
+    text.is_ascii() || NFC.is_normalized(text)
 }
 
 fn contains_leaked_credential_pattern(text: &str) -> bool {
@@ -941,13 +975,19 @@ fn contains_leaked_credential_pattern(text: &str) -> bool {
     false
 }
 
-/// Validate plain-text content for forbidden control/format/bidi/Variation-Selector
-/// code points, Zalgo combining-mark floods, and empty trimmed text.
+/// Validate plain-text content per Section 7.2: already NFC, no forbidden
+/// control, format, invisible, private-use or unassigned code point, at most
+/// `MAX_CONSECUTIVE_COMBINING_MARKS` combining marks in a row, and not empty
+/// after trimming. The size check comes first, so the Unicode checks only ever
+/// read `max_bytes` of text.
 pub fn validate_plain_text(text: &str, max_bytes: usize) -> Result<(), TownSquareError> {
     if text.len() > max_bytes {
         return Err(TownSquareError::BodyTooLarge);
     }
     if text.trim().is_empty() {
+        return Err(TownSquareError::InvalidBody);
+    }
+    if !is_nfc(text) {
         return Err(TownSquareError::InvalidBody);
     }
     let mut consecutive_combining = 0_u32;
@@ -957,7 +997,7 @@ pub fn validate_plain_text(text: &str, max_bytes: usize) -> Result<(), TownSquar
         }
         if is_combining_mark(ch) {
             consecutive_combining += 1;
-            if consecutive_combining > 2 {
+            if consecutive_combining > MAX_CONSECUTIVE_COMBINING_MARKS {
                 return Err(TownSquareError::InvalidBody);
             }
         } else {
@@ -2180,6 +2220,15 @@ pub fn posts_table_sql(name: &str, keys: &str) -> String {
     )
 }
 
+/// Whether the alarm handler must schedule the next alarm before it returns.
+///
+/// The provider retries a throwing handler a fixed number of times and then
+/// drops the alarm, so a prune that failed always schedules the next attempt
+/// itself. A prune that succeeded schedules one only while rows remain.
+pub const fn alarm_rearm_needed(pruned: bool, rows_remain: bool) -> bool {
+    !pruned || rows_remain
+}
+
 /// Canonical SQLite store for `ephemeral-bbs/0.1-draft` over `crate::Database`.
 pub struct TownSquareStore<'a, D: Database> {
     db: &'a D,
@@ -2194,6 +2243,34 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         self.db
             .query(sql, bindings)
             .map_err(|_| TownSquareError::StorageFailed)
+    }
+
+    /// Run the statements of one logical write in a single storage
+    /// transaction. When any of them fails, or the commit does, the store is
+    /// left exactly as it was: no spent nonce or challenge, no counter moved,
+    /// and no post without its change record.
+    fn atomic<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, TownSquareError>,
+    ) -> Result<T, TownSquareError> {
+        let mut work = Some(work);
+        let mut outcome = None;
+        let committed = self.db.atomically(&mut || {
+            let result = work
+                .take()
+                .map_or(Err(TownSquareError::StorageFailed), |work| work());
+            let verdict = match &result {
+                Ok(_) => Ok(()),
+                Err(error) => Err(Problem::from(*error)),
+            };
+            outcome = Some(result);
+            verdict
+        });
+        match (committed, outcome) {
+            (Ok(()), Some(result)) => result,
+            (Err(_), Some(Err(error))) => Err(error),
+            _ => Err(TownSquareError::StorageFailed),
+        }
     }
 
     /// Initialize isolated `ts_*` tables and indexes matching Section 2.3.
@@ -2461,6 +2538,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let short_fp = derive_short_fp(req.alg, &pubkey_bytes);
         let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
 
+        // One transaction: all of these statements are kept, or none is.
+        self.atomic(|| {
         self.exec(
             "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
             vec![
@@ -2494,6 +2573,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
     }
 
     /// Publish a signed, PoW-backed post with rolling 24-hour TTL and change feed entry.
@@ -2582,6 +2662,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let expires_at = now.saturating_add(RETENTION_SECONDS);
         let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
 
+        // One transaction: all of these statements are kept, or none is.
+        self.atomic(|| {
         self.exec(
             "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
             vec![
@@ -2662,6 +2744,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
     }
 
     /// `SELECT`-first signed author deletion. Guarantees 0 SQLite writes on any
@@ -2721,6 +2804,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         self.check_nonce_unused(&req.key_id, &req.signed_nonce)?;
 
         let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
+        // One transaction: all of these statements are kept, or none is.
+        self.atomic(|| {
         self.exec(
             "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
             vec![
@@ -2759,6 +2844,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
     }
 
     /// `SELECT`-first operator takedown. Scrubs `body_text = NULL` and appends `removed_by_operator`.
@@ -2783,6 +2869,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             return Err(TownSquareError::PostAlreadyTombstoned);
         }
 
+        // One transaction: all of these statements are kept, or none is.
+        self.atomic(|| {
         let updated = self.exec(
             "UPDATE ts_posts SET body_text = NULL, state = 'removed_by_operator', tombstoned_at = ?1 WHERE post_id = ?2 RETURNING *",
             vec![Binding::Integer(now), Binding::Text(post_id.to_owned())],
@@ -2801,6 +2889,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
     }
 
     /// `SELECT`-first bounded abuse/takedown report submission (`<= 50/24h` global, 7-day retention).
@@ -2853,6 +2942,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         }
 
         let expires_at = now.saturating_add(REPORT_RETENTION_SECONDS);
+        // One transaction: all of these statements are kept, or none is.
+        self.atomic(|| {
         self.exec(
             "INSERT INTO ts_challenge_salts (salt_hex, expires_at) VALUES (?1, ?2)",
             vec![
@@ -2877,10 +2968,16 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
     }
 
     /// Hard-delete expired posts, changes, nonces, challenge salts, reports,
     /// and 30-day inactive keys with no live unexpired posts.
+    ///
+    /// Deliberately not one transaction. Each statement only removes rows that
+    /// are already past their retention and that no read serves, and running it
+    /// again is harmless, so a failure part way keeps the deletions already
+    /// made instead of restoring expired text. The next run finishes the rest.
     pub fn prune_expired(&self, now: i64) -> Result<(), TownSquareError> {
         self.exec(
             "DELETE FROM ts_posts WHERE expires_at <= ?1",

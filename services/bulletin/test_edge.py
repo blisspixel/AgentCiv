@@ -1611,6 +1611,300 @@ class TownSquareEdgeTests(EdgeRuntime):
         (self.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
         self.start(port, ready_path="/v1/info")
 
+    def _drop_fixture_faults(self) -> None:
+        """Remove injected storage faults, so a failed test cannot break the ones after it."""
+        port = int(self.origin.rsplit(":", 1)[1])
+        self.stop()
+        try:
+            self.fixture_sql(
+                "DROP TRIGGER IF EXISTS fixture_fault_changes;"
+                "DROP TRIGGER IF EXISTS fixture_fault_reports;"
+                "DROP TRIGGER IF EXISTS fixture_fault_prune;"
+            )
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+    def _post_request(self, kp: _OpenSslKeypair, text: str) -> tuple[bytes, dict[str, str]]:
+        """A complete signed publish request, kept so the exact bytes can be sent again."""
+        challenge = self.request("GET", "/v1/challenge?action=post")[2]
+        body = json.dumps(
+            {
+                "post_id": str(uuid.uuid4()),
+                "body_text": text,
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+        return body, kp.sign_headers("POST", self.origin, "/v1/posts", body)
+
+    def test_text_must_be_nfc_without_format_characters_or_stacked_marks(self) -> None:
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_text")
+        refused = {
+            "decomposed": "Café",
+            "marks out of canonical order": "q̧́",
+            "zero width joiner": "a‍b",
+            "zero width non-joiner": "a‌b",
+            "kaithi number sign": "a\U000110bdb",
+            "mongolian free variation selector": "a᠋b",
+            "unassigned": "a͸b",
+            "three stacked marks": "x̣̱́",
+        }
+        for label, text in refused.items():
+            body, headers = self._post_request(kp, text)
+            status, response_headers, problem = self.request("POST", "/v1/posts", body, extra_headers=headers)
+            self.assertEqual((status, problem["code"]), (422, "invalid_body"), label)
+            self.assertEqual(_header(response_headers, "Cache-Control"), "no-store")
+        # None of the refusals reached storage or spent the key's daily allowance.
+        accepted = "Café ȩ́ x̣́"
+        body, headers = self._post_request(kp, accepted)
+        status, _, published = self.request("POST", "/v1/posts", body, extra_headers=headers)
+        self.assertEqual(status, 201, published)
+        self.assertEqual(published["post"]["body_text"], accepted)
+        listed = self.request("GET", "/v1/posts")[2]["posts"]
+        mine = [entry["body_text"] for entry in listed if entry["key_id"] == kp.key_id]
+        self.assertEqual(mine, [accepted])
+        # A report note follows the same rules.
+        status, document = self._report(published["post"]["post_id"], "note with a joiner‍")
+        self.assertEqual((status, document["code"]), (422, "invalid_report_note"))
+
+    def test_a_storage_failure_inside_a_write_rolls_the_whole_write_back_on_workerd(self) -> None:
+        """Fault injection into workerd's own Durable Object SQLite storage.
+
+        A trigger placed in the disposable store while the runtime is stopped
+        makes the last statement of a write fail. Every earlier statement of
+        that write ran inside `transactionSync`, so none of it may remain.
+        """
+        port = int(self.origin.rsplit(":", 1)[1])
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_atomic")
+        to_delete = self._publish(kp, "its author will delete this")
+        to_remove = self._publish(kp, "the operator will remove this")
+        to_report = self._publish(kp, "someone will report this")
+
+        def stored() -> dict[str, Any]:
+            return {
+                "nonces": self.fixture_rows("SELECT key_id, nonce_hex FROM ts_nonces ORDER BY 1, 2"),
+                "salts": self.fixture_rows("SELECT salt_hex FROM ts_challenge_salts ORDER BY 1"),
+                "posts": self.fixture_rows("SELECT seq, post_id, state, body_text, tombstoned_at FROM ts_posts ORDER BY 1"),
+                "changes": self.fixture_rows("SELECT change_seq, post_id, kind FROM ts_changes ORDER BY 1"),
+                "reports": self.fixture_rows("SELECT report_id FROM ts_reports ORDER BY 1"),
+                "key": self.fixture_rows(f"SELECT posts_24h_count, deletes_24h_count, last_post_at FROM ts_keys WHERE key_id = '{kp.key_id}'"),
+                "sequences": self.fixture_rows("SELECT name, seq FROM sqlite_sequence WHERE name LIKE 'ts_%' ORDER BY 1"),
+            }
+
+        self.addCleanup(self._drop_fixture_faults)
+        self.stop()
+        try:
+            before = stored()
+            self.fixture_sql(
+                "CREATE TRIGGER fixture_fault_changes BEFORE INSERT ON ts_changes BEGIN SELECT RAISE(ABORT, 'fixture fault'); END;"
+                "CREATE TRIGGER fixture_fault_reports BEFORE INSERT ON ts_reports BEGIN SELECT RAISE(ABORT, 'fixture fault'); END;"
+            )
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+        # Each request is built once and its exact bytes are sent again later.
+        post_body, post_headers = self._post_request(kp, "published only once storage works")
+        delete_path = f"/v1/posts/{to_delete['post_id']}"
+        delete_headers = kp.sign_headers("DELETE", self.origin, delete_path, b"")
+        takedown = json.dumps({"post_id": to_remove["post_id"]}).encode()
+        challenge = self.request("GET", "/v1/challenge?action=report")[2]
+        report_body = json.dumps(
+            {
+                "post_id": to_report["post_id"],
+                "reason_code": "spam",
+                "note_text": "reported only once storage works",
+                "challenge_token": challenge["challenge_token"],
+                "pow_nonce": _solve_hashcash(challenge["challenge_token"], to_report["post_id"], challenge["difficulty_bits"]),
+            }
+        ).encode("utf-8")
+
+        def attempts() -> list[tuple[str, int, Any]]:
+            return [
+                ("publish", *self._status_and_document("POST", "/v1/posts", post_body, post_headers)),
+                ("author delete", *self._status_and_document("DELETE", delete_path, b"", delete_headers)),
+                ("takedown", *self._status_and_document("POST", "/v1/admin/takedown", takedown, {"Authorization": "Bearer " + ADMIN_FIXTURE_SECRET})),
+                ("report", *self._status_and_document("POST", "/v1/report", report_body, {})),
+            ]
+
+        for label, status, document in attempts():
+            self.assertEqual((status, document["code"]), (500, "storage_failed"), label)
+
+        self.stop()
+        try:
+            # Publish ran four statements before the failing one, author delete
+            # three, takedown one and report one. Nothing any of them wrote is there.
+            self.assertEqual(stored(), before)
+            self.fixture_sql("DROP TRIGGER fixture_fault_changes; DROP TRIGGER fixture_fault_reports;")
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+        # The same signed bytes now succeed: no nonce, challenge or id was spent.
+        results = {label: (status, document) for label, status, document in attempts()}
+        self.assertEqual(results["publish"][0], 201, results["publish"])
+        self.assertEqual(results["author delete"][0], 200, results["author delete"])
+        self.assertEqual(results["takedown"][0], 200, results["takedown"])
+        self.assertEqual(results["report"][0], 201, results["report"])
+        kinds = sorted((entry["post_id"], entry["kind"]) for entry in self.request("GET", "/v1/changes")[2]["changes"] if entry["post_id"] in {to_delete["post_id"], to_remove["post_id"]})
+        self.assertEqual(
+            kinds,
+            sorted(
+                [
+                    (to_delete["post_id"], "published"),
+                    (to_delete["post_id"], "deleted_by_author"),
+                    (to_remove["post_id"], "published"),
+                    (to_remove["post_id"], "removed_by_operator"),
+                ]
+            ),
+        )
+
+    def _status_and_document(self, method: str, path: str, body: bytes, headers: dict[str, str]) -> tuple[int, Any]:
+        status, _, document = self.request(method, path, body, extra_headers=headers)
+        return status, document
+
+    def test_a_failing_prune_keeps_the_alarm_scheduled_and_a_later_alarm_finishes(self) -> None:
+        port = int(self.origin.rsplit(":", 1)[1])
+        log_path = self.workspace / "runtime.log"
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        # A stored key keeps rows in the store, and its registration set the alarm.
+        self._register(kp, "edge_alarm")
+        stale_nonce = "f" * 32
+        expired = f"SELECT COUNT(*) FROM ts_nonces WHERE nonce_hex = '{stale_nonce}'"
+
+        self.addCleanup(self._drop_fixture_faults)
+        self.stop()
+        offset = len(log_path.read_bytes())
+        try:
+            # One expired row, and a trigger that makes its deletion fail, stand in
+            # for a storage failure during the alarm's prune.
+            self.fixture_sql(
+                f"INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES ('{kp.key_id}', '{stale_nonce}', 1);"
+                "CREATE TRIGGER fixture_fault_prune BEFORE DELETE ON ts_nonces BEGIN SELECT RAISE(ABORT, 'fixture fault'); END;"
+            )
+            self.fixture_alarm_at((int(time.time()) + 2) * 1_000_000_000)
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+        # Wait for the handler to run and report the failed prune.
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and b"alarm_prune_failed" not in log_path.read_bytes()[offset:]:
+            time.sleep(0.5)
+        self.assertIn(b"alarm_prune_failed", log_path.read_bytes()[offset:])
+        time.sleep(1)
+        self.stop()
+        try:
+            self.assertEqual(int(self.fixture_rows(expired)[0][0]), 1)
+            # The handler did not throw its way into the provider's six retries:
+            # it scheduled the next alarm itself, a full interval ahead.
+            alarm_ns = int(self.fixture_rows("SELECT value FROM _cf_METADATA WHERE key = 1")[0][0])
+            self.assertGreater(alarm_ns, time.time_ns() + 600 * 1_000_000_000)
+            self.assertLess(alarm_ns, time.time_ns() + 901 * 1_000_000_000)
+            # Storage works again. Move only the test clock forward.
+            self.fixture_sql("DROP TRIGGER fixture_fault_prune;")
+            self.fixture_alarm_at((int(time.time()) + 2) * 1_000_000_000)
+        finally:
+            self.start(port, ready_path="/v1/info")
+
+        remaining = 1
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and remaining:
+            time.sleep(3)
+            self.stop()
+            try:
+                remaining = int(self.fixture_rows(expired)[0][0])
+            finally:
+                self.start(port, ready_path="/v1/info")
+        self.assertEqual(remaining, 0)
+
+    def _send_in_two_parts(self, method: str, path: str, headers: dict[str, str], body: bytes, between: Callable[[], None], finish: bool = True) -> tuple[int, bytes]:
+        """Send the head and half of the body, call `between`, then send the rest or hang up."""
+        port = int(self.origin.rsplit(":", 1)[1])
+        lines = [f"{method} {path} HTTP/1.1", f"Host: 127.0.0.1:{port}", f"Content-Length: {len(body)}", "Connection: close"]
+        lines += [f"{name}: {value}" for name, value in headers.items()]
+        head = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+        half = len(body) // 2
+        with socket.create_connection(("127.0.0.1", port), timeout=20) as connection:
+            connection.sendall(head + body[:half])
+            between()
+            if not finish:
+                return 0, b""
+            connection.sendall(body[half:])
+            received = b""
+            while chunk := connection.recv(65_536):
+                received += chunk
+        status = int(received.split(b" ", 2)[1])
+        return status, received
+
+    def test_a_request_body_held_open_never_reaches_the_durable_object(self) -> None:
+        """A slow or stalled body waits in the stateless Worker, not in the object.
+
+        Every write route reads the whole bounded body before it calls the
+        Durable Object and forwards a buffered copy, so no client can keep an
+        object request open across an alarm or any other event. The object
+        logs a record when one of its requests ends, so a body that is never
+        completed must leave no record at all: a forwarded live stream would
+        end in the object as a failed read.
+        """
+        log_path = self.workspace / "runtime.log"
+        original = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_held")
+        post = self._publish(kp, "a post to report")
+
+        def object_requests(offset: int) -> list[tuple[str, str]]:
+            text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
+            records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
+            return [(record["method"], record["path"]) for record in records if record["scope"] == "durable_object" and record["path"] != "/v1/info"]
+
+        try:
+            self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\n")
+            challenge = self.request("GET", "/v1/challenge?action=report")[2]
+            report = json.dumps(
+                {
+                    "post_id": post["post_id"],
+                    "reason_code": "spam",
+                    "note_text": "sent in two parts",
+                    "challenge_token": challenge["challenge_token"],
+                    "pow_nonce": _solve_hashcash(challenge["challenge_token"], post["post_id"], challenge["difficulty_bits"]),
+                }
+            ).encode("utf-8")
+            signed_body, signed_headers = self._post_request(kp, "sent in two parts")
+            cases = [
+                ("/api/board/posts", {"Content-Type": "application/json", "Authorization": "Bearer " + TOKENS["agent:test-0"]}, self.submission("held-open-body"), 200),
+                ("/v1/report", {"Content-Type": "application/json"}, report, 201),
+                ("/v1/posts", {"Content-Type": "application/json", **signed_headers}, signed_body, 201),
+            ]
+            for path, headers, body, expected in cases:
+                time.sleep(1)
+                offset = len(log_path.read_bytes())
+                seen_while_open: list[tuple[str, str]] = []
+
+                def between() -> None:
+                    # Long enough for a forwarded request to be logged if one were made.
+                    time.sleep(2)
+                    seen_while_open.extend(object_requests(offset))
+
+                # A body that stalls and is then abandoned: nothing reaches the object,
+                # while it is open or afterwards.
+                self._send_in_two_parts("POST", path, headers, body, between, finish=False)
+                time.sleep(2)
+                self.assertEqual(seen_while_open, [], path)
+                self.assertEqual(object_requests(offset), [], path)
+                # The same request completed after the same stall: the object is
+                # called only once the whole body has arrived.
+                seen_while_open.clear()
+                offset = len(log_path.read_bytes())
+                status, received = self._send_in_two_parts("POST", path, headers, body, between)
+                self.assertEqual(status, expected, (path, received[-400:]))
+                self.assertEqual(seen_while_open, [], path)
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not object_requests(offset):
+                    time.sleep(0.1)
+                self.assertGreaterEqual(len(object_requests(offset)), 1, path)
+        finally:
+            self._restart_with(original)
+
     def test_operator_takedown_and_report_review_against_workerd(self) -> None:
         kp = _OpenSslKeypair(self.workspace, "ed25519")
         self._register(kp, "edge_mod")

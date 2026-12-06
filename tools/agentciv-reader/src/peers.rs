@@ -39,6 +39,8 @@ pub const MAX_SEEDS: usize = 16;
 pub const MAX_FILTER_ITEMS: usize = 256;
 /// Most publishers one rollback cache file may hold.
 pub const MAX_CACHED_PUBLISHERS: usize = 1024;
+/// Bytes of a cache file that holds no publisher, rounded up: its format line and brackets.
+const CACHE_ENVELOPE_BYTES: usize = 64;
 /// Most provenance paths written for one room; `paths_truncated` says when more existed.
 pub const MAX_PATHS_PER_ROOM: usize = 32;
 /// Bound on the path search for one room, so a dense graph cannot make it unbounded.
@@ -532,7 +534,19 @@ impl PeerCache {
     /// Replace the cache file through a new sibling file and a rename, so an interrupted
     /// write leaves the previous cache in place. The sibling is created exclusively, so a link
     /// or file someone else placed at its predictable name is removed, never written through.
+    /// The new bytes are flushed to the disk before the rename, so a crash or power loss
+    /// cannot leave the cache's name on an empty or partial file, which the next run would
+    /// refuse and an operator would have to delete, losing every rollback reference.
     pub fn write(&self, path: &Path) -> Result<()> {
+        self.write_with(path, std::fs::File::sync_all)
+    }
+
+    /// [`Self::write`] with the flush as a parameter, so a test can make it fail.
+    fn write_with(
+        &self,
+        path: &Path,
+        sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+    ) -> Result<()> {
         use std::io::Write as _;
         let text = self.to_json()?;
         let mut name = path
@@ -547,12 +561,25 @@ impl PeerCache {
             .write(true)
             .create_new(true)
             .open(&temporary)
-            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .and_then(|mut file| {
+                file.write_all(text.as_bytes())?;
+                sync(&file)
+            })
             .and_then(|()| std::fs::rename(&temporary, path))
             .map_err(|_| {
                 let _ = std::fs::remove_file(&temporary);
                 Error::PeerCacheWrite
-            })
+            })?;
+        // The rename itself is durable once the directory is flushed. Not every platform or
+        // file system can flush a directory, and the cache is already complete under its
+        // name, so a failure here is not an error.
+        #[cfg(unix)]
+        if let Some(directory) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+            && let Ok(directory) = std::fs::File::open(directory)
+        {
+            let _ = directory.sync_all();
+        }
+        Ok(())
     }
 }
 
@@ -809,6 +836,9 @@ struct Crawl<'a, F: Fetcher> {
     config: &'a PeerConfig,
     previous: &'a PeerCache,
     cache: PeerCache,
+    /// Bytes `cache` takes as a file, kept current so a run never builds a cache it could
+    /// not write or read back.
+    cache_bytes: usize,
     now: i64,
     fetcher: &'a mut F,
     nodes: BTreeMap<String, Node>,
@@ -836,6 +866,11 @@ fn room_key_ids(descriptor: &Value) -> Option<Vec<String>> {
                 .then(|| key_id.to_owned())
         })
         .collect()
+}
+
+/// Bytes one entry adds to the cache file, with the comma that separates it.
+fn cache_entry_bytes(entry: &CachedPublisher) -> usize {
+    serde_json::to_string(entry).map_or(MAX_INPUT_BYTES, |text| text.len() + 1)
 }
 
 fn intersects(left: &[String], right: &[String]) -> bool {
@@ -1181,14 +1216,29 @@ impl<F: Fetcher> Crawl<'_, F> {
             .cloned()
             .collect();
         next_pins.sort();
-        self.cache.put(CachedPublisher {
+        let entry = CachedPublisher {
             origin: node.origin.clone(),
             world_id: world_id.to_owned(),
             pinned_key_ids: next_pins,
             list_utf8: list_text.to_owned(),
             rotations_utf8: rotations_text
                 .or_else(|| cached.and_then(|cached| cached.rotations_utf8.clone())),
-        });
+        };
+        // The cache has a fixed size and nothing is ever evicted from it: an evicted entry
+        // is a rollback reference lost, which is what a room with many origins would aim
+        // for. A list that cannot be recorded is refused instead, and its publisher's
+        // earlier entry, if any, stays. Without this the finished cache could not be
+        // written, and every later run would fail until someone edited the file.
+        let next_bytes =
+            self.cache_bytes - cached.map_or(0, cache_entry_bytes) + cache_entry_bytes(&entry);
+        let next_count = self.cache.publishers.len() + usize::from(cached.is_none());
+        if next_bytes > MAX_INPUT_BYTES || next_count > MAX_CACHED_PUBLISHERS {
+            node.peer_list = ListStatus::without("refused", Some("rollback_cache_full"));
+            node.peer_list.room_key_rotations = rotation_status;
+            return;
+        }
+        self.cache_bytes = next_bytes;
+        self.cache.put(entry);
         node.peer_list = ListStatus {
             outcome: "verified",
             code: None,
@@ -1338,6 +1388,12 @@ pub fn crawl<F: Fetcher>(
         config,
         previous: cache,
         cache: cache.clone(),
+        cache_bytes: CACHE_ENVELOPE_BYTES
+            + cache
+                .publishers
+                .iter()
+                .map(cache_entry_bytes)
+                .sum::<usize>(),
         now: run.now,
         fetcher,
         nodes: BTreeMap::new(),
@@ -1539,14 +1595,19 @@ fn schema() -> &'static jsonschema::Validator {
     })
 }
 
-struct Replay(Vec<Fetched>);
+/// Saved fetches, each answered once. A room chooses its own endpoint paths, so one run can
+/// ask the same URL up to three times and get a different answer each time. The saved
+/// answers for one URL are therefore replayed in the order they were recorded, and a request
+/// past the last of them was not observed.
+struct Replay(Vec<Option<Fetched>>);
 
 impl Fetcher for Replay {
     fn fetch(&mut self, url: &str, allowance: usize) -> std::result::Result<Vec<u8>, FetchError> {
         let saved = self
             .0
-            .iter()
-            .find(|fetched| fetched.url == url)
+            .iter_mut()
+            .find(|fetched| fetched.as_ref().is_some_and(|fetched| fetched.url == url))
+            .and_then(Option::take)
             .ok_or(FetchError::NotObserved)?;
         match (&saved.body_utf8, &saved.code) {
             (Some(body), None) if body.len() <= allowance => Ok(body.clone().into_bytes()),
@@ -1592,7 +1653,7 @@ pub fn review(
         }
     }
     let observed_at = observation.observed_at.clone();
-    let mut fetcher = Replay(observation.fetches);
+    let mut fetcher = Replay(observation.fetches.into_iter().map(Some).collect());
     crawl(
         config,
         cache.unwrap_or(&PeerCache::default()),

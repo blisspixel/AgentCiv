@@ -858,6 +858,9 @@ pub mod files {
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+    /// Temporary names tried before giving up. A taken name belongs to someone else.
+    const TEMPORARY_ATTEMPTS: usize = 8;
+
     fn temporary_path(path: &Path) -> Result<PathBuf, &'static str> {
         let name = path
             .file_name()
@@ -901,9 +904,28 @@ pub mod files {
     /// inherits the directory's access control list.
     pub fn write_new(path: &Path, bytes: &[u8], owner_only: bool) -> Result<(), &'static str> {
         ensure_absent(path)?;
-        let temporary = temporary_path(path)?;
-        let written = create(&temporary, owner_only)
-            .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
+        // The temporary name is predictable (process id and a counter). A name that is
+        // already taken was not made by this call: a file left by an earlier process with
+        // the same id, or one placed there. It is never written through, because the file
+        // is created exclusively, and never removed. The next name is tried instead.
+        let mut created = None;
+        for _ in 0..TEMPORARY_ATTEMPTS {
+            let temporary = temporary_path(path)?;
+            match create(&temporary, owner_only) {
+                Ok(file) => {
+                    created = Some((temporary, file));
+                    break;
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(_) => return Err("output_unwritable"),
+            }
+        }
+        let Some((temporary, mut file)) = created else {
+            return Err("output_unwritable");
+        };
+        // From here the temporary file is this call's own, so removing it is safe.
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
             return Err("output_unwritable");
@@ -949,5 +971,87 @@ pub mod files {
         }
         let text = std::str::from_utf8(&bytes).map_err(|_| "invalid_key_file")?;
         Ok(Zeroizing::new(text.to_owned()))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::Mutex;
+
+        /// The temporary names come from one process-wide counter, so these tests take turns.
+        static TURN: Mutex<()> = Mutex::new(());
+
+        /// Take the next `count` temporary names `write_new` would use for `path`.
+        fn occupy(path: &Path, count: u64) -> Vec<PathBuf> {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let next = COUNTER.load(Ordering::Relaxed);
+            (next..next + count)
+                .map(|counter| {
+                    let taken = path
+                        .with_file_name(format!(".{name}.{}.{counter}.tmp", std::process::id()));
+                    fs::write(&taken, b"someone else's file").unwrap();
+                    taken
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_taken_temporary_name_is_left_alone_and_the_next_one_is_used() {
+            let _turn = TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("seal.json");
+            let taken = occupy(&path, 3);
+            assert_eq!(write_new(&path, b"sealed", false), Ok(()));
+            assert_eq!(fs::read(&path).unwrap(), b"sealed");
+            for file in &taken {
+                assert_eq!(fs::read(file).unwrap(), b"someone else's file");
+            }
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 4);
+        }
+
+        #[test]
+        fn when_every_temporary_name_is_taken_nothing_is_removed_or_written() {
+            let _turn = TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("key.json");
+            let taken = occupy(&path, TEMPORARY_ATTEMPTS as u64);
+            assert_eq!(write_new(&path, b"secret", true), Err("output_unwritable"));
+            assert!(fs::symlink_metadata(&path).is_err());
+            for file in &taken {
+                assert_eq!(fs::read(file).unwrap(), b"someone else's file");
+            }
+            assert_eq!(
+                fs::read_dir(directory.path()).unwrap().count(),
+                TEMPORARY_ATTEMPTS
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_link_at_the_temporary_name_is_neither_followed_nor_removed() {
+            let _turn = TURN
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("key.json");
+            let victim = directory.path().join("victim.txt");
+            fs::write(&victim, b"keep").unwrap();
+            let link = occupy(&path, 1).remove(0);
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&victim, &link).unwrap();
+            assert_eq!(write_new(&path, b"secret", true), Ok(()));
+            assert_eq!(fs::read(&victim).unwrap(), b"keep");
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(fs::read(&path).unwrap(), b"secret");
+        }
     }
 }

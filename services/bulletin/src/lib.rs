@@ -97,6 +97,17 @@ pub enum Binding {
 /// Both native tests and the edge adapter execute these same SQLite statements.
 pub trait Database {
     fn query(&self, statement: &str, bindings: Vec<Binding>) -> Result<Vec<Value>, Problem>;
+
+    /// Run `work` as one storage transaction: every statement it issues through
+    /// `query` is kept when it returns `Ok`, and none is when it returns `Err`
+    /// or the commit fails. `work` is called at most once.
+    ///
+    /// The default refuses without calling `work`, so a store that has no
+    /// transaction cannot apply half of a multi-statement write.
+    fn atomically(&self, work: &mut dyn FnMut() -> Result<(), Problem>) -> Result<(), Problem> {
+        let _ = work;
+        Err(Problem::new(500, "storage_failed"))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

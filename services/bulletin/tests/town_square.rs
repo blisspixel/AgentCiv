@@ -10,6 +10,9 @@ use std::cell::Cell;
 struct CountingSql {
     conn: Connection,
     writes: Cell<usize>,
+    /// Fault injection: when set, the write statement this many writes from now fails.
+    fail_write_in: Cell<Option<usize>>,
+    in_transaction: Cell<bool>,
 }
 
 impl CountingSql {
@@ -17,6 +20,8 @@ impl CountingSql {
         Self {
             conn: Connection::open_in_memory().expect("in-memory sqlite"),
             writes: Cell::new(0),
+            fail_write_in: Cell::new(None),
+            in_transaction: Cell::new(false),
         }
     }
 
@@ -27,6 +32,15 @@ impl CountingSql {
     fn write_count(&self) -> usize {
         self.writes.get()
     }
+
+    /// Make the write statement `skip` writes from now fail, once.
+    fn fail_write_after(&self, skip: usize) {
+        self.fail_write_in.set(Some(skip));
+    }
+
+    fn clear_fault(&self) {
+        self.fail_write_in.set(None);
+    }
 }
 
 impl Database for CountingSql {
@@ -36,6 +50,14 @@ impl Database for CountingSql {
             || trimmed.starts_with("UPDATE")
             || trimmed.starts_with("DELETE")
         {
+            match self.fail_write_in.get() {
+                Some(0) => {
+                    self.fail_write_in.set(None);
+                    return Err(Problem::new(500, "storage_failed"));
+                }
+                Some(left) => self.fail_write_in.set(Some(left - 1)),
+                None => {}
+            }
             self.writes.set(self.writes.get() + 1);
         }
         let values: Vec<SqlValue> = bindings
@@ -67,6 +89,23 @@ impl Database for CountingSql {
             .map_err(|_| Problem::new(500, "storage_failed"))?;
         rows.collect::<rusqlite::Result<_>>()
             .map_err(|_| Problem::new(500, "storage_failed"))
+    }
+
+    /// A real SQLite transaction, standing in for the Durable Object's
+    /// `transactionSync`: commit when `work` succeeds, roll back when it fails.
+    fn atomically(&self, work: &mut dyn FnMut() -> Result<(), Problem>) -> Result<(), Problem> {
+        let failed = |_| Problem::new(500, "storage_failed");
+        assert!(!self.in_transaction.replace(true), "nested transaction");
+        self.conn.execute_batch("BEGIN IMMEDIATE").map_err(failed)?;
+        let result = work();
+        self.in_transaction.set(false);
+        match result {
+            Ok(()) => self.conn.execute_batch("COMMIT").map_err(failed),
+            Err(problem) => {
+                self.conn.execute_batch("ROLLBACK").map_err(failed)?;
+                Err(problem)
+            }
+        }
     }
 }
 
@@ -302,7 +341,12 @@ fn handle_validation_enforces_ascii_grammar_and_reserved_denylist() {
 
 #[test]
 fn body_sanitization_blocks_worms_unicode_smuggling_and_leaked_credentials() {
-    assert!(validate_post_body("Hello\nWorld! Caf\u{00e9} e\u{0301}\u{0327}").is_ok());
+    assert!(validate_post_body("Hello\nWorld! Caf\u{00e9} \u{0229}\u{0301}").is_ok());
+    // The same letters decomposed, with the marks out of canonical order, are not NFC.
+    assert_eq!(
+        validate_post_body("Hello\nWorld! Caf\u{00e9} e\u{0301}\u{0327}"),
+        Err(TownSquareError::InvalidBody)
+    );
     assert!(validate_post_body(&"a".repeat(MAX_BODY_BYTES)).is_ok());
     assert_eq!(
         validate_post_body(&"a".repeat(MAX_BODY_BYTES + 1)),
@@ -379,6 +423,194 @@ fn body_sanitization_blocks_worms_unicode_smuggling_and_leaked_credentials() {
             "should reject credential sample {sample:?}"
         );
     }
+}
+
+/// The 170 `Cf` code points of Unicode 16.0, written out from the Unicode
+/// Character Database so the check does not lean on the library under test.
+const FORMAT_CHARACTERS: [(u32, u32); 21] = [
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+#[test]
+fn text_must_already_be_nfc_and_is_never_rewritten() {
+    let accepted = [
+        "plain ASCII, with punctuation: ~!@#$%^&*()_+{}|:\"<>?",
+        "Caf\u{00e9}",                              // precomposed
+        "\u{0229}\u{0301}",                         // e with cedilla, then acute: the NFC order
+        "\u{D55C}\u{AE00}",                         // precomposed Hangul syllables
+        "\u{65E5}\u{672C}\u{8A9E}",                 // CJK
+        "\u{0915}\u{094D}\u{0937}\u{093F}",         // Devanagari conjunct with a vowel sign
+        "\u{0633}\u{064E}\u{0644}\u{0627}\u{0645}", // Arabic with one vowel mark
+        "\u{1F600}",                                // an emoji with no selector or joiner
+    ];
+    for sample in accepted {
+        assert!(is_nfc(sample), "{sample:?} is NFC");
+        assert_eq!(validate_post_body(sample), Ok(()), "{sample:?}");
+        assert_eq!(validate_report_note(sample), Ok(()), "{sample:?}");
+    }
+    let not_nfc = [
+        "Cafe\u{0301}",              // decomposed
+        "q\u{0301}\u{0327}",         // marks out of canonical order
+        "\u{212B}",                  // ANGSTROM SIGN, a singleton
+        "\u{1100}\u{1161}",          // conjoining jamo that compose
+        "\u{0D15}\u{0D46}\u{0D3E}",  // Malayalam vowel signs that compose
+        "\u{FB01}x\u{0041}\u{030A}", // one decomposed letter late in the text
+    ];
+    for sample in not_nfc {
+        assert!(!is_nfc(sample), "{sample:?} is not NFC");
+        assert_eq!(
+            validate_post_body(sample),
+            Err(TownSquareError::InvalidBody),
+            "{sample:?}"
+        );
+        assert_eq!(
+            validate_report_note(sample),
+            Err(TownSquareError::InvalidReportNote),
+            "{sample:?}"
+        );
+    }
+    // A compatibility ligature is NFC (only NFKC folds it), so it is not refused on this ground.
+    assert_eq!(validate_post_body("\u{FB01}"), Ok(()));
+}
+
+#[test]
+fn every_format_character_is_refused_including_the_joiners() {
+    let mut checked = 0;
+    for (first, last) in FORMAT_CHARACTERS {
+        for code_point in first..=last {
+            let format = char::from_u32(code_point).expect("scalar value");
+            for sample in [
+                format!("a{format}b"),
+                format!("{format}a"),
+                format!("a{format}"),
+            ] {
+                assert_eq!(
+                    validate_post_body(&sample),
+                    Err(TownSquareError::InvalidBody),
+                    "U+{code_point:04X}"
+                );
+                assert_eq!(
+                    validate_report_note(&sample),
+                    Err(TownSquareError::InvalidReportNote),
+                    "U+{code_point:04X}"
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 170);
+    // The joiners are refused where a script or an emoji sequence would use them: the
+    // design refuses every Cf character and makes no exception.
+    let persian_with_zwnj = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
+    let family_emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let emoji_presentation = "\u{2764}\u{FE0F}";
+    for sample in [persian_with_zwnj, family_emoji, emoji_presentation] {
+        assert_eq!(
+            validate_post_body(sample),
+            Err(TownSquareError::InvalidBody),
+            "{sample:?}"
+        );
+    }
+}
+
+#[test]
+fn invisible_private_and_unassigned_code_points_are_refused() {
+    let samples = [
+        "fvs\u{180B}mongolian", // Mongolian free variation selector (Mn, default ignorable)
+        "fvs\u{180F}mongolian", // Mongolian free variation selector four
+        "khmer\u{17B4}inherent", // Khmer inherent vowel (default ignorable)
+        "reserved\u{2065}",     // unassigned and default ignorable
+        "reserved\u{FFF0}",     // unassigned and default ignorable
+        "reserved\u{E0080}",    // unassigned, in the default ignorable plane 14 range
+        "unassigned\u{0378}",   // never assigned
+        "unassigned\u{3FFFD}",  // unassigned plane 3 code point
+        "nonchar\u{10FFFF}",    // noncharacter
+        "pua\u{F0000}",         // supplementary private use
+        "nbsp is fine but nel is not\u{0085}",
+    ];
+    for sample in samples {
+        assert_eq!(
+            validate_post_body(sample),
+            Err(TownSquareError::InvalidBody),
+            "{sample:?}"
+        );
+    }
+    // Visible spaces that are not format characters stay allowed.
+    assert_eq!(
+        validate_post_body("no\u{00A0}break and ideographic\u{3000}space"),
+        Ok(())
+    );
+}
+
+#[test]
+fn at_most_two_combining_marks_in_a_row_in_any_script() {
+    let two = [
+        "\u{1000}\u{103B}\u{102F}",            // Myanmar: Mc then Mn
+        "\u{0F40}\u{0F71}\u{0F72}",            // Tibetan: two Mn vowel signs
+        "a\u{20DD}\u{20DE}",                   // two enclosing marks (Me)
+        "\u{05E9}\u{05B8}\u{05C1}",            // Hebrew shin with qamats and shin dot
+        "x\u{0323}\u{0301} x\u{0323}\u{0301}", // the count restarts at each base
+        "x\u{0323}\u{0301}\nx\u{0323}\u{0301}",
+    ];
+    for sample in two {
+        assert_eq!(validate_post_body(sample), Ok(()), "{sample:?}");
+    }
+    let three = [
+        "\u{1000}\u{103B}\u{103D}\u{102F}", // Myanmar: Mc, Mn, Mn
+        "\u{0F40}\u{0F71}\u{0F72}\u{0F74}", // Tibetan: three Mn vowel signs
+        "a\u{20DD}\u{20DE}\u{20DF}",        // three enclosing marks
+        "\u{0E01}\u{0E38}\u{0E48}\u{0E4D}", // Thai: three marks
+        "\u{0B95}\u{0BCD}\u{0BCD}\u{0BCD}", // Tamil: three viramas
+        "x\u{0323}\u{0331}\u{0301}",        // Latin: three marks in canonical order
+        "\u{0323}\u{0331}\u{0301}",         // marks with no base at all
+    ];
+    for sample in three {
+        assert!(
+            is_nfc(sample),
+            "{sample:?} is refused for its marks, not its form"
+        );
+        assert_eq!(
+            validate_post_body(sample),
+            Err(TownSquareError::InvalidBody),
+            "{sample:?}"
+        );
+    }
+    assert_eq!(MAX_CONSECUTIVE_COMBINING_MARKS, 2);
+}
+
+#[test]
+fn the_unicode_checks_never_read_more_than_the_size_limit() {
+    // Oversize text is refused by length before any table lookup, and the largest
+    // accepted text of the costliest shape (every code point a three-byte letter
+    // carrying two marks) still validates.
+    let unit = "\u{1000}\u{103B}\u{102F}";
+    let largest = unit.repeat(MAX_BODY_BYTES / unit.len());
+    assert!(largest.len() <= MAX_BODY_BYTES);
+    assert_eq!(validate_post_body(&largest), Ok(()));
+    assert_eq!(
+        validate_post_body(&unit.repeat(MAX_BODY_BYTES / unit.len() + 1)),
+        Err(TownSquareError::BodyTooLarge)
+    );
 }
 
 #[test]
@@ -3643,4 +3875,290 @@ fn a_pruned_post_id_cannot_be_reissued_while_replies_or_reports_still_name_it() 
             report_gone,
         )
         .unwrap();
+}
+
+/// Every row of every Town Square table, and the `AUTOINCREMENT` counters, as text.
+fn store_snapshot(db: &CountingSql) -> Vec<String> {
+    let mut snapshot = Vec::new();
+    for table in [
+        "ts_keys",
+        "ts_posts",
+        "ts_changes",
+        "ts_nonces",
+        "ts_challenge_salts",
+        "ts_reports",
+        "ts_meta",
+        "sqlite_sequence",
+    ] {
+        let rows = db
+            .query(&format!("SELECT * FROM {table} ORDER BY 1, 2"), vec![])
+            .expect("snapshot");
+        snapshot.extend(rows.into_iter().map(|row| format!("{table} {row}")));
+    }
+    snapshot
+}
+
+/// Run `write` once for each of its `statements`, failing a different statement each
+/// time. Every failed attempt must report a storage failure and leave the store exactly
+/// as it was, counters included. With no fault, the same request then succeeds, so no
+/// nonce, challenge or id was spent by the failed attempts.
+fn assert_all_or_nothing(
+    db: &CountingSql,
+    label: &str,
+    statements: usize,
+    write: &dyn Fn() -> Result<(), TownSquareError>,
+) {
+    let before = store_snapshot(db);
+    for failing in 0..statements {
+        db.fail_write_after(failing);
+        assert_eq!(
+            write(),
+            Err(TownSquareError::StorageFailed),
+            "{label}: statement {failing}"
+        );
+        db.clear_fault();
+        assert_eq!(
+            store_snapshot(db),
+            before,
+            "{label}: a failure at statement {failing} left something behind"
+        );
+    }
+    db.reset_writes();
+    assert_eq!(
+        write(),
+        Ok(()),
+        "{label}: the same request after the failures"
+    );
+    assert_eq!(db.write_count(), statements, "{label}: statement count");
+    assert_ne!(store_snapshot(db), before, "{label}: the write is kept");
+}
+
+#[test]
+fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    store
+        .ensure_epoch("00112233445566778899aabbccddeeff", now)
+        .unwrap();
+    let author = register_test_key(&store, 1, now);
+    let parent = publish_test_post(&store, &author, 1, "a post that stays", now);
+    let doomed = publish_test_post(&store, &author, 2, "a post its author deletes", now);
+    let removed = publish_test_post(&store, &author, 3, "a post the operator removes", now);
+
+    let (new_key_id, new_pubkey_b64) = ed25519_pubkey_b64(9);
+    let registration = RegisterKeyInput {
+        key_id: new_key_id,
+        alg: Algorithm::Ed25519,
+        pubkey_b64: new_pubkey_b64,
+        handle: "atomic_test".into(),
+        signed_ts: now,
+        signed_nonce: nonce_hex(1),
+        challenge_salt_hex: salt_hex(1),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: 18,
+    };
+    assert_all_or_nothing(&db, "register_key", 3, &|| {
+        store.register_key(&registration, now).map(|_| ())
+    });
+
+    let post = |n: u64, parent_id: Option<String>| PublishPostInput {
+        post_id: uuid_v7(n),
+        parent_id,
+        key_id: author.clone(),
+        alg: Algorithm::Ed25519,
+        body_text: format!("atomic post {n}"),
+        raw_body_sha256: sha256_hex(b"raw"),
+        signed_ts: now,
+        signed_nonce: nonce_hex(n),
+        sig_b64: fake_sig_b64(Algorithm::Ed25519, 3),
+        challenge_salt_hex: salt_hex(n),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: 18,
+    };
+    let root = post(10, None);
+    assert_all_or_nothing(&db, "publish_post", 5, &|| {
+        store.publish_post(&root, now).map(|_| ())
+    });
+    let reply = post(11, Some(parent.post_id.clone()));
+    assert_all_or_nothing(&db, "publish_post reply", 5, &|| {
+        store.publish_post(&reply, now).map(|_| ())
+    });
+
+    let deletion = AuthorDeleteInput {
+        post_id: doomed.post_id.clone(),
+        key_id: author.clone(),
+        alg: Algorithm::Ed25519,
+        signed_ts: now,
+        signed_nonce: nonce_hex(12),
+    };
+    assert_all_or_nothing(&db, "delete_post_by_author", 4, &|| {
+        store.delete_post_by_author(&deletion, now).map(|_| ())
+    });
+
+    assert_all_or_nothing(&db, "remove_post_by_operator", 2, &|| {
+        store
+            .remove_post_by_operator(&removed.post_id, now)
+            .map(|_| ())
+    });
+
+    let report = SubmitReportInput {
+        report_id: uuid_v7(13),
+        post_id: parent.post_id.clone(),
+        reason: ReportReason::Spam,
+        note_text: "atomic report".into(),
+        challenge_salt_hex: salt_hex(13),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: 18,
+    };
+    assert_all_or_nothing(&db, "submit_report", 2, &|| {
+        store.submit_report(&report, now).map(|_| ())
+    });
+
+    // What a half-applied write would have left: a scrubbed body without its
+    // removal record, a post without its change record. None of it is there.
+    let state = |post_id: &str| {
+        text_rows(
+            &db,
+            &format!(
+                "SELECT state || ':' || COALESCE(body_text, '') AS v FROM ts_posts WHERE post_id = '{post_id}'"
+            ),
+        )
+    };
+    assert_eq!(state(&doomed.post_id), ["deleted_by_author:"]);
+    assert_eq!(state(&removed.post_id), ["removed_by_operator:"]);
+    let published = text_rows(
+        &db,
+        "SELECT post_id AS v FROM ts_changes WHERE kind = 'published' ORDER BY post_id",
+    );
+    assert_eq!(
+        published,
+        text_rows(&db, "SELECT post_id AS v FROM ts_posts ORDER BY post_id")
+    );
+    assert_eq!(published.len(), 5);
+}
+
+#[test]
+fn a_failed_commit_is_reported_and_keeps_nothing() {
+    /// A store whose transaction runs every statement and then cannot commit.
+    struct NoCommit<'a>(&'a CountingSql);
+    impl Database for NoCommit<'_> {
+        fn query(&self, statement: &str, bindings: Vec<Binding>) -> Result<Vec<Value>, Problem> {
+            self.0.query(statement, bindings)
+        }
+        fn atomically(&self, work: &mut dyn FnMut() -> Result<(), Problem>) -> Result<(), Problem> {
+            self.0.atomically(&mut || {
+                work()?;
+                Err(Problem::new(500, "storage_failed"))
+            })
+        }
+    }
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let author = register_test_key(&store, 1, now);
+    let post = publish_test_post(&store, &author, 1, "kept", now);
+    let before = store_snapshot(&db);
+    let failing = NoCommit(&db);
+    assert_eq!(
+        TownSquareStore::new(&failing)
+            .remove_post_by_operator(&post.post_id, now)
+            .err(),
+        Some(TownSquareError::StorageFailed)
+    );
+    assert_eq!(store_snapshot(&db), before);
+}
+
+#[test]
+fn a_store_without_transactions_refuses_writes_instead_of_applying_part() {
+    /// Statements run, but the storage offers no transaction: the trait default.
+    struct NoTransactions<'a>(&'a CountingSql);
+    impl Database for NoTransactions<'_> {
+        fn query(&self, statement: &str, bindings: Vec<Binding>) -> Result<Vec<Value>, Problem> {
+            self.0.query(statement, bindings)
+        }
+    }
+    let db = setup_store();
+    let now = 1_795_651_200;
+    let author = register_test_key(&TownSquareStore::new(&db), 1, now);
+    let post = publish_test_post(&TownSquareStore::new(&db), &author, 1, "kept", now);
+    let before = store_snapshot(&db);
+    let plain = NoTransactions(&db);
+    let store = TownSquareStore::new(&plain);
+    db.reset_writes();
+    assert_eq!(
+        store.remove_post_by_operator(&post.post_id, now).err(),
+        Some(TownSquareError::StorageFailed)
+    );
+    assert_eq!(
+        store
+            .submit_report(
+                &SubmitReportInput {
+                    report_id: uuid_v7(2),
+                    post_id: post.post_id.clone(),
+                    reason: ReportReason::Spam,
+                    note_text: "note".into(),
+                    challenge_salt_hex: salt_hex(2),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: 18,
+                },
+                now,
+            )
+            .err(),
+        Some(TownSquareError::StorageFailed)
+    );
+    assert_eq!(db.write_count(), 0);
+    assert_eq!(store_snapshot(&db), before);
+    // Reads need no transaction.
+    assert_eq!(store.list_live_posts(0, 50, now).unwrap().posts.len(), 1);
+}
+
+#[test]
+fn an_interrupted_prune_keeps_what_it_deleted_and_the_next_run_finishes() {
+    // Pruning is six independent deletions of expired rows. It is deliberately not one
+    // transaction: a failure part way must not put expired text back.
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let author = register_test_key(&store, 1, now);
+    let post = publish_test_post(&store, &author, 1, "expires", now);
+    submit_test_report(&store, &post.post_id, 1, now);
+    let later = now + 40 * 86_400;
+    // Posts are deleted, then the deletion of change records fails.
+    db.fail_write_after(1);
+    assert_eq!(
+        store.prune_expired(later),
+        Err(TownSquareError::StorageFailed)
+    );
+    db.clear_fault();
+    assert!(text_rows(&db, "SELECT post_id AS v FROM ts_posts").is_empty());
+    assert_eq!(
+        text_rows(&db, "SELECT post_id AS v FROM ts_changes").len(),
+        1
+    );
+    store.prune_expired(later).unwrap();
+    for table in [
+        "ts_posts",
+        "ts_changes",
+        "ts_nonces",
+        "ts_challenge_salts",
+        "ts_reports",
+        "ts_keys",
+    ] {
+        assert!(
+            text_rows(&db, &format!("SELECT 'row' AS v FROM {table}")).is_empty(),
+            "{table}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_prune_always_schedules_the_next_alarm() {
+    // A prune that worked schedules the next alarm only while rows remain, so an empty
+    // store can go idle. A prune that failed always schedules one: the handler does not
+    // lean on the provider's bounded retries to get another attempt.
+    assert!(!alarm_rearm_needed(true, false));
+    assert!(alarm_rearm_needed(true, true));
+    assert!(alarm_rearm_needed(false, true));
+    assert!(alarm_rearm_needed(false, false));
 }

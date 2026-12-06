@@ -103,6 +103,23 @@ export function ts_transaction_sync(state, statementsJson) {
     }
 }
 
+// Run one logical write in one Durable Object storage transaction. `run`
+// issues its statements through state.storage.sql.exec and returns whether to
+// keep them. transactionSync rolls back when its callback throws, so a false
+// return becomes a throw. Returns whether the transaction committed.
+export function ts_atomic(state, run) {
+    try {
+        state.storage.transactionSync(() => {
+            if (!run()) {
+                throw new Error("rollback");
+            }
+        });
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 // ed25519+ml-dsa-65: RFC 10073 id-MLDSA65-Ed25519-SHA512 with an empty
 // application context. M' = Prefix || Label || len(ctx) || ctx || SHA-512(M).
 // The ML-DSA-65 component signs M' with FIPS 204 context = Label, the Ed25519
@@ -456,6 +473,7 @@ extern "C" {
     ) -> worker::js_sys::Promise;
     fn ts_composite_self_check() -> worker::js_sys::Promise;
     fn ts_transaction_sync(state: &wasm_bindgen::JsValue, statements_json: &str) -> bool;
+    fn ts_atomic(state: &wasm_bindgen::JsValue, run: &mut dyn FnMut() -> bool) -> bool;
 }
 
 /// Bring a `ts_keys` table from before `ed25519+ml-dsa-65` up to date in one
@@ -1022,6 +1040,11 @@ fn log_storage_metrics(scope: &str, method: &str, path: &str, status: u16, delta
 
 struct Sql {
     storage: SqlStorage,
+    /// The Durable Object state, whose `storage.transactionSync` wraps a
+    /// multi-statement write. The `worker` crate binds only the asynchronous
+    /// `transaction`, which cannot wrap synchronous `sql.exec` calls made from
+    /// one Rust function, so the synchronous form is bound in the shim above.
+    state: wasm_bindgen::JsValue,
     meter: Option<StorageMeter>,
 }
 
@@ -1079,6 +1102,25 @@ impl Database for Sql {
                 .set(meter.rows_written.get() + cursor.rows_written() as u64);
         }
         rows.map_err(|_| Problem::new(500, "storage_failed"))
+    }
+
+    /// `ctx.storage.transactionSync`: the provider documents that the
+    /// transaction is rolled back when its callback throws. A failed `work`
+    /// makes the shim throw; a transaction that did not commit is a storage
+    /// failure even when `work` succeeded.
+    fn atomically(
+        &self,
+        work: &mut dyn FnMut() -> std::result::Result<(), Problem>,
+    ) -> std::result::Result<(), Problem> {
+        let mut outcome = Err(Problem::new(500, "storage_failed"));
+        let committed = ts_atomic(&self.state, &mut || {
+            outcome = work();
+            outcome.is_ok()
+        });
+        match outcome {
+            Ok(()) if !committed => Err(Problem::new(500, "storage_failed")),
+            outcome => outcome,
+        }
     }
 }
 
@@ -1306,6 +1348,7 @@ impl DurableObject for Bulletin {
         let state = State::from(raw_state);
         let db = Sql {
             storage: state.storage().sql(),
+            state: state_js.clone(),
             meter: storage_metrics_enabled(&env).then(StorageMeter::default),
         };
         let before = db.snapshot();
@@ -1349,24 +1392,34 @@ impl DurableObject for Bulletin {
 
 impl Bulletin {
     async fn alarm_inner(&self) -> Result<Response> {
-        if !self.ready {
-            return Err(worker::Error::RustError("alarm_prune_failed".into()));
-        }
-        let now = unix_now_seconds();
-        TownSquareStore::new(&self.db)
-            .prune_expired(now)
-            .map_err(|_| worker::Error::RustError("alarm_prune_failed".into()))?;
-        if has_remaining_town_square_rows(&self.db) {
+        // A handler that throws is retried six times and then the alarm is
+        // gone until some later write sets one, so with posting closed a
+        // storage failure longer than those retries would end hard deletion.
+        // A failed prune is therefore not thrown: the next alarm is scheduled
+        // here and the handler returns normally.
+        let pruned = self.ready
+            && TownSquareStore::new(&self.db)
+                .prune_expired(unix_now_seconds())
+                .is_ok();
+        let rows_remain = !pruned || has_remaining_town_square_rows(&self.db);
+        if town_square::alarm_rearm_needed(pruned, rows_remain) {
             self.db.note_alarm_set();
-            let _ = self
-                .state
+            // Only a failure to schedule is thrown, so the provider's own
+            // retries are the fallback for the one step that needs them.
+            self.state
                 .storage()
                 .set_alarm(Duration::from_secs(
                     town_square::ALARM_MAX_INTERVAL_SECONDS as u64,
                 ))
-                .await;
+                .await
+                .map_err(|_| worker::Error::RustError("alarm_reschedule_failed".into()))?;
         }
-        Response::ok("ok")
+        if pruned {
+            Response::ok("ok")
+        } else {
+            worker::console_error!("alarm_prune_failed: the next alarm is scheduled");
+            Response::ok("prune_failed_rescheduled")
+        }
     }
     async fn fetch_inner(&self, mut request: Request) -> Result<Response> {
         if !self.ready {
