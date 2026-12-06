@@ -21,7 +21,7 @@ The printed `bin` path is the only shell setup needed. Source generations suppor
 
 ## Release interface
 
-The published stable bootstrap is below. Downloading and inspecting an exact-version script, as shown in the [README](../README.md#install-the-utilities), makes the selected code explicit:
+The published stable bootstrap is below. Downloading and inspecting an exact-version script, as shown in [getting started](GETTING_STARTED.md#install-the-utilities), makes the selected code explicit:
 
 ```sh
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' https://github.com/blisspixel/AgentCiv/releases/latest/download/install.sh | sh
