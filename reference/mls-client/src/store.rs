@@ -33,7 +33,46 @@
 //! overwritten. A copy of an earlier state file, whether a leftover block, a backup, or a
 //! snapshot, still decrypts whatever that state could decrypt, for anyone who also has the
 //! passphrase that was current for that copy.
+//!
+//! # Rollback detection for encrypted state
+//!
+//! An earlier `state.sealed` is a valid file, so encryption alone cannot tell it from the newest
+//! one. Encrypted state (layout version 2) therefore carries, inside the ciphertext, a *guard*:
+//! a random state id, a random 256-bit anchor key, a generation that every save raises by one,
+//! and a short record of accepted restores. Outside the state directory sits one small *anchor
+//! file* (by default `<state directory>.anchor` beside the directory, or a path the caller
+//! gives) holding the state id, the highest generation saved, the SHA-256 of that `state.sealed`,
+//! and a tag over those under the anchor key. [`StateDir::load`] compares the two and refuses:
+//!
+//! - a state file older than the anchor, of the anchor's generation with other bytes, or one
+//!   generation ahead without being the file that replaced the one the anchor records
+//!   ([`StoreError::Rollback`]);
+//! - a missing anchor ([`StoreError::AnchorMissing`]);
+//! - an anchor that is malformed, loosely permissioned, for another state, or whose tag does not
+//!   verify ([`StoreError::AnchorInvalid`]);
+//! - an anchor more than one generation behind the state ([`StoreError::AnchorBehind`]);
+//! - encrypted state of layout version 1, saved before the guard existed
+//!   ([`StoreError::Unanchored`]).
+//!
+//! A save writes the state first and the anchor second. A process that dies between the two
+//! leaves the state exactly one generation ahead of the anchor. The guard also records the
+//! SHA-256 of the file each save replaced, so the next load can tell that case from any other
+//! file: it accepts the direct successor of the anchored file and writes the anchor. The save that was interrupted had not returned, so nothing depended on it:
+//! putting back the state from before it is the same as dying a moment earlier. No completed
+//! save can be rolled back that way. A save never starts while the anchor is behind, so the gap
+//! never exceeds one.
+//!
+//! [`StateDir::accept`] is the one deliberate way past a refusal, for a restore from backup: it
+//! records the refusal it overrode inside the state, gives the state a new id and anchor key (so
+//! every copy from before stops matching), and writes a new anchor.
+//!
+//! This is a local check with local limits. It does not detect someone who puts back an older
+//! state file together with the anchor file of the same moment (a snapshot or backup that covers
+//! both paths), who holds the passphrase, or who swaps the file while a process runs. Unencrypted
+//! state has no guard. An anchor held by an OS keyring or hardware would close the first gap and
+//! is not implemented.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -46,7 +85,10 @@ use openmls_libcrux_crypto::Provider;
 use openmls_traits::OpenMlsProvider as _;
 use openmls_traits::random::OpenMlsRand as _;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize as _, Zeroizing};
+
+use crate::{decode_base64, encode_base64};
 
 /// Format tag inside the state document.
 pub const STATE_FORMAT: &str = "agentciv-mls-state/0.2";
@@ -62,6 +104,12 @@ pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-
 /// [`StoreError::Incompatible`]: an upgrade adds an earlier value here only after a test shows
 /// that state written by that release still works.
 pub const COMPATIBLE_MLS_ENGINES: &[&str] = &[MLS_ENGINE];
+/// Format tag of the anchor file kept outside the state directory.
+pub const ANCHOR_FORMAT: &str = "agentciv-mls-anchor/0.1";
+/// Format tag of the guard kept inside encrypted state.
+pub const GUARD_FORMAT: &str = "agentciv-mls-guard/0.1";
+/// Most accepted restores an encrypted state remembers in detail; the total is always kept.
+pub const MAX_ACCEPTED_RECORDS: usize = 8;
 /// Largest state document read or written, before encryption.
 pub const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 /// Fewest bytes accepted in a passphrase (NIST SP 800-63B-4 asks 15 characters of a password
@@ -81,23 +129,23 @@ pub const AEAD_NAME: &str = "XChaCha20-Poly1305";
 /// Name of the passphrase key derivation.
 pub const KDF_NAME: &str = "Argon2id";
 
-// The Argon2id parameters a layout version 1 file may name: a window around the defaults
+// The Argon2id parameters a file of layout version 1 or 2 may name: a window around the defaults
 // (RFC 9106 section 4, second option: 64 MiB, 3 passes, 4 lanes). They are read from the header
 // and honoured before anything is authenticated, so whoever can write the state directory chooses
 // the cost of the next open. The window keeps that to at most twice the default memory and under
 // three times the default work (128 MiB and 4 passes), against 1 GiB and 10 passes before; its floor
 // (32 MiB, 2 passes) stays above the OWASP minimum for Argon2id (19 MiB, 2 passes). Every file
 // this crate writes uses the defaults. New defaults outside the window would need a new layout
-// [`VERSION`] with its own window, read next to version 1 and written by the next rekey.
-/// Least Argon2id memory a version 1 file may name, in KiB: half the default.
+// [`VERSION`] with its own window, read next to the earlier ones and written by the next rekey.
+/// Least Argon2id memory a file may name, in KiB: half the default.
 const MIN_KDF_MEMORY_KIB: u32 = 32 * 1024;
-/// Most Argon2id memory a version 1 file may name, in KiB: twice the default.
+/// Most Argon2id memory a file may name, in KiB: twice the default.
 const MAX_KDF_MEMORY_KIB: u32 = 128 * 1024;
-/// Fewest Argon2id passes a version 1 file may name.
+/// Fewest Argon2id passes a file may name.
 const MIN_KDF_ITERATIONS: u32 = 2;
-/// Most Argon2id passes a version 1 file may name.
+/// Most Argon2id passes a file may name.
 const MAX_KDF_ITERATIONS: u32 = 4;
-/// Most Argon2id lanes a version 1 file may name. This build computes lanes in turn, so more
+/// Most Argon2id lanes a file may name. This build computes lanes in turn, so more
 /// lanes would add no protection, only overhead.
 const MAX_KDF_PARALLELISM: u32 = 4;
 // The defaults sit inside the window, and its most expensive corner costs at most about three
@@ -117,11 +165,19 @@ const PLAIN_TEMP: &str = "state.json.tmp";
 const SEALED_FILE: &str = "state.sealed";
 const SEALED_TEMP: &str = "state.sealed.tmp";
 const LOCK_FILE: &str = "lock";
+/// Appended to the state directory's name for the default anchor file, beside the directory.
+const ANCHOR_SUFFIX: &str = ".anchor";
+/// Appended to the anchor file's name for its temporary file.
+const TEMP_SUFFIX: &str = ".tmp";
 
 /// First bytes of an encrypted state file.
 const MAGIC: [u8; 8] = *b"ACMLSST\0";
-/// Layout version after the magic. A new layout gets a new number and a reader for it.
-const VERSION: u8 = 1;
+/// Layout version after the magic. A new layout gets a new number and a reader for it. Version 2
+/// puts a rollback guard in front of the state document, inside the ciphertext.
+const VERSION: u8 = 2;
+/// The layout before the rollback guard: the ciphertext holds the state document alone. It is
+/// decrypted only to name it ([`StoreError::Unanchored`]) and for [`StateDir::accept`].
+const UNANCHORED_VERSION: u8 = 1;
 /// Key derivation identifier: Argon2id version 0x13.
 const KDF_ARGON2ID: u8 = 1;
 const SALT_LEN: usize = 16;
@@ -136,13 +192,24 @@ const KEY_AAD_END: usize = 8 + 1 + 1 + 4 + 4 + 4 + SALT_LEN + KEY_ID_LEN;
 const WRAP_END: usize = KEY_AAD_END + NONCE_LEN + KEY_LEN + TAG_LEN;
 /// End of the state nonce: everything before the state ciphertext.
 const HEADER_LEN: usize = WRAP_END + NONCE_LEN;
+/// Bytes of the guard's length in front of it.
+const GUARD_LEN_BYTES: usize = 4;
+/// Largest guard read or written.
+const MAX_GUARD_BYTES: usize = 16 * 1024;
 /// Largest encrypted state file read.
-const MAX_SEALED_BYTES: u64 = MAX_STATE_BYTES + (HEADER_LEN + TAG_LEN) as u64;
+const MAX_SEALED_BYTES: u64 =
+    MAX_STATE_BYTES + (HEADER_LEN + GUARD_LEN_BYTES + MAX_GUARD_BYTES + TAG_LEN) as u64;
+/// Largest anchor file read.
+const MAX_ANCHOR_BYTES: u64 = 4 * 1024;
+const STATE_ID_LEN: usize = 16;
+const DIGEST_LEN: usize = 32;
 
 /// Associated-data label of the wrapped data key.
 const ROLE_KEY: &[u8] = b"agentciv-mls state-at-rest v1 role=key\n";
 /// Associated-data label of the encrypted state.
 const ROLE_STATE: &[u8] = b"agentciv-mls state-at-rest v1 role=state\n";
+/// Associated-data label of the anchor file's tag.
+const ROLE_ANCHOR: &[u8] = b"agentciv-mls state-anchor v1\n";
 
 /// Why private state could not be used. Codes are fixed strings and never carry a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +255,24 @@ pub enum StoreError {
     EncryptedState,
     /// An interrupted migration left an encrypted and an unencrypted file that differ.
     Conflict,
+    /// The encrypted state is older than the newest state the anchor file records, or is neither
+    /// that state nor the file that directly replaced it. Nothing was changed.
+    Rollback,
+    /// The encrypted state has no anchor file where one is expected. Nothing was changed.
+    AnchorMissing,
+    /// The anchor file is not a regular private file, is malformed, belongs to other state, or
+    /// its tag does not verify. Nothing was changed.
+    AnchorInvalid,
+    /// The anchor file is more than one generation behind the encrypted state, which no
+    /// interrupted save produces: the anchor was replaced with an earlier one. Nothing was
+    /// changed.
+    AnchorBehind,
+    /// The encrypted state was saved before rollback detection existed (layout version 1) and has
+    /// no generation to compare. Nothing was changed.
+    Unanchored,
+    /// A new identity would overwrite an anchor file that records saved state. Nothing was
+    /// changed.
+    AnchorExists,
 }
 
 impl StoreError {
@@ -212,6 +297,12 @@ impl StoreError {
             Self::PlaintextRefused => "state_plaintext_refused",
             Self::EncryptedState => "state_encrypted",
             Self::Conflict => "state_files_conflict",
+            Self::Rollback => "state_rollback_detected",
+            Self::AnchorMissing => "state_anchor_missing",
+            Self::AnchorInvalid => "state_anchor_invalid",
+            Self::AnchorBehind => "state_anchor_behind",
+            Self::Unanchored => "state_unanchored",
+            Self::AnchorExists => "state_anchor_exists",
         }
     }
 }
@@ -301,6 +392,47 @@ pub enum Migration {
     Completed,
     /// Only encrypted state was present, and the passphrase opens it. Nothing changed.
     AlreadyEncrypted,
+}
+
+/// One use of [`StateDir::accept`], recorded inside the encrypted state it accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptedRestore {
+    /// When it was accepted, as the caller's clock gave it (`YYYY-MM-DDTHH:MM:SSZ`).
+    pub at: String,
+    /// The refusal code that was overridden, such as `state_rollback_detected`.
+    pub reason: String,
+    /// The generation of the state that was accepted; 0 for state saved before generations.
+    pub generation: u64,
+}
+
+/// What [`StateDir::accept`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Acceptance {
+    /// The state already matches its anchor. Nothing was recorded or changed, except that an
+    /// anchor one generation behind after an interrupted save was brought up to date.
+    NotNeeded,
+    /// The state was accepted as current, the acceptance was recorded in it, and a new anchor
+    /// was written.
+    Accepted {
+        /// The refusal that was overridden.
+        reason: StoreError,
+        /// The generation of the state now on disk.
+        generation: u64,
+        /// How many times this state's history has been accepted this way.
+        accepted_total: u64,
+    },
+}
+
+/// The rollback guard of loaded encrypted state, without any secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RollbackGuard {
+    /// Saves since the state was created; the anchor file records the same number.
+    pub generation: u64,
+    /// How many times [`StateDir::accept`] overrode a refusal in this state's history.
+    pub accepted_total: u64,
+    /// The latest of those, if any.
+    pub last_accepted: Option<AcceptedRestore>,
 }
 
 /// A Welcome that travels with a staged Commit.
@@ -425,11 +557,265 @@ enum Mode {
     Sealed(Box<Sealed>),
 }
 
+/// The guard of one encrypted state as held in memory.
+struct Lineage {
+    /// Random public id; the anchor file names it.
+    state_id: [u8; STATE_ID_LEN],
+    /// Random key of the anchor file's tag. It stays the same across saves and rekeys.
+    anchor_key: Zeroizing<[u8; KEY_LEN]>,
+    /// Generation of the state file on disk; 0 before the first save.
+    generation: u64,
+    /// SHA-256 of the state file on disk; zero before the first save.
+    digest: [u8; DIGEST_LEN],
+    /// SHA-256 of the state file that the one on disk replaced, as its guard records it; zero
+    /// for the first save.
+    previous: [u8; DIGEST_LEN],
+    /// Whether the anchor file is known to record `generation` and `digest`.
+    anchored: bool,
+    accepted_total: u64,
+    accepted: Vec<AcceptedRestore>,
+}
+
+/// The guard as written in front of the state document, inside the ciphertext.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuardDoc {
+    format: String,
+    state_id: String,
+    anchor_key_b64: String,
+    generation: u64,
+    /// SHA-256 of the state file this one replaced.
+    previous_sha256: String,
+    accepted_total: u64,
+    accepted: Vec<AcceptedRestore>,
+}
+
+impl Drop for GuardDoc {
+    fn drop(&mut self) {
+        self.anchor_key_b64.zeroize();
+    }
+}
+
+/// The anchor file's content.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnchorDoc {
+    format: String,
+    state_id: String,
+    generation: u64,
+    state_sha256: String,
+    nonce: String,
+    tag: String,
+}
+
+/// What is at the anchor path.
+enum AnchorRead {
+    Missing,
+    Invalid,
+    Found(AnchorDoc),
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Decode exactly `N` bytes of lowercase hex.
+fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 2 * N {
+        return None;
+    }
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    let mut out = [0u8; N];
+    for (slot, pair) in out.iter_mut().zip(bytes.chunks(2)) {
+        *slot = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    Some(out)
+}
+
+fn sha256(bytes: &[u8]) -> [u8; DIGEST_LEN] {
+    Sha256::digest(bytes).into()
+}
+
+impl Lineage {
+    /// A new state id and anchor key, at generation 0 with nothing saved.
+    fn fresh() -> Result<Self, StoreError> {
+        Ok(Self {
+            state_id: random()?,
+            anchor_key: Zeroizing::new(random()?),
+            generation: 0,
+            digest: [0; DIGEST_LEN],
+            previous: [0; DIGEST_LEN],
+            anchored: false,
+            accepted_total: 0,
+            accepted: Vec::new(),
+        })
+    }
+
+    /// The bytes that are encrypted for `generation`, which replaces the state on disk: the
+    /// guard's length, the guard, the state.
+    fn frame(&self, generation: u64, state: &[u8]) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+        let guard = Zeroizing::new(
+            serde_json::to_vec(&GuardDoc {
+                format: GUARD_FORMAT.to_owned(),
+                state_id: to_hex(&self.state_id),
+                anchor_key_b64: encode_base64(self.anchor_key.as_ref()),
+                generation,
+                previous_sha256: to_hex(&self.digest),
+                accepted_total: self.accepted_total,
+                accepted: self.accepted.clone(),
+            })
+            .map_err(|_| StoreError::WriteFailed)?,
+        );
+        let length = u32::try_from(guard.len())
+            .ok()
+            .filter(|_| guard.len() <= MAX_GUARD_BYTES)
+            .ok_or(StoreError::WriteFailed)?;
+        let mut framed = Zeroizing::new(Vec::with_capacity(
+            GUARD_LEN_BYTES + guard.len() + state.len(),
+        ));
+        framed.extend_from_slice(&length.to_be_bytes());
+        framed.extend_from_slice(&guard);
+        framed.extend_from_slice(state);
+        Ok(framed)
+    }
+
+    /// Split decrypted layout version 2 bytes into the guard and the state document. `digest` is
+    /// the SHA-256 of the file they came from.
+    fn split(plaintext: &[u8], digest: [u8; DIGEST_LEN]) -> Result<(Self, &[u8]), StoreError> {
+        let corrupt = StoreError::Corrupt;
+        if plaintext.len() < GUARD_LEN_BYTES {
+            return Err(corrupt);
+        }
+        let length = be_u32(plaintext, 0) as usize;
+        let rest = &plaintext[GUARD_LEN_BYTES..];
+        if length > MAX_GUARD_BYTES || length > rest.len() {
+            return Err(corrupt);
+        }
+        let (guard, state) = rest.split_at(length);
+        let doc: GuardDoc = serde_json::from_slice(guard).map_err(|_| corrupt)?;
+        let mut anchor_key = Zeroizing::new([0u8; KEY_LEN]);
+        let decoded = Zeroizing::new(decode_base64(&doc.anchor_key_b64).ok_or(corrupt)?);
+        if doc.format != GUARD_FORMAT
+            || decoded.len() != KEY_LEN
+            || doc.generation == 0
+            || doc.accepted.len() > MAX_ACCEPTED_RECORDS
+        {
+            return Err(corrupt);
+        }
+        anchor_key.copy_from_slice(&decoded);
+        let lineage = Self {
+            state_id: from_hex(&doc.state_id).ok_or(corrupt)?,
+            anchor_key,
+            generation: doc.generation,
+            digest,
+            previous: from_hex(&doc.previous_sha256).ok_or(corrupt)?,
+            anchored: false,
+            accepted_total: doc.accepted_total,
+            accepted: doc.accepted.clone(),
+        };
+        Ok((lineage, state))
+    }
+
+    /// What the anchor's tag covers.
+    fn anchor_aad(&self) -> Vec<u8> {
+        [
+            ROLE_ANCHOR,
+            &self.state_id,
+            &self.generation.to_be_bytes(),
+            &self.digest,
+        ]
+        .concat()
+    }
+
+    /// The anchor file for the state on disk. The tag is the XChaCha20-Poly1305 tag of an empty
+    /// message under the anchor key, with the anchor's fields as associated data.
+    fn anchor(&self) -> Result<Vec<u8>, StoreError> {
+        let nonce: [u8; NONCE_LEN] = random()?;
+        let tag = encrypt(&self.anchor_key, &nonce, &self.anchor_aad(), b"")?;
+        serde_json::to_vec(&AnchorDoc {
+            format: ANCHOR_FORMAT.to_owned(),
+            state_id: to_hex(&self.state_id),
+            generation: self.generation,
+            state_sha256: to_hex(&self.digest),
+            nonce: to_hex(&nonce),
+            tag: to_hex(&tag),
+        })
+        .map_err(|_| StoreError::WriteFailed)
+    }
+
+    /// Compare the state on disk with what is at the anchor path. `Ok(true)` means the state is
+    /// the direct successor of the state the anchor records, as an interrupted save leaves it,
+    /// and the anchor is due.
+    fn check(&self, anchor: AnchorRead) -> Result<bool, StoreError> {
+        let doc = match anchor {
+            AnchorRead::Missing => return Err(StoreError::AnchorMissing),
+            AnchorRead::Invalid => return Err(StoreError::AnchorInvalid),
+            AnchorRead::Found(doc) => doc,
+        };
+        let invalid = StoreError::AnchorInvalid;
+        let recorded = Self {
+            state_id: from_hex(&doc.state_id).ok_or(invalid)?,
+            anchor_key: self.anchor_key.clone(),
+            generation: doc.generation,
+            digest: from_hex(&doc.state_sha256).ok_or(invalid)?,
+            previous: [0; DIGEST_LEN],
+            anchored: true,
+            accepted_total: 0,
+            accepted: Vec::new(),
+        };
+        let nonce: [u8; NONCE_LEN] = from_hex(&doc.nonce).ok_or(invalid)?;
+        let tag: [u8; TAG_LEN] = from_hex(&doc.tag).ok_or(invalid)?;
+        // The state id is under the tag, so an anchor of other state fails here as well.
+        if doc.format != ANCHOR_FORMAT
+            || recorded.state_id != self.state_id
+            || decrypt(&self.anchor_key, &nonce, &recorded.anchor_aad(), &tag).is_err()
+        {
+            return Err(invalid);
+        }
+        if recorded.generation > self.generation {
+            Err(StoreError::Rollback)
+        } else if recorded.generation == self.generation {
+            if recorded.digest == self.digest {
+                Ok(false)
+            } else {
+                Err(StoreError::Rollback)
+            }
+        } else if recorded.generation + 1 == self.generation {
+            // One generation ahead is an interrupted save only if this file replaced exactly
+            // the file the anchor records. Otherwise it comes from another line of saves.
+            if self.previous == recorded.digest {
+                Ok(true)
+            } else {
+                Err(StoreError::Rollback)
+            }
+        } else {
+            Err(StoreError::AnchorBehind)
+        }
+    }
+
+    fn view(&self) -> RollbackGuard {
+        RollbackGuard {
+            generation: self.generation,
+            accepted_total: self.accepted_total,
+            last_accepted: self.accepted.last().cloned(),
+        }
+    }
+}
+
 /// An exclusively locked private state directory. Dropping it releases the lock.
 pub struct StateDir {
     path: PathBuf,
     lock: File,
     mode: Mode,
+    /// The anchor file of encrypted state, outside `path`.
+    anchor: PathBuf,
+    /// The guard of the encrypted state on disk, once it was loaded or created.
+    lineage: RefCell<Option<Lineage>>,
 }
 
 impl Drop for StateDir {
@@ -592,6 +978,11 @@ fn be_u32(bytes: &[u8], at: usize) -> u32 {
 impl Sealed {
     /// Fresh keys: a new salt, data key, and key id under `passphrase`.
     fn generate(passphrase: Passphrase) -> Result<Self, StoreError> {
+        Self::generate_layout(passphrase, VERSION)
+    }
+
+    /// Fresh keys for a file of layout `version`. Only [`VERSION`] is written outside tests.
+    fn generate_layout(passphrase: Passphrase, version: u8) -> Result<Self, StoreError> {
         let params = KdfParams::DEFAULT;
         let salt: [u8; SALT_LEN] = random()?;
         let key_id: [u8; KEY_ID_LEN] = random()?;
@@ -600,7 +991,7 @@ impl Sealed {
         let wrapping_key = derive_wrapping_key(&passphrase, params, &salt)?;
         let mut prefix = [0u8; WRAP_END];
         prefix[..8].copy_from_slice(&MAGIC);
-        prefix[8] = VERSION;
+        prefix[8] = version;
         prefix[9] = KDF_ARGON2ID;
         prefix[10..14].copy_from_slice(&params.memory_kib.to_be_bytes());
         prefix[14..18].copy_from_slice(&params.iterations.to_be_bytes());
@@ -637,7 +1028,7 @@ impl Sealed {
                 StoreError::Corrupt
             });
         }
-        if file[8] != VERSION || file[9] != KDF_ARGON2ID {
+        if ![VERSION, UNANCHORED_VERSION].contains(&file[8]) || file[9] != KDF_ARGON2ID {
             return Err(StoreError::Corrupt);
         }
         let params = KdfParams {
@@ -664,6 +1055,11 @@ impl Sealed {
             params,
             prefix,
         })
+    }
+
+    /// The layout version of the file these keys came from.
+    fn version(&self) -> u8 {
+        self.prefix[8]
     }
 
     fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, StoreError> {
@@ -734,6 +1130,63 @@ struct Present {
     sealed: bool,
 }
 
+/// The anchor file for a state directory: `custom`, or `<path>.anchor` beside the directory.
+fn anchor_path(path: &Path, custom: Option<&Path>) -> Result<PathBuf, StoreError> {
+    match custom {
+        // An anchor inside the state directory would be rolled back together with it.
+        Some(custom) if !custom.is_absolute() || custom.starts_with(path) => {
+            Err(StoreError::InvalidPath)
+        }
+        Some(custom) => Ok(custom.to_path_buf()),
+        None => {
+            let mut name = path.file_name().ok_or(StoreError::InvalidPath)?.to_owned();
+            name.push(ANCHOR_SUFFIX);
+            Ok(path.with_file_name(name))
+        }
+    }
+}
+
+fn read_anchor(path: &Path) -> AnchorRead {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return AnchorRead::Missing,
+        Ok(metadata) if metadata.is_file() && is_private(path) => {}
+        _ => return AnchorRead::Invalid,
+    }
+    read_bounded(path, MAX_ANCHOR_BYTES)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .map_or(AnchorRead::Invalid, AnchorRead::Found)
+}
+
+/// Refuse to start a new encrypted state where an anchor file records saved state. An anchor of
+/// generation 0 was left by a process that died before its first save and is replaced.
+fn anchor_free(path: &Path) -> Result<(), StoreError> {
+    match read_anchor(path) {
+        AnchorRead::Missing => Ok(()),
+        AnchorRead::Found(doc) if doc.generation == 0 => Ok(()),
+        _ => Err(StoreError::AnchorExists),
+    }
+}
+
+/// Replace `target` atomically with `bytes` through `temp`, which is in the same directory, and
+/// make the replacement durable.
+fn replace_file(target: &Path, temp: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let write = || -> std::io::Result<()> {
+        match fs::remove_file(temp) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut file =
+            private_options(OpenOptions::new().write(true).create_new(true)).open(temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(temp, target)?;
+        target.parent().map_or(Ok(()), sync_dir)
+    };
+    write().map_err(|_| StoreError::WriteFailed)
+}
+
 fn regular(path: &Path) -> Result<bool, StoreError> {
     match fs::symlink_metadata(path) {
         Err(_) => Ok(false),
@@ -743,7 +1196,8 @@ fn regular(path: &Path) -> Result<bool, StoreError> {
 }
 
 impl StateDir {
-    fn lock(path: &Path, mode: Mode) -> Result<Self, StoreError> {
+    fn lock(path: &Path, mode: Mode, anchor: Option<&Path>) -> Result<Self, StoreError> {
+        let anchor = anchor_path(path, anchor)?;
         let lock = private_options(OpenOptions::new().read(true).write(true).create(true))
             .truncate(false)
             .open(path.join(LOCK_FILE))
@@ -753,6 +1207,8 @@ impl StateDir {
                 path: path.to_path_buf(),
                 lock,
                 mode,
+                anchor,
+                lineage: RefCell::new(None),
             }),
             Err(TryLockError::WouldBlock) => Err(StoreError::Locked),
             Err(TryLockError::Error(_)) => Err(StoreError::LockUnavailable),
@@ -800,9 +1256,25 @@ impl StateDir {
     ///
     /// Refuses a relative path, a path inside a checkout, a link, a directory that already holds
     /// an identity, and a directory that holds anything else. With
-    /// [`Protection::Encrypted`] the new keys are derived here, before the directory is made.
+    /// [`Protection::Encrypted`] the new keys are derived here, before the directory is made, and
+    /// the anchor file goes beside the directory as `<path>.anchor`.
     pub fn create(path: &Path, protection: Protection) -> Result<Self, StoreError> {
+        Self::create_at(path, protection, None)
+    }
+
+    /// [`StateDir::create`] with the anchor file of encrypted state at `anchor`, an absolute path
+    /// outside the directory whose parent exists. Every later open must name the same path.
+    ///
+    /// The anchor is written here at generation 0, before any state, so that a process that dies
+    /// before or during its first save leaves nothing a later run refuses. An anchor file that
+    /// already records saved state is refused with [`StoreError::AnchorExists`].
+    pub fn create_at(
+        path: &Path,
+        protection: Protection,
+        anchor: Option<&Path>,
+    ) -> Result<Self, StoreError> {
         Self::check_path(path)?;
+        let anchor_file = anchor_path(path, anchor)?;
         let held = |path: &Path| {
             fs::symlink_metadata(path.join(PLAIN_FILE)).is_ok()
                 || fs::symlink_metadata(path.join(SEALED_FILE)).is_ok()
@@ -827,17 +1299,40 @@ impl StateDir {
         }
         let mode = match protection {
             Protection::Encrypted(passphrase) => {
+                anchor_free(&anchor_file)?;
                 Mode::Sealed(Box::new(Sealed::generate(passphrase)?))
             }
             Protection::InsecurePlaintext => Mode::Plain,
         };
         private_dir(path).map_err(|_| StoreError::WriteFailed)?;
-        let dir = Self::lock(path, mode)?;
+        let dir = Self::lock(path, mode, anchor)?;
         // Another process may have won the lock first and written an identity.
         if held(path) {
             return Err(StoreError::Exists);
         }
+        if matches!(dir.mode, Mode::Sealed(_)) {
+            dir.begin_lineage()?;
+        }
         Ok(dir)
+    }
+
+    /// Start the guard of new encrypted state: a new state id and anchor key, and the anchor file
+    /// at generation 0.
+    fn begin_lineage(&self) -> Result<(), StoreError> {
+        anchor_free(&self.anchor)?;
+        let mut lineage = Lineage::fresh()?;
+        self.write_anchor(&mut lineage)?;
+        *self.lineage.borrow_mut() = Some(lineage);
+        Ok(())
+    }
+
+    /// Write the anchor file for the state on disk.
+    fn write_anchor(&self, lineage: &mut Lineage) -> Result<(), StoreError> {
+        let mut temp = self.anchor.clone().into_os_string();
+        temp.push(TEMP_SUFFIX);
+        replace_file(&self.anchor, Path::new(&temp), &lineage.anchor()?)?;
+        lineage.anchored = true;
+        Ok(())
     }
 
     /// Lock an existing private state directory.
@@ -847,8 +1342,18 @@ impl StateDir {
     /// [`Protection::InsecurePlaintext`] a directory holding encrypted state is refused with
     /// [`StoreError::EncryptedState`].
     pub fn open(path: &Path, protection: Protection) -> Result<Self, StoreError> {
+        Self::open_at(path, protection, None)
+    }
+
+    /// [`StateDir::open`] with the anchor file of encrypted state at `anchor`, the path given
+    /// when the directory was created. The anchor is read by [`StateDir::load`], not here.
+    pub fn open_at(
+        path: &Path,
+        protection: Protection,
+        anchor: Option<&Path>,
+    ) -> Result<Self, StoreError> {
         let present = Self::existing(path)?;
-        let dir = Self::lock(path, Mode::Plain)?;
+        let dir = Self::lock(path, Mode::Plain, anchor)?;
         Self::unlock_keys(dir, &present, protection)
     }
 
@@ -877,34 +1382,47 @@ impl StateDir {
         }
     }
 
+    /// The rollback guard of the encrypted state on disk, once it was loaded or saved. `None`
+    /// for unencrypted state.
+    pub fn rollback_guard(&self) -> Option<RollbackGuard> {
+        self.lineage.borrow().as_ref().map(Lineage::view)
+    }
+
     /// Read, decrypt if encrypted, and parse the state file.
+    ///
+    /// Encrypted state is also compared with its anchor file and refused when it is not the
+    /// newest state saved here; see the module documentation for exactly what that covers. A
+    /// state one generation ahead of its anchor, as an interrupted save leaves it, is accepted
+    /// and the anchor is written.
     pub fn load(&self) -> Result<SavedState, StoreError> {
         match &self.mode {
             Mode::Plain => parse(&read_bounded(&self.path.join(PLAIN_FILE), MAX_STATE_BYTES)?),
-            Mode::Sealed(sealed) => {
-                let file = read_bounded(&self.path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
-                parse(&sealed.open(&file)?)
-            }
+            Mode::Sealed(sealed) => parse(&self.read_current(sealed)?),
         }
+    }
+
+    /// Read and decrypt the encrypted state file, split off its guard, and check it against the
+    /// anchor file. Returns the state document and remembers the guard.
+    fn read_current(&self, sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+        let file = read_bounded(&self.path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
+        let plaintext = sealed.open(&file)?;
+        if sealed.version() == UNANCHORED_VERSION {
+            // State of another MLS engine is named as that first: accepting it would not help.
+            parse(&plaintext)?.wipe();
+            return Err(StoreError::Unanchored);
+        }
+        let (mut lineage, state) = Lineage::split(&plaintext, sha256(&file))?;
+        if lineage.check(read_anchor(&self.anchor))? {
+            self.write_anchor(&mut lineage)?;
+        }
+        lineage.anchored = true;
+        *self.lineage.borrow_mut() = Some(lineage);
+        Ok(Zeroizing::new(state.to_vec()))
     }
 
     /// Replace `name` atomically with `bytes` and make the replacement durable.
     fn replace(&self, name: &str, temp: &str, bytes: &[u8]) -> Result<(), StoreError> {
-        let temp = self.path.join(temp);
-        let write = || -> std::io::Result<()> {
-            match fs::remove_file(&temp) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
-            let mut file =
-                private_options(OpenOptions::new().write(true).create_new(true)).open(&temp)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temp, self.path.join(name))?;
-            sync_dir(&self.path)
-        };
-        write().map_err(|_| StoreError::WriteFailed)
+        replace_file(&self.path.join(name), &self.path.join(temp), bytes)
     }
 
     /// Replace the state file atomically and make the replacement durable.
@@ -912,22 +1430,49 @@ impl StateDir {
     /// The new content is written to a temporary file and synced before it is renamed over the old
     /// file, and the directory is synced after. A process that dies at any point leaves either the
     /// previous state or the new state on disk. Encrypted state gets a fresh nonce on every save.
+    ///
+    /// Encrypted state is written one generation above the state on disk, and then the anchor
+    /// file is replaced the same way to record it. The save has succeeded only when both are
+    /// written. A directory that was opened and not yet loaded is checked against its anchor
+    /// first, so a save never builds on state that [`StateDir::load`] would refuse.
     pub fn save(&self, state: &SavedState) -> Result<(), StoreError> {
         let bytes = Zeroizing::new(serde_json::to_vec(state).map_err(|_| StoreError::WriteFailed)?);
         if bytes.len() as u64 > MAX_STATE_BYTES {
             return Err(StoreError::TooLarge);
         }
-        match &self.mode {
-            Mode::Plain => self.replace(PLAIN_FILE, PLAIN_TEMP, &bytes),
-            Mode::Sealed(sealed) => self.replace(SEALED_FILE, SEALED_TEMP, &sealed.seal(&bytes)?),
+        let sealed = match &self.mode {
+            Mode::Plain => return self.replace(PLAIN_FILE, PLAIN_TEMP, &bytes),
+            Mode::Sealed(sealed) => sealed,
+        };
+        if self.lineage.borrow().is_none() {
+            self.read_current(sealed)?;
         }
+        let mut slot = self.lineage.borrow_mut();
+        let lineage = slot.as_mut().ok_or(StoreError::WriteFailed)?;
+        // An earlier save wrote its state and failed to write its anchor. Finish it first, so
+        // the anchor is never more than one generation behind.
+        if !lineage.anchored {
+            self.write_anchor(lineage)?;
+        }
+        let generation = lineage
+            .generation
+            .checked_add(1)
+            .ok_or(StoreError::WriteFailed)?;
+        let file = sealed.seal(&lineage.frame(generation, &bytes)?)?;
+        self.replace(SEALED_FILE, SEALED_TEMP, &file)?;
+        lineage.generation = generation;
+        lineage.previous = lineage.digest;
+        lineage.digest = sha256(&file);
+        lineage.anchored = false;
+        self.write_anchor(lineage)
     }
 
     /// Re-encrypt the state under a new random data key, a new salt, and a new key id, wrapped
     /// under `new_passphrase` or, when it is `None`, under the current passphrase.
     ///
-    /// The state is decrypted and checked first, then written in one atomic replace. Files
-    /// already copied elsewhere keep the old key and the old passphrase.
+    /// The state is decrypted and checked first, against its anchor too, then written in one
+    /// atomic replace as the next generation. The state id and the anchor key stay, so the anchor
+    /// keeps matching. Files already copied elsewhere keep the old key and the old passphrase.
     pub fn rekey(&mut self, new_passphrase: Option<Passphrase>) -> Result<(), StoreError> {
         let Mode::Sealed(sealed) = &self.mode else {
             return Err(StoreError::PlaintextRefused);
@@ -946,8 +1491,17 @@ impl StateDir {
     /// process that dies in between leaves both; running this again checks that they hold the
     /// same state and removes the unencrypted one. Removing a file does not erase its blocks.
     pub fn migrate(path: &Path, passphrase: Passphrase) -> Result<Migration, StoreError> {
+        Self::migrate_at(path, passphrase, None)
+    }
+
+    /// [`StateDir::migrate`] with the anchor file of the encrypted state at `anchor`.
+    pub fn migrate_at(
+        path: &Path,
+        passphrase: Passphrase,
+        anchor: Option<&Path>,
+    ) -> Result<Migration, StoreError> {
         let present = Self::existing(path)?;
-        let mut dir = Self::lock(path, Mode::Plain)?;
+        let mut dir = Self::lock(path, Mode::Plain, anchor)?;
         let plain_path = path.join(PLAIN_FILE);
         let outcome = if present.sealed {
             let file = read_bounded(&path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
@@ -967,8 +1521,13 @@ impl StateDir {
             Migration::Completed
         } else {
             let mut state = parse(&read_bounded(&plain_path, MAX_STATE_BYTES)?)?;
-            dir.mode = Mode::Sealed(Box::new(Sealed::generate(passphrase)?));
-            let saved = dir.save(&state);
+            let started = anchor_free(&dir.anchor)
+                .and_then(|()| Sealed::generate(passphrase))
+                .and_then(|sealed| {
+                    dir.mode = Mode::Sealed(Box::new(sealed));
+                    dir.begin_lineage()
+                });
+            let saved = started.and_then(|()| dir.save(&state));
             state.wipe();
             saved?;
             Migration::Migrated
@@ -976,6 +1535,80 @@ impl StateDir {
         fs::remove_file(&plain_path).map_err(|_| StoreError::WriteFailed)?;
         sync_dir(path).map_err(|_| StoreError::WriteFailed)?;
         Ok(outcome)
+    }
+
+    /// Accept the encrypted state on disk as current although its anchor does not vouch for it:
+    /// the deliberate step after restoring a state directory from a backup, after losing the
+    /// anchor file, or for state saved before rollback detection. Never called implicitly.
+    ///
+    /// The state must still decrypt under `passphrase` and parse. If it already matches its
+    /// anchor, nothing is recorded ([`Acceptance::NotNeeded`]). Otherwise the state is written
+    /// again with the refusal that was overridden and `at` recorded in its guard, under a new
+    /// state id and anchor key, and then a new anchor is written. Every copy made before, newer
+    /// or older, then fails against the new anchor. A process that dies between the two writes
+    /// leaves state the next load refuses; running this again finishes.
+    ///
+    /// This cannot make an older copy safe to use: it may hold message keys that were already
+    /// used and a view of the group that others have moved past.
+    pub fn accept(
+        path: &Path,
+        passphrase: Passphrase,
+        anchor: Option<&Path>,
+        at: &str,
+    ) -> Result<Acceptance, StoreError> {
+        let present = Self::existing(path)?;
+        if present.plain {
+            return Err(StoreError::PlaintextRefused);
+        }
+        let mut dir = Self::lock(path, Mode::Plain, anchor)?;
+        let file = read_bounded(&path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
+        let sealed = Sealed::unwrap(passphrase.clone(), &file)?;
+        let plaintext = sealed.open(&file)?;
+        let mut lineage = Lineage::fresh()?;
+        let (reason, mut state) = if sealed.version() == UNANCHORED_VERSION {
+            let state = parse(&plaintext)?;
+            // The earlier layout cannot hold a guard, so the state moves to new keys.
+            dir.mode = Mode::Sealed(Box::new(Sealed::generate(passphrase)?));
+            (StoreError::Unanchored, state)
+        } else {
+            let (mut found, state) = Lineage::split(&plaintext, sha256(&file))?;
+            let reason = match found.check(read_anchor(&dir.anchor)) {
+                Ok(due) => {
+                    if due {
+                        dir.write_anchor(&mut found)?;
+                    }
+                    return Ok(Acceptance::NotNeeded);
+                }
+                Err(reason) => reason,
+            };
+            let state = parse(state)?;
+            lineage.generation = found.generation;
+            lineage.accepted_total = found.accepted_total;
+            lineage.accepted = std::mem::take(&mut found.accepted);
+            dir.mode = Mode::Sealed(Box::new(sealed));
+            (reason, state)
+        };
+        if lineage.accepted.len() == MAX_ACCEPTED_RECORDS {
+            lineage.accepted.remove(0);
+        }
+        lineage.accepted.push(AcceptedRestore {
+            at: at.to_owned(),
+            reason: reason.code().to_owned(),
+            generation: lineage.generation,
+        });
+        lineage.accepted_total = lineage.accepted_total.saturating_add(1);
+        // The anchor on disk is the one being replaced: there is no earlier save to finish.
+        lineage.anchored = true;
+        let accepted_total = lineage.accepted_total;
+        *dir.lineage.borrow_mut() = Some(lineage);
+        let saved = dir.save(&state);
+        state.wipe();
+        saved?;
+        Ok(Acceptance::Accepted {
+            reason,
+            generation: dir.rollback_guard().map_or(0, |guard| guard.generation),
+            accepted_total,
+        })
     }
 }
 
@@ -1023,6 +1656,46 @@ mod tests {
         let dir = StateDir::create(&path, encrypted()).expect("create");
         dir.save(&sample()).expect("save");
         (path.clone(), path.join(SEALED_FILE))
+    }
+
+    /// The default anchor file of a state directory.
+    fn anchor_of(path: &Path) -> PathBuf {
+        anchor_path(path, None).expect("anchor path")
+    }
+
+    fn anchor_doc(path: &Path) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(anchor_of(path)).expect("anchor")).expect("anchor json")
+    }
+
+    fn load(path: &Path) -> Result<SavedState, StoreError> {
+        StateDir::open(path, encrypted()).and_then(|dir| dir.load())
+    }
+
+    /// Save a state whose cursor is `cursor` through a newly opened directory.
+    fn save_cursor(path: &Path, cursor: u64) {
+        let dir = StateDir::open(path, encrypted()).expect("open");
+        let mut state = dir.load().expect("load");
+        state.cursor = cursor;
+        dir.save(&state).expect("save");
+    }
+
+    fn accept(path: &Path) -> Result<Acceptance, StoreError> {
+        StateDir::accept(path, passphrase(PASSPHRASE), None, "2026-12-05T00:00:00Z")
+    }
+
+    /// A private directory holding `state` as an encrypted file of the layout before the
+    /// rollback guard, as the previous build wrote it.
+    fn unanchored_dir(root: &Path, state: &serde_json::Value) -> (PathBuf, PathBuf) {
+        let path = root.join("earlier");
+        private_dir(&path).expect("dir");
+        let sealed =
+            Sealed::generate_layout(passphrase(PASSPHRASE), UNANCHORED_VERSION).expect("keys");
+        let file = path.join(SEALED_FILE);
+        write_private(
+            &file,
+            &sealed.seal(state.to_string().as_bytes()).expect("seal"),
+        );
+        (path, file)
     }
 
     fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -1244,7 +1917,16 @@ mod tests {
         let first = fs::read(&file).expect("read");
         assert_eq!(first[..8], MAGIC);
         let json_len = serde_json::to_vec(&sample()).expect("json").len();
-        assert_eq!(first.len(), HEADER_LEN + json_len + TAG_LEN);
+        // The ciphertext holds the guard's length, the guard, and the state document.
+        let opened = Sealed::unwrap(passphrase(PASSPHRASE), &first)
+            .and_then(|sealed| sealed.open(&first))
+            .expect("decrypt");
+        let guard_len = be_u32(&opened, 0) as usize;
+        assert!(guard_len > 0);
+        assert_eq!(
+            first.len(),
+            HEADER_LEN + GUARD_LEN_BYTES + guard_len + json_len + TAG_LEN
+        );
         for secret in [
             &b"U0VDUkVULVNFRUQtTUFSS0VS"[..],
             b"U1RPUkVELVNFQ1JFVA",
@@ -1564,6 +2246,7 @@ mod tests {
         let differing = root.path().join("differing");
         drop(StateDir::create(&differing, plain()).expect("create"));
         fs::copy(path.join(SEALED_FILE), differing.join(SEALED_FILE)).expect("copy");
+        fs::copy(anchor_of(&path), anchor_of(&differing)).expect("copy anchor");
         write_private(
             &differing.join(PLAIN_FILE),
             &serde_json::to_vec(&other).expect("json"),
@@ -1607,9 +2290,11 @@ mod tests {
         let dir = StateDir::open(&path, Protection::Encrypted(new)).expect("new passphrase");
         assert_eq!(dir.load(), Ok(sample()));
         drop(dir);
-        // An old copy still opens with the old passphrase: copies are not reached.
+        // An old copy still decrypts with the old passphrase: copies are not reached. It is no
+        // longer accepted as this directory's state, because the anchor has moved on.
         fs::write(&file, &before).expect("restore old copy");
-        assert!(StateDir::open(&path, encrypted()).is_ok());
+        let old = StateDir::open(&path, encrypted()).expect("old passphrase unwraps");
+        assert_eq!(old.load().err(), Some(StoreError::Rollback));
     }
 
     #[test]
@@ -1691,6 +2376,12 @@ mod tests {
             StoreError::PlaintextRefused,
             StoreError::EncryptedState,
             StoreError::Conflict,
+            StoreError::Rollback,
+            StoreError::AnchorMissing,
+            StoreError::AnchorInvalid,
+            StoreError::AnchorBehind,
+            StoreError::Unanchored,
+            StoreError::AnchorExists,
         ];
         let codes: std::collections::BTreeSet<String> =
             all.iter().map(ToString::to_string).collect();
@@ -1726,6 +2417,703 @@ mod tests {
             ),
             "Cargo.lock moved the MLS libraries: update MLS_ENGINE and decide whether state \
              written under the earlier value stays in COMPATIBLE_MLS_ENGINES"
+        );
+    }
+
+    #[test]
+    fn an_older_state_file_is_refused_and_nothing_is_changed() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let first = fs::read(&file).expect("read");
+        assert_eq!(anchor_doc(&path)["generation"], 1);
+        assert_eq!(anchor_doc(&path)["state_sha256"], to_hex(&sha256(&first)));
+        save_cursor(&path, 2);
+        save_cursor(&path, 3);
+        let newest = fs::read(&file).expect("read");
+        let anchor = fs::read(anchor_of(&path)).expect("anchor");
+        assert_eq!(anchor_doc(&path)["generation"], 3);
+
+        // The first file put back: it still decrypts, and it is refused by every entry point.
+        fs::write(&file, &first).expect("roll back");
+        let mut dir = StateDir::open(&path, encrypted()).expect("keys still unwrap");
+        assert_eq!(dir.load().err(), Some(StoreError::Rollback));
+        assert_eq!(dir.rollback_guard(), None);
+        // A save on a directory that was opened and never loaded checks first.
+        assert_eq!(dir.save(&sample()).err(), Some(StoreError::Rollback));
+        assert_eq!(dir.rekey(None).err(), Some(StoreError::Rollback));
+        drop(dir);
+        assert_eq!(
+            StateDir::migrate(&path, passphrase(PASSPHRASE)).err(),
+            Some(StoreError::Rollback)
+        );
+        assert_eq!(fs::read(&file).expect("read"), first);
+        assert_eq!(fs::read(anchor_of(&path)).expect("anchor"), anchor);
+
+        // The newest file put back is accepted again.
+        fs::write(&file, &newest).expect("put back");
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load().expect("load").cursor, 3);
+        let guard = dir.rollback_guard().expect("guard");
+        assert_eq!((guard.generation, guard.accepted_total), (3, 0));
+        assert_eq!(guard.last_accepted, None);
+        assert_eq!(fs::read(anchor_of(&path)).expect("anchor"), anchor);
+    }
+
+    #[test]
+    fn a_missing_anchor_is_refused_and_never_recreated_silently() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let state = fs::read(&file).expect("read");
+        fs::remove_file(anchor_of(&path)).expect("remove anchor");
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load().err(), Some(StoreError::AnchorMissing));
+        assert_eq!(dir.save(&sample()).err(), Some(StoreError::AnchorMissing));
+        drop(dir);
+        assert!(!anchor_of(&path).exists());
+        assert_eq!(fs::read(&file).expect("read"), state);
+        // The anchor file is the only thing outside the directory.
+        let mut beside: Vec<_> = fs::read_dir(root.path())
+            .expect("read dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        beside.sort();
+        assert_eq!(beside, ["state"]);
+    }
+
+    #[test]
+    fn an_altered_forged_or_foreign_anchor_is_refused() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        save_cursor(&path, 2);
+        let anchor = anchor_of(&path);
+        let good = fs::read(&anchor).expect("anchor");
+        let doc = anchor_doc(&path);
+        let state = fs::read(&file).expect("read");
+        let invalid = |bytes: &[u8]| {
+            fs::write(&anchor, bytes).expect("write anchor");
+            assert_eq!(
+                load(&path).err(),
+                Some(StoreError::AnchorInvalid),
+                "{}",
+                String::from_utf8_lossy(bytes)
+            );
+        };
+        // Each field changed on its own. A lower generation with the old tag is a forgery, not a
+        // rollback: the tag covers the generation and the digest.
+        for (field, value) in [
+            ("generation", serde_json::json!(1)),
+            ("generation", serde_json::json!(3)),
+            ("state_sha256", serde_json::json!(to_hex(&[7; DIGEST_LEN]))),
+            ("state_id", serde_json::json!(to_hex(&[7; STATE_ID_LEN]))),
+            ("nonce", serde_json::json!(to_hex(&[7; NONCE_LEN]))),
+            ("tag", serde_json::json!(to_hex(&[7; TAG_LEN]))),
+            ("tag", serde_json::json!("00")),
+            ("nonce", serde_json::json!("zz")),
+            ("state_sha256", serde_json::json!("AB")),
+            ("state_id", serde_json::json!(7)),
+            ("format", serde_json::json!("agentciv-mls-anchor/9")),
+            ("surprise", serde_json::json!(true)),
+        ] {
+            let mut changed = doc.clone();
+            changed[field] = value;
+            invalid(changed.to_string().as_bytes());
+        }
+        invalid(b"");
+        invalid(b"{not json");
+        invalid(&vec![b' '; MAX_ANCHOR_BYTES as usize + 1]);
+        // An anchor of other state, even under the same passphrase.
+        let other = root.path().join("other");
+        StateDir::create(&other, encrypted())
+            .and_then(|dir| dir.save(&sample()))
+            .expect("other state");
+        invalid(&fs::read(anchor_of(&other)).expect("other anchor"));
+        // Another identity's state under the same passphrase, swapped into this directory.
+        fs::write(&anchor, &good).expect("restore anchor");
+        fs::copy(other.join(SEALED_FILE), &file).expect("swap state");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+        fs::write(&file, &state).expect("restore state");
+        // Something other than a regular file at the anchor path.
+        fs::remove_file(&anchor).expect("remove");
+        fs::create_dir(&anchor).expect("mkdir");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+        fs::remove_dir(&anchor).expect("rmdir");
+        write_private(&anchor, &good);
+        assert_eq!(load(&path).expect("load").cursor, 2);
+        assert_eq!(fs::read(&file).expect("read"), state);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_anchor_others_can_reach_or_a_link_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, _) = sealed_dir(root.path());
+        let anchor = anchor_of(&path);
+        assert_eq!(
+            fs::metadata(&anchor)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        fs::set_permissions(&anchor, fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+        fs::set_permissions(&anchor, fs::Permissions::from_mode(0o600)).expect("chmod");
+        assert!(load(&path).is_ok());
+        let moved = root.path().join("moved");
+        fs::rename(&anchor, &moved).expect("move");
+        std::os::unix::fs::symlink(&moved, &anchor).expect("symlink");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+    }
+
+    #[test]
+    fn an_anchor_replaced_with_an_earlier_one_is_refused_unless_one_save_explains_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let anchor = anchor_of(&path);
+        let anchor_1 = fs::read(&anchor).expect("anchor");
+        save_cursor(&path, 2);
+        let state_2 = fs::read(&file).expect("read");
+        let anchor_2 = fs::read(&anchor).expect("anchor");
+        save_cursor(&path, 3);
+        let state_3 = fs::read(&file).expect("read");
+
+        // Two generations behind: no interrupted save leaves that.
+        fs::write(&anchor, &anchor_1).expect("old anchor");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorBehind));
+        assert_eq!(fs::read(&anchor).expect("anchor"), anchor_1);
+        assert_eq!(fs::read(&file).expect("read"), state_3);
+
+        // An old state with the anchor of its own moment is the stated limit: both files were
+        // put back consistently, and nothing local can tell.
+        fs::write(&file, &state_2).expect("old state");
+        fs::write(&anchor, &anchor_2).expect("its anchor");
+        assert_eq!(load(&path).expect("undetected").cursor, 2);
+
+        // One generation behind is what a save interrupted before its anchor leaves. It is
+        // accepted, and the anchor is brought up to date, which closes it again.
+        fs::write(&file, &state_3).expect("newest state");
+        assert_eq!(load(&path).expect("interrupted save").cursor, 3);
+        assert_eq!(anchor_doc(&path)["generation"], 3);
+        fs::write(&file, &state_2).expect("old state");
+        assert_eq!(load(&path).err(), Some(StoreError::Rollback));
+    }
+
+    #[test]
+    fn a_process_that_dies_at_any_point_of_a_save_is_never_refused_afterwards() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("state");
+        let anchor = anchor_of(&path);
+        let file = path.join(SEALED_FILE);
+
+        // Died after create wrote the anchor and before the first save: nothing holds an
+        // identity, so init runs again and replaces the anchor of generation 0.
+        drop(StateDir::create(&path, encrypted()).expect("create"));
+        assert_eq!(anchor_doc(&path)["generation"], 0);
+        let anchor_0 = fs::read(&anchor).expect("anchor");
+        let dir = StateDir::create(&path, encrypted()).expect("create again");
+        assert_ne!(fs::read(&anchor).expect("anchor"), anchor_0);
+        let anchor_0 = fs::read(&anchor).expect("anchor");
+
+        // Died during the first save, after the state and before the anchor.
+        dir.save(&sample()).expect("save");
+        drop(dir);
+        let state_1 = fs::read(&file).expect("read");
+        let anchor_1 = fs::read(&anchor).expect("anchor");
+        fs::write(&anchor, &anchor_0).expect("anchor not yet written");
+        assert_eq!(load(&path), Ok(sample()));
+        assert_eq!(anchor_doc(&path)["generation"], 1);
+
+        // Died before the state was replaced, leaving both temporary files: nothing moved.
+        fs::write(path.join(SEALED_TEMP), b"partial").expect("stale temp");
+        let mut anchor_temp = anchor.clone().into_os_string();
+        anchor_temp.push(TEMP_SUFFIX);
+        fs::write(&anchor_temp, b"partial").expect("stale temp");
+        assert_eq!(load(&path), Ok(sample()));
+
+        // Died during a later save, after the state and before the anchor. The stale temporary
+        // files are replaced, not trusted.
+        save_cursor(&path, 2);
+        assert!(!path.join(SEALED_TEMP).exists());
+        assert!(!Path::new(&anchor_temp).exists());
+        let state_2 = fs::read(&file).expect("read");
+        let anchor_2 = fs::read(&anchor).expect("anchor");
+        save_cursor(&path, 3);
+        let state_3 = fs::read(&file).expect("read");
+        fs::write(&anchor, &anchor_2).expect("anchor not yet written");
+        assert_eq!(load(&path).expect("load").cursor, 3);
+        assert_eq!(anchor_doc(&path)["generation"], 3);
+
+        // The interrupted save is the only one that can be undone, and only until the next
+        // load: the state from before it, with the anchor that never moved, is what the disk
+        // held a moment earlier. A save that returned cannot be undone this way.
+        fs::write(&file, &state_2).expect("state before the interrupted save");
+        assert_eq!(load(&path).err(), Some(StoreError::Rollback));
+        fs::write(&anchor, &anchor_1).expect("anchor before the last completed save");
+        fs::write(&file, &state_1).expect("state before the last completed save");
+        save_cursor(&path, 9);
+        // That consistent pair is the stated limit: state and anchor were put back together,
+        // and the save went through. From there on the files of the line that was replaced are
+        // refused again: the one with the same generation as the new state, and the one a
+        // generation ahead, which is not the successor of the file the anchor records.
+        assert_eq!(anchor_doc(&path)["generation"], 2);
+        let state_2b = fs::read(&file).expect("read");
+        for other_line in [&state_2, &state_3] {
+            fs::write(&file, other_line).expect("a file of the replaced line");
+            assert_eq!(load(&path).err(), Some(StoreError::Rollback));
+        }
+        fs::write(&file, &state_2b).expect("the current state");
+        save_cursor(&path, 3);
+
+        // Died during a rekey, after the state and before the anchor: the anchor key does not
+        // change with the data key, so the anchor from before still verifies.
+        let before = fs::read(&anchor).expect("anchor");
+        let new = passphrase(b"an entirely new passphrase");
+        StateDir::open(&path, encrypted())
+            .and_then(|mut dir| dir.rekey(Some(new.clone())))
+            .expect("rekey");
+        fs::write(&anchor, &before).expect("anchor not yet written");
+        let dir = StateDir::open(&path, Protection::Encrypted(new)).expect("open");
+        assert_eq!(dir.load().expect("load").cursor, 3);
+        assert_eq!(dir.rollback_guard().expect("guard").generation, 4);
+    }
+
+    #[test]
+    fn a_save_whose_anchor_could_not_be_written_is_finished_before_the_next_one() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let anchor = anchor_of(&path);
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        let mut state = dir.load().expect("load");
+        // A directory with something in it where the anchor's temporary file goes.
+        let mut blocked = anchor.clone().into_os_string();
+        blocked.push(TEMP_SUFFIX);
+        let blocked = PathBuf::from(blocked);
+        fs::create_dir(&blocked).expect("mkdir");
+        fs::write(blocked.join("x"), b"x").expect("write");
+        state.cursor = 2;
+        assert_eq!(dir.save(&state).err(), Some(StoreError::WriteFailed));
+        let written = fs::read(&file).expect("read");
+        assert_eq!(anchor_doc(&path)["generation"], 1);
+        // The state moved and the anchor did not. Another save does not widen the gap: it
+        // refuses before it writes any state.
+        state.cursor = 3;
+        assert_eq!(dir.save(&state).err(), Some(StoreError::WriteFailed));
+        assert_eq!(fs::read(&file).expect("read"), written);
+        // Once the anchor can be written, the earlier save is finished first.
+        fs::remove_dir_all(&blocked).expect("unblock");
+        dir.save(&state).expect("save");
+        assert_eq!(anchor_doc(&path)["generation"], 3);
+        drop(dir);
+        assert_eq!(load(&path).expect("load").cursor, 3);
+
+        // The same failure on a load that has an interrupted save to finish.
+        let anchor_3 = fs::read(&anchor).expect("anchor");
+        save_cursor(&path, 4);
+        fs::write(&anchor, &anchor_3).expect("anchor not yet written");
+        fs::create_dir(&blocked).expect("mkdir");
+        fs::write(blocked.join("x"), b"x").expect("write");
+        assert_eq!(load(&path).err(), Some(StoreError::WriteFailed));
+        assert_eq!(accept(&path).err(), Some(StoreError::WriteFailed));
+        fs::remove_dir_all(&blocked).expect("unblock");
+        assert_eq!(load(&path).expect("load").cursor, 4);
+    }
+
+    #[test]
+    fn accepting_a_restored_state_is_explicit_recorded_and_ends_every_earlier_copy() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let anchor = anchor_of(&path);
+        let state_1 = fs::read(&file).expect("read");
+        save_cursor(&path, 2);
+        let state_2 = fs::read(&file).expect("read");
+        let anchor_2 = fs::read(&anchor).expect("anchor");
+
+        // Nothing to accept: nothing is recorded and nothing is written.
+        assert_eq!(accept(&path), Ok(Acceptance::NotNeeded));
+        assert_eq!(fs::read(&file).expect("read"), state_2);
+        assert_eq!(fs::read(&anchor).expect("anchor"), anchor_2);
+        // It needs the passphrase and the lock like any other use of the state.
+        assert_eq!(
+            StateDir::accept(&path, passphrase(b"not the passphrase at all"), None, "now").err(),
+            Some(StoreError::DecryptFailed)
+        );
+        let held = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(accept(&path).err(), Some(StoreError::Locked));
+        drop(held);
+
+        // A backup restored on purpose.
+        fs::write(&file, &state_1).expect("restore backup");
+        assert_eq!(load(&path).err(), Some(StoreError::Rollback));
+        assert_eq!(
+            accept(&path),
+            Ok(Acceptance::Accepted {
+                reason: StoreError::Rollback,
+                generation: 2,
+                accepted_total: 1,
+            })
+        );
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load(), Ok(sample()));
+        let guard = dir.rollback_guard().expect("guard");
+        assert_eq!((guard.generation, guard.accepted_total), (2, 1));
+        assert_eq!(
+            guard.last_accepted,
+            Some(AcceptedRestore {
+                at: "2026-12-05T00:00:00Z".to_owned(),
+                reason: "state_rollback_detected".to_owned(),
+                generation: 1,
+            })
+        );
+        drop(dir);
+        // The state has a new id and anchor key: the copy that was discarded and the backup
+        // itself both fail against the new anchor, and the old anchor fails against the state.
+        let accepted = fs::read(&file).expect("read");
+        let new_anchor = fs::read(&anchor).expect("anchor");
+        for earlier in [&state_2, &state_1] {
+            fs::write(&file, earlier).expect("earlier copy");
+            assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+        }
+        fs::write(&file, &accepted).expect("accepted state");
+        fs::write(&anchor, &anchor_2).expect("earlier anchor");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+
+        // Died between the accepted state and its anchor: the next load refuses, and accepting
+        // again finishes. Both uses are on record.
+        assert_eq!(
+            accept(&path),
+            Ok(Acceptance::Accepted {
+                reason: StoreError::AnchorInvalid,
+                generation: 3,
+                accepted_total: 2,
+            })
+        );
+        fs::write(&anchor, &new_anchor).expect("anchor not yet written");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorInvalid));
+
+        // Accepting again finishes, and a lost anchor is accepted the same way. Only the latest
+        // records are kept; the total keeps counting.
+        for round in 3..=MAX_ACCEPTED_RECORDS as u64 + 2 {
+            let reason = if round == 3 {
+                StoreError::AnchorInvalid
+            } else {
+                fs::remove_file(&anchor).expect("lose the anchor");
+                StoreError::AnchorMissing
+            };
+            assert_eq!(load(&path).err(), Some(reason));
+            assert_eq!(
+                accept(&path),
+                Ok(Acceptance::Accepted {
+                    reason,
+                    generation: round + 1,
+                    accepted_total: round,
+                })
+            );
+        }
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load(), Ok(sample()));
+        let guard = dir.rollback_guard().expect("guard");
+        assert_eq!(guard.accepted_total, MAX_ACCEPTED_RECORDS as u64 + 2);
+        assert_eq!(
+            guard.last_accepted.expect("latest").reason,
+            "state_anchor_missing"
+        );
+        assert_eq!(
+            dir.lineage
+                .borrow()
+                .as_ref()
+                .expect("lineage")
+                .accepted
+                .len(),
+            MAX_ACCEPTED_RECORDS
+        );
+        drop(dir);
+
+        // An anchor one generation behind is an interrupted save, not something to accept.
+        let behind = fs::read(&anchor).expect("anchor");
+        save_cursor(&path, 5);
+        fs::write(&anchor, &behind).expect("anchor not yet written");
+        assert_eq!(accept(&path), Ok(Acceptance::NotNeeded));
+        assert_ne!(fs::read(&anchor).expect("anchor"), behind);
+        // More than one behind is.
+        save_cursor(&path, 6);
+        fs::write(&anchor, &behind).expect("earlier anchor");
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorBehind));
+        assert!(matches!(
+            accept(&path),
+            Ok(Acceptance::Accepted {
+                reason: StoreError::AnchorBehind,
+                ..
+            })
+        ));
+        assert_eq!(load(&path).expect("load").cursor, 6);
+    }
+
+    #[test]
+    fn accepting_refuses_plaintext_absent_and_damaged_state() {
+        let root = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            accept(&root.path().join("absent")).err(),
+            Some(StoreError::NotFound)
+        );
+        let plain_path = root.path().join("plain");
+        StateDir::create(&plain_path, plain())
+            .and_then(|dir| dir.save(&sample()))
+            .expect("plain state");
+        assert_eq!(
+            accept(&plain_path).err(),
+            Some(StoreError::PlaintextRefused)
+        );
+        assert!(!anchor_of(&plain_path).exists());
+        // Unencrypted state has no guard and no anchor.
+        let dir = StateDir::open(&plain_path, plain()).expect("open");
+        assert_eq!(dir.load(), Ok(sample()));
+        assert_eq!(dir.rollback_guard(), None);
+        drop(dir);
+
+        // Encrypted state whose guard or document is damaged is not accepted either.
+        let (path, file) = sealed_dir(root.path());
+        let good = fs::read(&file).expect("read");
+        let sealed = Sealed::unwrap(passphrase(PASSPHRASE), &good).expect("unwrap");
+        let framed = sealed.open(&good).expect("open");
+        let guard_end = GUARD_LEN_BYTES + be_u32(&framed, 0) as usize;
+        fs::remove_file(anchor_of(&path)).expect("lose the anchor");
+        let mut bad_document = framed[..guard_end].to_vec();
+        bad_document.extend_from_slice(b"{not json");
+        // A load reads the guard, then the anchor, then the document, so with the anchor gone
+        // it stops there for the second file. Accepting gets past the anchor and stops at the
+        // document.
+        for (plaintext, loaded) in [
+            (&b"\0\0"[..], StoreError::Corrupt),
+            (&bad_document, StoreError::AnchorMissing),
+        ] {
+            fs::write(&file, sealed.seal(plaintext).expect("seal")).expect("write");
+            assert_eq!(accept(&path).err(), Some(StoreError::Corrupt));
+            assert_eq!(load(&path).err(), Some(loaded));
+            assert!(!anchor_of(&path).exists());
+        }
+    }
+
+    #[test]
+    fn a_damaged_guard_is_corrupt() {
+        let lineage = Lineage::fresh().expect("lineage");
+        let framed = lineage.frame(4, b"{}").expect("frame");
+        let (parsed, state) = Lineage::split(&framed, [9; DIGEST_LEN]).expect("split");
+        assert_eq!(state, b"{}");
+        assert_eq!(parsed.state_id, lineage.state_id);
+        assert_eq!(*parsed.anchor_key, *lineage.anchor_key);
+        assert_eq!((parsed.generation, parsed.digest), (4, [9; DIGEST_LEN]));
+        let guard: serde_json::Value =
+            serde_json::from_slice(&framed[GUARD_LEN_BYTES..framed.len() - 2]).expect("guard");
+        let with = |field: &str, value: serde_json::Value| {
+            let mut changed = guard.clone();
+            changed[field] = value;
+            let bytes = changed.to_string().into_bytes();
+            let mut framed = (bytes.len() as u32).to_be_bytes().to_vec();
+            framed.extend_from_slice(&bytes);
+            framed
+        };
+        let record = serde_json::json!({"at": "t", "reason": "r", "generation": 1});
+        let mut cases = vec![
+            Vec::new(),
+            vec![0, 0, 0],
+            // A length past the end, and one past the bound.
+            vec![0, 0, 0, 9, b'{', b'}'],
+            ((MAX_GUARD_BYTES + 1) as u32).to_be_bytes().to_vec(),
+            vec![0, 0, 0, 2, b'{', b'}'],
+            with("format", serde_json::json!("agentciv-mls-guard/9")),
+            with("generation", serde_json::json!(0)),
+            with("anchor_key_b64", serde_json::json!("AAAA")),
+            with("anchor_key_b64", serde_json::json!("not base64")),
+            with("state_id", serde_json::json!("00")),
+            with("previous_sha256", serde_json::json!("00")),
+            with(
+                "accepted",
+                serde_json::json!(vec![record; MAX_ACCEPTED_RECORDS + 1]),
+            ),
+            with("surprise", serde_json::json!(1)),
+        ];
+        cases[3].resize(GUARD_LEN_BYTES + MAX_GUARD_BYTES + 1, b' ');
+        for case in cases {
+            assert_eq!(
+                Lineage::split(&case, [0; DIGEST_LEN]).err(),
+                Some(StoreError::Corrupt),
+                "{}",
+                String::from_utf8_lossy(&case)
+            );
+        }
+        // A guard too large to write is refused before anything is encrypted.
+        let mut large = Lineage::fresh().expect("lineage");
+        large.accepted = vec![
+            AcceptedRestore {
+                at: "t".repeat(MAX_GUARD_BYTES),
+                reason: "r".to_owned(),
+                generation: 1,
+            };
+            1
+        ];
+        assert_eq!(large.frame(1, b"{}").err(), Some(StoreError::WriteFailed));
+        assert_eq!(from_hex::<2>("0aF1"), None);
+        assert_eq!(from_hex::<2>("0af1"), Some([0x0a, 0xf1]));
+        assert_eq!(from_hex::<2>("0af"), None);
+    }
+
+    #[test]
+    fn state_saved_before_rollback_detection_is_refused_until_it_is_accepted() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let json = serde_json::to_value(sample()).expect("json");
+        let (path, file) = unanchored_dir(root.path(), &json);
+        let before = fs::read(&file).expect("read");
+        assert_eq!(before[8], UNANCHORED_VERSION);
+        // The keys unwrap and the state decrypts, and every use is refused with its own code.
+        let mut dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load().err(), Some(StoreError::Unanchored));
+        assert_eq!(dir.save(&sample()).err(), Some(StoreError::Unanchored));
+        assert_eq!(dir.rekey(None).err(), Some(StoreError::Unanchored));
+        drop(dir);
+        assert_eq!(
+            StateDir::migrate(&path, passphrase(PASSPHRASE)).err(),
+            Some(StoreError::Unanchored)
+        );
+        assert_eq!(
+            StateDir::open(
+                &path,
+                Protection::Encrypted(passphrase(b"not the passphrase at all"))
+            )
+            .err(),
+            Some(StoreError::DecryptFailed)
+        );
+        assert_eq!(fs::read(&file).expect("read"), before);
+        assert!(!anchor_of(&path).exists());
+
+        // Accepted once, on purpose: it moves to the current layout under new keys, at
+        // generation 1, with the acceptance on record.
+        assert_eq!(
+            accept(&path),
+            Ok(Acceptance::Accepted {
+                reason: StoreError::Unanchored,
+                generation: 1,
+                accepted_total: 1,
+            })
+        );
+        let after = fs::read(&file).expect("read");
+        assert_eq!(after[8], VERSION);
+        assert_ne!(after[22..WRAP_END], before[22..WRAP_END]);
+        let dir = StateDir::open(&path, encrypted()).expect("open");
+        assert_eq!(dir.load(), Ok(sample()));
+        let last = dir.rollback_guard().expect("guard").last_accepted;
+        assert_eq!(last.expect("record").reason, "state_unanchored");
+        drop(dir);
+        assert_eq!(anchor_doc(&path)["generation"], 1);
+        // The earlier file put back is a rollback to before the guard, refused as before.
+        fs::write(&file, &before).expect("earlier file");
+        assert_eq!(load(&path).err(), Some(StoreError::Unanchored));
+
+        // State of an MLS engine this build cannot read is named as that, and is not accepted:
+        // anchoring it would not make it usable.
+        let other = tempfile::tempdir().expect("tempdir");
+        let mut previous = json.clone();
+        previous["format"] = serde_json::json!(PREVIOUS_STATE_FORMAT);
+        let (path, file) = unanchored_dir(other.path(), &previous);
+        let before = fs::read(&file).expect("read");
+        assert_eq!(load(&path).err(), Some(StoreError::Incompatible));
+        assert_eq!(accept(&path).err(), Some(StoreError::Incompatible));
+        assert_eq!(fs::read(&file).expect("read"), before);
+        assert!(!anchor_of(&path).exists());
+    }
+
+    #[test]
+    fn the_anchor_can_be_kept_elsewhere_and_is_never_shared_or_overwritten() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let path = root.path().join("state");
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&elsewhere).expect("mkdir");
+        let anchor = elsewhere.join("alice.anchor");
+        let dir = StateDir::create_at(&path, encrypted(), Some(&anchor)).expect("create");
+        dir.save(&sample()).expect("save");
+        drop(dir);
+        assert!(anchor.is_file());
+        assert!(!anchor_of(&path).exists());
+        // The same path must be named again; the default place holds nothing.
+        assert_eq!(load(&path).err(), Some(StoreError::AnchorMissing));
+        let open = || StateDir::open_at(&path, encrypted(), Some(&anchor));
+        assert_eq!(open().and_then(|dir| dir.load()), Ok(sample()));
+        open()
+            .and_then(|mut dir| dir.rekey(None))
+            .expect("rekey with the anchor elsewhere");
+        assert_eq!(
+            StateDir::accept(&path, passphrase(PASSPHRASE), Some(&anchor), "now"),
+            Ok(Acceptance::NotNeeded)
+        );
+
+        // A relative anchor path, or one inside the state directory, is refused everywhere.
+        let fresh = root.path().join("fresh");
+        for bad in [Path::new("relative.anchor"), &fresh.join("inside.anchor")] {
+            assert_eq!(
+                StateDir::create_at(&fresh, encrypted(), Some(bad)).err(),
+                Some(StoreError::InvalidPath)
+            );
+            assert!(!fresh.exists());
+        }
+        for bad in [Path::new("relative.anchor"), &path.join("inside.anchor")] {
+            assert_eq!(
+                StateDir::open_at(&path, encrypted(), Some(bad)).err(),
+                Some(StoreError::InvalidPath)
+            );
+            assert_eq!(
+                StateDir::migrate_at(&path, passphrase(PASSPHRASE), Some(bad)).err(),
+                Some(StoreError::InvalidPath)
+            );
+            assert_eq!(
+                StateDir::accept(&path, passphrase(PASSPHRASE), Some(bad), "now").err(),
+                Some(StoreError::InvalidPath)
+            );
+        }
+
+        // A new identity does not take over an anchor that records saved state, whether it is
+        // named or sits at the default place, and leaves nothing behind.
+        let second = root.path().join("second");
+        assert_eq!(
+            StateDir::create_at(&second, encrypted(), Some(&anchor)).err(),
+            Some(StoreError::AnchorExists)
+        );
+        fs::copy(&anchor, anchor_of(&second)).expect("stale anchor");
+        assert_eq!(
+            StateDir::create(&second, encrypted()).err(),
+            Some(StoreError::AnchorExists)
+        );
+        assert!(!second.exists());
+        // Unencrypted state does not use the anchor, and migrating it does not take one over.
+        StateDir::create(&second, plain())
+            .and_then(|dir| dir.save(&sample()))
+            .expect("plain state");
+        assert_eq!(
+            StateDir::migrate(&second, passphrase(PASSPHRASE)).err(),
+            Some(StoreError::AnchorExists)
+        );
+        assert!(second.join(PLAIN_FILE).exists());
+        assert!(!second.join(SEALED_FILE).exists());
+        // A migration that died after writing its anchor of generation 0 runs again.
+        let lineage = Lineage::fresh().expect("lineage");
+        fs::write(anchor_of(&second), lineage.anchor().expect("anchor")).expect("anchor");
+        assert_eq!(
+            StateDir::migrate(&second, passphrase(PASSPHRASE)),
+            Ok(Migration::Migrated)
+        );
+        assert_eq!(load(&second), Ok(sample()));
+
+        // An anchor path whose directory does not exist cannot be written.
+        let third = root.path().join("third");
+        let nowhere = root.path().join("missing").join("x.anchor");
+        assert_eq!(
+            StateDir::create_at(&third, encrypted(), Some(&nowhere)).err(),
+            Some(StoreError::WriteFailed)
+        );
+        // A state directory with no name of its own has no place beside it.
+        assert_eq!(
+            anchor_path(Path::new("/"), None).err(),
+            Some(StoreError::InvalidPath)
         );
     }
 }

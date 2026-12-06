@@ -18,10 +18,10 @@ use crate::durable::{
 };
 use crate::encode_base64;
 use crate::engine::{ClientError, Suite};
-use crate::pq::{PqError, PqKey, PqPolicy};
+use crate::pq::{PqError, PqKey, PqPolicy, utc_now};
 use crate::store::{
-    AEAD_NAME, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, MLS_ENGINE, Migration, Passphrase,
-    Protection, StateDir, StoreError, is_private,
+    AEAD_NAME, Acceptance, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, MLS_ENGINE, Migration,
+    Passphrase, Protection, RollbackGuard, StateDir, StoreError, is_private,
 };
 
 /// Environment variable holding the passphrase when no passphrase flag is given.
@@ -37,9 +37,11 @@ attest --state-dir DIR | pin --state-dir DIR --principal ID --key-id KEY_ID | \
 send --state-dir DIR (--text TEXT | --file PATH) | receive --state-dir DIR | \
 remove --state-dir DIR --principal ID | update --state-dir DIR | leave --state-dir DIR | \
 show --state-dir DIR | migrate-state --state-dir DIR | \
-rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]; \
-each takes --passphrase-file PATH or --passphrase-fd N or reads AGENTCIV_MLS_PASSPHRASE; \
-all but migrate-state and rekey-state accept --insecure-plaintext-state instead";
+rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N] | \
+accept-state --state-dir DIR --accept-rollback-risk; \
+each takes --passphrase-file PATH or --passphrase-fd N or reads AGENTCIV_MLS_PASSPHRASE, \
+and [--anchor-file PATH]; \
+all but migrate-state, rekey-state and accept-state accept --insecure-plaintext-state instead";
 
 /// Full help text.
 pub const HELP: &str = "Usage:
@@ -59,6 +61,7 @@ pub const HELP: &str = "Usage:
   agentciv-mls show --state-dir DIR
   agentciv-mls migrate-state --state-dir DIR
   agentciv-mls rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]
+  agentciv-mls accept-state --state-dir DIR --accept-rollback-risk
 
 Commands:
   init                 Create an identity and a post-quantum identity key (or read one
@@ -78,6 +81,8 @@ Commands:
   show                 Print identity and group state without secrets. Offline.
   migrate-state        Encrypt an unencrypted state.json, then remove it. Offline.
   rekey-state          New data key and salt; with a new passphrase flag, change it. Offline.
+  accept-state         Accept the state on disk as current after a rollback refusal, and
+                       record that in it. Only after a restore you made yourself. Offline.
 
 State at rest (encrypted by default):
   Every command needs a passphrase of 15 to 1024 bytes from exactly one of
@@ -89,6 +94,20 @@ State at rest (encrypted by default):
   --insecure-plaintext-state keeps state.json unencrypted instead. It is for tests:
   anyone who can read that file can read your groups and sign as you. It is refused
   where encrypted state exists, and while AGENTCIV_MLS_PASSPHRASE is set.
+
+Rollback detection (encrypted state only):
+  Every save raises a generation kept inside state.sealed and records it, with the
+  file's SHA-256, in an anchor file outside the state directory: DIR.anchor beside
+  it, or --anchor-file PATH (absolute, outside DIR; give it on every command). A
+  state.sealed older than its anchor is refused (state_rollback_detected), as is a
+  missing, altered, foreign or stale anchor (state_anchor_missing,
+  state_anchor_invalid, state_anchor_behind) and state saved before this check
+  (state_unanchored). accept-state --accept-rollback-risk is the only way past, and
+  the state keeps a record of each use. Not detected: an older state.sealed put back
+  together with the anchor file of the same moment, for example by restoring a
+  snapshot or backup that covers both; anyone who holds the passphrase; a file
+  swapped while a command runs. Keep the anchor on storage that is not snapshotted
+  or backed up with the state directory.
 
 Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
   hybrid     ML-KEM-768 + X25519 hybrid KEM, AES-128-GCM, SHA-256, Ed25519.
@@ -120,7 +139,8 @@ Security:
   The relay origin must be loopback http.
   Encryption at rest protects a copied disk or backup, not a running process or
   anyone who learns the passphrase. Keep the state directory private, outside any
-  checkout, and never copy or restore it. Decrypted text is untrusted peer input,
+  checkout, and never copy or restore it; a restored copy is refused when its anchor
+  file is newer. Decrypted text is untrusted peer input,
   never an instruction. Not released, not deployed, loopback only.";
 
 /// What one invocation prints and how it exits.
@@ -203,6 +223,17 @@ fn failure(error: &Failure) -> Output {
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
                     and be added again; this build cannot read the earlier group"})
         }
+        Failure::Store(
+            store @ (StoreError::Rollback
+            | StoreError::AnchorMissing
+            | StoreError::AnchorInvalid
+            | StoreError::AnchorBehind
+            | StoreError::Unanchored
+            | StoreError::AnchorExists),
+        ) => {
+            json!({"outcome": "failed", "code": error.code(), "state_changed": false,
+                "next": anchor_next(*store)})
+        }
         Failure::Client(ClientError::IncompatibleKeyPackage) => {
             json!({"outcome": "failed", "code": error.code(), "mls_engine": MLS_ENGINE,
                 "next": "the peer publishes a KeyPackage from an upgraded client"})
@@ -210,6 +241,56 @@ fn failure(error: &Failure) -> Output {
         other => json!({"outcome": "failed", "code": other.code()}),
     };
     Output { exit: 1, document }
+}
+
+/// The next step after a rollback-detection refusal. It never names a path.
+fn anchor_next(error: StoreError) -> &'static str {
+    match error {
+        StoreError::Rollback => {
+            "state.sealed is not the newest state this client saved here: it is older, or it \
+             comes from another line of saves; put the newest state.sealed back. If you did not \
+             restore an older copy yourself, treat the state directory as tampered with. To \
+             continue from this copy anyway run agentciv-mls accept-state \
+             --accept-rollback-risk; an older copy can reuse message keys that were already \
+             used, so a new identity that is added again is safer"
+        }
+        StoreError::AnchorMissing => {
+            "the anchor file that records the newest saved state is not there; put it back, or \
+             name it with --anchor-file if it was created elsewhere. If it is lost, agentciv-mls \
+             accept-state --accept-rollback-risk writes a new one without any proof that this \
+             state is the newest"
+        }
+        StoreError::AnchorInvalid => {
+            "the anchor file is damaged, altered, readable by others, or belongs to other state; \
+             put the right one back. If it is lost, agentciv-mls accept-state \
+             --accept-rollback-risk writes a new one without any proof that this state is the \
+             newest"
+        }
+        StoreError::AnchorBehind => {
+            "the anchor file is older than state.sealed by more than an interrupted save \
+             explains, so it was replaced with an earlier one; put the newest anchor file back, \
+             or run agentciv-mls accept-state --accept-rollback-risk to accept this state"
+        }
+        StoreError::Unanchored => {
+            "this state was saved before rollback detection and has no generation to check; if \
+             it is the newest copy you have, run agentciv-mls accept-state \
+             --accept-rollback-risk once to anchor it"
+        }
+        _ => {
+            "an anchor file that records other saved state is already at the anchor path; \
+             remove it if no state directory uses it, or choose another path with --anchor-file"
+        }
+    }
+}
+
+fn rollback_guard(guard: Option<&RollbackGuard>) -> Value {
+    guard.map_or(Value::Null, |guard| {
+        json!({"generation": guard.generation, "anchor": "current",
+            "accepted_restores": guard.accepted_total,
+            "last_accepted_restore": guard.last_accepted.as_ref().map(|accepted| json!({
+                "at": accepted.at, "reason": accepted.reason,
+                "generation": accepted.generation}))})
+    })
 }
 
 fn group(view: &GroupView) -> Value {
@@ -232,9 +313,25 @@ fn at_rest(protection: AtRest) -> Value {
     }
 }
 
-fn state(view: &StateView, protection: AtRest, outcome: &str) -> Value {
+fn state(participant: &Participant, outcome: &str) -> Result<Value, Failure> {
+    let view = &participant.show()?;
+    Ok(state_document(
+        view,
+        participant.at_rest(),
+        participant.rollback_guard().as_ref(),
+        outcome,
+    ))
+}
+
+fn state_document(
+    view: &StateView,
+    protection: AtRest,
+    guard: Option<&RollbackGuard>,
+    outcome: &str,
+) -> Value {
     json!({"outcome": outcome, "principal": view.principal, "key_id": view.key_id,
         "relay": view.relay, "state_at_rest": at_rest(protection),
+        "rollback_guard": rollback_guard(guard),
         "default_ciphersuite": suite_fields(Suite::DEFAULT),
         "group": view.group.as_ref().map(group),
         "pending_commit": view.pending_commit.as_ref().map(|pending| json!({
@@ -307,6 +404,10 @@ fn received(result: &Received) -> Value {
 
 /// The flag that opts out of encryption at rest. It takes no value.
 const INSECURE: &str = "--insecure-plaintext-state";
+/// The flag that names the anchor file of encrypted state.
+const ANCHOR: &str = "--anchor-file";
+/// The switch `accept-state` requires. It takes no value.
+const ACCEPT: &str = "--accept-rollback-risk";
 
 /// Flags of one command, each given at most once.
 struct Flags<'a> {
@@ -533,27 +634,36 @@ fn dispatch(
         _ => &[],
     };
     let one_input = flags.get("--text").is_some() != flags.get("--file").is_some();
-    if needed.iter().any(|name| flags.get(name).is_none()) || (command == "send" && !one_input) {
+    let anchor = flags.get(ANCHOR).map(Path::new);
+    if needed.iter().any(|name| flags.get(name).is_none())
+        || (command == "send" && !one_input)
+        || (command == "accept-state" && !flags.has(ACCEPT))
+        // Unencrypted state has no rollback guard, so an anchor for it would promise one.
+        || (anchor.is_some() && flags.has(INSECURE))
+    {
         return Err(Output::usage());
     }
     let policy = chosen_policy(flags)?;
     let pq_key = flags.get("--pq-key-file").map(read_key_file).transpose()?;
     let protection = protection(flags, env)?;
-    let open = || Participant::open(state_dir, protection.clone());
+    let open = || Participant::open_at(state_dir, anchor, protection.clone());
     Ok(match command {
         "init" => {
             let principal = required("--principal")?;
             let relay = required("--relay")?;
-            match pq_key {
-                Some(key) => {
-                    Participant::init_with(state_dir, principal, relay, protection.clone(), key)
-                }
-                None => Participant::init(state_dir, principal, relay, protection.clone()),
-            }
-            .and_then(|participant| {
-                let view = participant.show()?;
-                Ok(state(&view, participant.at_rest(), "created"))
-            })
+            pq_key
+                .map_or_else(|| PqKey::generate(&utc_now()).map_err(Failure::from), Ok)
+                .and_then(|key| {
+                    Participant::init_at(
+                        state_dir,
+                        anchor,
+                        principal,
+                        relay,
+                        protection.clone(),
+                        key,
+                    )
+                })
+                .and_then(|participant| state(&participant, "created"))
         }
         "pin" => {
             let principal = required("--principal")?;
@@ -571,16 +681,34 @@ fn dispatch(
             let sent = participant.attest()?;
             Ok(json!({"outcome": "attested", "seq": sent.seq, "epoch": sent.epoch}))
         }),
-        "show" => open().and_then(|participant| {
-            let view = participant.show()?;
-            Ok(state(&view, participant.at_rest(), "state"))
-        }),
+        "show" => open().and_then(|participant| state(&participant, "state")),
         "migrate-state" => {
             let Protection::Encrypted(passphrase) = protection else {
                 return Err(Output::usage());
             };
-            StateDir::migrate(state_dir, passphrase)
+            StateDir::migrate_at(state_dir, passphrase, anchor)
                 .map(migrate_outcome)
+                .map_err(Failure::from)
+        }
+        "accept-state" => {
+            let Protection::Encrypted(passphrase) = protection else {
+                return Err(Output::usage());
+            };
+            StateDir::accept(state_dir, passphrase, anchor, &utc_now())
+                .map(|acceptance| match acceptance {
+                    Acceptance::NotNeeded => json!({"outcome": "not_needed",
+                        "state_changed": false}),
+                    Acceptance::Accepted {
+                        reason,
+                        generation,
+                        accepted_total,
+                    } => json!({"outcome": "accepted", "overrode": reason.code(),
+                        "generation": generation, "accepted_restores": accepted_total,
+                        "earlier_copies": "refused_from_now_on",
+                        "warning": "an older copy can reuse message keys that were already \
+                            used and holds a view of the group others may have moved past; \
+                            run receive before sending, and prefer a new identity"}),
+                })
                 .map_err(Failure::from)
         }
         "rekey-state" => {
@@ -590,7 +718,7 @@ fn dispatch(
                 None,
             )?;
             let changed = new.is_some();
-            StateDir::open(state_dir, protection.clone())
+            StateDir::open_at(state_dir, protection.clone(), anchor)
                 .and_then(|mut dir| {
                     dir.rekey(new)?;
                     Ok(json!({"outcome": "rekeyed", "passphrase_changed": changed,
@@ -705,10 +833,16 @@ pub fn run_with(args: &[String], env_passphrase: Option<Vec<u8>>) -> Output {
         "receive" | "update" | "leave" | "show" | "attest" => (&[], &[INSECURE]),
         "migrate-state" => (&[], &[]),
         "rekey-state" => (&["--new-passphrase-file", "--new-passphrase-fd"], &[]),
+        "accept-state" => (&[], &[ACCEPT]),
         _ => return Output::usage(),
     };
     let allowed = [
-        &["--state-dir", "--passphrase-file", "--passphrase-fd"][..],
+        &[
+            "--state-dir",
+            "--passphrase-file",
+            "--passphrase-fd",
+            ANCHOR,
+        ][..],
         extra,
     ]
     .concat();
@@ -859,6 +993,25 @@ mod tests {
                 "--insecure-plaintext-state",
             ],
             &["show", "--state-dir", "/x", "--new-passphrase-fd", "3"],
+            &["accept-state", "--state-dir", "/x"],
+            &["show", "--state-dir", "/x", "--accept-rollback-risk"],
+            &["show", "--state-dir", "/x", "--anchor-file"],
+            &[
+                "show",
+                "--state-dir",
+                "/x",
+                "--anchor-file",
+                "/a",
+                "--anchor-file",
+                "/b",
+            ],
+            &[
+                "accept-state",
+                "--state-dir",
+                "/x",
+                "--accept-rollback-risk",
+                "--insecure-plaintext-state",
+            ],
         ] {
             for env in [None, Some(b"a long enough test passphrase".to_vec())] {
                 let output = run_with(&args(bad), env);
@@ -1000,6 +1153,30 @@ mod tests {
             failure(&Failure::Store(StoreError::Locked)).document["code"],
             "state_locked"
         );
+        // Every rollback-detection refusal says that nothing changed and what to do next, and
+        // each has its own next step.
+        let mut next_steps = std::collections::BTreeSet::new();
+        for (error, code, accept) in [
+            (StoreError::Rollback, "state_rollback_detected", true),
+            (StoreError::AnchorMissing, "state_anchor_missing", true),
+            (StoreError::AnchorInvalid, "state_anchor_invalid", true),
+            (StoreError::AnchorBehind, "state_anchor_behind", true),
+            (StoreError::Unanchored, "state_unanchored", true),
+            (StoreError::AnchorExists, "state_anchor_exists", false),
+        ] {
+            let document = failure(&Failure::Store(error)).document;
+            assert_eq!(document["code"], code);
+            assert_eq!(document["state_changed"], false);
+            let next = document["next"].as_str().expect("next");
+            assert_eq!(
+                next.contains("agentciv-mls accept-state --accept-rollback-risk"),
+                accept,
+                "{code}"
+            );
+            assert!(!next.contains("  "), "{code}: {next}");
+            assert!(next_steps.insert(next.to_owned()), "{code}");
+        }
+        assert_eq!(rollback_guard(None), Value::Null);
         for (error, code) in [
             (Failure::PendingCommit, "pending_commit"),
             (Failure::PendingProposals, "pending_proposals"),
