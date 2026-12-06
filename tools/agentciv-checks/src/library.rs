@@ -134,7 +134,10 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
             if text.contains(&format!("research-library/{name}")) {
                 issues.push(format!(
                     "{}: references unpublished {LIBRARY}/{name}",
-                    path.strip_prefix(root).unwrap_or(&path).display()
+                    path.strip_prefix(root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/")
                 ));
             }
         }
@@ -248,8 +251,8 @@ mod tests {
                 assert_eq!(
                     found[0],
                     format!(
-                        "{}: references unpublished {LIBRARY}/leaving.md",
-                        Path::new("website/pages/research.html").display()
+                        "website/pages/research.html: references unpublished \
+                         {LIBRARY}/leaving.md"
                     )
                 );
             }
