@@ -456,3 +456,40 @@ fn locate_room_reads_a_bounded_config_and_refuses_unpermitted_names() {
     let output = invoke(&["locate-room"]);
     assert_eq!(output.status.code(), Some(2));
 }
+
+/// Spellings a WHATWG URL parser (the one HTTP clients use) reads as another host than the
+/// text suggests: an IPv4 literal whose last part is `0x`, a percent-encoded host, a
+/// backslash before the real authority, and compatibility characters that map to ASCII
+/// digits or dots. Each of the first ten names a private, loopback, or link-local address.
+/// The rest are spellings a URL parser refuses or that are not DNS names.
+#[test]
+fn rejects_hosts_a_url_parser_reads_as_a_private_address() {
+    let bad_urls = [
+        "https://10.5.0x/.well-known/agentciv",
+        "https://192.168.0X/.well-known/agentciv",
+        "https://10.1.0x./.well-known/agentciv",
+        "https://169.254.0x/.well-known/agentciv",
+        "https://127.0.0.%32/.well-known/agentciv",
+        "https://10.0.0.%31/.well-known/agentciv",
+        "https://%31%30.0.0.1/.well-known/agentciv",
+        "https://10.0.0.1\\.example.org/.well-known/agentciv",
+        "https://\u{ff11}\u{ff10}.0.0.1/.well-known/agentciv",
+        "https://10\u{3002}0\u{3002}0\u{3002}1/.well-known/agentciv",
+        "https://commons.example.org:+443/.well-known/agentciv",
+        "https://commons_example.org/.well-known/agentciv",
+        "https://-commons.example.org/.well-known/agentciv",
+    ];
+    let mut accepted = Vec::new();
+    for bad in bad_urls {
+        for rel in [REL_ROOM, REL_PEERS] {
+            let doc = json!({
+                "subject": "acct:commons@example.org",
+                "links": [{ "rel": rel, "href": bad }]
+            });
+            if inspect_webfinger_json(&doc.to_string()) != Err(Error::InvalidWebFinger) {
+                accepted.push(bad);
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
+}

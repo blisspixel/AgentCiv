@@ -100,8 +100,11 @@ else
     fail 'nothing installed at prefix'
 fi
 temp=
+stage=
 cleanup() {
     if [ -n "$temp" ]; then rm -rf -- "$temp"; fi
+    # A staging directory this run created and did not activate holds only its own copies.
+    if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
     rmdir "$prefix/.install-lock"
     # A failed first download/build leaves no owned installation. Never recurse
     # through the prefix or remove unknown files, even in an abandoned skeleton.
@@ -235,6 +238,7 @@ else
         for resource in LICENSE THIRD_PARTY_NOTICES.txt NOTICE_INVENTORY.json; do cp "$temp/$resource" "$stage/$resource"; done
         printf '%s\n' "$components" > "$stage/components"
         mv "$stage" "$destination"
+        stage=
     fi
 fi
 # No content from a peer or archive is ever executed. Shims contain fixed names.

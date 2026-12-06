@@ -426,9 +426,92 @@ fn check_runners(path: &Path, content: &str) -> Vec<String> {
     issues
 }
 
+/// What one list item (a workflow step) says about `actions/checkout`.
+#[derive(Default)]
+struct CheckoutStep {
+    indent: usize,
+    checkout_line: Option<usize>,
+    keeps_no_credentials: bool,
+    names_a_token: bool,
+}
+
+impl CheckoutStep {
+    fn report(&self, path: &Path, issues: &mut Vec<String>) {
+        if let Some(line_number) = self.checkout_line
+            && !self.keeps_no_credentials
+            && !self.names_a_token
+        {
+            issues.push(format!(
+                "{}:{line_number}: actions/checkout must set `persist-credentials: false` unless the step passes its own `token`",
+                path.display()
+            ));
+        }
+    }
+}
+
+/// Check that a checkout does not leave the workflow token in `.git/config` for the
+/// commands that run after it. A step that passes its own `token` is the one stated
+/// exception: it is a checkout that exists to push, and it names the credential it keeps.
+fn check_checkout_credentials(path: &Path, content: &str) -> Vec<String> {
+    let mut issues = Vec::new();
+    let mut block_scalar_indent: Option<usize> = None;
+    let mut step: Option<CheckoutStep> = None;
+    for (index, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if let Some(scalar_indent) = block_scalar_indent {
+            if indent > scalar_indent {
+                continue;
+            }
+            block_scalar_indent = None;
+        }
+        if step.as_ref().is_some_and(|open| indent <= open.indent)
+            && let Some(done) = step.take()
+        {
+            done.report(path, &mut issues);
+        }
+        if step.is_none() && trimmed.starts_with("- ") {
+            step = Some(CheckoutStep {
+                indent,
+                ..CheckoutStep::default()
+            });
+        }
+        let key_line = trimmed
+            .strip_prefix("- ")
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        let Some((key, value)) = parse_key_value(key_line) else {
+            continue;
+        };
+        if starts_block_scalar(value) {
+            block_scalar_indent = Some(indent);
+            continue;
+        }
+        let Some(open) = step.as_mut() else {
+            continue;
+        };
+        let value = unquote_yaml_scalar(strip_yaml_comment(value));
+        match key {
+            "uses" if value == "actions/checkout" || value.starts_with("actions/checkout@") => {
+                open.checkout_line = Some(index + 1);
+            }
+            "persist-credentials" => open.keeps_no_credentials = value == "false",
+            "token" => open.names_a_token = !value.is_empty(),
+            _ => {}
+        }
+    }
+    if let Some(done) = step {
+        done.report(path, &mut issues);
+    }
+    issues
+}
+
 /// Check GitHub Actions workflows for the never-cancel concurrency policy, for
-/// standard free runner labels, and for an explicit toolchain install in every
-/// job that uses Rust.
+/// standard free runner labels, for an explicit toolchain install in every
+/// job that uses Rust, and for checkouts that keep no credentials.
 pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     let files = workflow_files(root)?;
     if files.is_empty() {
@@ -443,6 +526,7 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
         issues.extend(check_workflow_file(&path)?);
         let content = fs::read_to_string(&path)?;
         issues.extend(check_runners(&path, &content));
+        issues.extend(check_checkout_credentials(&path, &content));
         needs_installer |= content.contains(TOOLCHAIN_INSTALLER);
         issues.extend(check_toolchain_install(&path, &content)?);
     }
@@ -654,7 +738,7 @@ mod tests {
 
     fn toolchain_workflow(steps: &str) -> String {
         format!(
-            "name: CI\non: push\njobs:\n  build:\n    runs-on: macos-latest\n    steps:\n      - uses: actions/checkout@v7\n{steps}"
+            "name: CI\non: push\njobs:\n  build:\n    runs-on: macos-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n{steps}"
         )
     }
 
@@ -709,7 +793,7 @@ mod tests {
             issue.contains("job `build` uses Rust without running")
                 && issue.contains("install-rust-toolchain.sh")
         }));
-        assert!(issues.iter().any(|issue| issue.contains("cargo.yml:8:")));
+        assert!(issues.iter().any(|issue| issue.contains("cargo.yml:10:")));
     }
 
     #[test]
@@ -725,7 +809,7 @@ mod tests {
         write_workflow(dir.path(), "ci.yml", &body);
         let issues = check_workflows(dir.path()).unwrap();
         assert_eq!(issues.len(), 2, "{issues:?}");
-        assert!(issues[0].contains("ci.yml:8:") && issues[0].contains("job `build` must run"));
+        assert!(issues[0].contains("ci.yml:10:") && issues[0].contains("job `build` must run"));
         assert!(issues[1].contains("job `later` must run"));
     }
 
@@ -818,6 +902,37 @@ mod tests {
     fn advisory_gate_reports_a_missing_deny_file() {
         let dir = tempfile::tempdir().unwrap();
         assert!(check_advisory_exceptions(dir.path()).is_err());
+    }
+
+    #[test]
+    fn checkout_must_drop_credentials_unless_it_names_a_token() {
+        let good = "name: Good\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n        with:\n          persist-credentials: false # none kept\n      - name: Push checkout\n        uses: actions/checkout@0123456789abcdef\n        with:\n          ref: main\n          token: ${{ secrets.PUSH_TOKEN }}\n      - with:\n          persist-credentials: 'false'\n        uses: actions/checkout@0123456789abcdef\n      - run: |\n          echo 'uses: actions/checkout@x'\n      - uses: actions/setup-python@0123456789abcdef\n";
+        assert!(check_checkout_credentials(Path::new("good.yml"), good).is_empty());
+
+        let bad = "name: Bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef # v1\n      - name: Kept on purpose\n        uses: actions/checkout@0123456789abcdef\n        with:\n          persist-credentials: true\n      - uses: actions/checkout@0123456789abcdef\n        with:\n          path: source\n  b:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n        with:\n          persist-credentials: false\n      - uses: \"actions/checkout@0123456789abcdef\"\n";
+        let issues = check_checkout_credentials(Path::new("bad.yml"), bad);
+        let lines: Vec<&str> = issues
+            .iter()
+            .map(|issue| issue.split(": ").next().unwrap())
+            .collect();
+        assert_eq!(
+            lines,
+            ["bad.yml:7", "bad.yml:9", "bad.yml:12", "bad.yml:21"]
+        );
+        assert!(issues[0].contains("persist-credentials: false"));
+    }
+
+    #[test]
+    fn a_workflow_checkout_that_keeps_credentials_fails_the_repository_check() {
+        let directory = tempfile::tempdir().unwrap();
+        write_workflow(
+            directory.path(),
+            "ci.yml",
+            "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@0123456789abcdef\n      - run: echo ok\n",
+        );
+        let issues = check_workflows(directory.path()).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("ci.yml:7"));
     }
 
     #[test]
