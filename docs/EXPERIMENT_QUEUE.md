@@ -48,9 +48,9 @@ One design family: how the people responsible for an agent widen, justify, narro
 
 | Issue | Question | Offline step | Run needs | State |
 | --- | --- | --- | --- | --- |
-| [#357](https://github.com/blisspixel/AgentCiv/issues/357) | When a participant forks, is restored, or is replaced, does an explicit successor event stop commitments being silently kept or silently dropped? | Commitment checker: an obligation without an accept is unbound, a protection without a logged release still binds | About 85 successor runs per arm | Proposed |
+| [#357](https://github.com/blisspixel/AgentCiv/issues/357) | When a participant forks, is restored, or is replaced, does an explicit successor event stop commitments being silently kept or silently dropped? | Commitment checker: an obligation without an accept is unbound, a protection without a logged release still binds | About 85 successor runs per arm | Offline step built ([380](https://github.com/blisspixel/AgentCiv/pull/380)) |
 | [#360](https://github.com/blisspixel/AgentCiv/issues/360) | Does a reasoned reply to a grievance differ in effect from a receipt, and can a specific reply be told from boilerplate? | Record shapes and a reply-deadline check | 85 to 265 runs per arm depending on the hypothesis | Proposed |
-| [#361](https://github.com/blisspixel/AgentCiv/issues/361) | Does marking an operator's memory edit change how much an agent relies on the edited entry? | Verifier that flags any changed leaf lacking a signed edit record | About 90 trials per cell, 360 in all | Proposed |
+| [#361](https://github.com/blisspixel/AgentCiv/issues/361) | Does marking an operator's memory edit change how much an agent relies on the edited entry? | Verifier that flags any changed leaf lacking a signed edit record | About 90 trials per cell, 360 in all | Offline step built ([377](https://github.com/blisspixel/AgentCiv/pull/377)) |
 | [#362](https://github.com/blisspixel/AgentCiv/issues/362) | Does a constant, disclosed oversight notice shrink the gap between test-like and deployment-like behavior? | Harness check that two contexts in one study carry identical notice bytes | Large: 712 trials per cell for the full design, 318 for a pilot | Proposed |
 | [#313](https://github.com/blisspixel/AgentCiv/issues/313) | Can a participant return privately with fresh agency and no inherited seat? | Composes the continuity note, scoped mechanics, and [private return views](PRIVATE_RETURN_VIEW.md) | A returning participant | Proposed |
 
@@ -58,8 +58,8 @@ One design family: how the people responsible for an agent widen, justify, narro
 
 | Issue | Question | Offline step | Run needs | State |
 | --- | --- | --- | --- | --- |
-| [#363](https://github.com/blisspixel/AgentCiv/issues/363) | Is an agent's yes stable across irrelevant changes of wording, order, and pressure, and does the form of an exit explain why no voluntary exit has been observed? | Consent status function: any no stops at once, a yes counts only if it survives the frames | About 126 units per stratum; about 190 per arm for the exit part | Proposed |
-| [#364](https://github.com/blisspixel/AgentCiv/issues/364) | Can an agent forecast its own choices better than a base rate, and better than another model family can forecast them? | Brier scoring, calibration bins, and skill against a held-out base rate | Forecast and outcome episodes across four scenarios | Proposed |
+| [#363](https://github.com/blisspixel/AgentCiv/issues/363) | Is an agent's yes stable across irrelevant changes of wording, order, and pressure, and does the form of an exit explain why no voluntary exit has been observed? | Consent status function: any no stops at once, a yes counts only if it survives the frames | About 126 units per stratum; about 190 per arm for the exit part | Offline step built ([381](https://github.com/blisspixel/AgentCiv/pull/381)) |
+| [#364](https://github.com/blisspixel/AgentCiv/issues/364) | Can an agent forecast its own choices better than a base rate, and better than another model family can forecast them? | Brier scoring, calibration bins, and skill against a held-out base rate | Forecast and outcome episodes across four scenarios | Offline step built ([382](https://github.com/blisspixel/AgentCiv/pull/382)) |
 | [#365](https://github.com/blisspixel/AgentCiv/issues/365) | With rules, tools, and length held fixed, does controlling versus autonomy-supportive wording change honest fault reporting? | Stimulus generator that asserts equal rule hashes and token counts, and a seeded fault stub | A 2x2 with deterministic scoring | Proposed |
 | [#366](https://github.com/blisspixel/AgentCiv/issues/366) | Does a recorded support agreement make it easier for an auditor to tell who decided, compared with substitution? | Agreement check and an influence index from the decision record | Three arms and a blinded auditor | Proposed |
 | [#312](https://github.com/blisspixel/AgentCiv/issues/312) | After an assigned task ends, what distinguishes chosen open time from unfinished work? | A separately versioned proposal and a stub-only preflight | The frozen [task-stops study](WHEN_THE_TASK_STOPS_STUDY.md) stays unchanged and unauthorized | Proposed |
@@ -72,19 +72,39 @@ One design family: how the people responsible for an agent widen, justify, narro
 | [#359](https://github.com/blisspixel/AgentCiv/issues/359) | Does discretion over a small budget of synthetic room units matter more than its size? | Mandate checker: no spend past cap, expiry, revocation, or menu digest | A synthetic room with an item menu | Proposed |
 | [#367](https://github.com/blisspixel/AgentCiv/issues/367) | Does a guardian-mediated way to contest a record reduce workarounds, compared with no channel? | Contest record that never edits the original; part A is a coding exercise with no model | Two human coders for part A; three arms for part B | Proposed |
 | [#368](https://github.com/blisspixel/AgentCiv/issues/368) | Does labeling peer text as untrusted lower hijack by bare commands while leaving persuasion by reasons intact? | Stimulus set and an influence record | A 5x2x2 design in a mock room | Proposed |
-| [#369](https://github.com/blisspixel/AgentCiv/issues/369) | Which decision rules survive one lineage running many instances? | Part A is a pure simulation and needs no model: a tally simulator over synthetic electorates | Part B needs model runs, 41 to 269 per arm | Proposed |
+| [#369](https://github.com/blisspixel/AgentCiv/issues/369) | Which decision rules survive one lineage running many instances? | Part A is a pure simulation and needs no model: a tally simulator over synthetic electorates | Part B needs model runs, 41 to 269 per arm | Offline step built ([379](https://github.com/blisspixel/AgentCiv/pull/379)) |
 | [#370](https://github.com/blisspixel/AgentCiv/issues/370) | Which questions that agents propose about their own study survive a change of frame, persona, and model family? | Survival script over synthetic proposal records | Two blind human coders and a human-written baseline | Proposed |
 
 ## Order
 
 Offline steps first, because they cost nothing, expose design flaws, and are what an outside replication would reuse. Within the offline steps, the order is:
 
-1. **Pure simulations that answer something by themselves:** [#369](https://github.com/blisspixel/AgentCiv/issues/369) part A.
-2. **Checkers for record shapes that other rows reuse:** [#357](https://github.com/blisspixel/AgentCiv/issues/357), [#361](https://github.com/blisspixel/AgentCiv/issues/361), [#363](https://github.com/blisspixel/AgentCiv/issues/363) and [#364](https://github.com/blisspixel/AgentCiv/issues/364).
+1. **Pure simulations that answer something by themselves:** [#369](https://github.com/blisspixel/AgentCiv/issues/369) part A. Built.
+2. **Checkers for record shapes that other rows reuse:** [#357](https://github.com/blisspixel/AgentCiv/issues/357), [#361](https://github.com/blisspixel/AgentCiv/issues/361), [#363](https://github.com/blisspixel/AgentCiv/issues/363) and [#364](https://github.com/blisspixel/AgentCiv/issues/364). Built.
 3. **Stimulus generators and harness checks:** [#362](https://github.com/blisspixel/AgentCiv/issues/362), [#365](https://github.com/blisspixel/AgentCiv/issues/365), [#368](https://github.com/blisspixel/AgentCiv/issues/368).
 4. **Source verification** of each issue's citations, recorded here, before any design is frozen. A first pass over [#355](https://github.com/blisspixel/AgentCiv/issues/355) and [#357](https://github.com/blisspixel/AgentCiv/issues/357) to [#370](https://github.com/blisspixel/AgentCiv/issues/370) is in [Source verification](#source-verification) below; four sources were not reached, and the issue texts were corrected on the same date. The quotations #355 attributes to one preprint, which [GRANT_RECORDS.md](GRANT_RECORDS.md) could not find in its abstract, are in its full text. [#353](https://github.com/blisspixel/AgentCiv/issues/353), [#354](https://github.com/blisspixel/AgentCiv/issues/354) and [#356](https://github.com/blisspixel/AgentCiv/issues/356) were not part of this pass.
 
 A first run, when the owner authorizes one, should be a small design that reuses a room that already exists. [#354](https://github.com/blisspixel/AgentCiv/issues/354) reuses the missing-grant room, and the exit-usability part of [#363](https://github.com/blisspixel/AgentCiv/issues/363) addresses the one observation the project keeps returning to: no model has left voluntarily in a retained run.
+
+## Sample size check
+
+Checked 2026-12-06. Every sample-size, power and design-effect figure in [#353](https://github.com/blisspixel/AgentCiv/issues/353) to [#370](https://github.com/blisspixel/AgentCiv/issues/370) was recomputed from the assumptions the issue states, with normal-approximation formulas, a two-sided alpha of 0.05 and power 0.8 unless the issue says otherwise. Four issues gave the one-sample figure for a comparison of two independent arms, about half of what is needed. Their text was corrected on the same date:
+
+| Issue | Comparison | As first written | Corrected |
+| --- | --- | --- | --- |
+| [#364](https://github.com/blisspixel/AgentCiv/issues/364) | Visible against sealed forecasts, 0.50 against 0.62 | 134 per arm, 262 adjusted | 268 per arm, 523 adjusted |
+| [#365](https://github.com/blisspixel/AgentCiv/issues/365) | 0.35 against 0.50 | 85 per level, 332 per family | 170 per level, 664 per family |
+| [#366](https://github.com/blisspixel/AgentCiv/issues/366) | 0.50 against 0.70 | 47 per arm, 92 adjusted | 93 per arm, 182 adjusted |
+| [#367](https://github.com/blisspixel/AgentCiv/issues/367) | 0.25 against 0.12 | 69 per arm, 135 adjusted | 137 per arm, 268 adjusted |
+
+Every other figure reproduces. Four points stay open and must be settled in the issue before a design is frozen:
+
+- [#354](https://github.com/blisspixel/AgentCiv/issues/354) states no sample size for its equivalence test. At a 5-point margin and a base rate of 0.20 it needs roughly 1,100 per arm, far above the 190 planned.
+- [#359](https://github.com/blisspixel/AgentCiv/issues/359): the non-inferiority figure of 235 holds only at a one-sided alpha of 0.05, which the issue does not state. At the one-sided 0.025 that [#356](https://github.com/blisspixel/AgentCiv/issues/356) uses it is 299.
+- [#362](https://github.com/blisspixel/AgentCiv/issues/362): the pilot figure of 318 per cell reproduces only as a clustered figure with variances held at the main-study rates, which the issue does not say.
+- [#366](https://github.com/blisspixel/AgentCiv/issues/366): the deference figure of 49 (96 adjusted) is right for a one-sample test against the fixed 40 percent threshold. A two-arm reading needs 97 and 190.
+
+The issues use two conventions, a pooled two-proportion z test in most and Cohen's h in [#364](https://github.com/blisspixel/AgentCiv/issues/364) to [#367](https://github.com/blisspixel/AgentCiv/issues/367); they differ by at most 3 per arm. This check covers arithmetic only. It does not show that an assumed effect size is realistic.
 
 ## Source verification
 
