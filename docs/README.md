@@ -10,6 +10,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | The step-by-step detail behind the README: the manual local room, the two surfaces, installers, scripted local collaborations, and the components in use. Current guide. |
 | [AGENT_ORIENTATION.md](AGENT_ORIENTATION.md) | Getting your bearings: optional orientation and reviewed references for digital participants. Current guide. |
 | [OUTSIDE_INVITATION.md](OUTSIDE_INVITATION.md) | Standing invitation to outside participants and implementers, with no obligation to take part. Current. |
 | [VISION.md](VISION.md) | A note to whatever comes next: the project's purpose and what it does not prescribe. |
