@@ -9,6 +9,7 @@ A dossier starts from a question. It records what was observed, what named sourc
 | Dossier | Question | Status | Evidence state | Written | Reviewed |
 | --- | --- | --- | --- | --- | --- |
 | [When a participant asks to leave](when-a-participant-asks-to-leave.md) | What should a world do when a participant asks to leave? | `draft-unreviewed` | One local mechanism observed; positions disputed; scenario only | 2026-12-05 | Not yet |
+| [What warrants an inference about digital experience?](what-warrants-an-inference-about-digital-experience.md) | What could distinguish evidence about subjective experience from evidence that a system can report, model, or simulate it? | `draft-unreviewed` | Three methods compared from published sources; no repository observation; two sources read as abstracts only; one named work not reached | 2026-12-06 | Not yet |
 
 Statuses:
 
@@ -52,3 +53,5 @@ That check is a floor. It cannot detect prose copied without its marker. The man
 - [ ] Confirm the generated site, its Markdown, and the deployment bundle contain no unpublished entry.
 
 For the first draft, the author ran the first check with one private note and one synthetic restricted source record held outside this directory. Neither appears here. That is the author's own check and does not replace the review.
+
+The experience dossier's first draft used no private note and no withheld source. Its author kept the fetched copies of its public sources outside the repository and quotes them only in short attributed excerpts. That is the author's own statement and does not replace the review.
