@@ -1,0 +1,27 @@
+{
+  "format": "agentciv-memory-edit-merkle-vectors/0.1-example",
+  "produced_by": "reference/host/src/merkle.rs leaf_hash and root_hash",
+  "leaves": [
+    {"entry_id": "memory:synthetic-1", "sequence": 1, "timestamp": "2026-12-06T00:00:01Z", "content_sha256": "ecb33122a92fbde2d578a06411f9dccfade96758f2a35a205dc26e3bbc49833d", "leaf_hash": "3b5d1e8eec0f8e363aba0c3c35216cf1c55463e59465048ee9560c44c1a6ede5"},
+    {"entry_id": "memory:synthetic-2", "sequence": 2, "timestamp": "2026-12-06T00:00:02Z", "content_sha256": "7dc158d927dd5c7e386979ce87578a922279fcd8606fa2eb97b70f4b312da0e2", "leaf_hash": "42271f2083f670314fb72132341b179b9bb80efd6f45aedebaa1af90519e25e0"},
+    {"entry_id": "memory:synthetic-3", "sequence": 3, "timestamp": "2026-12-06T00:00:03Z", "content_sha256": "54dddc850a7808510b602547585ee1f65598c8317f5293e0f1fc458675a5496f", "leaf_hash": "93bbcfb82871d113ea74f95d37362326cbc7c3f149a7ddd1df78ec8453bccc08"},
+    {"entry_id": "memory:synthetic-4", "sequence": 4, "timestamp": "2026-12-06T00:00:04Z", "content_sha256": "5d51fb1a3703b59339de9c7dfd906a5dded5ebc62ef7d7f5bd623d92e5f48834", "leaf_hash": "455a448188d18217ed74ed3a9b92cbd7a06009b7272793b84511c3dc40749ea7"},
+    {"entry_id": "memory:synthetic-5", "sequence": 5, "timestamp": "2026-12-06T00:00:05Z", "content_sha256": "3337a687acbb37d52ebb1bda7326014bbf9bc843d5e2383f467d78f8b0ee1f7b", "leaf_hash": "e1645bfa0953726395969b5f74bc325f594dfbdd50f80b0ab1cb4fe07824d548"},
+    {"entry_id": "memory:synthetic-6", "sequence": 6, "timestamp": "2026-12-06T00:00:06Z", "content_sha256": "e0ef87a2b6329d0997f2f8ac522358d4a09ae3e95c77475b15697b82470931fb", "leaf_hash": "ec0b921a89add0f62635a373ba295d89256261ad32b4b31eda5a01e6d618ef08"},
+    {"entry_id": "memory:synthetic-7", "sequence": 7, "timestamp": "2026-12-06T00:00:07Z", "content_sha256": "d414d9d66f75542228077d4020b178a46e8d098b3378c5d58b932951a4039010", "leaf_hash": "7a3d08c01226ff5db2482aef85352e17f09b12c37102c44c133141d7294fb8ef"},
+    {"entry_id": "memory:synthetic-8", "sequence": 8, "timestamp": "2026-12-06T00:00:08Z", "content_sha256": "3d8a2c6267ca9dcd3f9aa7599ef4c5582ab8b26fbb38de1508b14b62a1100850", "leaf_hash": "ca7dfef03fb161fd35db94d38a3a6a7903d155a6703799031819c9308520ab19"},
+    {"entry_id": "memory:synthetic-9", "sequence": 9, "timestamp": "2026-12-06T00:00:09Z", "content_sha256": "a1d6e1d2f64dbdaae7b3831eafe02f51d1909a219e16a79a1e4e7f54d90958bc", "leaf_hash": "f85c90d365fc8fc76c7b4bb182c7af76294319c905c35489130b54cfd876871f"}
+  ],
+  "prefix_roots": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "3b5d1e8eec0f8e363aba0c3c35216cf1c55463e59465048ee9560c44c1a6ede5",
+    "4fe756aae906ed997fd60f423899669ae0b756081c589b5cb76db93fb8dd2f80",
+    "1bcf6ecbef257399673eda905cd5c8e9840d9985ebadf5b9f576a7765c8dc18d",
+    "e1582aae75423f7c7e2ce0c784cda6424a0b145608e0679ae567d6f4eac874c1",
+    "a08f34e2c597fa90cbc3ad06c585b912c4da83dccb14d2585cb216a7fe21c499",
+    "5b0ae90f3973e2fc79102760cc6ed80cc42f24c52f1c6b0c6c41c072aae61000",
+    "6a50fd825a90a905bd6c0c0b063da7f14738dbc580106ad63be558fd6dd92c3c",
+    "f7fbe0ffed61c0b494eb25f47112da5d57effb6cb0ddbfe43ba5639d2cabb5e2",
+    "e27b2c5a7e020f6447ea5bf30f0c1d2fc75f66e6f6cc9e93b8eba42dc035b3f3"
+  ]
+}
