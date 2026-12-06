@@ -18,7 +18,7 @@ Statuses:
 
 ## Before a dossier can be published
 
-These are later steps. None of them has been done for any entry.
+These are later steps. None of them is complete for any entry. A first fresh-reader pass on the leaving dossier found defects and led to the revision recorded in its history; the proof has to be rerun on the revised text.
 
 1. **Fresh-reader proof.** Someone who did not write the dossier, working offline with only the packet, answers the dossier's "Fresh reader questions". A missing answer, a guess, or a mismatch is a failure. The packet carries no separate answer key.
 2. **Review.** A reviewer who is not the author checks each quotation and locator against its source, checks the copying scope, and records the date. Status moves to `reviewed`.
