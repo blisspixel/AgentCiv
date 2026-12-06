@@ -119,6 +119,7 @@ version = "0.1.6"
 dependencies = [
  "agentciv-archive",
  "agentciv-conformance",
+ "agentciv-reader",
  "axum",
  "ed25519-dalek",
  "jsonschema",

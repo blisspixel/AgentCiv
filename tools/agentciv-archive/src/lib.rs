@@ -1,6 +1,7 @@
 //! Optional offline utility. The written archive contract and schemas are authoritative.
 //! Nothing here authenticates a source, grants authority, fetches links, or executes records.
 
+pub mod checkpoint_head;
 pub mod file_seal;
 pub mod issue;
 mod json;

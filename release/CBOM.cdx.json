@@ -2276,7 +2276,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:merkle-sha-256",
       "name": "SHA-256",
-      "description": "RFC 9162 Merkle tree hashing; checkpoints are unsigned.",
+      "description": "RFC 9162 Merkle tree hashing; checkpoints are unsigned unless the operator configures a head signing key.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2311,6 +2311,123 @@
         {
           "name": "agentciv:status",
           "value": "released"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:checkpoint-head-ed25519",
+      "name": "Ed25519",
+      "description": "Host signing of a checkpoint head and reader verification of host and witness signatures, in every build.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "EdDSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.101.112"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed checkpoint heads"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "classical"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:checkpoint-head-ml-dsa-65",
+      "name": "ML-DSA-65",
+      "description": "Hedged FIPS 204 head signing and verification, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "ML-DSA",
+          "parameterSetIdentifier": "65",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        },
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed checkpoint heads"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "pq"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto:checkpoint-head-composite",
+      "name": "ML-DSA-65-Ed25519-SHA-512",
+      "description": "RFC 10073 composite head signing and verification, behind the pq-seal feature.",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "algorithmFamily": "Composite-ML-DSA",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "agentciv:surface",
+          "value": "Signed checkpoint heads"
+        },
+        {
+          "name": "agentciv:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "implemented"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "tested"
         }
       ]
     },
@@ -3697,7 +3814,9 @@
         "crypto:mls-ed25519",
         "crypto:release-seal-composite",
         "crypto:release-seal-ed25519",
-        "crypto:mls-attest-composite"
+        "crypto:mls-attest-composite",
+        "crypto:checkpoint-head-ed25519",
+        "crypto:checkpoint-head-composite"
       ]
     },
     {
@@ -3731,7 +3850,9 @@
         "crypto:release-seal-ml-dsa-65",
         "crypto:mls-attest-composite",
         "crypto:mls-attest-ml-dsa-65",
-        "crypto:mls-ml-dsa-65"
+        "crypto:mls-ml-dsa-65",
+        "crypto:checkpoint-head-ml-dsa-65",
+        "crypto:checkpoint-head-composite"
       ]
     },
     {

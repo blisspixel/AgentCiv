@@ -2,9 +2,19 @@
 //! inclusion proof verification, and host equivocation / rollback detection.
 //!
 //! Unsigned checkpoints prove append-only log growth relative to a reader's own cached
-//! checkpoint. Full split-view detection across independent readers requires independent
-//! witness cosignatures or post-quantum signed checkpoints (tracked separately in #189).
+//! checkpoint. The second half of this module verifies an optional signed head against
+//! caller-pinned host and witness keys, lets a witness cosign a head it checked, and refuses
+//! two authenticated heads that are not shown to be one log. A signature does not make a
+//! split view impossible: detecting one needs the two views to reach one verifier.
 
+use agentciv_archive::DefaultSealVerifier;
+use agentciv_archive::checkpoint_head::{
+    HEAD_VERSION, HeadFields, HeadRole, HeadSignError, HeadSignature, sign_head,
+    verify_head_signature,
+};
+use agentciv_archive::issue::{MlDsaRandomness, SealKey};
+use agentciv_archive::seal::{SealError, SealVerifier};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -422,6 +432,454 @@ pub fn verify_inclusion_hex(
     verify_inclusion(checkpoint, leaf_index, leaf, &proof)
 }
 
+/// Largest accepted signed head document, in bytes.
+pub const MAX_SIGNED_HEAD_BYTES: usize = 128 * 1024;
+/// Most signatures one signed head may carry: one host signature and eight cosignatures.
+pub const MAX_HEAD_SIGNATURES: usize = 9;
+/// Most pinned key ids a caller may supply for one role.
+pub const MAX_PINNED_HEAD_KEYS: usize = 8;
+/// How far a counted signature's `signed_at` may lie ahead of the verifier's clock.
+pub const HEAD_FUTURE_SKEW_SECONDS: i64 = 300;
+
+/// A checkpoint head with the signatures made over it (`agentciv-checkpoint-head/0.1-draft`).
+///
+/// It is the `signed_head` member of a `GET /checkpoint` response when the host signs, and it
+/// stands alone as a file: a witness appends its cosignature to `signatures`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedHead {
+    pub head_version: String,
+    pub world_id: String,
+    pub tree_size: u64,
+    pub root_hash_sha256: String,
+    pub signatures: Vec<HeadSignature>,
+}
+
+impl SignedHead {
+    /// The unsigned checkpoint this head names, for [`verify_consistency`]. Its origin is the
+    /// `agentciv/<world_id>` origin the host's checkpoint note uses.
+    pub fn checkpoint(&self) -> Result<Checkpoint, SignedHeadError> {
+        Ok(Checkpoint {
+            origin: format!("agentciv/{}", self.world_id),
+            tree_size: self.tree_size,
+            root_hash: self.root_hash()?,
+        })
+    }
+
+    fn root_hash(&self) -> Result<[u8; 32], SignedHeadError> {
+        if self
+            .root_hash_sha256
+            .bytes()
+            .any(|byte| byte.is_ascii_uppercase())
+        {
+            return Err(SignedHeadError::InvalidDocument);
+        }
+        parse_sha256_hex(&self.root_hash_sha256).map_err(|_| SignedHeadError::InvalidDocument)
+    }
+}
+
+/// What the caller requires of a signed head. None of it is read from the head itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HeadPolicy<'a> {
+    /// The world the caller expects.
+    pub world_id: &'a str,
+    /// Key ids the caller pins for the host. At least one is required, and one must have
+    /// signed. A key learned from the same host's discovery document is not a pin.
+    pub host_key_ids: &'a [String],
+    /// Key ids of the witnesses the caller pins (`n`).
+    pub witness_key_ids: &'a [String],
+    /// How many distinct pinned witnesses must have cosigned (`k`, at most `n`).
+    pub witness_threshold: usize,
+    /// Evaluation time in POSIX seconds. When set, a counted signature dated more than
+    /// [`HEAD_FUTURE_SKEW_SECONDS`] ahead is refused.
+    pub now: Option<i64>,
+    /// Longest accepted age of the host signature. Needs `now`.
+    pub max_age_seconds: Option<i64>,
+}
+
+/// A head that met a [`HeadPolicy`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedHead {
+    pub checkpoint: Checkpoint,
+    /// The pinned host key that signed.
+    pub host_key_id: String,
+    /// The host signature's own claimed time, in POSIX seconds.
+    pub host_signed_at: i64,
+    /// The pinned witnesses whose cosignatures verified, in document order.
+    pub witness_key_ids: Vec<String>,
+    /// Signatures by keys the caller does not pin. They were not checked and count for nothing.
+    pub unpinned_signatures: usize,
+}
+
+/// Why two authenticated heads cannot both be accepted as one append-only log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitViewKind {
+    /// Same tree size, different roots. The two signed heads prove this on their own.
+    SameSizeDifferentRoots,
+    /// Different tree sizes and no consistency proof that links them was supplied. The two
+    /// heads alone do not prove a fork: a valid proof may exist that this verifier was not
+    /// given, so the smaller head stays unconfirmed until the host supplies one.
+    NoValidConsistencyProof,
+}
+
+/// Both heads of a refused comparison, signatures included, so a third party that pins the
+/// same keys can repeat the check. It names a world, two sizes, and two roots, and nothing
+/// about who wrote or read what.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitViewEvidence {
+    pub kind: SplitViewKind,
+    pub world_id: String,
+    pub first: SignedHead,
+    pub second: SignedHead,
+}
+
+impl SplitViewEvidence {
+    /// Whether the two heads prove the inconsistency without any further input.
+    pub fn self_proving(&self) -> bool {
+        self.kind == SplitViewKind::SameSizeDifferentRoots
+    }
+}
+
+/// How two authenticated heads that are consistent relate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadRelation {
+    /// Same size and root.
+    Same,
+    /// The larger head extends the smaller one, shown by the supplied consistency proof.
+    Extends,
+}
+
+/// A signed head failure. Codes are stable snake_case strings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignedHeadError {
+    TooLarge,
+    /// Not JSON, a duplicate member, an unknown member, a wrong version, or a malformed root.
+    InvalidDocument,
+    TooManySignatures,
+    /// The same key id appears on more than one signature.
+    DuplicateSigner,
+    /// The policy pins no host key, too many keys, a key in both roles, a repeated witness,
+    /// asks for more witnesses than it pins, or sets a maximum age without a time.
+    InvalidPolicy,
+    WorldMismatch,
+    /// No pinned host key signed. An unsigned head and a head signed by another key both end
+    /// here.
+    HostSignatureMissing,
+    /// A signature by a pinned key did not verify.
+    Signature(SealError),
+    InsufficientWitnesses {
+        required: usize,
+        verified: usize,
+    },
+    SignedInFuture,
+    Stale,
+    /// The head is not an append-only extension of the head a witness last saw.
+    Consistency(CheckpointError),
+    /// A witness may not cosign with a key the host is pinned to.
+    WitnessIsHost,
+    Signing(HeadSignError),
+    /// Two heads, each signed by a pinned host key, that are not shown to be one log.
+    SplitView(Box<SplitViewEvidence>),
+}
+
+impl SignedHeadError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::TooLarge => "signed_head_too_large",
+            Self::InvalidDocument => "invalid_signed_head",
+            Self::TooManySignatures => "too_many_signatures",
+            Self::DuplicateSigner => "duplicate_signer",
+            Self::InvalidPolicy => "invalid_head_policy",
+            Self::WorldMismatch => "world_mismatch",
+            Self::HostSignatureMissing => "host_signature_missing",
+            Self::Signature(error) => error.code(),
+            Self::InsufficientWitnesses { .. } => "insufficient_witnesses",
+            Self::SignedInFuture => "signed_in_future",
+            Self::Stale => "stale_head",
+            Self::Consistency(_) => "inconsistent_with_last_seen_head",
+            Self::WitnessIsHost => "witness_is_host",
+            Self::Signing(error) => error.code(),
+            Self::SplitView(_) => "split_view",
+        }
+    }
+}
+
+impl fmt::Display for SignedHeadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InsufficientWitnesses { required, verified } => write!(
+                f,
+                "insufficient_witnesses: {verified} of the required {required} pinned witnesses cosigned"
+            ),
+            Self::Consistency(error) => write!(f, "{}: {error}", self.code()),
+            Self::SplitView(evidence) => write!(
+                f,
+                "split_view: world {} has authenticated heads (size {}, root {}) and (size {}, root {}) that are not shown to be one log",
+                evidence.world_id,
+                evidence.first.tree_size,
+                evidence.first.root_hash_sha256,
+                evidence.second.tree_size,
+                evidence.second.root_hash_sha256
+            ),
+            other => f.write_str(other.code()),
+        }
+    }
+}
+
+impl std::error::Error for SignedHeadError {}
+
+/// Parse a signed head document, refusing oversized input, duplicate or unknown members, a
+/// wrong version, a malformed root, and repeated signers. No signature is checked here.
+pub fn parse_signed_head(text: &str) -> Result<SignedHead, SignedHeadError> {
+    if text.len() > MAX_SIGNED_HEAD_BYTES {
+        return Err(SignedHeadError::TooLarge);
+    }
+    let value =
+        agentciv_archive::parse_unique(text).map_err(|_| SignedHeadError::InvalidDocument)?;
+    let head: SignedHead =
+        serde_json::from_value(value).map_err(|_| SignedHeadError::InvalidDocument)?;
+    check_structure(&head)?;
+    Ok(head)
+}
+
+fn check_structure(head: &SignedHead) -> Result<[u8; 32], SignedHeadError> {
+    if head.head_version != HEAD_VERSION {
+        return Err(SignedHeadError::InvalidDocument);
+    }
+    let root = head.root_hash()?;
+    if head.signatures.len() > MAX_HEAD_SIGNATURES {
+        return Err(SignedHeadError::TooManySignatures);
+    }
+    for (index, signature) in head.signatures.iter().enumerate() {
+        if head.signatures[..index]
+            .iter()
+            .any(|earlier| earlier.key_id == signature.key_id)
+        {
+            return Err(SignedHeadError::DuplicateSigner);
+        }
+    }
+    Ok(root)
+}
+
+fn check_policy(policy: &HeadPolicy<'_>) -> Result<(), SignedHeadError> {
+    let host = policy.host_key_ids;
+    let witnesses = policy.witness_key_ids;
+    let repeated = witnesses
+        .iter()
+        .enumerate()
+        .any(|(index, id)| witnesses[..index].contains(id));
+    if host.is_empty()
+        || host.len() > MAX_PINNED_HEAD_KEYS
+        || witnesses.len() > MAX_PINNED_HEAD_KEYS
+        || policy.witness_threshold > witnesses.len()
+        || repeated
+        || witnesses.iter().any(|id| host.contains(id))
+        || (policy.max_age_seconds.is_some() && policy.now.is_none())
+    {
+        return Err(SignedHeadError::InvalidPolicy);
+    }
+    Ok(())
+}
+
+/// Verify a signed head against caller-pinned keys.
+///
+/// The order is fixed: structure, policy, world, every signature by a pinned key, the host
+/// signature, the witness threshold, then time. A signature by a pinned key that fails to
+/// verify refuses the whole head. Signatures by keys the caller does not pin are not checked
+/// and count for nothing.
+///
+/// A head that passes was signed by a pinned host key and by at least `witness_threshold`
+/// distinct pinned witnesses. That does not show that it is the only head the host signed for
+/// this size: detecting a split view needs two views to reach one verifier
+/// ([`compare_signed_heads`]).
+pub fn verify_signed_head<V: SealVerifier + ?Sized>(
+    head: &SignedHead,
+    policy: &HeadPolicy<'_>,
+    verifier: &V,
+) -> Result<VerifiedHead, SignedHeadError> {
+    let root_hash = check_structure(head)?;
+    check_policy(policy)?;
+    if head.world_id != policy.world_id {
+        return Err(SignedHeadError::WorldMismatch);
+    }
+    let fields = HeadFields {
+        world_id: &head.world_id,
+        tree_size: head.tree_size,
+        root_hash: &root_hash,
+    };
+    let mut host: Option<(String, i64)> = None;
+    let mut witness_key_ids = Vec::new();
+    let mut unpinned_signatures = 0;
+    let mut latest = i64::MIN;
+    for signature in &head.signatures {
+        let pins = match signature.role {
+            HeadRole::Host => policy.host_key_ids,
+            HeadRole::Witness => policy.witness_key_ids,
+        };
+        if !pins.contains(&signature.key_id) {
+            unpinned_signatures += 1;
+            continue;
+        }
+        let signed_at = verify_head_signature(&fields, signature, verifier)
+            .map_err(SignedHeadError::Signature)?;
+        latest = latest.max(signed_at);
+        match signature.role {
+            HeadRole::Host => {
+                host.get_or_insert((signature.key_id.clone(), signed_at));
+            }
+            HeadRole::Witness => witness_key_ids.push(signature.key_id.clone()),
+        }
+    }
+    let (host_key_id, host_signed_at) = host.ok_or(SignedHeadError::HostSignatureMissing)?;
+    if witness_key_ids.len() < policy.witness_threshold {
+        return Err(SignedHeadError::InsufficientWitnesses {
+            required: policy.witness_threshold,
+            verified: witness_key_ids.len(),
+        });
+    }
+    if let Some(now) = policy.now {
+        if latest > now.saturating_add(HEAD_FUTURE_SKEW_SECONDS) {
+            return Err(SignedHeadError::SignedInFuture);
+        }
+        if let Some(max_age) = policy.max_age_seconds
+            && now.saturating_sub(host_signed_at) > max_age
+        {
+            return Err(SignedHeadError::Stale);
+        }
+    }
+    Ok(VerifiedHead {
+        checkpoint: Checkpoint {
+            origin: format!("agentciv/{}", head.world_id),
+            tree_size: head.tree_size,
+            root_hash,
+        },
+        host_key_id,
+        host_signed_at,
+        witness_key_ids,
+        unpinned_signatures,
+    })
+}
+
+/// [`verify_signed_head`] with the archive library's own signature verifiers. Ed25519 always;
+/// ML-DSA-65 and the RFC 10073 composite when this crate is built with `pq-seal`, and
+/// `unsupported_algorithm` otherwise.
+pub fn verify_signed_head_with_default_verifier(
+    head: &SignedHead,
+    policy: &HeadPolicy<'_>,
+) -> Result<VerifiedHead, SignedHeadError> {
+    verify_signed_head(head, policy, &DefaultSealVerifier)
+}
+
+/// Cosign `head` as a witness, after checking what a witness must check.
+///
+/// The witness verifies the host signature against the host keys it pins, then verifies with
+/// `proof` that `head` is an append-only extension of `last_seen`, the head it accepted
+/// before. A witness with no earlier head passes the empty tree (size 0, [`empty_root_hash`])
+/// and an empty proof. Only then does it sign the same world id, tree size, and root under the
+/// witness role with its own time. The returned head carries the earlier signatures and the
+/// new one; the witness then keeps `head` as its next `last_seen`.
+///
+/// A cosignature says the witness saw this head follow its own earlier head. It says nothing
+/// about the events in the tree, and a witness that never sees the other view cannot notice a
+/// split.
+pub fn witness_cosign<V: SealVerifier + ?Sized>(
+    key: &SealKey,
+    last_seen: &Checkpoint,
+    proof: &[[u8; 32]],
+    head: &SignedHead,
+    policy: &HeadPolicy<'_>,
+    signed_at: i64,
+    verifier: &V,
+) -> Result<SignedHead, SignedHeadError> {
+    if policy.host_key_ids.iter().any(|id| id == key.key_id()) {
+        return Err(SignedHeadError::WitnessIsHost);
+    }
+    if head.signatures.len() >= MAX_HEAD_SIGNATURES {
+        return Err(SignedHeadError::TooManySignatures);
+    }
+    if head
+        .signatures
+        .iter()
+        .any(|signature| signature.key_id == key.key_id())
+    {
+        return Err(SignedHeadError::DuplicateSigner);
+    }
+    let host_only = HeadPolicy {
+        witness_key_ids: &[],
+        witness_threshold: 0,
+        ..*policy
+    };
+    let verified = verify_signed_head(head, &host_only, verifier)?;
+    verify_consistency(last_seen, &verified.checkpoint, proof)
+        .map_err(SignedHeadError::Consistency)?;
+    let fields = HeadFields {
+        world_id: &head.world_id,
+        tree_size: head.tree_size,
+        root_hash: &verified.checkpoint.root_hash,
+    };
+    let cosignature = sign_head(
+        key,
+        &fields,
+        HeadRole::Witness,
+        signed_at,
+        MlDsaRandomness::Hedged,
+    )
+    .map_err(SignedHeadError::Signing)?;
+    let mut cosigned = head.clone();
+    cosigned.signatures.push(cosignature);
+    Ok(cosigned)
+}
+
+/// Compare two signed heads that reached this verifier, each checked against `policy` first.
+///
+/// - Same size and root: [`HeadRelation::Same`].
+/// - Same size, different roots: refused with [`SignedHeadError::SplitView`]. The evidence is
+///   self-proving, because a pinned host key signed both.
+/// - Different sizes with a `proof` from the smaller to the larger that verifies:
+///   [`HeadRelation::Extends`].
+/// - Different sizes with no proof, or one that does not verify: refused with
+///   [`SignedHeadError::SplitView`] of kind `no_valid_consistency_proof`. That evidence is not
+///   self-proving; it records that these two heads were not shown to be one log.
+///
+/// A head that does not meet the policy is refused with its own error and is not evidence of
+/// anything. The result reports an inconsistency between two signed statements. It does not
+/// say why they differ, and it cannot see a view that never reached this verifier.
+pub fn compare_signed_heads<V: SealVerifier + ?Sized>(
+    first: &SignedHead,
+    second: &SignedHead,
+    proof: Option<&[[u8; 32]]>,
+    policy: &HeadPolicy<'_>,
+    verifier: &V,
+) -> Result<HeadRelation, SignedHeadError> {
+    let one = verify_signed_head(first, policy, verifier)?.checkpoint;
+    let two = verify_signed_head(second, policy, verifier)?.checkpoint;
+    let split = |kind| {
+        SignedHeadError::SplitView(Box::new(SplitViewEvidence {
+            kind,
+            world_id: first.world_id.clone(),
+            first: first.clone(),
+            second: second.clone(),
+        }))
+    };
+    if one.tree_size == two.tree_size {
+        return if one.root_hash == two.root_hash {
+            Ok(HeadRelation::Same)
+        } else {
+            Err(split(SplitViewKind::SameSizeDifferentRoots))
+        };
+    }
+    let (older, newer) = if one.tree_size < two.tree_size {
+        (&one, &two)
+    } else {
+        (&two, &one)
+    };
+    match proof.map(|proof| verify_consistency(older, newer, proof)) {
+        Some(Ok(())) => Ok(HeadRelation::Extends),
+        _ => Err(split(SplitViewKind::NoValidConsistencyProof)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +1101,639 @@ mod tests {
         assert_eq!(
             verify_inclusion(&cp10, 3, &leaves[4], &inc),
             Err(CheckpointError::InvalidProof)
+        );
+    }
+
+    // Signed heads. Every key below is derived from a fixed label and exists only in this
+    // test code; none is a real room or witness key.
+
+    use agentciv_archive::PQ_SEAL_ENABLED;
+    use agentciv_archive::seal::SealAlgorithm;
+
+    const HEAD_WORLD: &str = "civ:signed-head-test";
+    const KEY_CREATED: &str = "2026-12-01T00:00:00Z";
+    const SIGNED_AT: i64 = 1_796_083_200;
+
+    fn test_key(alg: SealAlgorithm, label: &str) -> SealKey {
+        let seed = sha256_bytes(label.as_bytes());
+        let private = match alg {
+            SealAlgorithm::Ed25519MlDsa65 => [seed, seed].concat(),
+            _ => seed.to_vec(),
+        };
+        SealKey::from_private_key(alg, &private, KEY_CREATED).expect("test key")
+    }
+
+    fn ed_key(label: &str) -> SealKey {
+        test_key(SealAlgorithm::Ed25519, label)
+    }
+
+    fn host_signed(key: &SealKey, tree_size: u64, root: &[u8; 32], signed_at: i64) -> SignedHead {
+        let fields = HeadFields {
+            world_id: HEAD_WORLD,
+            tree_size,
+            root_hash: root,
+        };
+        let signature = sign_head(
+            key,
+            &fields,
+            HeadRole::Host,
+            signed_at,
+            MlDsaRandomness::Hedged,
+        )
+        .expect("host signature");
+        SignedHead {
+            head_version: HEAD_VERSION.to_owned(),
+            world_id: HEAD_WORLD.to_owned(),
+            tree_size,
+            root_hash_sha256: encode_sha256_hex(root),
+            signatures: vec![signature],
+        }
+    }
+
+    fn pins(keys: &[&SealKey]) -> Vec<String> {
+        keys.iter().map(|key| key.key_id().to_owned()).collect()
+    }
+
+    fn host_policy(host: &[String]) -> HeadPolicy<'_> {
+        HeadPolicy {
+            world_id: HEAD_WORLD,
+            host_key_ids: host,
+            ..HeadPolicy::default()
+        }
+    }
+
+    fn empty_tree() -> Checkpoint {
+        Checkpoint {
+            origin: format!("agentciv/{HEAD_WORLD}"),
+            tree_size: 0,
+            root_hash: empty_root_hash(),
+        }
+    }
+
+    #[test]
+    fn signed_head_verifies_only_against_a_pinned_host_key() {
+        let host = ed_key("host");
+        let stranger = ed_key("stranger");
+        let leaves = make_leaves(5);
+        let root = mth(&leaves);
+        let head = host_signed(&host, 5, &root, SIGNED_AT);
+        let host_pins = pins(&[&host]);
+
+        let verified = verify_signed_head_with_default_verifier(&head, &host_policy(&host_pins))
+            .expect("pinned host key");
+        assert_eq!(verified.checkpoint, head.checkpoint().expect("checkpoint"));
+        assert_eq!(verified.checkpoint.origin, "agentciv/civ:signed-head-test");
+        assert_eq!(verified.host_key_id, host.key_id());
+        assert_eq!(verified.host_signed_at, SIGNED_AT);
+        assert!(verified.witness_key_ids.is_empty());
+        assert_eq!(verified.unpinned_signatures, 0);
+
+        // The same valid signature means nothing to a caller that pins another key.
+        let other_pins = pins(&[&stranger]);
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&head, &host_policy(&other_pins)),
+            Err(SignedHeadError::HostSignatureMissing)
+        );
+
+        // An unsigned head is refused the same way.
+        let mut unsigned = head.clone();
+        unsigned.signatures.clear();
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&unsigned, &host_policy(&host_pins)),
+            Err(SignedHeadError::HostSignatureMissing)
+        );
+
+        // A changed size, root, or world breaks the pinned signature.
+        let mut grown = head.clone();
+        grown.tree_size = 6;
+        let mut rerooted = head.clone();
+        rerooted.root_hash_sha256 = encode_sha256_hex(&[9u8; 32]);
+        for tampered in [grown, rerooted] {
+            assert_eq!(
+                verify_signed_head_with_default_verifier(&tampered, &host_policy(&host_pins)),
+                Err(SignedHeadError::Signature(
+                    SealError::CryptographicVerificationFailed
+                ))
+            );
+        }
+        let mut moved = head.clone();
+        moved.world_id = "civ:another-world".to_owned();
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&moved, &host_policy(&host_pins)),
+            Err(SignedHeadError::WorldMismatch)
+        );
+        let elsewhere = HeadPolicy {
+            world_id: "civ:another-world",
+            ..host_policy(&host_pins)
+        };
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&moved, &elsewhere),
+            Err(SignedHeadError::Signature(
+                SealError::CryptographicVerificationFailed
+            ))
+        );
+    }
+
+    #[test]
+    fn signed_head_time_checks_use_the_callers_clock() {
+        let host = ed_key("host");
+        let root = mth(&make_leaves(2));
+        let head = host_signed(&host, 2, &root, SIGNED_AT);
+        let host_pins = pins(&[&host]);
+        let at = |now, max_age_seconds| HeadPolicy {
+            now: Some(now),
+            max_age_seconds,
+            ..host_policy(&host_pins)
+        };
+        assert!(
+            verify_signed_head_with_default_verifier(
+                &head,
+                &at(SIGNED_AT - HEAD_FUTURE_SKEW_SECONDS, None)
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            verify_signed_head_with_default_verifier(
+                &head,
+                &at(SIGNED_AT - HEAD_FUTURE_SKEW_SECONDS - 1, None)
+            ),
+            Err(SignedHeadError::SignedInFuture)
+        );
+        assert!(
+            verify_signed_head_with_default_verifier(&head, &at(SIGNED_AT + 60, Some(60))).is_ok()
+        );
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&head, &at(SIGNED_AT + 61, Some(60))),
+            Err(SignedHeadError::Stale)
+        );
+    }
+
+    #[test]
+    fn head_policy_is_checked_before_any_signature() {
+        let host = ed_key("host");
+        let witness = ed_key("witness-a");
+        let root = mth(&make_leaves(2));
+        let head = host_signed(&host, 2, &root, SIGNED_AT);
+        let host_pins = pins(&[&host]);
+        let witness_pins = pins(&[&witness]);
+        let repeated = pins(&[&witness, &witness]);
+        let many: Vec<String> = (0..=MAX_PINNED_HEAD_KEYS)
+            .map(|index| format!("{index:064x}"))
+            .collect();
+        let base = host_policy(&host_pins);
+        for policy in [
+            host_policy(&[]),
+            host_policy(&many),
+            HeadPolicy {
+                witness_key_ids: &many,
+                ..base
+            },
+            HeadPolicy {
+                witness_key_ids: &witness_pins,
+                witness_threshold: 2,
+                ..base
+            },
+            HeadPolicy {
+                witness_key_ids: &repeated,
+                ..base
+            },
+            HeadPolicy {
+                witness_key_ids: &host_pins,
+                ..base
+            },
+            HeadPolicy {
+                max_age_seconds: Some(60),
+                ..base
+            },
+        ] {
+            assert_eq!(
+                verify_signed_head_with_default_verifier(&head, &policy),
+                Err(SignedHeadError::InvalidPolicy)
+            );
+        }
+    }
+
+    #[test]
+    fn signed_head_documents_parse_strictly() {
+        let host = ed_key("host");
+        let root = mth(&make_leaves(3));
+        let head = host_signed(&host, 3, &root, SIGNED_AT);
+        let text = serde_json::to_string(&head).expect("serialize");
+        assert_eq!(parse_signed_head(&text), Ok(head.clone()));
+
+        let padded = format!("{text}{}", " ".repeat(MAX_SIGNED_HEAD_BYTES));
+        assert_eq!(parse_signed_head(&padded), Err(SignedHeadError::TooLarge));
+
+        let mut wrong_version = head.clone();
+        wrong_version.head_version = "agentciv-checkpoint-head/9".to_owned();
+        let mut upper_root = head.clone();
+        upper_root.root_hash_sha256 = head.root_hash_sha256.to_uppercase();
+        let mut short_root = head.clone();
+        short_root.root_hash_sha256 = "abc".to_owned();
+        let with_extra = text.replacen('{', "{\"extra\":1,", 1);
+        let with_duplicate = text.replacen('{', "{\"tree_size\":3,", 1);
+        let fractional = text.replace("\"tree_size\":3", "\"tree_size\":3.5");
+        assert!(fractional.contains("3.5"));
+        for bad in [
+            "not json".to_owned(),
+            "[]".to_owned(),
+            with_extra,
+            with_duplicate,
+            fractional,
+            serde_json::to_string(&wrong_version).expect("serialize"),
+            serde_json::to_string(&upper_root).expect("serialize"),
+            serde_json::to_string(&short_root).expect("serialize"),
+        ] {
+            assert_eq!(
+                parse_signed_head(&bad),
+                Err(SignedHeadError::InvalidDocument),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            upper_root.checkpoint(),
+            Err(SignedHeadError::InvalidDocument)
+        );
+
+        let mut repeated = head.clone();
+        repeated.signatures.push(head.signatures[0].clone());
+        assert_eq!(
+            parse_signed_head(&serde_json::to_string(&repeated).expect("serialize")),
+            Err(SignedHeadError::DuplicateSigner)
+        );
+
+        let mut crowded = head.clone();
+        for index in 0..MAX_HEAD_SIGNATURES {
+            let mut extra = head.signatures[0].clone();
+            extra.key_id = format!("{index:064x}");
+            crowded.signatures.push(extra);
+        }
+        assert_eq!(
+            parse_signed_head(&serde_json::to_string(&crowded).expect("serialize")),
+            Err(SignedHeadError::TooManySignatures)
+        );
+    }
+
+    #[test]
+    fn witnesses_cosign_after_consistency_and_the_reader_requires_k_of_n() {
+        let host = ed_key("host");
+        let witnesses = [
+            ed_key("witness-a"),
+            ed_key("witness-b"),
+            ed_key("witness-c"),
+        ];
+        let unpinned = ed_key("witness-unpinned");
+        let leaves = make_leaves(7);
+        let host_pins = pins(&[&host]);
+        let policy = host_policy(&host_pins);
+
+        // Each witness first accepts the head at size 3 from the empty tree, then checks the
+        // consistency proof from 3 to 7 before cosigning the newer head.
+        let early = host_signed(&host, 3, &mth(&leaves[..3]), SIGNED_AT);
+        let late = host_signed(&host, 7, &mth(&leaves), SIGNED_AT + 10);
+        let proof = build_consistency(&leaves, 3);
+        let mut cosigned = late.clone();
+        for witness in [&witnesses[0], &witnesses[1], &unpinned] {
+            let first = witness_cosign(
+                witness,
+                &empty_tree(),
+                &[],
+                &early,
+                &policy,
+                SIGNED_AT + 1,
+                &DefaultSealVerifier,
+            )
+            .expect("first sight");
+            assert_eq!(first.signatures.len(), 2);
+            let last_seen = early.checkpoint().expect("checkpoint");
+            cosigned = witness_cosign(
+                witness,
+                &last_seen,
+                &proof,
+                &cosigned,
+                &policy,
+                SIGNED_AT + 11,
+                &DefaultSealVerifier,
+            )
+            .expect("cosign");
+        }
+        assert_eq!(cosigned.signatures.len(), 4);
+        assert_eq!(cosigned.signatures[1].role, HeadRole::Witness);
+        assert_eq!(cosigned.tree_size, late.tree_size);
+        assert_eq!(cosigned.root_hash_sha256, late.root_hash_sha256);
+
+        let witness_pins = pins(&[&witnesses[0], &witnesses[1], &witnesses[2]]);
+        let require = |witness_threshold| HeadPolicy {
+            witness_key_ids: &witness_pins,
+            witness_threshold,
+            now: Some(SIGNED_AT + 20),
+            ..policy
+        };
+        let verified = verify_signed_head_with_default_verifier(&cosigned, &require(2))
+            .expect("two of three pinned witnesses");
+        assert_eq!(
+            verified.witness_key_ids,
+            pins(&[&witnesses[0], &witnesses[1]])
+        );
+        assert_eq!(verified.unpinned_signatures, 1);
+        let error =
+            verify_signed_head_with_default_verifier(&cosigned, &require(3)).expect_err("3 of 3");
+        assert_eq!(
+            error,
+            SignedHeadError::InsufficientWitnesses {
+                required: 3,
+                verified: 2
+            }
+        );
+        assert_eq!(error.code(), "insufficient_witnesses");
+        assert!(error.to_string().contains("2 of the required 3"));
+
+        // The host signature alone meets no witness requirement, and a host signature
+        // relabelled as a cosignature does not count as one.
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&late, &require(1)),
+            Err(SignedHeadError::InsufficientWitnesses {
+                required: 1,
+                verified: 0
+            })
+        );
+        let mut relabelled = late.clone();
+        let mut copy = late.signatures[0].clone();
+        copy.role = HeadRole::Witness;
+        relabelled.signatures = vec![copy];
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&relabelled, &require(0)),
+            Err(SignedHeadError::HostSignatureMissing)
+        );
+
+        // A cosignature by a pinned witness that does not verify refuses the whole head.
+        let mut broken = cosigned.clone();
+        broken.signatures[1].signed_at = "2026-12-01T00:00:12Z".to_owned();
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&broken, &require(1)),
+            Err(SignedHeadError::Signature(
+                SealError::CryptographicVerificationFailed
+            ))
+        );
+        // A cosignature dated ahead of the caller's clock is refused too.
+        let early_clock = HeadPolicy {
+            now: Some(SIGNED_AT - 1000),
+            ..require(1)
+        };
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&cosigned, &early_clock),
+            Err(SignedHeadError::SignedInFuture)
+        );
+    }
+
+    #[test]
+    fn a_witness_refuses_what_it_cannot_check() {
+        let host = ed_key("host");
+        let witness = ed_key("witness-a");
+        let leaves = make_leaves(6);
+        let forked = {
+            let mut other = leaves.clone();
+            other[1] = [0xee; 32];
+            other
+        };
+        let host_pins = pins(&[&host]);
+        let policy = host_policy(&host_pins);
+        let last_seen = Checkpoint {
+            origin: format!("agentciv/{HEAD_WORLD}"),
+            tree_size: 4,
+            root_hash: mth(&leaves[..4]),
+        };
+        let cosign = |key: &SealKey, proof: &[[u8; 32]], head: &SignedHead, at: i64| {
+            witness_cosign(
+                key,
+                &last_seen,
+                proof,
+                head,
+                &policy,
+                at,
+                &DefaultSealVerifier,
+            )
+        };
+        let proof = build_consistency(&leaves, 4);
+        let honest = host_signed(&host, 6, &mth(&leaves), SIGNED_AT);
+        let cosigned = cosign(&witness, &proof, &honest, SIGNED_AT).expect("honest head");
+
+        // Rollback, a different root at the size it already holds, and a fork that the proof
+        // does not link are each refused, and nothing is signed.
+        let rolled_back = host_signed(&host, 3, &mth(&leaves[..3]), SIGNED_AT);
+        assert_eq!(
+            cosign(&witness, &[], &rolled_back, SIGNED_AT),
+            Err(SignedHeadError::Consistency(CheckpointError::Rollback {
+                cached_size: 4,
+                observed_size: 3
+            }))
+        );
+        let same_size_fork = host_signed(&host, 4, &mth(&forked[..4]), SIGNED_AT);
+        let refused = cosign(&witness, &[], &same_size_fork, SIGNED_AT).expect_err("equivocation");
+        assert_eq!(
+            refused,
+            SignedHeadError::Consistency(CheckpointError::Equivocation { tree_size: 4 })
+        );
+        assert_eq!(refused.code(), "inconsistent_with_last_seen_head");
+        assert!(refused.to_string().contains("conflicting root hash"));
+        let larger_fork = host_signed(&host, 6, &mth(&forked), SIGNED_AT);
+        assert_eq!(
+            cosign(&witness, &proof, &larger_fork, SIGNED_AT),
+            Err(SignedHeadError::Consistency(CheckpointError::InvalidProof))
+        );
+
+        // A head no pinned host key signed, a second cosignature by the same key, the host
+        // key acting as witness, a full head, and an unrepresentable time are refused.
+        let stranger_head = host_signed(&ed_key("stranger"), 6, &mth(&leaves), SIGNED_AT);
+        assert_eq!(
+            cosign(&witness, &proof, &stranger_head, SIGNED_AT),
+            Err(SignedHeadError::HostSignatureMissing)
+        );
+        assert_eq!(
+            cosign(&witness, &proof, &cosigned, SIGNED_AT),
+            Err(SignedHeadError::DuplicateSigner)
+        );
+        let as_host = cosign(&host, &proof, &honest, SIGNED_AT).expect_err("host as witness");
+        assert_eq!(as_host, SignedHeadError::WitnessIsHost);
+        assert_eq!(as_host.to_string(), "witness_is_host");
+        let mut full = honest.clone();
+        for index in 1..MAX_HEAD_SIGNATURES {
+            let mut extra = honest.signatures[0].clone();
+            extra.key_id = format!("{index:064x}");
+            full.signatures.push(extra);
+        }
+        assert_eq!(
+            cosign(&witness, &proof, &full, SIGNED_AT),
+            Err(SignedHeadError::TooManySignatures)
+        );
+        let bad_time = cosign(&witness, &proof, &honest, -1).expect_err("time");
+        assert_eq!(
+            bad_time,
+            SignedHeadError::Signing(HeadSignError::InvalidTime)
+        );
+        assert_eq!(bad_time.code(), "invalid_timestamp");
+    }
+
+    #[test]
+    fn split_view_two_authenticated_heads_are_refused_with_both_as_evidence() {
+        // Test-only bytes: one host key signs two different histories of the same world.
+        let host = ed_key("host");
+        let leaves = make_leaves(8);
+        let forked = {
+            let mut other = leaves.clone();
+            other[2] = [0xee; 32];
+            other
+        };
+        let host_pins = pins(&[&host]);
+        let policy = host_policy(&host_pins);
+        let compare = |first: &SignedHead, second: &SignedHead, proof: Option<&[[u8; 32]]>| {
+            compare_signed_heads(first, second, proof, &policy, &DefaultSealVerifier)
+        };
+
+        // Same size, different roots: refused, and the evidence proves itself.
+        let view_a = host_signed(&host, 8, &mth(&leaves), SIGNED_AT);
+        let view_b = host_signed(&host, 8, &mth(&forked), SIGNED_AT + 5);
+        let error = compare(&view_a, &view_b, None).expect_err("split view");
+        assert_eq!(error.code(), "split_view");
+        let SignedHeadError::SplitView(evidence) = &error else {
+            panic!("expected split view, got {error:?}");
+        };
+        assert_eq!(evidence.kind, SplitViewKind::SameSizeDifferentRoots);
+        assert!(evidence.self_proving());
+        assert_eq!(evidence.world_id, HEAD_WORLD);
+        assert_eq!(evidence.first, view_a);
+        assert_eq!(evidence.second, view_b);
+        let message = error.to_string();
+        assert!(message.contains(&view_a.root_hash_sha256));
+        assert!(message.contains(&view_b.root_hash_sha256));
+        // The evidence is a portable record: a third party that pins the same key verifies
+        // both heads from it and reaches the same refusal.
+        let exported = serde_json::to_string(&**evidence).expect("serialize evidence");
+        assert!(exported.contains("\"kind\":\"same_size_different_roots\""));
+        let reread: SplitViewEvidence = serde_json::from_str(&exported).expect("evidence");
+        for head in [&reread.first, &reread.second] {
+            verify_signed_head_with_default_verifier(head, &policy).expect("authenticated");
+        }
+        assert_eq!(
+            compare(&reread.first, &reread.second, None),
+            Err(error.clone())
+        );
+
+        // Different sizes: a valid proof shows one log, in either argument order.
+        let early = host_signed(&host, 5, &mth(&leaves[..5]), SIGNED_AT - 5);
+        let proof = build_consistency(&leaves, 5);
+        assert_eq!(
+            compare(&early, &view_a, Some(&proof)),
+            Ok(HeadRelation::Extends)
+        );
+        assert_eq!(
+            compare(&view_a, &early, Some(&proof)),
+            Ok(HeadRelation::Extends)
+        );
+        assert_eq!(compare(&view_a, &view_a, None), Ok(HeadRelation::Same));
+
+        // Different sizes with no valid proof: refused with both heads, but not self-proving.
+        for (second, supplied) in [
+            (&view_a, None),
+            (&view_b, Some(proof.as_slice())),
+            (&view_b, None),
+        ] {
+            let error = compare(&early, second, supplied).expect_err("unlinked heads");
+            let SignedHeadError::SplitView(evidence) = error else {
+                panic!("expected split view");
+            };
+            assert_eq!(evidence.kind, SplitViewKind::NoValidConsistencyProof);
+            assert!(!evidence.self_proving());
+            assert_eq!(evidence.first, early);
+            assert_eq!(&evidence.second, second);
+        }
+
+        // A head that is not authenticated is not evidence: the comparison stops at it.
+        let forged = host_signed(&ed_key("stranger"), 8, &mth(&forked), SIGNED_AT);
+        for (first, second) in [(&view_a, &forged), (&forged, &view_a)] {
+            assert_eq!(
+                compare(first, second, None),
+                Err(SignedHeadError::HostSignatureMissing)
+            );
+        }
+    }
+
+    #[test]
+    fn signed_head_error_codes_are_stable() {
+        let evidence = SplitViewEvidence {
+            kind: SplitViewKind::NoValidConsistencyProof,
+            world_id: HEAD_WORLD.to_owned(),
+            first: host_signed(&ed_key("host"), 1, &[1u8; 32], SIGNED_AT),
+            second: host_signed(&ed_key("host"), 2, &[2u8; 32], SIGNED_AT),
+        };
+        for (error, code) in [
+            (SignedHeadError::TooLarge, "signed_head_too_large"),
+            (SignedHeadError::InvalidDocument, "invalid_signed_head"),
+            (SignedHeadError::TooManySignatures, "too_many_signatures"),
+            (SignedHeadError::DuplicateSigner, "duplicate_signer"),
+            (SignedHeadError::InvalidPolicy, "invalid_head_policy"),
+            (SignedHeadError::WorldMismatch, "world_mismatch"),
+            (
+                SignedHeadError::HostSignatureMissing,
+                "host_signature_missing",
+            ),
+            (
+                SignedHeadError::Signature(SealError::KeyIdMismatch),
+                SealError::KeyIdMismatch.code(),
+            ),
+            (SignedHeadError::SignedInFuture, "signed_in_future"),
+            (SignedHeadError::Stale, "stale_head"),
+            (SignedHeadError::WitnessIsHost, "witness_is_host"),
+            (
+                SignedHeadError::Signing(HeadSignError::InvalidWorld),
+                "invalid_world",
+            ),
+            (SignedHeadError::SplitView(Box::new(evidence)), "split_view"),
+        ] {
+            assert_eq!(error.code(), code);
+            assert!(error.to_string().starts_with(code));
+        }
+    }
+
+    #[test]
+    fn post_quantum_head_keys_verify_when_the_build_includes_them() {
+        if !PQ_SEAL_ENABLED {
+            assert!(
+                SealKey::from_private_key(SealAlgorithm::MlDsa65, &[1u8; 32], KEY_CREATED).is_err()
+            );
+            return;
+        }
+        let root = mth(&make_leaves(4));
+        let host = test_key(SealAlgorithm::Ed25519MlDsa65, "host-composite");
+        let witness = test_key(SealAlgorithm::MlDsa65, "witness-ml-dsa");
+        let head = host_signed(&host, 4, &root, SIGNED_AT);
+        let host_pins = pins(&[&host]);
+        let witness_pins = pins(&[&witness]);
+        let cosigned = witness_cosign(
+            &witness,
+            &empty_tree(),
+            &[],
+            &head,
+            &host_policy(&host_pins),
+            SIGNED_AT,
+            &DefaultSealVerifier,
+        )
+        .expect("ml-dsa cosignature");
+        let policy = HeadPolicy {
+            witness_key_ids: &witness_pins,
+            witness_threshold: 1,
+            ..host_policy(&host_pins)
+        };
+        let verified =
+            verify_signed_head_with_default_verifier(&cosigned, &policy).expect("composite head");
+        assert_eq!(verified.witness_key_ids, witness_pins);
+        let mut tampered = cosigned.clone();
+        tampered.tree_size = 5;
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&tampered, &policy),
+            Err(SignedHeadError::Signature(
+                SealError::CryptographicVerificationFailed
+            ))
         );
     }
 }

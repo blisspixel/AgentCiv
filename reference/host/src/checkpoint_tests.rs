@@ -7,7 +7,7 @@ use crate::merkle::{decode_hex, empty_root_hash, encode_hex, verify_consistency_
 use crate::store::Store;
 use crate::{Credential, HostConfig, Visibility, start_test_host};
 
-fn config_in(dir: &std::path::Path) -> HostConfig {
+pub(crate) fn config_in(dir: &std::path::Path) -> HostConfig {
     HostConfig {
         world_id: "civ:merkle-test".to_owned(),
         title: "Merkle Test Room".to_owned(),
@@ -34,15 +34,16 @@ fn config_in(dir: &std::path::Path) -> HostConfig {
         ],
         charter: None,
         discovery: Default::default(),
+        checkpoint_signing_key: None,
     }
 }
 
-fn body_json(response: Response) -> Value {
+pub(crate) fn body_json(response: Response) -> Value {
     let text = response.text().expect("response text");
     serde_json::from_str(&text).expect("valid json")
 }
 
-fn submit_msg(client: &Client, base: &str, token: &str, id: &str, text: &str) -> Value {
+pub(crate) fn submit_msg(client: &Client, base: &str, token: &str, id: &str, text: &str) -> Value {
     let body = json!({
         "protocol_version": "0.1-draft",
         "type": "message",
@@ -63,7 +64,7 @@ fn submit_msg(client: &Client, base: &str, token: &str, id: &str, text: &str) ->
     body_json(resp)
 }
 
-fn decode_proof(value: &Value) -> Vec<[u8; 32]> {
+pub(crate) fn decode_proof(value: &Value) -> Vec<[u8; 32]> {
     value
         .as_array()
         .expect("proof array")

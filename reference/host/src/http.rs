@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use agentciv_archive::checkpoint_head::{HEAD_VERSION, HeadFields, HeadRole, sign_head};
+use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -52,6 +54,9 @@ pub struct App {
     pub room_key_rotations: Option<Arc<ServedRotations>>,
     /// Whether a `room_key.changed` event was ever recorded (`discovery.room_key_history`).
     pub room_key_history: bool,
+    /// The operator's checkpoint signing key, when one is configured. It signs the
+    /// checkpoint head and nothing else.
+    pub checkpoint_key: Option<Arc<SealKey>>,
     pub clock: Clock,
     pub store: Store,
 }
@@ -216,6 +221,16 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "format": "c2sp.org/tlog-checkpoint",
             "path": "/checkpoint"
         });
+        if let Some(key) = &app.checkpoint_key {
+            descriptor["checkpoints"]["signed_head"] = json!({
+                "version": HEAD_VERSION,
+                "keys": [{
+                    "alg": key.alg().as_str(),
+                    "key_id": key.key_id(),
+                    "public_key_b64": crate::signature::b64_encode(key.pubkey())
+                }]
+            });
+        }
     }
     Json(descriptor).into_response()
 }
@@ -665,9 +680,24 @@ async fn checkpoint(
     };
     let world_id = app.world_id.clone();
     let store = app.store.clone();
-    let result = tokio::task::spawn_blocking(move || store.checkpoint(&world_id, from_size)).await;
+    let key = app.checkpoint_key.clone();
+    let now = (app.clock)();
+    let result = tokio::task::spawn_blocking(move || {
+        let mut body = store.checkpoint(&world_id, from_size)?;
+        if let Some(key) = key {
+            body["signed_head"] =
+                signed_head(&key, &world_id, &body, now).ok_or(CheckpointError::Signing)?;
+        }
+        Ok(body)
+    })
+    .await;
     match result {
         Ok(Ok(body)) => json_no_store(StatusCode::OK, body),
+        Ok(Err(CheckpointError::Signing)) => problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "checkpoint_signing_failed",
+            "Checkpoint head could not be signed",
+        ),
         Ok(Err(CheckpointError::Forbidden)) => problem(
             StatusCode::FORBIDDEN,
             "forbidden",
@@ -684,6 +714,27 @@ async fn checkpoint(
             "Checkpoint could not be computed",
         ),
     }
+}
+
+/// Sign the head a checkpoint body names. The signed fields are read back from the body, so
+/// the signature covers exactly the size and root the response states.
+fn signed_head(key: &SealKey, world_id: &str, body: &Value, now: i64) -> Option<Value> {
+    let tree_size = body["tree_size"].as_u64()?;
+    let root_hex = body["root_hash_sha256"].as_str()?;
+    let root_hash = crate::merkle::decode_hex(root_hex)?;
+    let fields = HeadFields {
+        world_id,
+        tree_size,
+        root_hash: &root_hash,
+    };
+    let signature = sign_head(key, &fields, HeadRole::Host, now, MlDsaRandomness::Hedged).ok()?;
+    Some(json!({
+        "head_version": HEAD_VERSION,
+        "world_id": world_id,
+        "tree_size": tree_size,
+        "root_hash_sha256": root_hex,
+        "signatures": [signature]
+    }))
 }
 
 fn parse_positive_u64(raw: &str) -> Option<u64> {
