@@ -162,8 +162,9 @@ agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
 | `show` | `--state-dir DIR` | No | Prints identity, relay, how state is kept at rest, group, roster, safety number, and any staged Commit. No secret is printed. |
 | `migrate-state` | `--state-dir DIR` | No | Encrypts an unencrypted `state.json` into `state.sealed`, then removes `state.json`. Finishes an interrupted migration. |
 | `rekey-state` | `--state-dir DIR [--new-passphrase-file PATH \| --new-passphrase-fd N]` | No | Re-encrypts the state under a new data key and salt; with a new passphrase flag, also changes the passphrase. |
+| `accept-state` | `--state-dir DIR --accept-rollback-risk` | No | Accepts the encrypted state on disk as current after a rollback-detection refusal, records that inside the state, and writes a new anchor file. Only for a restore you made yourself. See [Rollback detection](#rollback-detection). |
 
-Every command also takes one passphrase source, `--passphrase-file PATH` or `--passphrase-fd N`, or else reads `AGENTCIV_MLS_PASSPHRASE`. Every command except `migrate-state` and `rekey-state` instead accepts `--insecure-plaintext-state`, which keeps state unencrypted (see [State on disk](#state-on-disk)).
+Every command also takes one passphrase source, `--passphrase-file PATH` or `--passphrase-fd N`, or else reads `AGENTCIV_MLS_PASSPHRASE`. Every command except `migrate-state`, `rekey-state`, and `accept-state` instead accepts `--insecure-plaintext-state`, which keeps state unencrypted (see [State on disk](#state-on-disk)). Every command that uses encrypted state also takes `--anchor-file PATH`, which names the anchor file of [rollback detection](#rollback-detection) when it is not kept beside the state directory; the two flags do not combine.
 
 `--help` and `--version` print text. Every other invocation prints exactly one JSON document on one line: on standard output with exit status 0 for success, or on standard error as `{"outcome":"failed","code":"..."}` with exit status 1. A usage error exits 2 with code `usage`. Output never contains the state directory path, the seed, the passphrase, or any MLS secret.
 
@@ -181,6 +182,8 @@ A state directory holds one identity and at most one group. Use one directory pe
 - `send`: `{"outcome":"sent","seq":...,"epoch":...}`.
 - `migrate-state`: `{"outcome":"migrated"|"completed"|"already_encrypted","state_at_rest":"encrypted","plaintext_present":false}`.
 - `rekey-state`: `{"outcome":"rekeyed","passphrase_changed":bool,"state_at_rest":{...}}`.
+- `accept-state`: `{"outcome":"accepted","overrode":"<the refusal code>","generation":...,"accepted_restores":...,"earlier_copies":"refused_from_now_on","warning":"..."}`, or `{"outcome":"not_needed","state_changed":false}` when the state already matches its anchor.
+- `init` and `show` also carry `rollback_guard`: `null` for unencrypted state, else `{"generation":...,"anchor":"current","accepted_restores":...,"last_accepted_restore":null|{"at":...,"reason":...,"generation":...}}`. `generation` counts saves, `accepted_restores` counts uses of `accept-state` in this state's history, and `last_accepted_restore` names the refusal the latest one overrode, the generation of the state it accepted, and the local clock time.
 - `leave`: `{"outcome":"left","group_id":...,"proposal_seq":...,"local_keys":"deleted","roster":"unchanged_until_a_member_commits"}`.
 - `receive`: `{"outcome":"received","events":[...],"more":bool,"pending_commit":null|"committed"|"discarded"|"kept","group":...}`. Each event has `seq` and `kind`:
   - `application`: `sender`, `epoch`, `sender_pq_verified`, `content_trust: "untrusted_peer_text"`, and `text` when the bytes are UTF-8 or `data_b64` when they are not.
@@ -197,7 +200,7 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | Code | Meaning |
 | --- | --- |
 | `usage` | Unknown command, missing or repeated flag. |
-| `state_dir_invalid`, `state_dir_in_checkout`, `state_dir_not_empty` | The path is relative, a link, not a directory, inside a version-control checkout, or holds other files. |
+| `state_dir_invalid`, `state_dir_in_checkout`, `state_dir_not_empty` | The path is relative, a link, not a directory, inside a version-control checkout, or holds other files. `state_dir_invalid` also covers an `--anchor-file` that is relative or inside the state directory. |
 | `identity_exists` | `init` found an identity and did not touch it. |
 | `state_not_found`, `state_locked`, `state_lock_unavailable`, `state_permissions_invalid` | No identity there, another process holds it, the lock could not be taken, or group or others can reach it. |
 | `state_unreadable`, `state_too_large`, `state_corrupt`, `state_write_failed`, `state_error` | The state file could not be read, parsed, written, or matched to its identity. `state_corrupt` also covers an encrypted file too short to hold its header, with an unknown layout, or with KDF parameters outside the accepted bounds. |
@@ -208,6 +211,10 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | `state_plaintext_refused` | A passphrase was given and the directory holds an unencrypted `state.json`, or `state.sealed` holds plaintext. Nothing was read from it. Run `migrate-state` for a `state.json` you made. |
 | `state_encrypted` | `--insecure-plaintext-state` was given for a directory holding encrypted state. |
 | `state_files_conflict` | `migrate-state` found both files and they hold different state; neither was removed. |
+| `state_rollback_detected` | `state.sealed` decrypts but is not the newest state saved here: it is older than the anchor file records, or it is neither the anchored file nor the file that directly replaced it. The output carries `"state_changed": false` and `next`. Put the newest file back; see [Rollback detection](#rollback-detection). |
+| `state_anchor_missing`, `state_anchor_invalid`, `state_anchor_behind` | The anchor file is not there; is damaged, altered, readable by group or others, not a regular file, or belongs to other state; or is more than one save older than the state. Same receipt shape. Nothing is written, and no anchor is created to replace it. |
+| `state_unanchored` | The encrypted state was saved by a build from before rollback detection (file layout version 1), so it has no generation to check. Same receipt shape. Run `accept-state --accept-rollback-risk` once if it is the newest copy you have. |
+| `state_anchor_exists` | `init` or `migrate-state` would overwrite an anchor file that records saved state. Remove the stale file if nothing uses it, or choose another `--anchor-file`. |
 | `invalid_principal`, `invalid_group_id`, `input_too_large`, `input_unavailable` | An argument or input was refused before anything was sent. |
 | `invalid_relay_origin`, `relay_origin_not_loopback` | The relay origin is malformed or not loopback `http`. |
 | `relay_unreachable`, `relay_response_too_large`, `invalid_relay_response`, `invalid_blob`, `blob_digest_mismatch`, `unexpected_ciphersuite`, `non_monotonic_sequence` | The relay did not answer, or answered with something this client refuses. |
@@ -248,7 +255,7 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 
 ## State on disk
 
-`init` creates the state directory with mode `0700` and the files in it with mode `0600` on Unix, and later commands refuse a directory or state file that group or others can reach. On Windows the directory inherits its parent's access control, so put it under your user profile. A path inside a version-control checkout is refused. The directory holds `state.sealed` and an empty `lock` file. One process at a time may use it; a second gets `state_locked`.
+`init` creates the state directory with mode `0700` and the files in it with mode `0600` on Unix, and later commands refuse a directory or state file that group or others can reach. On Windows the directory inherits its parent's access control, so put it under your user profile. A path inside a version-control checkout is refused. The directory holds `state.sealed` and an empty `lock` file. One process at a time may use it; a second gets `state_locked`. Beside the directory, not in it, is the anchor file `DIR.anchor` used by [rollback detection](#rollback-detection); it holds no secret.
 
 The state holds the Ed25519 seed and every MLS secret the participant has. Whoever can read it in clear can read the group's messages and send as you. It never holds decrypted message text.
 
@@ -276,9 +283,71 @@ With no source, every command fails with `passphrase_required` and writes nothin
 
 **Migrating unencrypted state.** A directory made before this change, or with the opt-out, holds `state.json`. Every command given a passphrase refuses it with `state_plaintext_refused` until you run `migrate-state` with the passphrase you want. It writes and syncs `state.sealed`, then removes `state.json`. If the process dies in between, run it again: it removes the leftover `state.json` only if it holds exactly the state in `state.sealed`, and otherwise stops with `state_files_conflict`. Removing a file does not erase its blocks, so if the disk is not itself encrypted, treat the old plaintext as exposed and run `update` in your group afterwards so the leaf keys it held stop opening new epochs. Plaintext JSON found in `state.sealed` is refused the same way. There is no command that turns encrypted state back into plaintext.
 
+### Rollback detection
+
+Status: implemented and loopback-tested, like the rest of this client. Not released, not deployed.
+
+An earlier `state.sealed` is a perfectly valid file: it decrypts under the passphrase that was current when it was written. Put back in place of the newest one, it would bring back the keys of a group you left or were removed from, reuse ratchet positions that were already used, undo a `pin`, or forget a staged Commit. Encryption alone cannot tell it from the newest file, so the client keeps a counter in two places.
+
+**What is kept.** Inside the ciphertext of `state.sealed` (file layout version 2) there is a *guard* in front of the state document: a random state id, a random 256-bit anchor key, a `generation` that every save raises by one, the SHA-256 of the state file that this save replaced, and a record of accepted restores. Outside the state directory there is one *anchor file*: by default `DIR.anchor` beside the directory (for `--state-dir /home/me/.agentciv/alice`, the file `/home/me/.agentciv/alice.anchor`), or the path given with `--anchor-file PATH`. `PATH` must be absolute, must not be inside the state directory, and its directory must exist; it is not stored anywhere, so give it on every command. The anchor is a small JSON file (`agentciv-mls-anchor/0.1`), mode `0600` on Unix, with the state id, the highest generation saved, the SHA-256 of that `state.sealed`, and a tag over those three under the anchor key (the XChaCha20-Poly1305 tag of an empty message with the fields as associated data). It holds no secret, and without the passphrase nobody can make one that verifies.
+
+**What each command checks.** Every command that reads encrypted state decrypts it, then compares it with the anchor before it does anything else:
+
+| State against anchor | Result |
+| --- | --- |
+| Same generation, same SHA-256 | Accepted. |
+| State is the file that directly replaced the anchored one (one generation ahead, and its guard names the anchored file's SHA-256) | Accepted, and the anchor is written. This is what a save interrupted between its two writes leaves. |
+| State is older than the anchor; or the same generation with other bytes; or one generation ahead without being the direct successor | `state_rollback_detected` |
+| No anchor file | `state_anchor_missing` |
+| Anchor is not a regular file, is readable by group or others, is malformed, names another state id, or its tag does not verify | `state_anchor_invalid` |
+| Anchor is more than one generation behind the state | `state_anchor_behind` |
+| `state.sealed` has layout version 1 (saved before this check existed) | `state_unanchored` |
+
+Each refusal exits 1 with `{"outcome":"failed","code":"...","state_changed":false,"next":"..."}`. Nothing is written: not the state, not the anchor.
+
+**Write order and crashes.** A save writes and syncs the new `state.sealed`, renames it into place, and only then replaces the anchor file the same way. A command reports success, and sends anything to the relay, only after both. A process that dies:
+
+- before the state is renamed leaves the old state and the old anchor: nothing happened;
+- between the state and the anchor leaves the state exactly one generation ahead, as the direct successor of the anchored file: the next command accepts it and writes the anchor;
+- during `init`, after the anchor of generation 0 is written and before the first save, leaves a directory with no identity: `init` runs again and replaces that anchor;
+- during `rekey-state`, between the two writes, leaves state under the new key with the earlier anchor, which still verifies because the anchor key does not change with the data key.
+
+None of these produces a refusal. A save does not start while the anchor is behind, so the gap is never more than one. The one thing an interrupted save allows is putting back the state from just before it, until the next command runs: the disk then looks exactly as it did a moment before the process died, and since the interrupted command never reported success or sent anything, that is the same outcome as dying a moment earlier. A save that completed cannot be undone this way.
+
+**Restoring on purpose.** There is no automatic recovery. If you restored the state directory from a backup yourself, lost the anchor file, or are upgrading state saved before this check, run:
+
+```console
+agentciv-mls accept-state --state-dir "$A" --accept-rollback-risk
+```
+
+It needs the passphrase, refuses state that does not decrypt or parse, and does nothing (`not_needed`) when the state already matches its anchor. Otherwise it writes the state again with a record of the refusal it overrode, the generation it accepted, and the time, under a **new state id and anchor key**, then writes a new anchor. From then on every copy made before, older or newer, fails with `state_anchor_invalid`. `show` reports the count and the latest record under `rollback_guard`; the state keeps the latest 8 records and the total. If the process dies between its two writes, the next command refuses and running `accept-state` again finishes (and is counted again).
+
+Accepting does not make an older copy safe. It may hold message keys that were already used and a view of the group the others have moved past: run `receive` before anything else, and prefer a new identity that is added again, as [below](#forward-secrecy-and-keeping-state-on-disk).
+
+**What this detects.**
+
+- `state.sealed`, or the whole state directory, replaced with an older copy while the anchor file stays as it was: a restored backup or snapshot of the directory, a sync client that brought back an old file, or someone with write access to the directory. This is the case issue #209 named.
+- A missing anchor; an anchor edited or made up by someone without the passphrase; the anchor of another state; an older genuine anchor more than one generation behind.
+- Another identity's `state.sealed` under the same passphrase swapped into the directory (its state id does not match the anchor).
+- A layout version 1 file put back after the upgrade.
+- After `accept-state`, every copy from before the acceptance.
+
+**What this does not detect.**
+
+- **State and anchor put back together.** Whoever replaces `state.sealed` and the anchor file with the pair from one earlier moment (or with an old state and the anchor from one save before it, which looks like an interrupted save) is not detected. A snapshot or backup that covers both paths, a restored home directory, a rolled-back virtual machine or filesystem, and an attacker who kept copies of both and can write both all do this. The default anchor is beside the state directory, so it only separates the two for tools that copy or restore the directory alone. `--anchor-file` on other storage (another filesystem, a volume that is not snapshotted or backed up with the state) raises the bar exactly as far as that storage is out of the attacker's or the restore's reach. Nothing local can do more: a monotonic value has to live somewhere the party doing the rollback cannot rewrite.
+- **Anyone who has the passphrase.** They can decrypt the anchor key and write any anchor.
+- **A file swapped while a command runs**, between its load and its save. The command's save then replaces the swapped file.
+- **Copies used elsewhere.** A copy of the directory and its anchor on another machine runs on its own. This is not clone detection.
+- **Unencrypted state** (`--insecure-plaintext-state`) has no guard at all.
+- It is not compared with the relay. The relay is untrusted and its epoch number proves nothing about local state; a client that was rolled back and then catches up with `receive` reaches the current epoch again, which does not undo reused message keys or a reverted pin.
+
+An anchor kept by an OS keyring, a TPM counter, or another hardware-backed store would close the first gap on machines that have one. That is a separate later slice and is not implemented.
+
+**Upgrading.** Encrypted state written by an earlier build has layout version 1. Every command refuses it with `state_unanchored` and leaves it untouched; `accept-state --accept-rollback-risk` converts it once (new data key and salt, generation 1, anchor written, the acceptance on record). This is deliberate rather than automatic: a silent upgrade would let anyone who deletes the anchor and puts back a pre-upgrade copy skip the check. State from the `openmls` 0.9.2 client is still refused with `state_incompatible` and cannot be accepted. The JSON state document inside is unchanged (`agentciv-mls-state/0.2`), so unencrypted `state.json` and `migrate-state` work as before; `migrate-state` writes the anchor.
+
 ### How state survives a process that dies
 
-Each save writes a new file, syncs it, renames it over the old one, and syncs the directory. A crash leaves the old state or the new state, never a mixture. The order of saving and talking to the relay differs by operation:
+Each save writes a new file, syncs it, renames it over the old one, and syncs the directory, and then replaces the anchor file the same way ([Rollback detection](#rollback-detection)). A crash leaves the old state or the new state, never a mixture, and "save" below means both writes. The order of saving and talking to the relay differs by operation:
 
 | Operation | Order | If the process dies in between |
 | --- | --- | --- |
@@ -302,7 +371,7 @@ MLS deletes old keys so that a later compromise does not expose earlier messages
 - **Old versions of the file may survive.** A save replaces the file by rename. The replaced file's blocks are not overwritten, and overwriting would not help on flash storage, copy-on-write filesystems, or journals. A backup, snapshot, sync client, or forensic read of free blocks can hold an earlier `state.sealed`, and anyone with that copy and the passphrase current when it was written can decrypt everything its epoch and ratchet positions could. Encryption narrows who can use an old copy; it does not delete it. Forward secrecy holds only as far as old copies are really gone or their passphrase is unknown.
 - **A copy of the current file reads forward.** A stolen copy reads new messages in the current epoch and follows other members' Commits, because those Commits are encrypted to keys the copy holds. It stops following only after you run `update` from the real state, which replaces your leaf keys, or after you are removed. A stolen seed lets the thief sign as you until members remove that key.
 - **Within an epoch, a few skipped keys are kept.** The MLS library keeps up to five skipped message keys per sender to tolerate reordering, and they are in the file.
-- **Never copy or restore a state directory.** Running from an older copy reuses ratchet positions that were already used, which can encrypt two different messages under one key. It also forks your view of the group. If state is lost, make a new identity and be added again.
+- **Never copy or restore a state directory.** Running from an older copy reuses ratchet positions that were already used, which can encrypt two different messages under one key. It also forks your view of the group. If state is lost, make a new identity and be added again. An older `state.sealed` is refused when its anchor file is newer ([Rollback detection](#rollback-detection)); a restore that also puts back the anchor is not, so this rule still stands.
 - **Leaving deletes keys from the current file only.** `leave` and a removal Commit delete the group's keys from the state; they cannot reach older copies.
 
 File encryption is not a substitute for an encrypted disk: put the state directory on one, keep it out of backups and cloud sync, and delete the directory when you are done.
@@ -345,9 +414,10 @@ The relay is not authenticated to the client and the client is not authenticated
 - every one of those processes reads and writes encrypted state, and the file on disk holds neither the seed, a stored secret, nor the principal in readable form;
 - each passphrase source (file, standard input as a descriptor, environment), the missing, short, unreadable, and loosely permissioned cases, a wrong passphrase, a flipped byte, a truncated file, plaintext planted in place of or beside the encrypted file, and the opt-out refused on encrypted state;
 - `rekey-state` with and without a new passphrase, after which the old passphrase is refused;
+- rollback detection across processes: a copy of `state.sealed` taken before a pin was corrected and a group created is put back, and all fourteen state-reading commands refuse it with the same `state_rollback_detected` receipt while the state and the anchor stay byte-identical; the newest file works again; a lost anchor is refused; `accept-state` needs its switch and the passphrase, records one acceptance, does nothing when nothing is wrong, and afterwards both earlier copies fail with `state_anchor_invalid`; a deliberate restore is accepted and shows the older pin with the acceptance on record; `--anchor-file` elsewhere must be named again, is refused when relative, inside the state directory, or combined with the opt-out, and cannot be taken over by a second identity (`state_anchor_exists`); no output contains the state or anchor path;
 - a member made with `--insecure-plaintext-state` who joins a group, is refused once a passphrase is given, runs `migrate-state`, finishes an interrupted migration, and then receives, sends, and updates from encrypted state.
 
-[`store.rs`](../reference/mls-client/src/store.rs) unit tests add a flipped bit in every header field, KDF parameters at each corner of the accepted window and past it (including the earlier, wider bounds), the key and state roles swapped, a file from another directory, a file swapped after opening, a conflicting leftover after migration, and damaged plaintext.
+[`store.rs`](../reference/mls-client/src/store.rs) unit tests add a flipped bit in every header field, KDF parameters at each corner of the accepted window and past it (including the earlier, wider bounds), the key and state roles swapped, a file from another directory, a file swapped after opening, a conflicting leftover after migration, and damaged plaintext. For rollback detection they add: an older file refused by load, save, rekey, and migrate with nothing changed; a missing anchor never recreated; every anchor field altered one at a time, a forged lower generation, a foreign anchor, a foreign state under the same passphrase, a directory or (on Unix) a link or a loosely permissioned file at the anchor path; an anchor two generations behind refused and one generation behind accepted and repaired; a process that dies after `create` wrote its anchor, during the first save, during a later save, with stale temporary files, and during a rekey, none of which is refused afterwards; the state from before an interrupted save refused once the anchor moved, and the files of a replaced line of saves refused at the same generation and one ahead; an anchor that cannot be written, after which the next save refuses before writing state and then finishes the earlier one; `accept` after each refusal, interrupted between its writes, with the record capped and the total counting on; layout version 1 state refused, accepted once, and refused again when put back; a damaged guard; and the consistent state-and-anchor pair that is the stated limit, shown as accepted.
 
 ## Not done
 
@@ -355,4 +425,5 @@ The relay is not authenticated to the client and the client is not authenticated
 - One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
 - No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.
+- Rollback detection is local and file-based: it does not detect state and anchor put back together, and there is no OS keyring, TPM, or other hardware-backed anchor ([Rollback detection](#rollback-detection)).
 - Not in a release, no relay deployed, and tested on loopback only.

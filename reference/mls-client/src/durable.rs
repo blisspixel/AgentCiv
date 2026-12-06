@@ -23,7 +23,9 @@
 //! Decrypted application bytes are untrusted peer input and are never written to the state file.
 //!
 //! The state file is encrypted at rest unless [`Protection::InsecurePlaintext`] is chosen; see
-//! [`crate::store`].
+//! [`crate::store`]. Encrypted state is also checked against an anchor file outside the state
+//! directory each time it is loaded, and an older copy is refused. Every save above is complete
+//! only once that anchor records it, so "saved before it is sent" still holds.
 
 use std::fmt;
 use std::path::Path;
@@ -38,8 +40,8 @@ use crate::engine::{
 use crate::pq::{self, Binding, PqError, PqKey, PqPolicy};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
 use crate::store::{
-    AtRest, MLS_ENGINE, Protection, STATE_FORMAT, SavedCommit, SavedPin, SavedState, SavedVerified,
-    SavedWelcome, StateDir, StoreError,
+    AtRest, MLS_ENGINE, Protection, RollbackGuard, STATE_FORMAT, SavedCommit, SavedPin, SavedState,
+    SavedVerified, SavedWelcome, StateDir, StoreError,
 };
 use crate::{decode_base64, encode_base64};
 
@@ -401,9 +403,22 @@ impl Participant {
         protection: Protection,
         pq_key: PqKey,
     ) -> Result<Self, Failure> {
+        Self::init_at(path, None, principal, relay, protection, pq_key)
+    }
+
+    /// [`Participant::init_with`] with the anchor file of encrypted state at `anchor` instead of
+    /// beside the state directory; see [`StateDir::create_at`].
+    pub fn init_at(
+        path: &Path,
+        anchor: Option<&Path>,
+        principal: &str,
+        relay: &str,
+        protection: Protection,
+        pq_key: PqKey,
+    ) -> Result<Self, Failure> {
         validate_principal(principal)?;
         let relay = RelayClient::loopback(relay, RELAY_TIMEOUT)?;
-        let dir = StateDir::create(path, protection)?;
+        let dir = StateDir::create_at(path, protection, anchor)?;
         let seed = crate::engine::generate_seed()?;
         let participant = Self {
             dir,
@@ -426,7 +441,17 @@ impl Participant {
 
     /// Load an identity saved by an earlier process run.
     pub fn open(path: &Path, protection: Protection) -> Result<Self, Failure> {
-        let dir = StateDir::open(path, protection)?;
+        Self::open_at(path, None, protection)
+    }
+
+    /// [`Participant::open`] with the anchor file of encrypted state at `anchor`, the path given
+    /// at [`Participant::init_at`].
+    pub fn open_at(
+        path: &Path,
+        anchor: Option<&Path>,
+        protection: Protection,
+    ) -> Result<Self, Failure> {
+        let dir = StateDir::open_at(path, protection, anchor)?;
         let mut saved = dir.load()?;
         let restored = Self::restore(dir, &saved);
         saved.wipe();
@@ -522,6 +547,11 @@ impl Participant {
     /// What protects this participant's state at rest.
     pub fn at_rest(&self) -> AtRest {
         self.dir.at_rest()
+    }
+
+    /// The rollback guard of this participant's encrypted state; `None` for unencrypted state.
+    pub fn rollback_guard(&self) -> Option<RollbackGuard> {
+        self.dir.rollback_guard()
     }
 
     fn remember_own(&mut self, digest: String) {

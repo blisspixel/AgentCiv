@@ -1126,8 +1126,273 @@ fn wrong_or_damaged_state_directories_are_refused() {
     alice.fails("show", &[], "state_corrupt");
     fs::write(alice.sealed(), good.to_string()).expect("write");
     alice.fails("show", &[], "state_plaintext_refused");
+    // The file from before those saves is intact and still decrypts, and it is refused too: it
+    // is older than the newest state saved here. The good state saved again is accepted.
     fs::write(alice.sealed(), &good_file).expect("restore");
+    alice.fails("show", &[], "state_rollback_detected");
+    fs::write(alice.sealed(), &flipped).expect("write");
+    alice.fails("show", &[], "state_decrypt_failed");
+    fs::write(alice.sealed(), &good_file).expect("restore");
+    assert_eq!(
+        alice.ok("accept-state", &["--accept-rollback-risk"])["overrode"],
+        "state_rollback_detected"
+    );
     assert_eq!(alice.ok("show", &[])["group"]["epoch"], 1);
+}
+
+#[test]
+fn an_older_state_file_is_refused_until_it_is_accepted_on_purpose() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut alice = Actor::new(root.path(), "alice");
+    let mut bob = Actor::new(root.path(), "bob");
+    let created = alice.init(&relay);
+    assert_eq!(
+        created["rollback_guard"],
+        json!({"generation": 1, "anchor": "current", "accepted_restores": 0,
+            "last_accepted_restore": null})
+    );
+    let bob_pq = bob.init(&relay)["pq_key"]["key_id"]
+        .as_str()
+        .expect("key id")
+        .to_owned();
+    let alice_pq = created["pq_key"]["key_id"]
+        .as_str()
+        .expect("key id")
+        .to_owned();
+    // The anchor file is beside the state directory, not in it.
+    let anchor = root.path().join("alice.anchor");
+    assert!(anchor.is_file());
+    assert_eq!(listing(&alice.dir), ["lock", "state.sealed"]);
+
+    // A copy is taken while the wrong key is pinned for Bob. Then the pin is corrected and a
+    // group is created.
+    alice.ok("pin", &["--principal", "bob", "--key-id", &alice_pq]);
+    let backup = fs::read(alice.sealed()).expect("state");
+    alice.ok("pin", &["--principal", "bob", "--key-id", &bob_pq]);
+    alice.ok("create-group", &["--group-id", GROUP]);
+    let newest = fs::read(alice.sealed()).expect("state");
+    let anchor_bytes = fs::read(&anchor).expect("anchor");
+    assert_eq!(alice.ok("show", &[])["rollback_guard"]["generation"], 4);
+
+    // The copy put back would undo the pin and drop the group. Every command that reads state
+    // refuses it with the same receipt and changes nothing.
+    fs::write(alice.sealed(), &backup).expect("put the copy back");
+    for (command, extra) in [
+        ("show", &[][..]),
+        ("receive", &[]),
+        ("send", &["--text", "from an older copy"]),
+        ("attest", &[]),
+        ("update", &[]),
+        ("leave", &[]),
+        ("join", &[]),
+        ("publish-key-package", &[]),
+        ("create-group", &["--group-id", "room.other"]),
+        ("add", &["--principal", "bob"]),
+        ("remove", &["--principal", "bob"]),
+        ("pin", &["--principal", "bob", "--key-id", &alice_pq]),
+        ("rekey-state", &[]),
+        ("migrate-state", &[]),
+    ] {
+        let refused = alice.fails(command, extra, "state_rollback_detected");
+        assert_eq!(refused["state_changed"], false, "{command}");
+        let next = refused["next"].as_str().expect("next");
+        assert!(
+            next.contains("agentciv-mls accept-state --accept-rollback-risk"),
+            "{command}"
+        );
+        assert_eq!(
+            refused.as_object().expect("object").len(),
+            4,
+            "{command}: {refused}"
+        );
+        assert_eq!(
+            fs::read(alice.sealed()).expect("state"),
+            backup,
+            "{command}"
+        );
+        assert_eq!(
+            fs::read(&anchor).expect("anchor"),
+            anchor_bytes,
+            "{command}"
+        );
+    }
+    assert_eq!(
+        Participant::open(&alice.dir, protection()).err(),
+        Some(Failure::Store(StoreError::Rollback))
+    );
+
+    // The newest file put back works as before.
+    fs::write(alice.sealed(), &newest).expect("put the newest back");
+    let shown = alice.ok("show", &[]);
+    assert_eq!(
+        shown["pq_pins"],
+        json!([{"principal": "bob", "key_id": bob_pq, "source": "expected"}])
+    );
+    assert_eq!(shown["group"]["epoch"], 0);
+
+    // A lost anchor is refused as well, and accepting needs its switch spelled out.
+    fs::remove_file(&anchor).expect("lose the anchor");
+    let refused = alice.fails("show", &[], "state_anchor_missing");
+    assert_eq!(refused["state_changed"], false);
+    assert!(!anchor.exists());
+    for extra in [
+        &[][..],
+        &["--accept-rollback-risk", "--insecure-plaintext-state"],
+        &["--accept-rollback-risk", "--accept-rollback-risk"],
+    ] {
+        let (status, usage) = alice.run("accept-state", extra);
+        assert_eq!((status, &usage["code"]), (2, &json!("usage")), "{extra:?}");
+    }
+    let (status, usage) = alice.run("show", &["--accept-rollback-risk"]);
+    assert_eq!((status, &usage["code"]), (2, &json!("usage")));
+    assert!(!anchor.exists());
+    let (status, wrong) = alice.run_with(
+        "accept-state",
+        &["--accept-rollback-risk"],
+        Some("not the passphrase of this state"),
+        b"",
+    );
+    assert_eq!(
+        (status, &wrong["code"]),
+        (1, &json!("state_decrypt_failed"))
+    );
+    let accepted = alice.ok("accept-state", &["--accept-rollback-risk"]);
+    assert_eq!(accepted["outcome"], "accepted");
+    assert_eq!(accepted["overrode"], "state_anchor_missing");
+    assert_eq!(accepted["generation"], 5);
+    assert_eq!(accepted["accepted_restores"], 1);
+    assert_eq!(accepted["earlier_copies"], "refused_from_now_on");
+    assert!(anchor.is_file());
+    // With nothing to override it records nothing.
+    assert_eq!(
+        alice.ok("accept-state", &["--accept-rollback-risk"]),
+        json!({"outcome": "not_needed", "state_changed": false})
+    );
+    let guard = alice.ok("show", &[])["rollback_guard"].clone();
+    assert_eq!(guard["generation"], 5);
+    assert_eq!(guard["accepted_restores"], 1);
+    assert_eq!(
+        guard["last_accepted_restore"]["reason"],
+        "state_anchor_missing"
+    );
+    assert_eq!(guard["last_accepted_restore"]["generation"], 4);
+    assert_eq!(
+        guard["last_accepted_restore"]["at"]
+            .as_str()
+            .expect("time")
+            .len(),
+        20
+    );
+
+    // Accepting gave the state a new id, so the copy and the file from before the acceptance
+    // no longer match the anchor at all.
+    let current = fs::read(alice.sealed()).expect("state");
+    for earlier in [&backup, &newest] {
+        fs::write(alice.sealed(), earlier).expect("earlier copy");
+        alice.fails("show", &[], "state_anchor_invalid");
+    }
+    // A restore made on purpose is accepted explicitly, and the state says so afterwards. The
+    // older pin is back: accepting does not make an older copy current, it only stops refusing.
+    fs::write(alice.sealed(), &backup).expect("restore on purpose");
+    let accepted = alice.ok("accept-state", &["--accept-rollback-risk"]);
+    assert_eq!(accepted["overrode"], "state_anchor_invalid");
+    let shown = alice.ok("show", &[]);
+    assert_eq!(
+        shown["pq_pins"],
+        json!([{"principal": "bob", "key_id": alice_pq, "source": "expected"}])
+    );
+    assert_eq!(shown["group"], Value::Null);
+    assert_eq!(shown["rollback_guard"]["accepted_restores"], 1);
+    assert_eq!(
+        shown["rollback_guard"]["last_accepted_restore"]["reason"],
+        "state_anchor_invalid"
+    );
+    fs::write(alice.sealed(), &current).expect("the state before the restore");
+    alice.fails("show", &[], "state_anchor_invalid");
+    for line in &alice.printed {
+        assert!(!line.contains(alice.dir()), "alice printed its path");
+        assert!(!line.contains(PASSPHRASE), "alice printed its passphrase");
+    }
+}
+
+#[test]
+fn the_anchor_file_can_be_kept_elsewhere_and_must_be_named_on_every_command() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let relay = Relay::start();
+    let mut carol = Actor::new(root.path(), "carol");
+    let anchors = root.path().join("anchors");
+    fs::create_dir(&anchors).expect("mkdir");
+    let anchor = anchors.join("carol.anchor");
+    let flag = ["--anchor-file", anchor.to_str().expect("path")];
+    let init = ["--principal", "carol", "--relay", relay.origin.as_str()];
+
+    // A relative path, a path inside the state directory, and a directory that does not exist.
+    let inside = carol.dir.join("carol.anchor");
+    let nowhere = root.path().join("missing").join("carol.anchor");
+    for (bad, code) in [
+        ("carol.anchor", "state_dir_invalid"),
+        (inside.to_str().expect("path"), "state_dir_invalid"),
+        (nowhere.to_str().expect("path"), "state_write_failed"),
+    ] {
+        carol.fails("init", &[&init[..], &["--anchor-file", bad]].concat(), code);
+        assert!(!carol.sealed().exists());
+    }
+    // Unencrypted state has no rollback guard, so the two flags do not combine.
+    let (status, usage) = carol.bare(
+        "init",
+        &[&init[..], &flag, &["--insecure-plaintext-state"]].concat(),
+    );
+    assert_eq!((status, &usage["code"]), (2, &json!("usage")));
+
+    let created = carol.ok("init", &[&init[..], &flag].concat());
+    assert_eq!(created["rollback_guard"]["generation"], 1);
+    assert!(anchor.is_file());
+    assert!(!root.path().join("carol.anchor").exists());
+    // Without the flag the default place is looked at, and it holds nothing.
+    carol.fails("show", &[], "state_anchor_missing");
+    carol.fails("rekey-state", &[], "state_anchor_missing");
+    assert_eq!(carol.ok("show", &flag)["rollback_guard"]["generation"], 1);
+    assert_eq!(carol.ok("rekey-state", &flag)["outcome"], "rekeyed");
+    assert_eq!(
+        carol.ok("migrate-state", &flag)["outcome"],
+        "already_encrypted"
+    );
+    assert_eq!(
+        carol.ok(
+            "accept-state",
+            &[&flag[..], &["--accept-rollback-risk"]].concat()
+        )["outcome"],
+        "not_needed"
+    );
+    assert_eq!(carol.ok("show", &flag)["rollback_guard"]["generation"], 2);
+
+    // A second identity cannot take over an anchor that records saved state.
+    let mut dave = Actor::new(root.path(), "dave");
+    let refused = dave.fails(
+        "init",
+        &[
+            &["--principal", "dave", "--relay", relay.origin.as_str()][..],
+            &flag,
+        ]
+        .concat(),
+        "state_anchor_exists",
+    );
+    assert_eq!(refused["state_changed"], false);
+    assert!(
+        refused["next"]
+            .as_str()
+            .expect("next")
+            .contains("--anchor-file")
+    );
+    assert!(!dave.dir.exists());
+    assert_eq!(carol.ok("show", &flag)["principal"], "carol");
+    for line in carol.printed.iter().chain(&dave.printed) {
+        assert!(
+            !line.contains(anchors.to_str().expect("path")),
+            "printed the anchor path"
+        );
+    }
 }
 
 #[test]
