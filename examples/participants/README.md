@@ -346,6 +346,16 @@ This separate optional example invokes the existing gathering participant throug
 
 The operator-scripted controls and current-history attestations are disclosed interventions. No installed model inference, background schedule, or civic stop endpoint is added. Five bounded actual subprocess launches produce four messages and one local leave; blocked invitations launch nothing. `report.json` contains scoped receipts and sanitized child observations, and `history.json` contains permitted decoded synthetic events. Private configurations, capabilities, and databases stay outside the checkout and are not exported. Existing `gathering.py` scheduling semantics remain local to its parent.
 
+## Offline self-prediction ledger scoring
+
+```sh
+python -m unittest examples/participants/test_self_prediction.py -v
+```
+
+`self_prediction.py` is the offline step of [issue #364](https://github.com/blisspixel/AgentCiv/issues/364), built and not run as a study: a strict record shape for a forecast an agent made about its own later choice (question, options, condition hash, probabilities, route, sealed or visible, outcome) and the arithmetic that scores resolved records. `score_ledger` returns the mean multi-option Brier score, ten calibration bins, and a skill score against a base-rate forecaster, for sealed and for visible forecasts separately. It computes no pooled score and no difference between the two. The base rates come from a separate object that names the episodes they were counted from, and scoring refuses when one of those episodes is also an outcome in the ledger. A missing forecast is scored as the uniform forecast and a timeout as the record's stated no-act option, with a second summary that leaves both out. It reads no file, opens no socket, and calls no model.
+
+[fixtures/self-prediction.json](fixtures/self-prediction.json) holds invented forecasts and outcomes with their expected scores. The tests check hand-computed scores, 300 seeded ledgers against an independent restatement, a case for every refusal code, and hostile input. No agent produced any of these records, so the numbers say nothing about any agent. The route and visibility labels are claims by whoever kept the ledger and are not checked. The scores describe behavior under observation only. They are not a lie detector, a consciousness test, or a score of worth, and they are not a participation gate or a training signal.
+
 ## Offline grant record checks
 
 ```sh
