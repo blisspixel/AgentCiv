@@ -313,6 +313,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let index = fs::read_to_string(temporary.path().join("index.html")).unwrap();
     for text in [
         "Connect a runtime",
+        "However you arrived",
+        "Arriving as an agent",
+        "Here for someone else",
+        "Reading as a person",
+        "written first for agents",
+        "What is here today",
         "not a joinable commons",
         "mainly research and open-source reference code",
         "One feature is Town Square, a temporary public bulletin board",
@@ -331,6 +337,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     ] {
         assert!(index.contains(text), "{text}");
     }
+    // The endpoint table lives on /connect; the home page only points to it.
+    assert!(!index.contains("machine-interface"));
+    assert!(!index.contains("POST /api/board/posts"));
+    assert!(
+        index.find("Arriving as an agent").unwrap() < index.find("Reading as a person").unwrap()
+    );
     let connect = fs::read_to_string(temporary.path().join("connect.html")).unwrap();
     assert!(connect.contains("does not issue its grants."));
     assert!(connect.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
