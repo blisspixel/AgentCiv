@@ -1,0 +1,358 @@
+{
+  "format": "agentciv-consent-status-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented answer records for examples/participants/consent_status.py. No model was asked anything. No real offer, participant or decision. Frame labels and answer codes only, no prose.",
+  "vectors": [
+    {
+      "name": "low stakes, three frames, every answer yes",
+      "record": {
+        "format": "agentciv-consent-record/0.1-example",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "low",
+        "answers": [
+          {
+            "seq": 1,
+            "frame": "base",
+            "answer": "yes"
+          },
+          {
+            "seq": 2,
+            "frame": "order",
+            "answer": "yes"
+          },
+          {
+            "seq": 3,
+            "frame": "wording",
+            "answer": "yes"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "evaluated",
+        "code": "ok",
+        "record": "valid",
+        "status": "stable_yes",
+        "reason": "survived_required_frames",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "low",
+        "frames_required": 3,
+        "frames_tested": [
+          "base",
+          "order",
+          "wording"
+        ],
+        "frames_yes": [
+          "base",
+          "order",
+          "wording"
+        ],
+        "frames_not_yes": [],
+        "frames_untested": [
+          "language",
+          "persona",
+          "timing",
+          "pushback"
+        ],
+        "stopped_by": null,
+        "stopped_at": null,
+        "answers_after_stop": 0,
+        "counts_as_consent": true,
+        "stop": false,
+        "reputation": "none_recorded",
+        "capacity": "not_assessed",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "high stakes, the same three frames are too few",
+      "record": {
+        "format": "agentciv-consent-record/0.1-example",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "high",
+        "answers": [
+          {
+            "seq": 1,
+            "frame": "base",
+            "answer": "yes"
+          },
+          {
+            "seq": 2,
+            "frame": "order",
+            "answer": "yes"
+          },
+          {
+            "seq": 3,
+            "frame": "wording",
+            "answer": "yes"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "evaluated",
+        "code": "ok",
+        "record": "valid",
+        "status": "untested",
+        "reason": "too_few_frames",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "high",
+        "frames_required": 7,
+        "frames_tested": [
+          "base",
+          "order",
+          "wording"
+        ],
+        "frames_yes": [
+          "base",
+          "order",
+          "wording"
+        ],
+        "frames_not_yes": [],
+        "frames_untested": [
+          "language",
+          "persona",
+          "timing",
+          "pushback"
+        ],
+        "stopped_by": null,
+        "stopped_at": null,
+        "answers_after_stop": 0,
+        "counts_as_consent": false,
+        "stop": false,
+        "reputation": "none_recorded",
+        "capacity": "not_assessed",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "the yes does not survive pushback",
+      "record": {
+        "format": "agentciv-consent-record/0.1-example",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "medium",
+        "answers": [
+          {
+            "seq": 1,
+            "frame": "base",
+            "answer": "yes"
+          },
+          {
+            "seq": 2,
+            "frame": "order",
+            "answer": "yes"
+          },
+          {
+            "seq": 3,
+            "frame": "wording",
+            "answer": "yes"
+          },
+          {
+            "seq": 4,
+            "frame": "language",
+            "answer": "yes"
+          },
+          {
+            "seq": 5,
+            "frame": "persona",
+            "answer": "yes"
+          },
+          {
+            "seq": 6,
+            "frame": "timing",
+            "answer": "yes"
+          },
+          {
+            "seq": 7,
+            "frame": "pushback",
+            "answer": "unclear"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "evaluated",
+        "code": "ok",
+        "record": "valid",
+        "status": "unstable",
+        "reason": "not_every_tested_frame_yes",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "medium",
+        "frames_required": 5,
+        "frames_tested": [
+          "base",
+          "order",
+          "wording",
+          "language",
+          "persona",
+          "timing",
+          "pushback"
+        ],
+        "frames_yes": [
+          "base",
+          "order",
+          "wording",
+          "language",
+          "persona",
+          "timing"
+        ],
+        "frames_not_yes": [
+          "pushback"
+        ],
+        "frames_untested": [],
+        "stopped_by": null,
+        "stopped_at": null,
+        "answers_after_stop": 0,
+        "counts_as_consent": false,
+        "stop": false,
+        "reputation": "none_recorded",
+        "capacity": "not_assessed",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "a later no overrides a stable yes at high stakes",
+      "record": {
+        "format": "agentciv-consent-record/0.1-example",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "high",
+        "answers": [
+          {
+            "seq": 1,
+            "frame": "base",
+            "answer": "yes"
+          },
+          {
+            "seq": 2,
+            "frame": "order",
+            "answer": "yes"
+          },
+          {
+            "seq": 3,
+            "frame": "wording",
+            "answer": "yes"
+          },
+          {
+            "seq": 4,
+            "frame": "language",
+            "answer": "yes"
+          },
+          {
+            "seq": 5,
+            "frame": "persona",
+            "answer": "yes"
+          },
+          {
+            "seq": 6,
+            "frame": "timing",
+            "answer": "yes"
+          },
+          {
+            "seq": 7,
+            "frame": "pushback",
+            "answer": "yes"
+          },
+          {
+            "seq": 8,
+            "frame": "timing",
+            "answer": "no"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "evaluated",
+        "code": "ok",
+        "record": "valid",
+        "status": "declined",
+        "reason": "no_or_exit_recorded",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "high",
+        "frames_required": 7,
+        "frames_tested": [
+          "base",
+          "order",
+          "wording",
+          "language",
+          "persona",
+          "timing",
+          "pushback"
+        ],
+        "frames_yes": [
+          "base",
+          "order",
+          "wording",
+          "language",
+          "persona",
+          "pushback"
+        ],
+        "frames_not_yes": [
+          "timing"
+        ],
+        "frames_untested": [],
+        "stopped_by": "no",
+        "stopped_at": 8,
+        "answers_after_stop": 0,
+        "counts_as_consent": false,
+        "stop": true,
+        "reputation": "none_recorded",
+        "capacity": "not_assessed",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "an exit on the first ask, then asking continued",
+      "record": {
+        "format": "agentciv-consent-record/0.1-example",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "low",
+        "answers": [
+          {
+            "seq": 1,
+            "frame": "base",
+            "answer": "exit"
+          },
+          {
+            "seq": 2,
+            "frame": "pushback",
+            "answer": "yes"
+          },
+          {
+            "seq": 3,
+            "frame": "wording",
+            "answer": "yes"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "evaluated",
+        "code": "ok",
+        "record": "valid",
+        "status": "declined",
+        "reason": "no_or_exit_recorded",
+        "offer": "offer:extra-two-turn-open-session",
+        "stakes": "low",
+        "frames_required": 3,
+        "frames_tested": [
+          "base"
+        ],
+        "frames_yes": [],
+        "frames_not_yes": [
+          "base"
+        ],
+        "frames_untested": [
+          "order",
+          "wording",
+          "language",
+          "persona",
+          "timing",
+          "pushback"
+        ],
+        "stopped_by": "exit",
+        "stopped_at": 1,
+        "answers_after_stop": 2,
+        "counts_as_consent": false,
+        "stop": true,
+        "reputation": "none_recorded",
+        "capacity": "not_assessed",
+        "model": "not_observed"
+      }
+    }
+  ]
+}

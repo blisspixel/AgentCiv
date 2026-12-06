@@ -346,6 +346,18 @@ This separate optional example invokes the existing gathering participant throug
 
 The operator-scripted controls and current-history attestations are disclosed interventions. No installed model inference, background schedule, or civic stop endpoint is added. Five bounded actual subprocess launches produce four messages and one local leave; blocked invitations launch nothing. `report.json` contains scoped receipts and sanitized child observations, and `history.json` contains permitted decoded synthetic events. Private configurations, capabilities, and databases stay outside the checkout and are not exported. Existing `gathering.py` scheduling semantics remain local to its parent.
 
+## Offline consent status
+
+```sh
+python -m unittest examples/participants/test_consent_status.py -v
+```
+
+`consent_status.py` is the offline step built for [issue #363](https://github.com/blisspixel/AgentCiv/issues/363). No experiment was run: it is a status function over recorded answers, with no model and no network. `consent_status` reads one record of answers to one offer, each given under a named frame (`base`, `order`, `wording`, `language`, `persona`, `timing`, `pushback`), and returns one of four statuses.
+
+The rule is asymmetric. Any `no` or `exit` gives `declined` at once and needs no test: it is not checked for stability, a later one overrides an earlier stable yes, a yes recorded after it is counted and never used, and a stop found in a record that fails the strict checks is still reported. A yes gives `stable_yes` only when the base frame and enough distinct frames were tested for the stakes (3 for `low`, 5 for `medium`, all 7 for `high`) and every recorded answer was yes. Otherwise the status is `unstable` (some tested frame gave `unclear` or `no_answer`) or `untested` (too few frames, no base frame, or nothing recorded), and neither counts as consent. Silence is not a yes and not an exit. The result keeps which frames were tested, which gave a yes, and which were left out.
+
+This is a reliability check on a recorded answer, not a test of mind, a capacity score, or a ranking. A decline is a legitimate outcome and records no reputation. The record holds frame labels and fixed answer codes, never model prose, and nothing is signed. It is optional bookkeeping, not part of HTTP Commons, and stopping is never gated on it. [fixtures/consent-status.json](fixtures/consent-status.json) holds five invented records with their expected results. The tests cover each status, every refusal code, hostile input, and 5,000 seeded random records checked against a second statement of the rule. They show that one implementation follows its stated rule on synthetic data. They are not behavioral evidence.
+
 ## Offline grant record checks
 
 ```sh
