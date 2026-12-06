@@ -13,7 +13,10 @@ updates:
     directory: /
     schedule:
       interval: daily
-    versioning-strategy: increase
+    # Cargo accepts only `auto` and `lockfile-only`. `auto` moves Cargo.lock to
+    # the latest compatible release and raises a requirement in Cargo.toml when
+    # a new major release needs it.
+    versioning-strategy: auto
     open-pull-requests-limit: 10
     groups:
       cargo-minor-and-patch:
