@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -23,7 +23,8 @@ use crate::store::{
     SubmitError,
 };
 use crate::validate::{
-    collaboration_error, exact_integers, message_error, parse_unique_json, world_matches,
+    MAX_RECORD_DEPTH, collaboration_error, exact_integers, message_error, parse_unique_json,
+    within_depth, world_matches,
 };
 use crate::webfinger::{Offered, WEBFINGER_PATH};
 use crate::{Credential, Visibility};
@@ -77,7 +78,13 @@ pub fn router(app: App) -> Router {
         .route("/charter/sha256/{digest}", get(charter_version))
         .route("/changes", get(changes))
         .route("/checkpoint", get(checkpoint))
+        .fallback(not_found)
         .with_state(Arc::new(app))
+}
+
+/// Any path without a route gets the same problem document as the Python host.
+async fn not_found() -> Response {
+    problem(StatusCode::NOT_FOUND, "not_found", "Not found")
 }
 
 async fn discover(State(app): State<Arc<App>>) -> Response {
@@ -488,12 +495,13 @@ async fn collaborate(
 
 async fn events(
     State(app): State<Arc<App>>,
+    method: Method,
     headers: HeaderMap,
     uri: Uri,
     query: Result<Query<EventQuery>, QueryRejection>,
     body: Body,
 ) -> Response {
-    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+    let credential = match identify(&app, &headers, method.as_str(), &uri, body).await {
         Ok((credential, _)) => credential,
         Err(response) => return *response,
     };
@@ -528,12 +536,13 @@ async fn events(
 /// `events.changes`: the ordered change stream. Checks run in the same order as `/events`.
 async fn changes(
     State(app): State<Arc<App>>,
+    method: Method,
     headers: HeaderMap,
     uri: Uri,
     query: Result<Query<ChangeQuery>, QueryRejection>,
     body: Body,
 ) -> Response {
-    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+    let credential = match identify(&app, &headers, method.as_str(), &uri, body).await {
         Ok((credential, _)) => credential,
         Err(response) => return *response,
     };
@@ -608,12 +617,13 @@ pub struct CheckpointQuery {
 
 async fn checkpoint(
     State(app): State<Arc<App>>,
+    method: Method,
     headers: HeaderMap,
     uri: Uri,
     query: Result<Query<CheckpointQuery>, QueryRejection>,
     body: Body,
 ) -> Response {
-    let credential = match identify(&app, &headers, "GET", &uri, body).await {
+    let credential = match identify(&app, &headers, method.as_str(), &uri, body).await {
         Ok((credential, _)) => credential,
         Err(response) => return *response,
     };
@@ -700,7 +710,8 @@ fn reject(status: StatusCode, code: &'static str, title: &'static str) -> Submit
     }
 }
 
-/// Parse a request body, refusing duplicate keys and integers serde_json would round so stored fields stay exact.
+/// Parse a request body, refusing duplicate keys, integers serde_json would round, and
+/// nesting past [`MAX_RECORD_DEPTH`], so stored fields stay exact and every page stays readable.
 fn parse_request(bytes: &[u8]) -> Result<Value, SubmitRejection> {
     let malformed = || {
         reject(
@@ -710,7 +721,7 @@ fn parse_request(bytes: &[u8]) -> Result<Value, SubmitRejection> {
         )
     };
     let record = parse_unique_json(bytes).ok_or_else(malformed)?;
-    if !exact_integers(bytes) {
+    if !exact_integers(bytes) || !within_depth(&record, MAX_RECORD_DEPTH) {
         return Err(malformed());
     }
     Ok(record)
@@ -902,14 +913,50 @@ pub struct ChangeQuery {
     after: Option<String>,
 }
 
+/// Read a body within `limit`. Only a body over the limit is `413 payload_too_large`; a body
+/// whose framing is broken, such as a chunk size that is not hexadecimal, is
+/// `400 malformed_json`, as in the Python host.
 async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Box<Response>> {
-    match axum::body::to_bytes(body, limit).await {
-        Ok(bytes) => Ok(bytes.to_vec()),
-        Err(_) => Err(Box::new(problem(
+    match collect_body(body, limit).await {
+        Ok(bytes) => Ok(bytes),
+        Err(BodyError::TooLarge) => Err(Box::new(problem(
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload_too_large",
             "Body exceeds the published limit",
         ))),
+        Err(BodyError::Broken) => Err(Box::new(problem(
+            StatusCode::BAD_REQUEST,
+            "malformed_json",
+            "JSON could not be parsed",
+        ))),
+    }
+}
+
+enum BodyError {
+    TooLarge,
+    Broken,
+}
+
+async fn collect_body(mut body: Body, limit: usize) -> Result<Vec<u8>, BodyError> {
+    use axum::body::HttpBody;
+    if usize::try_from(body.size_hint().lower()).map_or(true, |declared| declared > limit) {
+        return Err(BodyError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    loop {
+        let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await;
+        match frame {
+            None => return Ok(bytes),
+            Some(Err(_)) => return Err(BodyError::Broken),
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    if data.len() > limit - bytes.len() {
+                        return Err(BodyError::TooLarge);
+                    }
+                    bytes.extend_from_slice(&data);
+                }
+            }
+        }
     }
 }
 

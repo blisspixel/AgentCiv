@@ -1532,10 +1532,10 @@ class PublicRunnerTest(unittest.TestCase):
         # room key history case are optional skips that say the extension was not tested,
         # and so are the 7 WebFinger cases; validate.py runs them.
         self.assertEqual(summary["skipped"], 47)
-        self.assertEqual(summary["passed"], 92)
+        self.assertEqual(summary["passed"], 93)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 139)
+        self.assertEqual(len(ids), 140)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1661,6 +1661,15 @@ def status_of(response: bytes) -> int:
     return int(response.split(b" ", 2)[1])
 
 
+def nesting(value: object) -> int:
+    """Levels of arrays and objects in `value`, counting `value` itself."""
+    if isinstance(value, list):
+        return 1 + max((nesting(item) for item in value), default=0)
+    if isinstance(value, dict):
+        return 1 + max((nesting(item) for item in value.values()), default=0)
+    return 0
+
+
 def chunked(*parts: bytes, extension: bytes = b"", trailer: bytes = b"") -> bytes:
     encoded = b"".join(f"{len(part):x}".encode() + extension + b"\r\n" + part + b"\r\n" for part in parts)
     return encoded + b"0\r\n" + trailer + b"\r\n"
@@ -1700,8 +1709,10 @@ class InputHardeningTests(unittest.TestCase):
         template = message("message:template", "agent:abc123").decode("utf-8")
         body = '"body": {"text": "hello"}'
         self.assertIn(body, template)
+        # A record may nest 64 levels: the record, `body`, and here 62 arrays. Each page wraps it
+        # up to five levels deeper, and a strict reader refuses past 128.
         values = ("NaN", "Infinity", "-Infinity", "1e400", "-1e999", "9" * 309, '"\\ud800"', "[" * 126 + "]" * 126,
-            "18446744073709551616", "-9223372036854775809", "123456789012345678901234567890")
+            "[" * 63 + "]" * 63, "18446744073709551616", "-9223372036854775809", "123456789012345678901234567890")
         refused = [template.replace(body, f'"body": {{"x": {value}}}').encode("utf-8") for value in values]
         refused.append(template.replace(body, '"body": {"text": "\xff"}').encode("latin-1"))
         refused.append(b"\xef\xbb\xbf" + template.encode("utf-8"))
@@ -1717,13 +1728,25 @@ class InputHardeningTests(unittest.TestCase):
         self.assertEqual((status, at(json_body(problem), "code")), (400, "malformed_json"))
         self.assertEqual(self.events(server), [])
         accepted_values = ("1e308", "18446744073709551615", "-9223372036854775808", '"\\ud83d\\ude00"',
-            "[" * 125 + "]" * 125)
+            "[" * 62 + "]" * 62)
         for number, value in enumerate(accepted_values):
             payload_text = template.replace(body, f'"body": {{"x": {value}}}').replace(
                 "message:template", f"message:ok-{number}")
             status, _, _ = request("POST", f"{server.origin}/submit", "writer-token-value", payload_text.encode("utf-8"))
             self.assertEqual(status, 200)
         self.assertEqual(len(self.events(server)), len(accepted_values))
+        self.assertEqual(host.MAX_RECORD_DEPTH, 64)
+        # Every page, including the change stream's deeper wrapper, stays within a strict
+        # reader's nesting limit.
+        for path in ("/events", "/changes"):
+            status, _, payload = request("GET", f"{server.origin}{path}", token="reader-token-value")
+            self.assertEqual(status, 200)
+            self.assertLessEqual(nesting(json.loads(payload)), 128)
+        deep = artifact_revision("artifact:deep", "agent:abc123", ["agent:abc123"])
+        deep["body"] = {"x": json.loads("[" * 63 + "]" * 63)}
+        status, _, problem = request("POST", f"{server.origin}/collaborate", "writer-token-value",
+            json.dumps(deep).encode("utf-8"))
+        self.assertEqual((status, at(json_body(problem), "code")), (400, "malformed_json"))
 
     def test_non_ascii_authorization_is_unauthenticated_and_tokens_compare_by_digest(self) -> None:
         server = self.start()
@@ -3390,6 +3413,86 @@ class WebFingerHttpTests(unittest.TestCase):
         self.assertIn(b" 400 ", status_of(b"resource=\xff"))
         # The world id written with raw bytes that are valid UTF-8 still names this world.
         self.assertIn(b" 200 ", status_of(b"resource=civ:local"))
+
+
+class ResourceHardeningTests(HostDirectoryCase):
+    """Storage files private to the operating-system user, bounded connections, and quiet
+    handling of callers that leave before their answer (review of 2026-12-05)."""
+
+    @unittest.skipIf(os.name != "posix", "file modes are a Unix control")
+    def test_new_storage_is_private_and_an_existing_file_keeps_its_mode(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            # This host requires the directory to exist; the operator chooses its mode.
+            (directory / "private").mkdir(mode=0o755)
+            (directory / "private").chmod(0o755)
+            settings = replace(config(directory, visibility="sender_only"),
+                               database_path=directory / "private" / "world.sqlite")
+            server = self.track(host.start_server(settings))
+            # The host closes its connection after each request, which removes the write-ahead
+            # files; an open reader keeps them so their mode can be read.
+            reader = sqlite3.connect(settings.database_path)
+            self.addCleanup(reader.close)
+            reader.execute("SELECT COUNT(*) FROM events").fetchall()
+            status, _, _ = request("POST", f"{server.origin}/submit", "writer-token-value",
+                                   message("message:private", "agent:abc123"))
+            self.assertEqual(status, 200)
+            self.assertEqual((directory / "private").stat().st_mode & 0o777, 0o755)
+            for name in ("world.sqlite", "world.sqlite-wal", "world.sqlite-shm"):
+                with self.subTest(name=name):
+                    self.assertEqual((directory / "private" / name).stat().st_mode & 0o777, 0o600)
+            reader.close()
+            shared = directory / "shared.sqlite"
+            shared.touch()
+            shared.chmod(0o640)
+            self.track(host.start_server(replace(config(directory), database_path=shared)))
+            self.assertEqual(shared.stat().st_mode & 0o777, 0o640)
+
+    def test_connections_past_the_slot_count_wait_and_stopping_does_not(self) -> None:
+        with self.storage() as temporary, mock.patch.object(host.CommonsServer, "connection_slots", 2):
+            server = self.track(host.start_server(config(Path(temporary))))
+            address = (str(server.server_address[0]), int(server.server_address[1]))
+            held = []
+            for _ in range(2):
+                connection = socket.create_connection(address, timeout=REQUEST_TIMEOUT_SECONDS)
+                connection.sendall(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                held.append(connection)
+            time.sleep(0.2)
+            waiting = socket.create_connection(address, timeout=0.3)
+            waiting.sendall(b"GET /.well-known/agentciv HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            with self.assertRaises(TimeoutError):
+                waiting.recv(16)
+            held.pop().close()
+            waiting.settimeout(REQUEST_TIMEOUT_SECONDS)
+            self.assertTrue(waiting.recv(16).startswith(b"HTTP/1.1 200"))
+            waiting.close()
+            # A connection still waiting for a slot does not hold up a stop.
+            queued = socket.create_connection(address, timeout=REQUEST_TIMEOUT_SECONDS)
+            queued.sendall(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            late = socket.create_connection(address, timeout=REQUEST_TIMEOUT_SECONDS)
+            time.sleep(0.2)
+            started = time.monotonic()
+            server.shutdown()
+            self.assertLess(time.monotonic() - started, 5)
+            for connection in (*held, queued, late):
+                connection.close()
+
+    def test_a_caller_that_leaves_early_writes_no_traceback(self) -> None:
+        with self.storage() as temporary:
+            server = self.track(host.start_server(config(Path(temporary))))
+            for error in (BrokenPipeError(), ConnectionResetError(), ConnectionAbortedError(), TimeoutError()):
+                with self.subTest(error=type(error).__name__), mock.patch("sys.stderr") as stderr:
+                    try:
+                        raise error
+                    except OSError:
+                        server.handle_error(mock.Mock(), ("127.0.0.1", 1))
+                    stderr.write.assert_not_called()
+            with mock.patch("sys.stderr") as stderr:
+                try:
+                    raise ValueError("unexpected")
+                except ValueError:
+                    server.handle_error(mock.Mock(), ("127.0.0.1", 1))
+                stderr.write.assert_called()
 
 
 if __name__ == "__main__":

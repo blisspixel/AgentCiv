@@ -2,6 +2,7 @@
 //! the profile is fully proven until the public conformance cases pass.
 
 mod http;
+pub mod listener;
 pub mod merkle;
 pub mod mls_relay;
 pub mod mls_relay_http;
@@ -25,6 +26,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
+use crate::listener::{BoundedListener, ConnectionLimits, DEFAULT_LIMITS};
 use crate::peers::{
     Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers, ServedRotations,
 };
@@ -366,6 +368,7 @@ pub async fn serve(config: HostConfig) -> Result<(), HostError> {
         );
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
+    let listener = BoundedListener::new(listener, DEFAULT_LIMITS);
     axum::serve(listener, router(app))
         .await
         .map_err(|error| HostError::Bind(error.to_string()))
@@ -388,6 +391,15 @@ pub async fn start_test_host(config: HostConfig) -> Result<TestHost, HostError> 
     start_host(config, &[], peers::system_clock()).await
 }
 
+/// Start a test host whose listener applies `limits` instead of the defaults.
+#[cfg(test)]
+async fn start_test_host_with_limits(
+    config: HostConfig,
+    limits: ConnectionLimits,
+) -> Result<TestHost, HostError> {
+    launch(config, &[], peers::system_clock(), limits).await
+}
+
 /// Start a test host as if the algorithms in `forced` had failed their startup
 /// self-test, reading time from `clock`. Tests use it to check that a failed
 /// algorithm is neither advertised nor accepted, and to move time past a peer
@@ -397,9 +409,19 @@ async fn start_host(
     forced: &[SignatureAlg],
     clock: Clock,
 ) -> Result<TestHost, HostError> {
+    launch(config, forced, clock, DEFAULT_LIMITS).await
+}
+
+async fn launch(
+    config: HostConfig,
+    forced: &[SignatureAlg],
+    clock: Clock,
+    limits: ConnectionLimits,
+) -> Result<TestHost, HostError> {
     let (listener, app, local) = bind(config, forced, clock).await?;
     let discovery = format!("{local}/.well-known/agentciv");
     let (shutdown, signal) = oneshot::channel();
+    let listener = BoundedListener::new(listener, limits);
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(app))
             .with_graceful_shutdown(async move {
@@ -647,6 +669,8 @@ mod charter_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 mod citation_tests;
+#[cfg(test)]
+mod hardening_tests;
 #[cfg(test)]
 mod peers_http_tests;
 #[cfg(test)]

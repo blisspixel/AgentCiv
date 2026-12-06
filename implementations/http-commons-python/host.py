@@ -19,6 +19,7 @@ import hmac
 import ipaddress
 import json
 import math
+import os
 import re
 import secrets
 import socket
@@ -48,6 +49,11 @@ PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
 # Container nesting the Rust host's serde_json parser accepts; deeper bodies are malformed.
 MAX_JSON_DEPTH = 127
+# The deepest nesting a submitted record may use, counting the record object as level 1. An
+# event wraps the record two levels deeper, an event page four, and a change page five, and a
+# strict reader such as serde_json refuses past 128 levels. Records that parsed at 127 levels
+# were recorded before and made every later page holding them unreadable to such a reader.
+MAX_RECORD_DEPTH = 64
 MAX_CHUNK_LINE = 1024
 
 REASONS = {
@@ -2396,7 +2402,7 @@ def _unique_object_pairs(pairs: list[tuple[str, object]]) -> JsonObject:
     return result
 
 
-def _well_formed(value: object, depth: int) -> bool:
+def _well_formed(value: object, depth: int, limit: int = MAX_JSON_DEPTH) -> bool:
     if isinstance(value, str):
         try:
             value.encode("utf-8")
@@ -2404,10 +2410,11 @@ def _well_formed(value: object, depth: int) -> bool:
             return False
         return True
     if isinstance(value, list):
-        return depth <= MAX_JSON_DEPTH and all(_well_formed(item, depth + 1) for item in value)
+        return depth <= limit and all(_well_formed(item, depth + 1, limit) for item in value)
     if isinstance(value, dict):
-        return depth <= MAX_JSON_DEPTH and all(
-            _well_formed(key, depth) and _well_formed(item, depth + 1) for key, item in value.items()
+        return depth <= limit and all(
+            _well_formed(key, depth, limit) and _well_formed(item, depth + 1, limit)
+            for key, item in value.items()
         )
     return True
 
@@ -2416,8 +2423,8 @@ def parse_request_json(body: bytes) -> object:
     """Parse a request body as strict UTF-8 JSON that every in-repository host accepts alike.
 
     Duplicate object keys, non-finite or out-of-range numbers, NaN-style literals, lone
-    surrogates, and nesting deeper than the Rust host allows are malformed, so no stored
-    event can later make a strict reader fail on an event page.
+    surrogates, and nesting deeper than MAX_RECORD_DEPTH are malformed, so no stored event can
+    later make a strict reader fail on an event or change page.
     """
     try:
         value: object = json.loads(
@@ -2429,7 +2436,7 @@ def parse_request_json(body: bytes) -> object:
         )
     except (ValueError, OverflowError, RecursionError):
         raise MalformedJson from None
-    if not _well_formed(value, 1):
+    if not _well_formed(value, 1, MAX_RECORD_DEPTH):
         raise MalformedJson
     return value
 
@@ -2490,9 +2497,27 @@ def visible_to(visibility: str, principal: str, actor: str, message: JsonObject)
     return any(recipient == principal for recipient in recipients)
 
 
+def create_private_database(path: Path) -> None:
+    """Create a missing database file readable and writable by its owner only.
+
+    A world's database holds every recorded body, including `sender_only` and `addressed`
+    messages, and the exact request bytes kept for retries. SQLite gives its `-wal` and `-shm`
+    files the database file's mode. An existing file keeps the mode its operator chose. On
+    Windows the mode is not an access control; the file inherits its directory's rules.
+    """
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    except OSError as error:
+        raise StorageFailure from error
+    os.close(descriptor)
+
+
 class Store:
     def __init__(self, config: HostConfig) -> None:
         self.config = config
+        create_private_database(config.database_path)
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
         self._sync_policy()
@@ -3609,6 +3634,12 @@ class CommonsServer(ThreadingHTTPServer):
     # Closing the host must drain handlers before callers remove or reopen its database.
     daemon_threads = False
     allow_reuse_address = True
+    # At most this many connections are served at once, as in the Rust host. A connection past
+    # it is not taken from the listen backlog until one ends, so a caller holding sockets open
+    # cannot exhaust this process's threads or file descriptors. A request that stops arriving
+    # is still closed by the handler's ten-second socket timeout; a caller that keeps sending a
+    # byte now and then holds its slot. This is a resource bound, not rate limiting.
+    connection_slots = 128
     config: HostConfig
     store: Store
     # The advertised origin: the configured public origin, or the loopback listening origin.
@@ -3638,6 +3669,8 @@ class CommonsServer(ThreadingHTTPServer):
     def __init__(self, config: HostConfig, store: Store) -> None:
         if ":" in config.listen[0]:
             self.address_family = socket.AF_INET6
+        self._slots = threading.BoundedSemaphore(self.connection_slots)
+        self._stopping = threading.Event()
         super().__init__(config.listen, Handler)
         self.config = config
         self.store = store
@@ -3685,6 +3718,35 @@ class CommonsServer(ThreadingHTTPServer):
         except StorageFailure:
             self.server_close()
             raise
+
+    def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
+        """Wait for a free slot before serving, but never past a stop."""
+        while not self._slots.acquire(timeout=0.1):
+            if self._stopping.is_set():
+                self.shutdown_request(request)
+                return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def shutdown(self) -> None:
+        self._stopping.set()
+        super().shutdown()
+
+    def handle_error(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
+        """A caller that left or stalled before its answer is ordinary; anything else is a defect
+        and keeps the standard report on standard error. No request content is printed."""
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
     def live_peers(self) -> tuple[ServedPeers, int] | None:
         """The peer list and the seconds it stays valid, or None when no list is configured

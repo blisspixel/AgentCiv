@@ -17,6 +17,54 @@ pub(super) fn base(
         "submit.content_is_data",
         content_is_data(client, world, events, submit, writer, reader),
     ));
+    cases.push(result_case(
+        "submit.nesting_readable",
+        nesting_readable(client, world, events, submit, writer),
+    ));
+}
+
+/// Arrays nested inside `body` so the whole message nests 127 levels. serde_json, like other
+/// strict readers, refuses input nested past 128 levels, and a page wraps a record at least
+/// four levels deeper, so such a record cannot be served readably.
+const DEEP_RECORD_ARRAYS: usize = 125;
+
+/// A host may refuse a deeply nested record with `400 malformed_json`, or record it, but a
+/// recorded record must not make the history unreadable to a strict reader.
+fn nesting_readable(
+    client: &Client,
+    world: &Value,
+    events: &Url,
+    submit: &Url,
+    writer: Party<'_>,
+) -> Result<(), String> {
+    let world_id = world["id"].as_str().ok_or("world id missing")?;
+    let id = "message:deep-nesting";
+    let mut message = seed(world_id, writer.principal, false, id);
+    message["body"] = json!({"text": "Nested data.", "nested": "NESTED"});
+    let nested = format!(
+        "{}{}",
+        "[".repeat(DEEP_RECORD_ARRAYS),
+        "]".repeat(DEEP_RECORD_ARRAYS)
+    );
+    let bytes = message
+        .to_string()
+        .replacen("\"NESTED\"", &nested, 1)
+        .into_bytes();
+    let response = post(
+        client,
+        submit,
+        Some(writer.token),
+        "application/json",
+        &bytes,
+    )?;
+    if response.status() == StatusCode::BAD_REQUEST {
+        expect_problem(response, StatusCode::BAD_REQUEST, "malformed_json")?;
+    } else {
+        check_receipt(response, world_id, id)?;
+    }
+    read_complete_history(client, events, world_id, writer.token)
+        .map(|_| ())
+        .map_err(|error| format!("history unreadable after a nested record: {error}"))
 }
 
 pub(super) fn collaboration(

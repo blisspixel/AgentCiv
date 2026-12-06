@@ -21,6 +21,7 @@ mod charter;
 pub use charter::MAX_CHARTER_BYTES;
 mod nonces;
 mod operator;
+pub(crate) mod private;
 mod room_keys;
 pub use room_keys::RotationLink;
 
@@ -106,11 +107,7 @@ impl Store {
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
     ) -> Result<Self, StoreError> {
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|_| StoreError::Storage)?;
-        }
+        private::prepare_database_path(path).map_err(|_| StoreError::Storage)?;
         let conn = Connection::open(path).map_err(|_| StoreError::Storage)?;
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(|_| StoreError::Storage)?;
