@@ -55,7 +55,17 @@ case "$url" in
     *) exit 91 ;;
 esac
 SCRIPT
-chmod 755 "$scratch/commands/uname" "$scratch/commands/curl"
+# Copies into a staging directory fail on request, as a full volume would make them.
+real_cp=$(command -v cp)
+export AGENTCIV_TEST_REAL_CP="$real_cp"
+cat > "$scratch/commands/cp" <<'SCRIPT'
+#!/bin/sh
+for argument in "$@"; do
+    case "$argument" in */versions/.stage.*) [ "${AGENTCIV_TEST_STAGE_FAIL:-no}" = no ] || exit 1 ;; esac
+done
+exec "$AGENTCIV_TEST_REAL_CP" "$@"
+SCRIPT
+chmod 755 "$scratch/commands/uname" "$scratch/commands/curl" "$scratch/commands/cp"
 PATH=$scratch/commands:$PATH
 export PATH
 digest() {
@@ -288,7 +298,23 @@ reject --prefix "$scratch/conflict" --pre --from-source
 reject --prefix "$scratch/conflict" --pre --version v0.1.0
 reject --prefix "$scratch/conflict" --from-source --rollback
 [ ! -e "$scratch/conflict" ]
-# A legacy failed-install skeleton can be removed, retaining unknown files.
+# A copy that fails while staging leaves no staging directory behind: a first install
+# removes its skeleton, and an existing install keeps only its owned versions.
+AGENTCIV_TEST_STAGE_FAIL=yes
+export AGENTCIV_TEST_STAGE_FAIL
+reject --prefix "$scratch/stage-failure"
+[ ! -e "$scratch/stage-failure" ]
+unset AGENTCIV_TEST_STAGE_FAIL
+run --prefix "$scratch/stage-failure"
+AGENTCIV_TEST_STAGE_FAIL=yes
+export AGENTCIV_TEST_STAGE_FAIL
+reject --prefix "$scratch/stage-failure" --version v0.2.0
+[ "$(cat "$scratch/stage-failure/current")" = v0.1.0 ]
+[ "$(ls -A "$scratch/stage-failure/versions")" = v0.1.0 ]
+[ ! -e "$scratch/stage-failure/.install-lock" ]
+unset AGENTCIV_TEST_STAGE_FAIL
+run --prefix "$scratch/stage-failure" --uninstall
+[ ! -e "$scratch/stage-failure" ]
 mkdir -p "$scratch/legacy/bin" "$scratch/legacy/versions"
 printf '%s\n' agentciv-install/1 > "$scratch/legacy/state"
 : > "$scratch/legacy/owned.sha256"

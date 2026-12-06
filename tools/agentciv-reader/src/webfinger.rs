@@ -50,8 +50,9 @@ fn contains_control_chars(value: &Value) -> bool {
     }
 }
 
+/// A port as decimal digits only, with no sign and no leading zero.
 fn parse_port(raw: &str) -> Option<u16> {
-    if raw.is_empty() || raw.starts_with('0') {
+    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     raw.parse::<u16>().ok().filter(|&port| port > 0)
@@ -145,11 +146,26 @@ fn extract_host_from_authority(authority: &str) -> Option<HostKind<'_>> {
     Some(HostKind::Domain(host))
 }
 
+/// Whether a URL parser reads this label as an IPv4 number: decimal digits, or `0x` followed
+/// by hexadecimal digits or by nothing. A bare `0x` is the number zero, so `10.5.0x` is the
+/// address 10.5.0.0.
 fn is_numeric_or_hex_label(label: &str) -> bool {
     label.bytes().all(|b| b.is_ascii_digit())
-        || (label.starts_with("0x")
-            && label.len() > 2
-            && label[2..].bytes().all(|b| b.is_ascii_hexdigit()))
+        || label
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// One DNS label: letters, digits, and hyphens, not starting or ending with a hyphen. A
+/// percent sign, a backslash, an underscore, or a character outside ASCII is refused, so no
+/// decoding or mapping step can turn the name into an address.
+fn is_dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 fn is_valid_public_dns_host(host: &str) -> bool {
@@ -159,7 +175,7 @@ fn is_valid_public_dns_host(host: &str) -> bool {
     }
     let trimmed = lower.strip_suffix('.').unwrap_or(&lower);
     let labels: Vec<&str> = trimmed.split('.').collect();
-    if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) {
+    if trimmed.len() > 253 || labels.len() < 2 || !labels.iter().all(|label| is_dns_label(label)) {
         return false;
     }
     if labels.iter().all(|label| is_numeric_or_hex_label(label)) {
@@ -198,12 +214,30 @@ fn validate_agentciv_url(uri: &str) -> bool {
         return matches!(
             host,
             HostKind::Ipv4(Ipv4Addr::LOCALHOST) | HostKind::Ipv6(Ipv6Addr::LOCALHOST)
-        );
+        ) && url_parser_agrees(uri, &host);
     }
-    match host {
+    let allowed = match host {
         HostKind::Ipv4(ip) => is_allowed_ipv4(ip),
         HostKind::Ipv6(ip) => is_allowed_ipv6(ip),
         HostKind::Domain(domain) => is_valid_public_dns_host(domain),
+    };
+    allowed && url_parser_agrees(uri, &host)
+}
+
+/// Whether a WHATWG URL parser, the kind an HTTP client uses, reads the same host from `uri`
+/// as the checks above did. A URL the parser refuses, or one where it finds another host
+/// (an address where a name was read, or a different address), is not accepted.
+fn url_parser_agrees(uri: &str, host: &HostKind<'_>) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(uri) else {
+        return false;
+    };
+    let literal = |text: String| parsed.domain().is_none() && parsed.host_str() == Some(&text);
+    match host {
+        HostKind::Ipv4(expected) => literal(expected.to_string()),
+        HostKind::Ipv6(expected) => literal(format!("[{expected}]")),
+        HostKind::Domain(expected) => {
+            parsed.domain() == Some(expected.to_ascii_lowercase().as_str())
+        }
     }
 }
 
@@ -337,4 +371,74 @@ pub fn inspect_webfinger_file(path: &Path) -> Result<Value> {
     }
     let raw = String::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?;
     inspect_webfinger_json(&raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_parser_reads_a_bare_hex_prefix_as_zero() {
+        // The reason `0x` counts as a number here: this is the address 10.5.0.0.
+        let parsed = reqwest::Url::parse("https://10.5.0x/").unwrap();
+        assert_eq!(parsed.host_str(), Some("10.5.0.0"));
+        assert!(parsed.domain().is_none());
+        assert!(is_numeric_or_hex_label("0x"));
+        assert!(is_numeric_or_hex_label("0x7f"));
+        assert!(is_numeric_or_hex_label("127"));
+        assert!(!is_numeric_or_hex_label("0xg"));
+        assert!(!is_numeric_or_hex_label("org"));
+    }
+
+    #[test]
+    fn ports_are_unsigned_decimal_without_leading_zero() {
+        assert_eq!(parse_port("443"), Some(443));
+        assert_eq!(parse_port("65535"), Some(65535));
+        for bad in ["", "0", "0443", "+443", "-1", "65536", "44 3", "4e2"] {
+            assert_eq!(parse_port(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_url_check_itself_refuses_each_ambiguous_host() {
+        // Checked below the schema, so the refusal does not depend on its `uri` format.
+        for accepted in [
+            "https://commons.example.org/.well-known/agentciv",
+            "https://Commons.Example.ORG:8443/.well-known/agentciv",
+            "https://commons.example.org./.well-known/agentciv",
+            "https://93.184.216.34:443/.well-known/agentciv",
+            "https://[2001:4860:4860::8888]/.well-known/agentciv",
+            "https://127.0.0.1/.well-known/agentciv",
+            "http://127.0.0.1:8080/.well-known/agentciv",
+            "http://[::1]:8080/.well-known/agentciv",
+        ] {
+            assert!(validate_agentciv_url(accepted), "{accepted}");
+        }
+        for refused in [
+            "https://10.5.0x/.well-known/agentciv",
+            "https://192.168.0X/.well-known/agentciv",
+            "https://10.1.0x./.well-known/agentciv",
+            "https://169.254.0x/.well-known/agentciv",
+            "https://127.0.0.%32/.well-known/agentciv",
+            "https://10.0.0.%31/.well-known/agentciv",
+            "https://%31%30.0.0.1/.well-known/agentciv",
+            "https://10.0.0.1\\.example.org/.well-known/agentciv",
+            "https://\u{ff11}\u{ff10}.0.0.1/.well-known/agentciv",
+            "https://10\u{3002}0\u{3002}0\u{3002}1/.well-known/agentciv",
+            "https://example.\u{ff4f}rg/.well-known/agentciv",
+            "https://commons.example.org:+443/.well-known/agentciv",
+            "https://[::1]:+443/.well-known/agentciv",
+            "https://commons_example.org/.well-known/agentciv",
+            "https://-commons.example.org/.well-known/agentciv",
+            "https://commons-.example.org/.well-known/agentciv",
+            "https://commons..example.org/.well-known/agentciv",
+            "http://127.0.0.1:+80/.well-known/agentciv",
+        ] {
+            assert!(!validate_agentciv_url(refused), "{refused}");
+        }
+        let long_label = format!("https://{}.example.org/", "a".repeat(64));
+        assert!(!validate_agentciv_url(&long_label));
+        let long_name = format!("https://{}example.org/", "a.".repeat(125));
+        assert!(!validate_agentciv_url(&long_name));
+    }
 }
