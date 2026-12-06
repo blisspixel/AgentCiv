@@ -1,0 +1,54 @@
+# Research library (drafts)
+
+This directory holds source-pinned question dossiers for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314). It is a plain Markdown collection in the repository. It is not part of the website. The static site builder does not read it, and nothing here is on the site's publication allowlist.
+
+A dossier starts from a question. It records what was observed, what named sources argue on more than one side, what is only a scenario, and what would change the assessment. It is not an official position, and it makes no claim that any participant is conscious.
+
+## Entries
+
+| Dossier | Question | Status | Evidence state | Written | Reviewed |
+| --- | --- | --- | --- | --- | --- |
+| [When a participant asks to leave](when-a-participant-asks-to-leave.md) | What should a world do when a participant asks to leave? | `draft-unreviewed` | One local mechanism observed; positions disputed; scenario only | 2026-12-05 | Not yet |
+
+Statuses:
+
+- `draft-unreviewed`: written by one author and not checked by anyone else. Not for publication.
+- `reviewed`: a fresh reader and a reviewer have completed the steps below. Still not published.
+- `published`: explicitly added to the site allowlist and deployed through the separate owner-gated release. No entry has this status.
+
+## Before a dossier can be published
+
+These are later steps. None of them has been done for any entry.
+
+1. **Fresh-reader proof.** Someone who did not write the dossier, working offline with only the packet, answers the dossier's "Fresh reader questions". A missing answer, a guess, or a mismatch is a failure. The packet carries no separate answer key.
+2. **Review.** A reviewer who is not the author checks each quotation and locator against its source, checks the copying scope, and records the date. Status moves to `reviewed`.
+3. **Allowlist.** A separate change adds the reviewed entry to the website build and its allowlist, generates the HTML page and its Markdown twin from the same approved source, and moves the status to `published`.
+4. **Owner-gated deploy.** Deployment follows the existing live release gate. A passing build is not a deployment.
+
+## What may be in a dossier
+
+- Short quotations for comment, with a link and a locator. No scraped copies of a source.
+- Repository text and synthetic fixtures under their stated copying conditions.
+- No participant transcripts, no private notes, no material without copying permission, and no model outputs withheld under a study's conditions. The [publication practice](../PUBLICATION_AND_RESEARCH.md) applies.
+- A source that was not opened is listed as not verified and is not counted as support.
+- An absent or withheld source is not evidence of agreement, disagreement, or consent.
+
+## Keeping working material out
+
+Working notes and withheld sources stay in the gitignored `.agents/` directory or outside the repository. Each such file carries the withheld-material marker on a line of its own. The marker is the constant `WITHHELD_MARKER` in [the library check](../../tools/agentciv-checks/src/library.rs); it is not written out here because the check refuses any file in this directory that contains it.
+
+`cargo run --locked -p agentciv-checks` enforces three things:
+
+- every dossier in this directory has exactly one row in the table above, with exactly one status;
+- no file in this directory contains the withheld-material marker;
+- no website source file (`website/` or the directory builder's sources) references a dossier whose status is not `published`.
+
+That check is a floor. It cannot detect prose copied without its marker. The manual part of the review is:
+
+- [ ] Search the dossier and this index for a distinctive phrase from each private note and each withheld source. Expect no match.
+- [ ] Confirm no withheld source appears in the dossier's source register, its "not verified" list, or this index, by title or by description.
+- [ ] Confirm the dossier does not count a withheld or unopened source as support, disagreement, or consent.
+- [ ] Confirm every quotation is short, attributed, and linked, and that no participant transcript is present.
+- [ ] Confirm the generated site, its Markdown, and the deployment bundle contain no unpublished entry.
+
+For the first draft, the author ran the first check with one private note and one synthetic restricted source record held outside this directory. Neither appears here. That is the author's own check and does not replace the review.
