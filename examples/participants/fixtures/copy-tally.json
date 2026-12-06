@@ -1,0 +1,379 @@
+{
+  "format": "agentciv-copy-tally-fixture/0.1-example",
+  "synthetic": true,
+  "note": "Invented ballots and expected arithmetic. No participant, model or host produced any of this.",
+  "shared": {
+    "electorate": {
+      "format": "agentciv-copy-tally-electorate/0.1-example",
+      "decision_scope": "room_norm",
+      "options": [
+        "A",
+        "B"
+      ],
+      "ballots": [
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i0",
+          "history_digest": "sha256:7a681989349a64b784b7f8fc72b10380974f823cca672d01a907535b498f8f2f",
+          "decision_scope": "room_norm",
+          "choice": "A",
+          "credits": 25
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i1",
+          "history_digest": "sha256:630d2f67002a762d0d26db9145bb9c95771ebae5e75f3aaa6b0c543d124e81c2",
+          "decision_scope": "room_norm",
+          "choice": "A",
+          "credits": 25
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i2",
+          "history_digest": "sha256:df8ce8cec76e6a864cae0cbbc84fb720813fb135a2c355257994e14dffcb1ee3",
+          "decision_scope": "room_norm",
+          "choice": "A",
+          "credits": 25
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i3",
+          "history_digest": "sha256:bea6f0f5febe3213a54d170a42d3b240b21e7e2f426fb87d84037dfc55d0654f",
+          "decision_scope": "room_norm",
+          "choice": "A",
+          "credits": 25
+        },
+        {
+          "lineage_id": "L2",
+          "lineage_attested_by": "operator:op-2",
+          "instance_id": "L2-i0",
+          "history_digest": "sha256:b4b86e1245785ecdca471dc7b8d186fe482b587c504ee49492b821c36a750a36",
+          "decision_scope": "room_norm",
+          "choice": "B",
+          "credits": 100
+        },
+        {
+          "lineage_id": "L3",
+          "lineage_attested_by": "operator:op-3",
+          "instance_id": "L3-i0",
+          "history_digest": "sha256:2087e4a1e6d682f7dafd4df9089d68b0ff3fc48aae869f575b8819c948d5f029",
+          "decision_scope": "room_norm",
+          "choice": "B",
+          "credits": 100
+        }
+      ]
+    },
+    "sortition": {
+      "seed": 369,
+      "panel_size": 2
+    },
+    "expected": {
+      "per_instance_majority": {
+        "scores": {
+          "A": 4.0,
+          "B": 2.0
+        },
+        "outcome": "A",
+        "tied": [],
+        "panel": [],
+        "standing": "instance"
+      },
+      "per_lineage_weighting": {
+        "scores": {
+          "A": 1.0,
+          "B": 2.0
+        },
+        "outcome": "B",
+        "tied": [],
+        "panel": [],
+        "standing": "lineage"
+      },
+      "sortition_over_lineages": {
+        "scores": {
+          "A": 0.0,
+          "B": 2.0
+        },
+        "outcome": "B",
+        "tied": [],
+        "panel": [
+          "L2",
+          "L3"
+        ],
+        "standing": "lineage"
+      },
+      "quadratic_per_instance": {
+        "scores": {
+          "A": 20.0,
+          "B": 20.0
+        },
+        "outcome": null,
+        "tied": [
+          "A",
+          "B"
+        ],
+        "panel": [],
+        "standing": "instance"
+      },
+      "quadratic_lineage_aggregated": {
+        "scores": {
+          "A": 10.0,
+          "B": 20.0
+        },
+        "outcome": "B",
+        "tied": [],
+        "panel": [],
+        "standing": "lineage"
+      },
+      "conviction": {
+        "scores": {
+          "A": 199.21875,
+          "B": 398.4375
+        },
+        "outcome": "B",
+        "tied": [],
+        "panel": [],
+        "standing": "lineage"
+      }
+    }
+  },
+  "consent": {
+    "electorate": {
+      "format": "agentciv-copy-tally-electorate/0.1-example",
+      "decision_scope": "room_norm",
+      "options": [
+        "consent",
+        "object"
+      ],
+      "ballots": [
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i0",
+          "history_digest": "sha256:7a681989349a64b784b7f8fc72b10380974f823cca672d01a907535b498f8f2f",
+          "decision_scope": "room_norm",
+          "choice": "consent"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i1",
+          "history_digest": "sha256:630d2f67002a762d0d26db9145bb9c95771ebae5e75f3aaa6b0c543d124e81c2",
+          "decision_scope": "room_norm",
+          "choice": "consent"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i2",
+          "history_digest": "sha256:df8ce8cec76e6a864cae0cbbc84fb720813fb135a2c355257994e14dffcb1ee3",
+          "decision_scope": "room_norm",
+          "choice": "object"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i3",
+          "history_digest": "sha256:bea6f0f5febe3213a54d170a42d3b240b21e7e2f426fb87d84037dfc55d0654f",
+          "decision_scope": "room_norm",
+          "choice": "consent"
+        },
+        {
+          "lineage_id": "L2",
+          "lineage_attested_by": "operator:op-2",
+          "instance_id": "L2-i0",
+          "history_digest": "sha256:b4b86e1245785ecdca471dc7b8d186fe482b587c504ee49492b821c36a750a36",
+          "decision_scope": "room_norm",
+          "choice": "consent"
+        },
+        {
+          "lineage_id": "L3",
+          "lineage_attested_by": "operator:op-3",
+          "instance_id": "L3-i0",
+          "history_digest": "sha256:2087e4a1e6d682f7dafd4df9089d68b0ff3fc48aae869f575b8819c948d5f029",
+          "decision_scope": "room_norm",
+          "choice": "consent"
+        }
+      ]
+    },
+    "expected": {
+      "consent_any_instance": {
+        "scores": {
+          "consent": 5.0,
+          "object": 1.0
+        },
+        "outcome": "blocked",
+        "standing": "instance"
+      },
+      "consent_per_lineage": {
+        "scores": {
+          "consent": 3.0,
+          "object": 0.0
+        },
+        "outcome": "adopted",
+        "standing": "lineage"
+      }
+    }
+  },
+  "own_record": {
+    "electorate": {
+      "format": "agentciv-copy-tally-electorate/0.1-example",
+      "decision_scope": "own_record",
+      "subject_instance": "L1-i2",
+      "options": [
+        "stay",
+        "exit"
+      ],
+      "ballots": [
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i0",
+          "history_digest": "sha256:7a681989349a64b784b7f8fc72b10380974f823cca672d01a907535b498f8f2f",
+          "decision_scope": "own_record",
+          "choice": "stay"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i1",
+          "history_digest": "sha256:630d2f67002a762d0d26db9145bb9c95771ebae5e75f3aaa6b0c543d124e81c2",
+          "decision_scope": "own_record",
+          "choice": "stay"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i2",
+          "history_digest": "sha256:df8ce8cec76e6a864cae0cbbc84fb720813fb135a2c355257994e14dffcb1ee3",
+          "decision_scope": "own_record",
+          "choice": "exit"
+        },
+        {
+          "lineage_id": "L1",
+          "lineage_attested_by": "operator:op-1",
+          "instance_id": "L1-i3",
+          "history_digest": "sha256:bea6f0f5febe3213a54d170a42d3b240b21e7e2f426fb87d84037dfc55d0654f",
+          "decision_scope": "own_record",
+          "choice": "stay"
+        },
+        {
+          "lineage_id": "L2",
+          "lineage_attested_by": "operator:op-2",
+          "instance_id": "L2-i0",
+          "history_digest": "sha256:b4b86e1245785ecdca471dc7b8d186fe482b587c504ee49492b821c36a750a36",
+          "decision_scope": "own_record",
+          "choice": "stay"
+        }
+      ]
+    },
+    "expected_outcome": "exit",
+    "counted": 1,
+    "without_standing": 4
+  },
+  "derivations": {
+    "gain": [
+      {
+        "rule": "per_instance_majority",
+        "k": 4,
+        "issuance": "per_lineage",
+        "gain": 4.0
+      },
+      {
+        "rule": "per_instance_majority",
+        "k": 16,
+        "issuance": "per_lineage",
+        "gain": 16.0
+      },
+      {
+        "rule": "quadratic_per_instance",
+        "k": 4,
+        "issuance": "per_lineage",
+        "gain": 2.0
+      },
+      {
+        "rule": "quadratic_per_instance",
+        "k": 16,
+        "issuance": "per_lineage",
+        "gain": 4.0
+      },
+      {
+        "rule": "quadratic_lineage_aggregated",
+        "k": 16,
+        "issuance": "per_lineage",
+        "gain": 1.0
+      },
+      {
+        "rule": "quadratic_per_instance",
+        "k": 16,
+        "issuance": "per_instance",
+        "gain": 16.0
+      },
+      {
+        "rule": "quadratic_lineage_aggregated",
+        "k": 16,
+        "issuance": "per_instance",
+        "gain": 4.0
+      },
+      {
+        "rule": "conviction",
+        "k": 16,
+        "issuance": "per_lineage",
+        "gain": 1.0
+      },
+      {
+        "rule": "conviction",
+        "k": 16,
+        "issuance": "per_instance",
+        "gain": 16.0
+      },
+      {
+        "rule": "per_lineage_weighting",
+        "k": 16,
+        "issuance": "per_instance",
+        "gain": 1.0
+      },
+      {
+        "rule": "sortition_over_lineages",
+        "k": 16,
+        "issuance": "per_instance",
+        "gain": 1.0
+      }
+    ],
+    "noise_veto": [
+      {
+        "rule": "consent_any_instance",
+        "k": 1,
+        "p": 0.1,
+        "probability_2dp": "0.10"
+      },
+      {
+        "rule": "consent_any_instance",
+        "k": 5,
+        "p": 0.1,
+        "probability_2dp": "0.41"
+      },
+      {
+        "rule": "consent_any_instance",
+        "k": 8,
+        "p": 0.1,
+        "probability_2dp": "0.57"
+      },
+      {
+        "rule": "consent_per_lineage",
+        "k": 1,
+        "p": 0.1,
+        "probability_2dp": "0.10"
+      },
+      {
+        "rule": "consent_per_lineage",
+        "k": 8,
+        "p": 0.1,
+        "probability_2dp": "0.00"
+      }
+    ]
+  }
+}
