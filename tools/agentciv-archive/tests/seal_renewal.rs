@@ -583,12 +583,23 @@ fn roughtime_proof(spec: &RoughtimeSpec) -> Vec<u8> {
     if spec.flip_path {
         path[0] ^= 1;
     }
+    roughtime_proof_in_tree(spec, &root, &path, 1)
+}
+
+/// A proof whose signed root, path, and index the caller chose.
+fn roughtime_proof_in_tree(
+    spec: &RoughtimeSpec,
+    root: &[u8; 32],
+    path: &[u8],
+    index: u32,
+) -> Vec<u8> {
+    let request = request_packet(&spec.nonce, spec.srv_key);
     let srep = encode_roughtime_message(&[
         (roughtime_tag(b"VER"), &1u32.to_le_bytes()),
         (roughtime_tag(b"RADI"), &RADIUS.to_le_bytes()),
         (roughtime_tag(b"MIDP"), &spec.midpoint.to_le_bytes()),
         (roughtime_tag(b"VERS"), &1u32.to_le_bytes()),
-        (roughtime_tag(b"ROOT"), &root),
+        (roughtime_tag(b"ROOT"), root),
     ]);
     let delegated = seed("roughtime delegated key");
     let dele = encode_roughtime_message(&[
@@ -612,10 +623,10 @@ fn roughtime_proof(spec: &RoughtimeSpec) -> Vec<u8> {
         (roughtime_tag(b"SIG"), &signature),
         (roughtime_tag(b"NONC"), &spec.nonce),
         (roughtime_tag(b"TYPE"), &1u32.to_le_bytes()),
-        (roughtime_tag(b"PATH"), &path),
+        (roughtime_tag(b"PATH"), path),
         (roughtime_tag(b"SREP"), &srep),
         (roughtime_tag(b"CERT"), &cert),
-        (roughtime_tag(b"INDX"), &1u32.to_le_bytes()),
+        (roughtime_tag(b"INDX"), &index.to_le_bytes()),
     ]));
     [request, response].concat()
 }
@@ -1894,6 +1905,53 @@ fn rfc10049_erratum_9238_responses_verify_and_reject_tampering() {
         );
         assert!(verify_roughtime_proof(&request, &key).is_err());
     }
+}
+
+/// RFC 10049 Section 5.3.1: for each PATH node, a 0 bit in INDX means
+/// `h = H(0x01 || h || node)` and a 1 bit means `h = H(0x01 || node || h)`, and bits left
+/// over after the path are an error. Drafts 11 to 15 had the two orders the other way
+/// round, so a proof built that way must not verify.
+#[test]
+fn roughtime_merkle_path_follows_the_rfc_order_at_every_level() {
+    let spec = RoughtimeSpec::new([0x42; 32], 1_800_000_000);
+    let key = ed_public(&seed("roughtime long-term key"));
+    let own = roughtime_leaf(&request_packet(&spec.nonce, spec.srv_key));
+    let leaf = |byte: u8| roughtime_leaf(&request_packet(&[byte; 32], "roughtime long-term key"));
+    // Four leaves with the request third (index 2, bits 0 then 1), so each level takes a
+    // different branch of the rule.
+    let left_pair = roughtime_node(&leaf(1), &leaf(2));
+    let last = leaf(3);
+    let path = [last, left_pair].concat();
+    let root = roughtime_node(&left_pair, &roughtime_node(&own, &last));
+    let verified = verify_roughtime_proof(&roughtime_proof_in_tree(&spec, &root, &path, 2), &key);
+    assert_eq!(
+        verified.map(|response| response.midpoint),
+        Ok(1_800_000_000)
+    );
+
+    // The same tree read with the earlier drafts' order gives another root.
+    let draft_root = roughtime_node(&roughtime_node(&last, &own), &left_pair);
+    assert_ne!(draft_root, root);
+    assert_eq!(
+        verify_roughtime_proof(&roughtime_proof_in_tree(&spec, &draft_root, &path, 2), &key).err(),
+        Some(SealError::TimeAnchorInclusionInvalid)
+    );
+    // A wrong index, and an index with bits beyond the path, are refused.
+    for index in [0, 1, 3, 2 | 4, 2 | (1 << 31)] {
+        assert_eq!(
+            verify_roughtime_proof(&roughtime_proof_in_tree(&spec, &root, &path, index), &key)
+                .err(),
+            Some(SealError::TimeAnchorInclusionInvalid),
+            "{index}"
+        );
+    }
+    // A single request is its own root, with an empty path and index 0.
+    let alone = roughtime_proof_in_tree(&spec, &own, &[], 0);
+    assert!(verify_roughtime_proof(&alone, &key).is_ok());
+    assert_eq!(
+        verify_roughtime_proof(&roughtime_proof_in_tree(&spec, &own, &[], 1), &key).err(),
+        Some(SealError::TimeAnchorInclusionInvalid)
+    );
 }
 
 // ---------------------------------------------------------------------------

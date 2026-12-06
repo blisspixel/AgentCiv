@@ -361,6 +361,31 @@ export AGENTCIV_SOURCE_DIRTY
 reject --prefix "$scratch/dirty-source" --from-source
 grep -q 'commit tracked changes' "$scratch/stderr"
 [ ! -e "$scratch/dirty-source" ]
+AGENTCIV_SOURCE_DIRTY=no
+AGENTCIV_SOURCE_FAIL=no
+export AGENTCIV_SOURCE_DIRTY AGENTCIV_SOURCE_FAIL
+# Without a SHA-256 tool nothing is built, created, or recorded: the installer
+# stops before it touches the prefix, for a new prefix and for an existing one.
+mkdir "$scratch/no-hash-tool"
+for tool in sh bash kcov dirname cat mkdir rmdir rm grep awk sed cut mktemp mv chmod cmp wc sort ls; do
+    tool_path=$(command -v "$tool") || continue
+    ln -s "$tool_path" "$scratch/no-hash-tool/$tool"
+done
+[ ! -e "$scratch/no-hash-tool/sha256sum" ] && [ ! -e "$scratch/no-hash-tool/shasum" ]
+full_path=$PATH
+source_manifest=$(cat "$scratch/source/owned.sha256")
+PATH=$scratch/commands:$scratch/no-hash-tool
+for arguments in "$scratch/no-hash-source --from-source" "$scratch/no-hash-release" "$scratch/source --from-source" "$scratch/source --uninstall"; do
+    # shellcheck disable=SC2086 # fixture paths here have no spaces; the words are separate arguments
+    reject --prefix $arguments
+    PATH=$full_path grep -Fqx 'AgentCiv: sha256sum or shasum required' "$scratch/stderr"
+    if PATH=$full_path grep -Fq 'Installed AgentCiv' "$scratch/stdout"; then exit 1; fi
+done
+PATH=$full_path
+[ ! -e "$scratch/no-hash-source" ] && [ ! -e "$scratch/no-hash-release" ]
+[ "$(cat "$scratch/source/owned.sha256")" = "$source_manifest" ]
+[ "$(cat "$scratch/source/current")" = source-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]
+[ ! -e "$scratch/source/.install-lock" ]
 run --prefix "$scratch/source" --uninstall
 [ ! -e "$scratch/source" ]
 printf '%s\n' 'Shell installer offline behavior tests passed.'

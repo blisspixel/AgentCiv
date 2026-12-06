@@ -108,7 +108,7 @@
         "observed_at": {"$ref": "#/$defs/timestamp"},
         "fetches": {
           "type": "array",
-          "maxItems": 512,
+          "maxItems": 768,
           "items": {
             "oneOf": [
               {

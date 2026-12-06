@@ -62,6 +62,17 @@ impl Graph {
             .expect("indexed artifact identity")
     }
 
+    /// Whether [`Self::dependents`] would list anything: a revision outside the target's own
+    /// chain cites the target directly. Later steps are reached only through such a revision.
+    fn has_dependents(&self, events: &[Value], target: &Identity) -> bool {
+        self.children.get(target).is_some_and(|children| {
+            children.iter().any(|&child| {
+                let current = self.chain(events, child);
+                current.0 != target.0 || current.1 != target.1
+            })
+        })
+    }
+
     /// Breadth-first over declared citations. The target's own chain is listed separately,
     /// and a visited set bounds the walk even if copied input contains a citation cycle.
     fn dependents(&self, events: &[Value], records: &[String], target: &Identity) -> Vec<Value> {
@@ -114,8 +125,33 @@ pub fn project(raw: &str) -> Result<Value> {
             })
             .cloned(),
     );
+    // Order and bound the concerns before any original is copied. A concern repeats the whole
+    // later chain of its target, so building every concern and keeping fifty would copy a
+    // small input many times over.
+    let mut ordered: Vec<(usize, &Identity)> = targets
+        .iter()
+        .filter_map(|target| {
+            let objected = objections.get(target).map_or(&[][..], Vec::as_slice);
+            if objected.is_empty() && !graph.has_dependents(events.as_slice(), target) {
+                return None;
+            }
+            let first = graph
+                .revisions
+                .get(target)
+                .into_iter()
+                .chain(objected)
+                .copied()
+                .min()
+                .unwrap_or(usize::MAX);
+            Some((first, target))
+        })
+        .collect();
+    ordered.sort_by_key(|(first, _)| *first);
+    let truncated = ordered.len() > RESULT_LIMIT;
+    ordered.truncate(RESULT_LIMIT);
+    let mut copied = 0_usize;
     let mut concerns = Vec::new();
-    for target in &targets {
+    for (_, target) in ordered {
         let objected = objections.get(target).map_or(&[][..], Vec::as_slice);
         let mut later: Vec<usize> = graph
             .revisions
@@ -126,9 +162,25 @@ pub fn project(raw: &str) -> Result<Value> {
             .map(|(_, &index)| index)
             .collect();
         later.sort_unstable();
+        let found = graph.revisions.get(target).copied();
+        // The view cannot exceed the output limit, so stop once the originals it would hold
+        // already do, instead of building a view that is then refused.
+        copied += found
+            .iter()
+            .chain(objected)
+            .chain(&later)
+            .map(|&index| records[index].len())
+            .sum::<usize>();
+        if copied > MAX_INPUT_BYTES {
+            return Err(Error::Output);
+        }
         let dependents = graph.dependents(&events, &records, target);
-        if objected.is_empty() && dependents.is_empty() {
-            continue;
+        copied += dependents
+            .iter()
+            .map(|dependent| dependent["record_utf8"].as_str().map_or(0, str::len))
+            .sum::<usize>();
+        if copied > MAX_INPUT_BYTES {
+            return Err(Error::Output);
         }
         let mut reasons = Vec::new();
         if !objected.is_empty() {
@@ -137,7 +189,6 @@ pub fn project(raw: &str) -> Result<Value> {
         if !later.is_empty() {
             reasons.push("later_revision_by_author");
         }
-        let found = graph.revisions.get(target).copied();
         let mut concern = json!({"target":selector(target),
             "target_status":if found.is_some() {"available"} else {"unavailable"},
             "reasons":reasons,
@@ -147,20 +198,8 @@ pub fn project(raw: &str) -> Result<Value> {
         if let Some(index) = found {
             concern["target_original"] = original(index, &events, &records);
         }
-        let first = found
-            .into_iter()
-            .chain(objected.iter().copied())
-            .min()
-            .unwrap_or(usize::MAX);
-        concerns.push((first, concern));
+        concerns.push(concern);
     }
-    concerns.sort_by_key(|(first, _)| *first);
-    let truncated = concerns.len() > RESULT_LIMIT;
-    let concerns: Vec<Value> = concerns
-        .into_iter()
-        .take(RESULT_LIMIT)
-        .map(|(_, concern)| concern)
-        .collect();
     let unresolved: Vec<Value> = graph
         .citations
         .iter()

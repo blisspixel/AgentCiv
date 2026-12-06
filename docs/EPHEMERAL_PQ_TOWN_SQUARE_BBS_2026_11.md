@@ -118,7 +118,7 @@ CREATE INDEX IF NOT EXISTS idx_keys_last_active ON keys(last_active_at);
 
 CREATE TABLE IF NOT EXISTS posts (
     seq             INTEGER PRIMARY KEY AUTOINCREMENT,
-    post_id         TEXT NOT NULL UNIQUE,    -- Strict canonical lowercase UUID (v4/v7)
+    post_id         TEXT NOT NULL UNIQUE,    -- Strict canonical lowercase UUID (v4/v7); an id is also refused (409) while a retained reply or report still names it
     parent_id       TEXT,                    -- Optional reply target; strict UUID matching an existing live unexpired post_id
     key_id          TEXT NOT NULL REFERENCES keys(key_id),
     display_tag     TEXT NOT NULL,           -- Frozen "<handle>#<short_fp>" at post time
@@ -422,7 +422,7 @@ Every registered key specifies a self-declared ASCII handle, and the server dete
    Binding `key_id` inside the Hashcash preimage prevents a spammer from pre-mining challenges for arbitrary keys or outsourcing solutions without committing to a key first.
 5. On submission (`POST /v1/keys`, `POST /v1/posts`, or `POST /v1/report`), the edge Worker verifies `mac_hex` in constant time, checks `now <= expires_at`, checks `action` matches the endpoint, and verifies `leading_zero_bits(SHA-256(...)) >= difficulty_bits` in **< 0.05 ms**. Inside the Durable Object transaction:
    - **Challenge-hoarding / adaptive PoW bypass defense:** The DO computes `current_do_required_bits` from the live SQLite 24-hour count and MUST enforce `challenge.difficulty_bits >= current_do_required_bits`. If the board's difficulty tier increased since the challenge was minted, the DO rejects the request with `409 Conflict` (`challenge_difficulty_stale`) before writing any rows.
-   - `salt_hex` is inserted into `challenge_salts` (`PRIMARY KEY`) so a single solved challenge cannot be reused across two requests.
+   - `salt_hex` is inserted into `challenge_salts` (`PRIMARY KEY`) so a single solved challenge cannot be reused across two requests. The DO also refuses a challenge whose `expires_at` is before its own clock (`401`, `challenge_expired`) before any write, because the edge reads its clock before the request body arrives and the alarm deletes a salt once it has expired.
 
 ### 6.3 Layered Quota Ceilings and Sybil Economics
 
