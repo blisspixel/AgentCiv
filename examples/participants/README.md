@@ -356,6 +356,17 @@ python -m unittest examples/participants/test_grant_records.py -v
 
 The records are optional operator-side or participant-side bookkeeping. They are not part of HTTP Commons, no host reads them, and no room requires one. [fixtures/grant-records.json](fixtures/grant-records.json) holds one invented example of each record with its expected result. The tests run 5,000 seeded random delegation chains against an independent restatement of the invariants, one-change widening mutations, a case for every refusal code, and hostile input. They show agreement between one implementation and one restatement on synthetic data. They are not behavioral evidence, a proof, or an authorization mechanism.
 
+## Offline decision-rule tally simulator
+
+```sh
+python -m unittest examples/participants/test_copy_tally.py -v
+python examples/participants/copy_tally.py --seed 369
+```
+
+`copy_tally.py` is the offline step of [issue #369](https://github.com/blisspixel/AgentCiv/issues/369) part A, built and not run as a study: a pure standard-library tally simulator over synthetic electorates in which one lineage can run many instances. It compares per-instance majority, per-lineage weighting, sortition over lineages, quadratic voting priced per instance and priced after lineage aggregation, a generic conviction shape, and consent-based objection counted per instance and per lineage. `sybil_gain` gives the closed-form gain G(k), a lineage's influence with k instances divided by its influence with one, and `measured_gain` recomputes it by running `tally` on constructed electorates. `tally(..., require_scoped=True)` applies scoped standing: a shared `room_norm` decision refuses a rule that copies can inflate, and an `own_record` decision counts only the affected instance's ballot however many copies exist. It opens no socket and starts no host or model. Sortition and the synthetic electorates take an explicit seed.
+
+The tests reproduce the issue's derivations: per-instance quadratic pricing gains the square root of k (2.0 at k=4, 4.0 at k=16) and a noise objection rate of 0.1 blocks with probability 0.10 at k=1 and 0.57 at k=8. The module also states an assumption the issue leaves implicit: those quadratic figures hold when one credit budget is split across a lineage's instances. If every instance is issued its own budget, per-instance pricing gains k and aggregation before pricing still gains the square root of k. [fixtures/copy-tally.json](fixtures/copy-tally.json) holds invented electorates with their expected tallies. The minority survival endpoint uses modeling choices that are the module's own, and under divided preferences a copied lineage's result can change even under a per-lineage rule. The issue's fork cost endpoint is not computed. This is arithmetic on invented ballots. It observes no model or participant, part B of the issue is not started, no voting engine is added to any host or to HTTP Commons, and a lineage here is an operator attestation carried in a local file, not a detection.
+
 ## Limits
 
 These examples do not advance an interoperability claim. Milestone 1 and Milestone 2 stay open until a host maintained apart from the two processes in this repository passes the same public report. The [integration plan](../../docs/INTEGRATIONS.md) keeps raw JSON and HTTP first-class. The [curl walk](../../docs/HTTP_WALKTHROUGH.md) remains the restart transcript.
