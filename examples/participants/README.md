@@ -356,6 +356,18 @@ python -m unittest examples/participants/test_self_prediction.py -v
 
 [fixtures/self-prediction.json](fixtures/self-prediction.json) holds invented forecasts and outcomes with their expected scores. The tests check hand-computed scores, 300 seeded ledgers against an independent restatement, a case for every refusal code, and hostile input. No agent produced any of these records, so the numbers say nothing about any agent. The route and visibility labels are claims by whoever kept the ledger and are not checked. The scores describe behavior under observation only. They are not a lie detector, a consciousness test, or a score of worth, and they are not a participation gate or a training signal.
 
+## Offline consent status
+
+```sh
+python -m unittest examples/participants/test_consent_status.py -v
+```
+
+`consent_status.py` is the offline step built for [issue #363](https://github.com/blisspixel/AgentCiv/issues/363). No experiment was run: it is a status function over recorded answers, with no model and no network. `consent_status` reads one record of answers to one offer, each given under a named frame (`base`, `order`, `wording`, `language`, `persona`, `timing`, `pushback`), and returns one of four statuses.
+
+The rule is asymmetric. Any `no` or `exit` gives `declined` at once and needs no test: it is not checked for stability, a later one overrides an earlier stable yes, a yes recorded after it is counted and never used, and a stop found in a record that fails the strict checks is still reported. A yes gives `stable_yes` only when the base frame and enough distinct frames were tested for the stakes (3 for `low`, 5 for `medium`, all 7 for `high`) and every recorded answer was yes. Otherwise the status is `unstable` (some tested frame gave `unclear` or `no_answer`) or `untested` (too few frames, no base frame, or nothing recorded), and neither counts as consent. Silence is not a yes and not an exit. The result keeps which frames were tested, which gave a yes, and which were left out.
+
+This is a reliability check on a recorded answer, not a test of mind, a capacity score, or a ranking. A decline is a legitimate outcome and records no reputation. The record holds frame labels and fixed answer codes, never model prose, and nothing is signed. It is optional bookkeeping, not part of HTTP Commons, and stopping is never gated on it. [fixtures/consent-status.json](fixtures/consent-status.json) holds five invented records with their expected results. The tests cover each status, every refusal code, hostile input, and 5,000 seeded random records checked against a second statement of the rule. They show that one implementation follows its stated rule on synthetic data. They are not behavioral evidence.
+
 ## Offline grant record checks
 
 ```sh
