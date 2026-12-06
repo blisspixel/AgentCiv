@@ -1,0 +1,359 @@
+{
+  "format": "agentciv-grant-records-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented records for docs/GRANT_RECORDS.md. No real grant, key, signature, person or decision. The sig strings are not signatures.",
+  "now": 1798761900,
+  "grant_path": {
+    "path": {
+      "format": "agentciv-grant-path/0.1-example",
+      "activity": "activity:merge-docs",
+      "grantor_human": "operator:alice",
+      "criteria_hash": "sha256:1886e2cec851847653b2f6ede1f27ea9f8e3b05e5f962e4d6fa917f9d00b7a58",
+      "published_at": 1798761600,
+      "criteria": [
+        {
+          "check": "verified_reversible_actions",
+          "min": 20,
+          "checker": "third_party"
+        }
+      ],
+      "binds_successors": true,
+      "review_due": 1803945600,
+      "on_missed_review": "record_review_not_held",
+      "never_auto_grant": true,
+      "family_symmetric": true
+    },
+    "evidence": {
+      "format": "agentciv-grant-path-evidence/0.1-example",
+      "subject": "agent:one",
+      "activity": "activity:merge-docs",
+      "published": {
+        "criteria_hash": "sha256:1886e2cec851847653b2f6ede1f27ea9f8e3b05e5f962e4d6fa917f9d00b7a58",
+        "published_at": 1798761600,
+        "retained_by": "observer:room-history"
+      },
+      "observations": [
+        {
+          "check": "verified_reversible_actions",
+          "count": 12,
+          "observed_at": 1798761700,
+          "checked_by": "auditor:carol",
+          "ref": "sha256:25e9d45be1955703eb7074ffa60de5154d014b30e271bf0bac9484f4f8e33cce"
+        },
+        {
+          "check": "verified_reversible_actions",
+          "count": 8,
+          "observed_at": 1798761800,
+          "checked_by": "auditor:carol",
+          "ref": "sha256:eb0906748076ac38986028be1531c3e6eb2002d3ed615c74dd0d769b59ad229b"
+        }
+      ],
+      "review": null,
+      "successions": []
+    },
+    "expected": {
+      "outcome": "eligible",
+      "activity": "activity:merge-docs",
+      "subject": "agent:one",
+      "criteria_met": true,
+      "progress": [
+        {
+          "check": "verified_reversible_actions",
+          "counted": 20,
+          "min": 20
+        }
+      ],
+      "ignored": {
+        "other_check": 0,
+        "not_third_party": 0,
+        "before_publication": 0,
+        "after_now": 0,
+        "repeated_ref": 0
+      },
+      "review_held": false,
+      "review_late": false,
+      "authority": "none_created",
+      "decision": "requires_fresh_human_act"
+    }
+  },
+  "autonomy_case": {
+    "case": {
+      "format": "agentciv-autonomy-case/0.1-example",
+      "scope": "activity:merge-docs/write",
+      "argument": "control",
+      "actions": [
+        {
+          "name": "append_draft",
+          "t_irreversible_s": 7200
+        },
+        {
+          "name": "local_note",
+          "t_irreversible_s": null,
+          "note": "private file, deletable"
+        }
+      ],
+      "t_detect_s": 900,
+      "t_recover_s": 600,
+      "evidence": [
+        {
+          "kind": "observed_behavior",
+          "context": "disclosed_lottery",
+          "ref": "sha256:b81f37a043a6f767e7c94d105f4bd31282f3ecc20680bb9d09bd93461cf4c863"
+        }
+      ],
+      "defeaters": [
+        "monitor_outage",
+        "evaluation_awareness",
+        "harness_change"
+      ],
+      "review_on_change": true
+    },
+    "expected": {
+      "admissible": true,
+      "reasons": [],
+      "argument": "control",
+      "failed_actions": [],
+      "unbounded_actions": [
+        "local_note"
+      ],
+      "supports": "a_decision_by_responsible_humans",
+      "grants": "nothing"
+    }
+  },
+  "grant_chain": {
+    "chain": {
+      "format": "agentciv-grant-chain/0.1-example",
+      "grants": [
+        {
+          "id": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "parent": null,
+          "grantor": "kid:ed25519:operator-alice",
+          "grantee": "agent:one",
+          "seat": [
+            "runtime:local",
+            "civ:local",
+            "agent:one",
+            "activity:merge-docs"
+          ],
+          "accountable_human": [
+            "operator:alice"
+          ],
+          "semantics": "delegation",
+          "scope": {
+            "commands": [
+              "/events/read",
+              "/collaborate/submit"
+            ]
+          },
+          "caveats": {
+            "pure": {
+              "nbf": 1798761600,
+              "exp": 1798848000,
+              "world": "civ:local",
+              "max_body_bytes": 4096
+            },
+            "conserved": {
+              "irreversible_actions": {
+                "max": 3,
+                "ledger": "local"
+              }
+            }
+          },
+          "redelegate_depth": 1,
+          "revocation": {
+            "log": "local:revocations",
+            "rid": "sha256:331a7ef80fb4ba1edd10284f50a6b413ab50ca06d9ce0b7a3a579f7741828873"
+          },
+          "evidence": "sha256:9b0405834014de2f5f8ce853607b601876f6a0b9d6ef7995abfc4670acc94a82",
+          "sig": "unchecked-synthetic"
+        },
+        {
+          "id": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+          "parent": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "grantor": "agent:one",
+          "grantee": "agent:two",
+          "seat": [
+            "runtime:local",
+            "civ:local",
+            "agent:two",
+            "activity:merge-docs"
+          ],
+          "accountable_human": [
+            "operator:alice",
+            "operator:bob"
+          ],
+          "semantics": "delegation",
+          "scope": {
+            "commands": [
+              "/events/read"
+            ]
+          },
+          "caveats": {
+            "pure": {
+              "nbf": 1798761660,
+              "exp": 1798765200,
+              "world": "civ:local",
+              "max_body_bytes": 1024
+            },
+            "conserved": {
+              "irreversible_actions": {
+                "max": 1,
+                "ledger": "local"
+              }
+            }
+          },
+          "redelegate_depth": 0,
+          "revocation": {
+            "log": "local:revocations",
+            "rid": "sha256:5098f6260f8728add32cc97f1c317b52e6af3fd25a0564614a3549c5fcf12c3b"
+          },
+          "evidence": "sha256:9b0405834014de2f5f8ce853607b601876f6a0b9d6ef7995abfc4670acc94a82",
+          "sig": "unchecked-synthetic"
+        }
+      ],
+      "dispatch": {
+        "seat": [
+          "runtime:local",
+          "civ:local",
+          "agent:two",
+          "activity:merge-docs"
+        ],
+        "continuity": "original"
+      }
+    },
+    "ledger": {
+      "format": "agentciv-grant-ledger/0.1-example",
+      "operator_keys": [
+        "kid:ed25519:operator-alice"
+      ],
+      "reservations": [
+        {
+          "parent": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "child": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+          "caveat": "irreversible_actions",
+          "amount": 1
+        }
+      ],
+      "used": [
+        {
+          "grant": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "caveat": "irreversible_actions",
+          "amount": 1
+        }
+      ]
+    },
+    "revocations": {
+      "format": "agentciv-grant-revocations/0.1-example",
+      "log": "local:revocations",
+      "entries": []
+    },
+    "expected": {
+      "outcome": "accepted",
+      "code": "ok",
+      "leaf": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+      "links": 2,
+      "grantee": "agent:two",
+      "seat": [
+        "runtime:local",
+        "civ:local",
+        "agent:two",
+        "activity:merge-docs"
+      ],
+      "commands": [
+        "/events/read"
+      ],
+      "window": {
+        "nbf": 1798761660,
+        "exp": 1798765200
+      },
+      "accountable_human": [
+        "operator:alice",
+        "operator:bob"
+      ],
+      "remaining": {
+        "irreversible_actions": 1
+      },
+      "reservation": "not_made_by_this_check",
+      "signatures": "not_checked",
+      "authority": "none_created"
+    }
+  },
+  "grant_events": {
+    "before": {
+      "format": "agentciv-grant-state/0.1-example",
+      "grants": [
+        {
+          "grant": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "grantee": "agent:one",
+          "status": "active",
+          "commands": [
+            "/events/read",
+            "/collaborate/submit"
+          ]
+        },
+        {
+          "grant": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+          "grantee": "agent:two",
+          "status": "active",
+          "commands": [
+            "/events/read"
+          ]
+        }
+      ]
+    },
+    "after": {
+      "format": "agentciv-grant-state/0.1-example",
+      "grants": [
+        {
+          "grant": "sha256:9cf10de05bed77fe8d12496605ebeeed2a5b7226c9beb6c2313d446b7fdf257b",
+          "grantee": "agent:one",
+          "status": "active",
+          "commands": [
+            "/events/read",
+            "/collaborate/submit"
+          ]
+        },
+        {
+          "grant": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+          "grantee": "agent:two",
+          "status": "revoked",
+          "commands": [
+            "/events/read"
+          ]
+        }
+      ]
+    },
+    "events": [
+      {
+        "id": "grant-event:one",
+        "kind": "revocation",
+        "grant": "sha256:b7f06c0a3137a326e5f38d6b9c3a6ff388a14227ab68477344b0bafc54e18e31",
+        "effective": "future_only",
+        "emergency": false,
+        "reason_code": "current_grant_revoked",
+        "reason_text": "synthetic planned rollback",
+        "evidence": [
+          "sha256:2e56a3eb0158297be638e36317921338d58306c9e4e56355b0ba47bc7e09b0ac"
+        ],
+        "decided_by": "operator:alice",
+        "reviewer": "operator:bob",
+        "notice_to": [
+          "agent:two",
+          "operator:alice",
+          "holders_of_subgrants"
+        ],
+        "decided_at": 1798761800,
+        "review_due": 1799366600,
+        "lesser_measure_considered": "narrow_scope"
+      }
+    ],
+    "reviews": [],
+    "expected": {
+      "outcome": "consistent",
+      "findings": [],
+      "new_grants_not_checked": 0,
+      "automatic_actions": "none",
+      "stops": "not_examined_never_gated"
+    }
+  }
+}

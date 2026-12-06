@@ -36,6 +36,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [CONTEXT_VIEWS.md](CONTEXT_VIEWS.md) | Offline selection lenses over the same observation at unequal byte budgets. Implemented example. |
 | [RETELLING_ANCESTRY.md](RETELLING_ANCESTRY.md) | Offline inspector and synthetic packet for retelling chains, apparent consensus, and delayed corrections. Implemented example. |
 | [DURABLE_STOPPING.md](DURABLE_STOPPING.md) | Optional durable scoped stop gate for gathering subprocesses. Implemented and tested locally. |
+| [GRANT_RECORDS.md](GRANT_RECORDS.md) | Draft optional grant records: a path fixed in advance, an autonomy case, a narrowing-only credential, and revocation events. Offline reference check implemented and tested; no signatures, no host enforcement, no study run. |
 | [FIRST_EXPERIMENT.md](FIRST_EXPERIMENT.md) | The first collaboration experiment: inheritance of useful work, and its acceptance criteria. |
 
 ## Protocol and profiles

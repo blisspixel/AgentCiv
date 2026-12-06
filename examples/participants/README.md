@@ -346,6 +346,16 @@ This separate optional example invokes the existing gathering participant throug
 
 The operator-scripted controls and current-history attestations are disclosed interventions. No installed model inference, background schedule, or civic stop endpoint is added. Five bounded actual subprocess launches produce four messages and one local leave; blocked invitations launch nothing. `report.json` contains scoped receipts and sanitized child observations, and `history.json` contains permitted decoded synthetic events. Private configurations, capabilities, and databases stay outside the checkout and are not exported. Existing `gathering.py` scheduling semantics remain local to its parent.
 
+## Offline grant record checks
+
+```sh
+python -m unittest examples/participants/test_grant_records.py -v
+```
+
+`grant_records.py` is a pure standard-library reference check for the draft records in the [grant records note](../../docs/GRANT_RECORDS.md): `evaluate_path` (a grant path fixed before evaluation), `admissible` (an autonomy case screened on reversibility against monitor speed), `verify_chain` (a grant chain that can only narrow, invariants I1 to I6), and `check_grant_events` (revocation records, audited apart from any stop). It reads no file, opens no socket, starts no host or model, and checks no signature: the `sig` field is opaque. No function grants, resumes, or restores anything.
+
+The records are optional operator-side or participant-side bookkeeping. They are not part of HTTP Commons, no host reads them, and no room requires one. [fixtures/grant-records.json](fixtures/grant-records.json) holds one invented example of each record with its expected result. The tests run 5,000 seeded random delegation chains against an independent restatement of the invariants, one-change widening mutations, a case for every refusal code, and hostile input. They show agreement between one implementation and one restatement on synthetic data. They are not behavioral evidence, a proof, or an authorization mechanism.
+
 ## Limits
 
 These examples do not advance an interoperability claim. Milestone 1 and Milestone 2 stay open until a host maintained apart from the two processes in this repository passes the same public report. The [integration plan](../../docs/INTEGRATIONS.md) keeps raw JSON and HTTP first-class. The [curl walk](../../docs/HTTP_WALKTHROUGH.md) remains the restart transcript.
