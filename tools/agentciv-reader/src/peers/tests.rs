@@ -7,7 +7,7 @@ use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use agentciv_archive::peer_list_issue::{SignPeerListOptions, sign_peer_list};
 use agentciv_archive::seal::encode_base64;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 const NOW: &str = "2026-12-02T00:00:00Z";
 const DAY: i64 = 86_400;
@@ -2289,4 +2289,214 @@ fn an_oversized_cache_file_is_refused_without_being_read_whole() {
         PeerCache::load(Path::new("/dev/zero")).err(),
         Some(Error::InputLimit)
     );
+}
+
+/// Rooms that may answer one URL differently each time it is asked.
+#[derive(Default)]
+struct Sequenced {
+    responses: HashMap<String, VecDeque<Vec<u8>>>,
+}
+
+impl Fetcher for Sequenced {
+    fn fetch(&mut self, url: &str, allowance: usize) -> std::result::Result<Vec<u8>, FetchError> {
+        match self.responses.get_mut(url).and_then(VecDeque::pop_front) {
+            Some(bytes) if bytes.len() > allowance => Err(FetchError::ResponseLimit),
+            Some(bytes) => Ok(bytes),
+            None => Err(FetchError::Http),
+        }
+    }
+}
+
+#[test]
+fn a_review_replays_each_fetch_of_one_url_in_the_order_it_happened() {
+    // A room chooses its own endpoint paths, so it can name its discovery URL as its peer
+    // list endpoint and answer the second request with the list. The live run records both
+    // answers; a review must give each request the answer that request got.
+    let mut descriptor = descriptor_value(0, true, &[&room_key(0)], Some("listing_welcome"));
+    descriptor["endpoints"]["peers"] = json!(discovery(0));
+    let list = current_list(0, &[origin(1)], 1);
+    let mut rooms = Sequenced::default();
+    rooms.responses.insert(
+        discovery(0),
+        VecDeque::from([descriptor.to_string().into_bytes(), list.into_bytes()]),
+    );
+    let live = crawl(
+        &config(&[0]),
+        &PeerCache::default(),
+        &Run {
+            now: now(),
+            source: "network",
+            observed_at: NOW,
+            cache_supplied: false,
+        },
+        &mut rooms,
+    )
+    .unwrap();
+    assert_eq!(room(&live.view, 0).peer_list.outcome, "verified");
+    let urls: Vec<&str> = live
+        .view
+        .observation
+        .fetches
+        .iter()
+        .map(|fetched| fetched.url.as_str())
+        .collect();
+    assert_eq!(urls[..2], [discovery(0), discovery(0)]);
+
+    let saved = view_json(&live.view).unwrap().to_string();
+    let reviewed = review(&config(&[0]), &saved, None, now()).unwrap();
+    assert_eq!(
+        room(&reviewed.view, 0).peer_list.outcome,
+        room(&live.view, 0).peer_list.outcome
+    );
+    assert_eq!(
+        room(&reviewed.view, 0).peer_list.content_sha256,
+        room(&live.view, 0).peer_list.content_sha256
+    );
+    assert_eq!(reviewed.view.observation, live.view.observation);
+    assert_eq!(reviewed.cache, live.cache);
+
+    // A request the saved run never made is still reported as not observed, even when an
+    // earlier request to the same URL was saved.
+    let mut once: Value = serde_json::from_str(&saved).unwrap();
+    once["observation"]["fetches"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    let reviewed = review(&config(&[0]), &once.to_string(), None, now()).unwrap();
+    assert_eq!(
+        room(&reviewed.view, 0).peer_list.code,
+        Some("not_in_observation")
+    );
+}
+
+/// A cache entry that only has to take up room: `crawl` reads entries by origin and does not
+/// parse the ones it has no use for.
+fn filler(index: usize, bytes: usize) -> CachedPublisher {
+    CachedPublisher {
+        origin: format!("https://filler-{index}.example"),
+        world_id: "civ:filler".to_owned(),
+        pinned_key_ids: vec!["0".repeat(64)],
+        list_utf8: "x".repeat(bytes),
+        rotations_utf8: None,
+    }
+}
+
+#[test]
+fn a_full_rollback_cache_refuses_new_publishers_and_can_still_be_written() {
+    // Room 0 is already cached; every other slot is taken.
+    let mut earlier = Graph::default();
+    earlier.room(0, &[]);
+    let mut full = run(&config(&[0]), &mut earlier).cache;
+    full.publishers
+        .extend((1..MAX_CACHED_PUBLISHERS).map(|index| filler(index, 16)));
+    assert_eq!(full.publishers.len(), MAX_CACHED_PUBLISHERS);
+    assert!(full.to_json().is_ok());
+
+    let mut graph = Graph::default();
+    graph.descriptor(0, true, Some("listing_welcome"));
+    graph.set(list_url(0), current_list(0, &[origin(1)], 2));
+    graph.room(1, &[2]);
+    graph.leaf(2);
+    let outcome = run_with(&config(&[0]), &full, &mut graph);
+    // The cached publisher is still judged against its entry, and its entry is replaced.
+    assert_eq!(room(&outcome.view, 0).peer_list.outcome, "verified");
+    assert_eq!(
+        room(&outcome.view, 0).peer_list.pin_source,
+        Some("rollback_cache")
+    );
+    assert_eq!(room(&outcome.view, 0).peer_list.sequence, Some(2));
+    // A publisher that cannot be recorded is not accepted on a first use that the next run
+    // could not hold it to, and nothing it names is followed.
+    assert_eq!(room(&outcome.view, 1).descriptor.outcome, "fetched");
+    assert_eq!(room(&outcome.view, 1).peer_list.outcome, "refused");
+    assert_eq!(
+        room(&outcome.view, 1).peer_list.code,
+        Some("rollback_cache_full")
+    );
+    assert!(find(&outcome.view, 2).is_none());
+    assert!(!graph.contacted(2));
+    // No entry was evicted to make room, and the file can still be written and read back.
+    let origins = |cache: &PeerCache| -> Vec<String> {
+        cache
+            .publishers
+            .iter()
+            .map(|entry| entry.origin.clone())
+            .collect()
+    };
+    let mut expected = origins(&full);
+    expected.sort();
+    assert_eq!(origins(&outcome.cache), expected);
+    assert!(outcome.cache.to_json().unwrap().len() <= MAX_INPUT_BYTES);
+}
+
+#[test]
+fn a_rollback_cache_at_its_byte_limit_refuses_what_does_not_fit() {
+    let mut graph = Graph::default();
+    graph.room(0, &[1]);
+    graph.room(1, &[]);
+    // One large entry leaves room for room 0's list and not for room 1's as well.
+    let both = run(&config(&[0]), &mut graph).cache;
+    assert_eq!(both.publishers.len(), 2);
+    let two_entries = both.to_json().unwrap().len();
+    let mut nearly_full = PeerCache::default();
+    nearly_full
+        .publishers
+        .push(filler(0, MAX_INPUT_BYTES - two_entries + 200));
+    assert!(nearly_full.to_json().is_ok());
+
+    let outcome = run_with(&config(&[0]), &nearly_full, &mut graph);
+    assert_eq!(room(&outcome.view, 0).peer_list.outcome, "verified");
+    assert_eq!(room(&outcome.view, 1).peer_list.outcome, "refused");
+    assert_eq!(
+        room(&outcome.view, 1).peer_list.code,
+        Some("rollback_cache_full")
+    );
+    assert_eq!(outcome.cache.publishers.len(), 2);
+    let text = outcome.cache.to_json().unwrap();
+    assert!(text.len() <= MAX_INPUT_BYTES);
+    // The fixed allowance for the file around its entries covers the real one.
+    assert_eq!(PeerCache::default().to_json().unwrap().len(), 60);
+}
+
+#[test]
+fn the_cache_file_is_flushed_before_it_replaces_the_previous_one() {
+    let mut graph = Graph::default();
+    graph.room(0, &[]);
+    let older = run(&config(&[0]), &mut graph).cache;
+    let mut newer = older.clone();
+    newer.publishers.push(filler(1, 16));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("peers.cache.json");
+    older.write(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    // The new bytes must reach the disk before the rename. When they cannot, the previous
+    // cache stays in place and no temporary file is left.
+    let synced = std::cell::Cell::new(0);
+    let failed = newer.write_with(&path, |_| {
+        synced.set(synced.get() + 1);
+        Err(std::io::Error::other("injected sync failure"))
+    });
+    assert_eq!(failed.err(), Some(Error::PeerCacheWrite));
+    assert_eq!(synced.get(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+    // The flush sees the complete new file while the previous cache is still in place.
+    let seen = std::cell::RefCell::new(Vec::new());
+    newer
+        .write_with(&path, |file| {
+            let temporary = std::fs::read_dir(directory.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|entry| *entry != path)
+                .expect("the sibling file exists while it is flushed");
+            *seen.borrow_mut() = std::fs::read(temporary).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            file.sync_all()
+        })
+        .unwrap();
+    assert_eq!(*seen.borrow(), newer.to_json().unwrap().into_bytes());
+    assert_eq!(std::fs::read(&path).unwrap(), *seen.borrow());
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }

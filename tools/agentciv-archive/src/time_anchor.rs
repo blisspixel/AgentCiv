@@ -299,13 +299,23 @@ pub fn anchor_outcome(
     }
 }
 
+/// Exactly 64 lowercase hex digits, as the seal schemas require. `from_str_radix` is not
+/// used: it also takes a leading `+` and upper case, so several texts would name one digest.
 fn hex_to_32(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 {
+    const fn nibble(digit: u8) -> Option<u8> {
+        match digit {
+            b'0'..=b'9' => Some(digit - b'0'),
+            b'a'..=b'f' => Some(digit - b'a' + 10),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() != 64 {
         return None;
     }
     let mut out = [0u8; 32];
-    for (index, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(text.get(index * 2..index * 2 + 2)?, 16).ok()?;
+    for (slot, [high, low]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *slot = (nibble(*high)? << 4) | nibble(*low)?;
     }
     Some(out)
 }
@@ -1115,6 +1125,20 @@ mod tests {
     fn hex_and_decimal_helpers_are_strict() {
         assert!(hex_to_32("zz").is_none());
         assert!(hex_to_32(&"g".repeat(64)).is_none());
+        // The right length is not enough: a sign, upper case, or a character of several
+        // bytes is not a lowercase hex digest.
+        assert!(hex_to_32(&format!("+f{}", "0".repeat(62))).is_none());
+        assert!(hex_to_32(&"+0".repeat(32)).is_none());
+        assert!(hex_to_32(&"AB".repeat(32)).is_none());
+        assert!(hex_to_32(&format!("{}\u{00e9}", "0".repeat(62))).is_none());
+        assert!(hex_to_32(&"ab".repeat(31)).is_none());
+        assert!(hex_to_32(&"ab".repeat(33)).is_none());
+        assert_eq!(hex_to_32(&"ab".repeat(32)), Some([0xab; 32]));
+        assert_eq!(
+            hex_to_32(&format!("0123456789abcdef{}", "0".repeat(48)))
+                .map(|digest| digest[..8].to_vec()),
+            Some(vec![0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
+        );
         assert_eq!(parse_decimal_u64("0"), Some(0));
         assert_eq!(parse_decimal_u64("01"), None);
         assert_eq!(parse_decimal_u64("1a"), None);

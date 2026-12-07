@@ -12,6 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 agentciv-archive = { path = "../../tools/agentciv-archive" }
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 jsonschema = { version = "0.64.1", default-features = false }
 mime = "0.3.18"
 serde = { version = "1.0.229", features = ["derive"] }
