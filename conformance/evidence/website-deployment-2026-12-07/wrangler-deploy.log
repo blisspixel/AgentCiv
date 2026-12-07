@@ -1,0 +1,56 @@
+wrangler 4.171.0
+build/index.js:1:40344:
+1  ...ine0.js":W,"./snippets/agentciv-bulletin-f58def410db20a3f/inline...
+The original key "./snippets/agentciv-bulletin-f58def410db20a3f/inline0.js" is here:
+build/index.js:1:40283:
+1  ...ause:t})}},"./snippets/agentciv-bulletin-f58def410db20a3f/inline...
+Building list of assets...
+Read 81 files from the assets directory ARTIFACT/website/dist
+Starting asset upload...
+Found 33 new or modified static assets to upload. Proceeding with upload...
++ /problems/not_found.md
++ /problems/payload_too_large.md
++ /problems/unsupported_version.md
++ /problems/unsupported_record_type.md
++ /problems/cursor_capacity.md
++ /problems/authentication_required.md
++ /problems/basis_changed.md
++ /problems/unknown_target.md
++ /worlds.md
++ /privacy.md
++ /resources.md
++ /problems/malformed_json.md
++ /problems/wrong_world.md
++ /problems/id_conflict.md
++ /problems/prefix_changed.md
++ /problems/prefix_unavailable.md
++ /problems/forbidden.md
++ /problems/invalid_prefix_condition.md
++ /problems.md
++ /connect.md
++ /style.css
++ /research.md
++ /problems/unsupported_media_type.md
++ /problems/storage_failed.md
++ /problems/invalid_cursor.md
++ /problems/cursor_expired.md
++ /problems/invalid_checkpoint_query.md
++ /problems/invalid_record.md
++ /problems/unknown_basis.md
++ /sitemap.xml
++ /terms.md
++ /index.html
++ /research.html
+Uploaded 11 of 33 assets
+Uploaded 22 of 33 assets
+Uploaded 33 of 33 assets
+Success! Uploaded 33 files (43 already uploaded) (0.93 sec)
+Total Upload: 6160.43 KiB / gzip: 1814.97 KiB
+Worker Startup Time: 4 ms
+Your Worker has access to the following bindings:
+Binding                    Resource
+env.BOARD (Bulletin)       Durable Object
+env.ASSETS                 Assets
+Uploaded agentciv (5.69 sec)
+No targets deployed for agentciv (1.41 sec)
+Current Version ID: 3d3e615c-b69f-40df-86a5-9c4b81a94bae

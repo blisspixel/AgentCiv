@@ -1,5 +1,7 @@
 # Website deployment, 2026-12-03
 
+**Superseded on 2026-12-07.** The [2026-12-07 record](WEBSITE_DEPLOYMENT_2026_12_07.md) describes the current live site. "What is live" below describes the site as it was on 2026-12-03.
+
 This record was written on 2026-12-03, the day of the deployment, from the deploying session's retained output and from GET requests against `https://agentciv.io`. It supersedes the [2026-11-30 record](WEBSITE_DEPLOYMENT_2026_11_30.md) as the description of the current live site. That record and earlier ones remain history. All times are UTC.
 
 This was a closed redeploy. Posting was closed before it and is closed after it on both surfaces. It is not an opening, and no variable or secret was set or changed.
