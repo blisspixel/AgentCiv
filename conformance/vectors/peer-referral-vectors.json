@@ -1,0 +1,902 @@
+{
+  "cases": [
+    {
+      "description": "the recommended ed25519+ml-dsa-65 key, with an audience",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v2\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519+ml-dsa-65\n28bf5ccfdb13081520db993aa77ae1c3bcad71188f1ecc7d656703b5d300a40d\nciv:example-reader.01\n",
+        "signed_sha256": "86a29c4f3acb97888aadc3c5a28b6c64f33055662922b684c1966fbab626a6c5",
+        "valid": true
+      },
+      "id": "valid-composite",
+      "options": {
+        "audiences": [
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "28bf5ccfdb13081520db993aa77ae1c3bcad71188f1ecc7d656703b5d300a40d"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519+ml-dsa-65\",\n  \"referrer_key_id\": \"28bf5ccfdb13081520db993aa77ae1c3bcad71188f1ecc7d656703b5d300a40d\",\n  \"referrer_pubkey_b64\": \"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\",\n  \"signature_b64\": \"bsdX/WgF8IbXndLPCnTPatUF7xpdX2VQFqn4WwV0DECtkztL4Yiu7b40jGpHtlToFR1w9qpqgRmoIfI+0hYlpjL6gdo2GPxkDZ2dA7iv8ojLU1HhMZO6sTJbf3v51w4gwnjyDqZqEOwMKmCNswBvXDF8q1X2g5tHiu5JfChWufZuQ8K7C7w1zTT1+KGCQmEJ8pcRHHHpMcyRmmJZOydj7ZAguLE800wAD45a4bi36jkfOKwJdLZGqow0ChuK7JBETAOjHRuF3USMFB9BEd7weBwfzJms4jgWkQqO8MV2qS65OP5/sUnzv7bhe6DcMiKlgWeikZloYzI47q3aW6+sXK3aLNmNTgYp+olv+bT5Rcf1cJmRcixO2Lx3jgpAd4PERoMRHGN3VBFgzk14B8hZi5E/huja0niYK+ZK7APhIULR5vR914MiMfmIeFD7YtDs1Qo5t2tdnY9zoBsWQzuWJENXtenRntZ7TP5amGHiJuGX1dEodxOd5T48dpgPUKXuymeFSSw42ZVfQUw5AegPSQZkTkVXiPTmhQ4US2F7I1hRKFm3QDE5uAKgh8xOJ3PkP7t035iBquGclINUxv2df05o+/yPetZW/hxNqS3Oz1+ITV7jZoal+S/oiRG9Y3nBxOxenPFrmBC+S/Vushxnbqw8Tz2HdMwKLDAncesTxQLEQVOpxJPu6L6Cgwefc9cpqctCjQ/ykS3KSD91buk3m3c+2LuNtsFLiIoiIF1ktSsvYbqwYdmYRs0SZmFIEJIaApwqKS849OE1gNyP1KnW7oODfRD3uXBjBM7wNvXkw2oWZdky7dWy7Jxps3lK1pGk48gif+nhGgBfV+/igmxTSxDIORut8pGTf/eZoBKjq6+i/soaoh6BiR6t7eYQPC044irjomXh5ARdY4Nwrhw+QsPBn8AajPViX+UT4CkMIyhYFtg3fGlm6zUKLhPU/HX6XLrGxOlp3XMLlSPQlG/v98RtAvkaLDsDyYjrBNO841dN0UddES9AXV0Vh+R2Pj2BY9x7keqZKmZyIBUP3uTz+xtU+SraCbV8Vu5KAUSouhNBvFiJuFlRbn5Pj2pl34N1P6mK5KHt64yUyG2VpmlSLdsVE6B9hMMRrBcsNDrJDYQQRQ8PpKBvngKlTHDa8uBGlLh9vxNaJYAx3JAjZhzmb/mB46yEucFowGbrWsiwoqClBVBzrL55v2ieBP0jpHq3H0FDtTNGaluyNev/YGc9Yh4uNu4dZpJiQn3aDu3RaAM0ZiWiITAN+9yZAW+raKEzALvfczjwCPvXiKy1bishSqxaLvM9mZXGYs7uTKVjSMXYUFNXRcGLUux97pFpUtolEomzcqVfB2usS6rG52vnmOFwTQyhQbnRFWwAVhI5B4PyOZYV6SDXxc1H1tBGkVIsJRzTgHS/H8D7HrfsLr4xkmHcvMIiOU6P0ojcQZoVEdb3OrzyeImSA7fXCfJbuJO2Sa9l6aNYY2pBK42rZPyfWRqdTWbkKlWGvGkEmsHkEJr75c1zUVVoBO74UmNfvPhPPQoLBS5BMqsblANabFye2VCjCJYLodUVnoqJ2E4RHS0kR1BhH+neTgKvNUZFJJ9ZaV938ph+SgNMojUGvl6D75eRxYQF7HWLZeNo8SpJK3djwz/FK9A61fvIdfUxJe1c1vKryhKjP4SyXIIms1MQDcX7KYyfuXDExHRgQOBpcC6Zg9iWF6HrEwFC0GCANn81k7rmieAcZ/h6Adf0wbXXeyGO3yT6jC2c9kJAG02MlKOlADi4Qgl8+ZoGJwc/n7Ck80Gegar7hkfPJXprP0vIZG6c8YFEilr6Ev6R+9XavHWQj29Qgn/flTxwdX18EFIVhqP/tfViAWqilpTd5BddCTdjBZS05C4vWF0/VkCUxga4u9fHdOrqhfFzmK/K38rSFoP/0Oj/lmHQV7LRgadjwPnAmRl8ccylvzyuGbvAVyoF/cjEjMxQfy5gCWKfVGCuqrzdk65lbX1ETlRH1Ci+8/E1DajQw55xfF82AxOWhB5h6vRdLbieOII4LeL8eAtMOTjAWibQ0thKIT5bMaANFCOyaZPPaNRt0hRDF755WKFw/nvaRf/bvSUksuIafY15kdDA/OKX5ocQt/mUVT/RD2cLoLsO2cJ0tJ0dhEZMudyLESQSVB/Yd3V0Z30HEHhEutAkrY62wbUbmscVXjgCuuxQxeihokZCZI83bwfSthXAXmlubkHCg+3CyYkUK0M13aqSr3Qgj0uirARbhgdMD8cjvG4n70nx5Xf0sYkQ4xdhgmGChegGYkvulFgJ3LBjXWgoypn9Rfh/ANxm55bZkDh4H5mCCzOgXrbz6SkVYpN4JcjPPWoi4VNkrbbAdjy/0KSQk588Lr22lcZ3+WcQSI6FA1dLs2Bu9o4l9ZxssNMDHWxZn3wtwQW4j2X516Zl48lEWbhnHbvGRH7jBPrK7fjcR7FqkAG6SYDPPwoAJrHcpCVDBZPbHIh6+K1EVRo6ByAv5Xd4c9WsmWLSmXlQRIM83e6HkdzNC7+5TR9f6XRuxgiiadO+VSF2qqWkcpItOJ1F3LOCrxCmPdNyxpiJG5snjYZ8Q2tkylkyu1Nj/d0t5j626/iVa+rtvsEsb+xeQqFV+Xu0pLlX2rDDGhgn68eowb8QSA+e7h/opkZdhD5sQZj9CF4VFeGJQL6lKQxmI5IYOkoEnYO9i7QjNjPOba65ZyjncgHFTA2EkvkeWzbMXpGOIdajXoXRpI/kbxkF7pJWF6q69IKFtaQ91JXUnDD1z2MZNVlSkBoyFJkcpEHa/HISDh1fxNDsSEL/BNNonCVcF6khYqNiAKKIn0y+2QanSZEqMmZ+OMHCXJ5nCn0/6dmkaLZUt6mg5UA0paAi5xQnUWBdFZoXCbNrPztp6L0U41F0JmUYXKaZ/YyqQ9QaeCmLEPfbq1vTH4DikoJ9pmOycFQku/LbbooKr4TcEVCpcNsND/hd9qEO6kuTXxTDjH2AIjKRc5Uscg/Hz3L65PhR7Rkm2V08tUo7MCRaS+FoOZ3X2Ap+m+hybBOuHO/an35HyM6jEqISKZ436YF/wynb6Ry9Z3hR7FxJsQgQzEXMmgJrun+lExm3stZKQDOBlx04Lm7I/sqfj09ForfNFxgOOcokWTuwqigPio0d+nfPqXlk3keUAlLceCapyetp2+jgmJhbD1Gfp5KQWhShgAxRyIMcUQrkTc9CS1ZUauNi53kZReX9cgkIrtipBXhm15z6ODKdSWq64Wt8bL0WbBI9hMgPeCFTrRsA+0yFTAJLDKkxQNmVzo+GNVAoOGSXS2txMLAC3QH4IiT1gfjpIPF53fNnxUqSHd4TwUQ1yYpTlyuyyXgzZbk3yEV4GLKxGULClwtg2cqtNF3723sUJ8Mak9HnTDNsIk9YU2qo4lyds32ys64H00ha1L3iKEJoJq9LXuW++u4en2TkYE/4aftP5xKalepg3jjP4KmpsI+F2ET2zt5yvsaYSD16yGVnuGiKlTxIwKJQ8V+Zi1GX8wEI7uUngYHnpEJF4vv8Q9/M68iz8WEN70sTB/Zgv8GvCqr4uE8JqzhE9Atyem2m7tJcXemm52qNUz2PRRj7azcneykMIdfKBB4qF6XFAVl6fqEjrigOEcWG1pWmh96Wwep6MU7VE1jlkd7AegoJIHZcbNK2TZwsaVcBKHjhl9MhTXUDdHcK1jzMLdZVzdYYoPkwXfWturuLsNFQrwsRDWyP11Ph6cwHjngDnrI4x+FkWjb1abaTkf/tVzZ7OR+/+FaPia+FIS42CtKKPCKMNkagqT3JtQbntBCxqIlJYz3jdcAesaPnRGl1lO20R4gSVMhFs3nReKGuaKn89KnQkh3pNmMhNLtCHmsrHyYFjopI3l4y9NwlSZJ4bv3IENu2CzfUQuR8p40aly3VTEVW0nGDHb5FRMPKuq4ZHLWKCEASz7mC+f9rue0w6st+SnfIZlRr5sQSL0gh04cFoP5TAQ3ORJcDfpOUJSQ1DApcxr/u082A8x5b4ZnQ8PXzs8mY1kyuIz8xUjCNszyT1po2Eu30E/a0zT2uvf7E4lXx8Tk67PPAQUUcL1JYj6HOWACbwmAzOR4hP+/YxZdeiEcs8OyC6Buf7jc04Kb6ydAy/rKXSF2sGjXfdXJYkAKCcKcbhUlmh1RQbh1XgAGbVtswUCGqOxEDOxFhrhJOlAztJv+qXHNajmsUAerDa3zyriJSWsf+5wHG8YcEhsmB/01F59quEH4U2ACiT8mUJU1PKj8AfGPXuLg4872lp9KjTYYY91gaIPVMXdyw8EWuYXmWIM81AfiNklU2J5hOw2oHL7hDRYerY32KzOEUGypLWGFqlaOmx/MeIDyirMvYI3p7rrLw/Sh5e4ybpL/LAAAAAAAAAAAAAAAABAkVHCMr2oloUd/0+5kVn360s6odg4AqkQqEOy061wYoRPbooyV97ilyZ/qisdjHD+TxEX405QQW4MdLoXv3XUZARoEXAg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": "pq-seal"
+    },
+    {
+      "description": "an ml-dsa-65 key, without an audience",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\nml-dsa-65\n76dc935ddbc1f3a322c2ab90dc57fd429aca9fe3c62aa50662d05a678a4391d1\n",
+        "signed_sha256": "b37b606e77d4ee8cc95f02dd8f415b94ed2ab2ace53bd4fea11e540148e4fbcb",
+        "valid": true
+      },
+      "id": "valid-ml-dsa-65",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "76dc935ddbc1f3a322c2ab90dc57fd429aca9fe3c62aa50662d05a678a4391d1"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ml-dsa-65\",\n  \"referrer_key_id\": \"76dc935ddbc1f3a322c2ab90dc57fd429aca9fe3c62aa50662d05a678a4391d1\",\n  \"referrer_pubkey_b64\": \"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\",\n  \"signature_b64\": \"FadLEW5ISjBsOyfo5CHULelLmBZYGa2pIbkdXUwHX8SQDHRd+3WLBtJubMdOiz8MD0Udsg292q7hA23hfMNGC9jJOZm5UPn/04pQsOqkTLIsqOnD8Lyqu+UQtk7Z3uLwdeD0FyXHHEuiF78qzH3wZZcTKnAT9tffe6qYbAARdsD+JoFCFnIUf5tdspyo6dVlsJ2B4tqiYyVubIPpDX2goxo5OMiTUujNHYPaclL/CcWO2RTVo1yuuzsvL2dIqsT37U0CKRav2dxMcW+vIsr3t0i/wEGwOR3yoR1/vFfxaE6/M8mhLZlkI+FSWXyGFJJ+rwnEnEm7yxjbqaXGMi65SzQiDd7E5F7wLQM0PMuud/wKayRKraY6bK2srnztMD00y4HH3vw7mJxdxpLVUEDWpx1hlZDGeeAsx/VvXDawT9Fgwk9pNeKXAkSiNz4sptbB05NTUAXhKWZnhU9al09i40ri47sgOdVGbN+wPK0jMD9EbM1xdjkDn57Wo7Zb6hM3xc9uLeBpnCP85hhCpTiHn7jADVaJEFIDhcdMnI7WfStLZmhKnDIjphxBqzrwInGqTtaVxFaOPmdtJ2Iq20L7OgOAKJ4JOPjkXHzfyhaTtQLehTkoFUNmXt0GRaQ2JZT+PL11K7wgUnw2QAMYA0He0SuNjmuT1cWfi5uvjgnd4itfPQtBrlyykA/WpHrVrZ3dW5mt6U3s4bonPuLRr6IENBjL8sI/w9dCNQNfCfBUrm+f6NBEWZRwe9toAipBwYYMd3zxURNE4RqPDGjE2O+SqBcYOgpD5OsyRWlcoBPuckJFNCNyIO9wdWFbdBwc72D0wtgsh7Kl0b29vr7oG24ikJ+JXOy3VOpNDmTfJxzrvsEDz73tLQirRhRtFKDsfdlWtNeqHODI8/3gCZSQYxGIzX/YNeGitebrXzDQRQldX6/R9d0WEM0X2989tdQCOOvitQUWSBeaTjH44iWWGc1W3QRHXBmm3OShbT3O2Tgd+3Dt1/yBICcP0Kw9RGMZKICrb5XKXB9cyq6+ZMPbrd/+fKl2Zci4VshYa1A6qSNAga20ZzIsCckWHrtZ6aShvbhgzO/47W42HHyom8CcOhrEbypEOEC7Vi6z7MuLF/CjS78EZIy48514itL4B1KenmILofEDci7JW4mLufffX6fB9Jf7HojpnKCy6ibu0c8vjVX53Z5Da1rOnRSrq3ezn77yGdWAy6EgE3tEz0Q5UAka/Q3IUaR41HXQYQvhXwgtH1Llcta8aLXWPVeoUcLcvY3OncixyGYHchI5Qj2lrxcIflI3Y8Qz+ceUQCSE1mvIF9lolv++pcvGfqMBAgqBUjZ3owFlg3LSlpOt8kc9IEPgVb4rU3TUYiMcPtDeqiDEMkv7A3c+rhQGcOT6+Tww6KWdYu1OJIsUX6O6MHq/G4JKzofs+vsP6lD1AvdObcDYNrokOkuawB3YDJCNe1vajo8JsUshOIObfiwcL3cKCvjOR4IatKrS2GG+TOOLBZ/0kot6bP71qrO7evf71Z3FGx0zpJkvZjcpPjB+Kor2YHxc921D3GxIk+3sroHRAoGDo+ohT5xhgGkpkxa0E7RcLVzfYLwxGlXNlbTnUeX2ncrqsBnUccr3xnYejpMnDxCLIFgZ5s9eHVF0aiv7LSmd+T3BqYEa00wfy/rYd150yps0/XcD5SdQfLp6ehUFxYGECF/UkvKM4ungpkPU1TIeafUAXDktFBSRgpaFBP10Enu+WRSCwsvCYXe9sHQYEHIg2wrrBtl6LlQ2I061abrwus3+olO6Y9N2LwW/MBHLxJ/bby+u+mME37i78JqEauICtp91oqrFastoTbqghcwgwwwAshIzqsGoqkOUtKfelq+Lckwpw3nI3Kzas8/xjTXev/+EUXcy4kb6Use0ks5TD7k2xda4HkKBCMIEuR6PA86bPoIRycnch/d/ZiOfGleyNnfCLlmgY9QWVoeFb95RbY4Q2rUnCkFKJUD63kqO5WMRdUNwMKgm9xX6hNFaA4yR1yDdCnUFqn+2uUPHYM1Wz6L34tV6t9HwpgTnggmNEwMRO0ypXbhmPxnHCXO93iOOuCkCM6FO6W1szoG3TyoHsgeFG5h4Oooy/8oP5iAwwTXM+R5wVSv564eSgNUSilnfuCtNCD1mhXgdWcQwfZInds6KBPeTS9fD//Mk3bN2OfYCPynHf3P3M/Tm3/TWRrSC+4z8OjHN6pJxXc+HPqtAFjk5zAUeDlYcX+QDqIRjrWbtA74vZ9lVf+pb0ITb44re4Dwq7kF9c+bc4ijLq2VQHnkd0vCkiePJnWqKv8o3BrWjhy1iiZmV1vSVUo2ReF9sKBWbdNBLEjUBgnL2LlRJZ6Hgk198yKmvry5TPgLHeKZIZh5fFQG62U1DpNd+C/LofgY42Eu8oCeL7EGO98lj6bZIoBFiShPfAQlNZO+yQduXfNuctBwB6QT1rzVZj0JB9FKsGL5dgSmWKLstuyc9XNXv8P7+HTuQBw+B1dsdvqFd7Gsn0AmZUU2DbJGoKr0m8QMJNI3Zl13LCQcPtvplYZzEilErNhKR5HyFM35CxM530CcckZZJJviVEteI/cPsjbFD/GvNfdViKmPf/J+c3F0SxCBtZEhnp434Avqn/aa4L6SPaugZUn/AhZXjrrsJQLFM1cE3eVMbRevoZZZb/UXJRhvlBH3bY/P/58ufGDoMcBTWwZ7g3t2+dcc5mm7hf1F3lS+BupuUg4yHpDTCfU/qx9ZvScvgtsB8RYFmsK6gwYXWEJoWa9UCWp5YL1VUEqeyN08zvjVsiHyxQQLXmI420WIi5zeeh1CWicxa2U5tjfuNZsdxutGE6tEmgQsoZG2ialqBQjI9v9giT26O0+/ISA7Fs33ODi2xwjRDsovxv0jkvgTpchA5FqhVDOpzbUHjuEv8F56MPn08ZOi6ekVD7S4leK2ClpA1t8+0sTTKj97783InPW00RsSBKLQHJU3vZGKP0lsR2UCXTZasDIwekrJwUS0X1XciIbWS/MKDMPcVSpsWQ13aqbFM4tLiQpKyoFvUfH0laOl3wrOzZTiR8ZKsewKvmClGUMKl19UM5lo4n1dVV1m33/flJ2lpNbR+OY6amRMPyqij19cs+dwoSupdpu1YB8GhhuwWvae4DW40EFiyz+9NgS7RYl+hdTIKZ1Rpeb5Wsp2KaGuUxFsln/gvdRgArLy7KPwqG5BrOuZbA2mjHYNcLuMZ89lyv2B8qjeMe6x2K+y3P36HwynsmaiCVwO20YmUEsEG4+P8CU4m8ABHKDSpZ1FoubCAojr5kbzmw9dPWtJDu2FoDNCtHw6Tbm0nI3urcJIxq++wwTiobY5wW0Y14mG4yfnjySZeJMjqa/5K6ejY3vd3fCEK5sOXd+fAS1UAn51fKMEJUcXpI8oVbbyhPgrZKwkX0nn209MtARuYhBsPMsRJ43VeH/6xfkN4y8SUHqUazTr7NeKf5VOnThr+89xRRQdVVz7PRIaeyKIwaeLYJH4QsagB7J8YT32YbpWMJ/oB7fTgZyM1XfmbvK2hWH0zz6CRmLOubLtwL9i5ssaJOMxyCFncAxPRnQAeN2VXhC6YBzGQCn2AMtG+rePS9BLpT+Wqeg769dLwFL+HPQu2CcifMtdccLLgivaVSPw3668X8Ero4vVcWWxBa/FwSiSDX0ludBMQpwwChSoUnnADPO2zLRj3GqdG8caKV8inU907YZo1Vh4yvaRh/dtAlDBd/z3gwC3VZ0v3u1RXL8xO9A65kMito+GriRekOyPfdWhqybpjMbHmiq/Tkitc6J59x2ye3uZatqpPYPrd2UGCJDNCUF4M42TnO6rwZGRjXIArN1s27XSuSa2gCIfpmubcZIEFU0pWS2KrilPMEw99iN7nPWzuRZkgNvr/U7fgTF2Zu/5InmoFJK15MT1p91cMLKGZIAOdCmNYXZ0n2c7tNk4cw5/WhnwyaRROW1RIDHHops/LkfErEkl7zgQ0RmY/ftxjrZCmyTqbIvHoATtyUj2ZrBhb0iqkskcs3rSSdOxIGZsk/ICtEaPHT0LczLWpf0YXSCf8dOu6WJrcKyJdZEy8elCFmJWHTIgCCoTA4n2LNEIigSfAktG8DAcZL50J1N5IR77VieKHq3kfbCODSNSyRg2F5OwRxhwqioOvsjiyKTV882lVD78Ie2McqjxT8LogwywdfRZdAa3YmvLmXsBeTIrz6+nVnf3xdNGtCMO+hBB6T6lYg5/bXMuGpks2uB+BtHAIlOUO2bK3/+5VUXn43Dplfbwep5cysdOMySihvy/wM2MjS76RK9hhOIvm1EYzsJEYac7V3fuNu7zi6AwjKTpOwt7yOetBZnWIjJegu77IUWkAAAAAAAAAAAAAAAAAAAAAAAAAAAAABgsTFR8h\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": "pq-seal"
+    },
+    {
+      "description": "no audience: the 12-line agentciv-peer-referral-v1 preimage",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-ed25519",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "names an audience the caller answers to: the 13-line agentciv-peer-referral-v2 preimage",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v2\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\nciv:example-reader.01\n",
+        "signed_sha256": "07097432280025452b951a56825861d820337691419bb09b79b3b6b9978f52c8",
+        "valid": true
+      },
+      "id": "valid-ed25519-audience",
+      "options": {
+        "audiences": [
+          "https://reader.example.org",
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "summary is not signed, so changing it is not detected; the report names it under unsigned_fields",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-unsigned-summary-changed",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Changed after signing.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "accepted until the second before expires_at",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-one-second-before-expiry",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-07T23:59:59Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "issued_at up to 300 seconds ahead of the verifier clock is accepted",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-issued-within-skew",
+      "options": {
+        "audiences": [],
+        "now": "2026-11-30T23:55:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller's ledger holds a different referral",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-seen-other-referral",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": "{\"entries\":[{\"expires_at\":\"2026-12-08T00:00:00Z\",\"referral_id\":\"00000000-0000-4000-8000-000000000000\",\"referrer_key_id\":\"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\"signed_sha256\":\"9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703\"}],\"ledger_version\":\"agentciv-referral-seen/0.1-draft\"}",
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "validly signed by a key the caller did not pin",
+      "expected": {
+        "error": "untrusted_referrer",
+        "valid": false
+      },
+      "id": "wrong-key-not-pinned",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"6cd5f8d4692c649424c5510bda42e50532b026a0d5009a54c063f0648ff7a036\",\n  \"referrer_pubkey_b64\": \"J1MKY8iFWYwqmdx0MBV5QTOGFgFTssVJueFj8egGDfo=\",\n  \"signature_b64\": \"HQHvHwlJzrS4ROn9NVUcZG//8jBlAGcJG83a7EU0IgaD8zFZBSS9V2dWcbU+cVfUC1aE3QHfPz4HK9oonSqhCQ==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "names the other key's public key and key id but carries the referrer's signature",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "wrong-key-signature-from-another-key",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"6cd5f8d4692c649424c5510bda42e50532b026a0d5009a54c063f0648ff7a036\",\n  \"referrer_pubkey_b64\": \"J1MKY8iFWYwqmdx0MBV5QTOGFgFTssVJueFj8egGDfo=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "expires_at is exclusive: refused from that second on",
+      "expected": {
+        "error": "expired",
+        "valid": false
+      },
+      "id": "expired-at-expires-at",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-08T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "refused after expiry",
+      "expected": {
+        "error": "expired",
+        "valid": false
+      },
+      "id": "expired-long-after",
+      "options": {
+        "audiences": [],
+        "now": "2027-01-01T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "issued_at more than 300 seconds ahead of the verifier clock",
+      "expected": {
+        "error": "not_yet_valid",
+        "valid": false
+      },
+      "id": "not-yet-valid",
+      "options": {
+        "audiences": [],
+        "now": "2026-11-30T23:54:59Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "addressed to a name the caller does not answer to",
+      "expected": {
+        "error": "referral_audience_mismatch",
+        "valid": false
+      },
+      "id": "wrong-audience",
+      "options": {
+        "audiences": [
+          "civ:someone-else.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "addressed to an audience while the caller states none",
+      "expected": {
+        "error": "referral_audience_mismatch",
+        "valid": false
+      },
+      "id": "audience-caller-names-none",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the audience member was removed after signing, so the v1 preimage does not match the v2 signature",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "audience-removed",
+      "options": {
+        "audiences": [
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "an audience was added to a referral signed without one",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "audience-added",
+      "options": {
+        "audiences": [
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the audience was changed after signing",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "audience-changed",
+      "options": {
+        "audiences": [
+          "civ:someone-else.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:someone-else.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "a signed member was changed after signing",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "altered-endpoint-url",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://elsewhere.example.net/worlds/x\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the expiry was extended after signing",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "altered-expires-at",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-20T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "one signature bit flipped",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "id": "altered-signature-bit",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKt27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "referrer_key_id does not match the carried public key",
+      "expected": {
+        "error": "key_id_mismatch",
+        "valid": false
+      },
+      "id": "key-id-mismatch",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"0000000000000000000000000000000000000000000000000000000000000000\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "a 31-byte Ed25519 public key",
+      "expected": {
+        "error": "invalid_pubkey_length",
+        "valid": false
+      },
+      "id": "pubkey-wrong-length",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "32 bytes that do not decode as an Ed25519 public key",
+      "expected": {
+        "error": "malformed_public_key",
+        "valid": false
+      },
+      "id": "pubkey-not-a-curve-point",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"985a7983f2d8b26e470b6088299c2904f5446d323b5f0cfbec2d436cd795bdb5\",\n  \"referrer_pubkey_b64\": \"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "a 63-byte Ed25519 signature",
+      "expected": {
+        "error": "invalid_signature_length",
+        "valid": false
+      },
+      "id": "signature-wrong-length",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "base64 with non-zero trailing bits",
+      "expected": {
+        "error": "invalid_base64",
+        "valid": false
+      },
+      "id": "signature-non-canonical-base64",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "an alg value outside the contract",
+      "expected": {
+        "error": "referral_unknown_algorithm",
+        "valid": false
+      },
+      "id": "unknown-algorithm",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"rsa-pss-sha256\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "a seal algorithm that is not a referral algorithm",
+      "expected": {
+        "error": "referral_unknown_algorithm",
+        "valid": false
+      },
+      "id": "unknown-algorithm-slh-dsa",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"slh-dsa-sha2-128s\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "endpoint_url appears twice; the first copy is the signed one",
+      "expected": {
+        "error": "referral_duplicate_member",
+        "valid": false
+      },
+      "id": "duplicate-member",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "truncated document",
+      "expected": {
+        "error": "invalid_json",
+        "valid": false
+      },
+      "id": "invalid-json",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "a member the schema does not define",
+      "expected": {
+        "error": "invalid_referral_schema",
+        "valid": false
+      },
+      "id": "unexpected-member",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"reputation\": 5,\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "retention_seconds written as 604800.5",
+      "expected": {
+        "error": "invalid_referral_schema",
+        "valid": false
+      },
+      "id": "retention-not-an-integer",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800.5,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "expires_at is not after issued_at",
+      "expected": {
+        "error": "invalid_validity_window",
+        "valid": false
+      },
+      "id": "validity-window-inverted",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-01T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "more than 30 days between issued_at and expires_at",
+      "expected": {
+        "error": "validity_window_too_long",
+        "valid": false
+      },
+      "id": "validity-window-too-long",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-31T00:00:01Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "February 30 passes the schema pattern but is not a date",
+      "expected": {
+        "error": "invalid_referral_schema",
+        "valid": false
+      },
+      "id": "timestamp-not-a-date",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-02-30T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller's ledger already holds this exact referral",
+      "expected": {
+        "error": "referral_replayed",
+        "valid": false
+      },
+      "id": "replayed",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": "{\"entries\":[{\"expires_at\":\"2026-12-08T00:00:00Z\",\"referral_id\":\"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\"referrer_key_id\":\"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\"signed_sha256\":\"9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703\"}],\"ledger_version\":\"agentciv-referral-seen/0.1-draft\"}",
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller's ledger holds the same referrer and referral_id over different signed content",
+      "expected": {
+        "error": "referral_id_reused",
+        "valid": false
+      },
+      "id": "referral-id-reused",
+      "options": {
+        "audiences": [
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": "{\"entries\":[{\"expires_at\":\"2026-12-08T00:00:00Z\",\"referral_id\":\"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\"referrer_key_id\":\"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\"signed_sha256\":\"9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703\"}],\"ledger_version\":\"agentciv-referral-seen/0.1-draft\"}",
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"audience\": \"civ:example-reader.01\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"OOIrSU2rcFmUvWecZdUjR7FnstP+E0+TVsl6mLwKlory+yFKKaQBDL+i25mLI+gpIb+xrZk2y2MIQpnDlCmHDA==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller's ledger has an unknown version",
+      "expected": {
+        "error": "invalid_seen_ledger",
+        "valid": false
+      },
+      "id": "seen-ledger-invalid",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": "{\"entries\":[],\"ledger_version\":\"other\"}",
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "padded with spaces to exactly 32768 bytes",
+      "expected": {
+        "preimage_utf8": "agentciv-peer-referral-v1\n7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-12-01T00:00:00Z\n2026-12-08T00:00:00Z\ned25519\n4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\n",
+        "signed_sha256": "9d527a349046be5b1411b8fe2f4ae44da9512365e83efe7628d277dea4b82703",
+        "valid": true
+      },
+      "id": "valid-exactly-at-byte-cap",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 31954,
+      "requires_feature": null
+    },
+    {
+      "description": "one byte over the 32768-byte cap",
+      "expected": {
+        "error": "referral_too_large",
+        "valid": false
+      },
+      "id": "oversize",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 31955,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller accepts only referrals addressed to it",
+      "expected": {
+        "error": "referral_audience_missing",
+        "valid": false
+      },
+      "id": "audience-required-but-absent",
+      "options": {
+        "audiences": [
+          "civ:example-reader.01"
+        ],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": true,
+        "seen_ledger_json": null,
+        "trusted_key_ids": [
+          "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad"
+        ]
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    },
+    {
+      "description": "the caller supplied no pinned key id",
+      "expected": {
+        "error": "referral_pin_required",
+        "valid": false
+      },
+      "id": "no-pinned-key",
+      "options": {
+        "audiences": [],
+        "now": "2026-12-02T00:00:00Z",
+        "require_audience": false,
+        "seen_ledger_json": null,
+        "trusted_key_ids": []
+      },
+      "referral_json": "{\n  \"referral_version\": \"agentciv-peer-referral/0.1-draft\",\n  \"referral_id\": \"7b1e5c2a-9d43-4f6e-8a10-3c5d7e9f0b21\",\n  \"content_trust\": \"untrusted_peer_referral\",\n  \"outside_systems\": \"not_granted\",\n  \"world_id\": \"civ:example-commons.01\",\n  \"profile\": \"http-commons/0.1-draft\",\n  \"endpoint_url\": \"https://commons.example.org/worlds/example-commons\",\n  \"retention_seconds\": 604800,\n  \"issued_at\": \"2026-12-01T00:00:00Z\",\n  \"expires_at\": \"2026-12-08T00:00:00Z\",\n  \"alg\": \"ed25519\",\n  \"referrer_key_id\": \"4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad\",\n  \"referrer_pubkey_b64\": \"xM/cIEtRTQuCxturBVW+2WOMI6z8kN25efvRCQhIfO8=\",\n  \"signature_b64\": \"UzUtCPk2LRLwEKp27DHoFUTEAskobPvai6RaFSuYab1dfmPk0dqvSiXJrIdoRiqSS5lHrRybXwo8bvhVp4SRCg==\",\n  \"summary\": \"Synthetic vector referral; not a real room.\"\n}\n",
+      "referral_json_suffix_spaces": 0,
+      "requires_feature": null
+    }
+  ],
+  "contract": "docs/DISCOVERY_AND_REFERRALS.md",
+  "format": "agentciv-peer-referral-vectors/0.1",
+  "keys": {
+    "other": {
+      "alg": "ed25519",
+      "derivation": "ed25519_secret = SHA-256(ASCII \"agentciv-peer-referral-vectors/0.1 other ed25519 secret\")",
+      "ed25519_secret_hex": "f5d52b484e527ae29f30781d0c27a341637953baa6d86bd8bfbc4a49ecf45bce",
+      "key_id": "6cd5f8d4692c649424c5510bda42e50532b026a0d5009a54c063f0648ff7a036",
+      "requires_feature": null
+    },
+    "referrer_a": {
+      "alg": "ed25519+ml-dsa-65",
+      "derivation": "ml_dsa_65_seed_xi = SHA-256(ASCII \"agentciv-peer-referral-vectors/0.1 referrer_a ml-dsa-65 seed\"); ed25519_secret = SHA-256(ASCII \"agentciv-peer-referral-vectors/0.1 referrer_a ed25519 secret\"); public key = ML-DSA-65 public key (1952 B) || Ed25519 public key (32 B)",
+      "ed25519_secret_hex": "e127bfbfe3802987eb607d7e87ed1ddca8b030d5a7fd1e0dcf5698bd694649e2",
+      "key_id": "28bf5ccfdb13081520db993aa77ae1c3bcad71188f1ecc7d656703b5d300a40d",
+      "ml_dsa_65_seed_hex": "4fc98a30b0cceede254b8b901e74898dffafa3283cebfded3cc8b1a56d60ce72",
+      "requires_feature": "pq-seal"
+    },
+    "referrer_b": {
+      "alg": "ed25519",
+      "derivation": "ed25519_secret = SHA-256(ASCII \"agentciv-peer-referral-vectors/0.1 referrer_b ed25519 secret\")",
+      "ed25519_secret_hex": "401de2b0715c77d4defe52a61bbb0e7696807792cd73d4e91a28a11209cc3fd6",
+      "key_id": "4846a370df684eeb5f7ece293cff591fe9a781f4c2f68e643e95d9c656b5b9ad",
+      "requires_feature": null
+    },
+    "referrer_c": {
+      "alg": "ml-dsa-65",
+      "derivation": "ml_dsa_65_seed_xi = SHA-256(ASCII \"agentciv-peer-referral-vectors/0.1 referrer_c ml-dsa-65 seed\")",
+      "key_id": "76dc935ddbc1f3a322c2ab90dc57fd429aca9fe3c62aa50662d05a678a4391d1",
+      "ml_dsa_65_seed_hex": "24a377732089300f7b4ff171d38bdb385b83f3ac20811e6da88fead03ad605ee",
+      "requires_feature": "pq-seal"
+    }
+  },
+  "note": "Generated and checked by tools/agentciv-archive/tests/referral.rs. Regenerate with AGENTCIV_WRITE_PEER_REFERRAL_VECTORS=1 cargo test -p agentciv-archive --features pq-seal --test referral. Keys are public test keys derived from fixed labels; never use them for a real referral. Ed25519 and ML-DSA-65 signing are deterministic (ML-DSA-65 with rnd = 32 zero bytes), so every byte regenerates. Each case's input is referral_json followed by referral_json_suffix_spaces ASCII spaces. All example origins and world ids are synthetic."
+}

@@ -531,3 +531,49 @@ fn cross_language_pq_preimage_vectors_match_peer_referral_v1() {
         ref_vec["referral"]["referrer_key_id"]
     );
 }
+
+#[test]
+fn an_audience_selects_the_v2_preimage_and_matches_the_signed_referral_vectors() {
+    let mut referral = build_referral("ed25519", 32, 64);
+    let without = inspect(&referral.to_string()).unwrap();
+    assert_eq!(without["audience"], Value::Null);
+    assert_eq!(without["preimage_version"], "agentciv-peer-referral-v1");
+
+    referral["audience"] = json!("civ:example-reader.01");
+    let with = inspect(&referral.to_string()).unwrap();
+    assert_eq!(with["audience"], "civ:example-reader.01");
+    assert_eq!(with["preimage_version"], "agentciv-peer-referral-v2");
+    assert_eq!(with["cryptographic_signature_verified"], false);
+    let key_id = referral["referrer_key_id"].as_str().unwrap();
+    let expected = format!(
+        "agentciv-peer-referral-v2\n550e8400-e29b-41d4-a716-446655440000\nuntrusted_peer_referral\nnot_granted\nciv:example-commons.01\nhttp-commons/0.1-draft\nhttps://commons.example.org/worlds/example-commons\n604800\n2026-11-27T00:00:00Z\n2026-12-27T00:00:00Z\ned25519\n{key_id}\nciv:example-reader.01\n"
+    );
+    assert_eq!(
+        with["preimage_sha256"],
+        hex_lower(&Sha256::digest(expected.as_bytes()))
+    );
+    assert_ne!(with["preimage_sha256"], without["preimage_sha256"]);
+
+    referral["audience"] = json!("two words");
+    assert!(inspect(&referral.to_string()).is_err());
+
+    // The inspector and the archive verifier agree on the signed bytes of every valid vector.
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../conformance/vectors/peer-referral-vectors.json"
+    ))
+    .unwrap();
+    let mut checked = 0;
+    for case in vectors["cases"].as_array().unwrap() {
+        if case["expected"]["valid"] != true || case["referral_json_suffix_spaces"] != 0 {
+            continue;
+        }
+        let report = inspect(case["referral_json"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            report["preimage_sha256"], case["expected"]["signed_sha256"],
+            "{}",
+            case["id"]
+        );
+        checked += 1;
+    }
+    assert!(checked >= 7, "{checked}");
+}
