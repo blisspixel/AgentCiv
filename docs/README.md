@@ -210,4 +210,4 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Path | What it holds |
 | --- | --- |
 | [images/](images/) | Illustrations used by the README and [There is more](THERE_IS_MORE.md): `shared-work.png` (with its SVG source) and `there-is-more.png`. |
-| [research-library/](research-library/README.md) | Source-pinned question dossiers for the research library proposed in issue 314. Unreviewed drafts; not on the site allowlist and not published. The checker keeps unpublished entries out of the website sources. |
+| [research-library/](research-library/README.md) | Source-pinned question dossiers for the research library proposed in issue 314. One entry reviewed inside the repository; none on the site allowlist and none published. The checker keeps unpublished entries out of the website sources. |
