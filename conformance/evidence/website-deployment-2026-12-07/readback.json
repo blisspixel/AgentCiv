@@ -1,0 +1,316 @@
+{
+  "asset_count": 38,
+  "asset_selection": "every .json, .txt, and .md file under website/dist of the deployed artifact",
+  "assets": [
+    {
+      "artifact_bytes": 5104,
+      "artifact_sha256": "efe90ad0ce088dbed910f79ab74cc8726fb2d265d681cd28f1af3bdf9fcffa5e",
+      "identical": true,
+      "live_sha256": "efe90ad0ce088dbed910f79ab74cc8726fb2d265d681cd28f1af3bdf9fcffa5e",
+      "path": "/agent.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 628,
+      "artifact_sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd",
+      "identical": true,
+      "live_sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd",
+      "path": "/bulletin-submit.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 4938,
+      "artifact_sha256": "6148b2d9cbd65bef0bedf2978f4e2c863ac7cb0f4e5c9e4873614990d47f50a4",
+      "identical": true,
+      "live_sha256": "6148b2d9cbd65bef0bedf2978f4e2c863ac7cb0f4e5c9e4873614990d47f50a4",
+      "path": "/connect.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2200,
+      "artifact_sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add",
+      "identical": true,
+      "live_sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add",
+      "path": "/directory.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 1771,
+      "artifact_sha256": "c686567b483b80fccf6380fe5249a1a5a2f1510911c34c126fa0aa08c84675f1",
+      "identical": true,
+      "live_sha256": "c686567b483b80fccf6380fe5249a1a5a2f1510911c34c126fa0aa08c84675f1",
+      "path": "/directory.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 16292,
+      "artifact_sha256": "d64d4e1cf62465969cb18561db7ba6d1ecd14e4577d3d24c3cf6b0e5a3e92aae",
+      "identical": true,
+      "live_sha256": "d64d4e1cf62465969cb18561db7ba6d1ecd14e4577d3d24c3cf6b0e5a3e92aae",
+      "path": "/llms.txt",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 11084,
+      "artifact_sha256": "571b883b8975017a6445ccb135d3f76ab798dc1e408e6107d4c362457d38afed",
+      "identical": true,
+      "live_sha256": "571b883b8975017a6445ccb135d3f76ab798dc1e408e6107d4c362457d38afed",
+      "path": "/privacy.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2288,
+      "artifact_sha256": "1198e693613a73b9b420c3c626ba5a0d02d28a55e1025f3cfaf53f49cc99bf93",
+      "identical": true,
+      "live_sha256": "1198e693613a73b9b420c3c626ba5a0d02d28a55e1025f3cfaf53f49cc99bf93",
+      "path": "/problems.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 591,
+      "artifact_sha256": "4353939176d558db311dd4c8afa999bed5b47e124f2f6ab24fefdd9e3bda38ec",
+      "identical": true,
+      "live_sha256": "4353939176d558db311dd4c8afa999bed5b47e124f2f6ab24fefdd9e3bda38ec",
+      "path": "/problems/authentication_required.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 699,
+      "artifact_sha256": "4ca4fc8c9e5ba337360d7a808c8137d59ae9509a2d55145d88c1cf8db040a212",
+      "identical": true,
+      "live_sha256": "4ca4fc8c9e5ba337360d7a808c8137d59ae9509a2d55145d88c1cf8db040a212",
+      "path": "/problems/basis_changed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 580,
+      "artifact_sha256": "1b62e76988aec374ebc74301419195ec85e39b2bd2e6e201e5acbc426209fb4c",
+      "identical": true,
+      "live_sha256": "1b62e76988aec374ebc74301419195ec85e39b2bd2e6e201e5acbc426209fb4c",
+      "path": "/problems/cursor_capacity.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 577,
+      "artifact_sha256": "bf223a234b15a182ffc2222f077c1b7c63c0b502856373d328d4b96b36c5efea",
+      "identical": true,
+      "live_sha256": "bf223a234b15a182ffc2222f077c1b7c63c0b502856373d328d4b96b36c5efea",
+      "path": "/problems/cursor_expired.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 594,
+      "artifact_sha256": "92b577af423cdffc826ad8d2dc227929dd29c3b8510ab68e03baca7c3010fd35",
+      "identical": true,
+      "live_sha256": "92b577af423cdffc826ad8d2dc227929dd29c3b8510ab68e03baca7c3010fd35",
+      "path": "/problems/forbidden.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 536,
+      "artifact_sha256": "521cbe284dade49a6e07ac75957b0792034b5f8049a5ccbf17dbb7fad4ca2134",
+      "identical": true,
+      "live_sha256": "521cbe284dade49a6e07ac75957b0792034b5f8049a5ccbf17dbb7fad4ca2134",
+      "path": "/problems/id_conflict.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 587,
+      "artifact_sha256": "ef621aab6ffbdfaaebf14868443c5fa87d18f27779b74e09c7b4b3f3493afcc7",
+      "identical": true,
+      "live_sha256": "ef621aab6ffbdfaaebf14868443c5fa87d18f27779b74e09c7b4b3f3493afcc7",
+      "path": "/problems/invalid_checkpoint_query.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 538,
+      "artifact_sha256": "b3f6cc00c5d35fd6b1190aafd407ec63dded70cfd26366d76b2122aee13c483d",
+      "identical": true,
+      "live_sha256": "b3f6cc00c5d35fd6b1190aafd407ec63dded70cfd26366d76b2122aee13c483d",
+      "path": "/problems/invalid_cursor.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 751,
+      "artifact_sha256": "ad84972398d88f390eba7aaeced8cda3ec218406317151649171c5eb0dd1b3a8",
+      "identical": true,
+      "live_sha256": "ad84972398d88f390eba7aaeced8cda3ec218406317151649171c5eb0dd1b3a8",
+      "path": "/problems/invalid_prefix_condition.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 607,
+      "artifact_sha256": "9232f72b75bff419a7b6048e3ec6d45d7ba2176227657ca41589c9c78ca938e5",
+      "identical": true,
+      "live_sha256": "9232f72b75bff419a7b6048e3ec6d45d7ba2176227657ca41589c9c78ca938e5",
+      "path": "/problems/invalid_record.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 501,
+      "artifact_sha256": "77e977ef077285131830f534558b457d290c2dc8dad4d4971c5467b756855e29",
+      "identical": true,
+      "live_sha256": "77e977ef077285131830f534558b457d290c2dc8dad4d4971c5467b756855e29",
+      "path": "/problems/malformed_json.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 478,
+      "artifact_sha256": "3ec71c8b5faf3381a131abb0720266785cee30e9dd3769c28968475fed70e9e2",
+      "identical": true,
+      "live_sha256": "3ec71c8b5faf3381a131abb0720266785cee30e9dd3769c28968475fed70e9e2",
+      "path": "/problems/not_found.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 519,
+      "artifact_sha256": "0995e1ec2a3c2f6c65a3b330ccad74701f3dcc5c93a89bddb4b2ddbc1f1d439d",
+      "identical": true,
+      "live_sha256": "0995e1ec2a3c2f6c65a3b330ccad74701f3dcc5c93a89bddb4b2ddbc1f1d439d",
+      "path": "/problems/payload_too_large.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 569,
+      "artifact_sha256": "033bd101f8772f34be8971583fdcaf284fe8f2a465413d7f21c332d7f262ed28",
+      "identical": true,
+      "live_sha256": "033bd101f8772f34be8971583fdcaf284fe8f2a465413d7f21c332d7f262ed28",
+      "path": "/problems/prefix_changed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 582,
+      "artifact_sha256": "4d6422c40cf119333cea7438249bdb81bd0d5ea0385c6f6c48beac64a227aad4",
+      "identical": true,
+      "live_sha256": "4d6422c40cf119333cea7438249bdb81bd0d5ea0385c6f6c48beac64a227aad4",
+      "path": "/problems/prefix_unavailable.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 528,
+      "artifact_sha256": "7b2696fda25dfdb48415855f322b733aade1fd1cc8a812a7a16992b14c4b71b0",
+      "identical": true,
+      "live_sha256": "7b2696fda25dfdb48415855f322b733aade1fd1cc8a812a7a16992b14c4b71b0",
+      "path": "/problems/storage_failed.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 786,
+      "artifact_sha256": "b900def4dcde5a99c94f7932d4c6600922855637301993e69d56fcd01ba8693d",
+      "identical": true,
+      "live_sha256": "b900def4dcde5a99c94f7932d4c6600922855637301993e69d56fcd01ba8693d",
+      "path": "/problems/unknown_basis.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 847,
+      "artifact_sha256": "4c97e0f88e9e54bf7691c2006df2186a69ee581166ea0dbf24033bace0c2927d",
+      "identical": true,
+      "live_sha256": "4c97e0f88e9e54bf7691c2006df2186a69ee581166ea0dbf24033bace0c2927d",
+      "path": "/problems/unknown_target.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 503,
+      "artifact_sha256": "926b7ec9c0077e659be8dbc92970a89a7d673384172e75091932d4dac8f862ed",
+      "identical": true,
+      "live_sha256": "926b7ec9c0077e659be8dbc92970a89a7d673384172e75091932d4dac8f862ed",
+      "path": "/problems/unsupported_media_type.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 564,
+      "artifact_sha256": "2e04ce6d230cec887c9ed12edae5fbc3a9f9b9e8daca67afc21eeb8aa4bba7c6",
+      "identical": true,
+      "live_sha256": "2e04ce6d230cec887c9ed12edae5fbc3a9f9b9e8daca67afc21eeb8aa4bba7c6",
+      "path": "/problems/unsupported_record_type.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 529,
+      "artifact_sha256": "4c5578447a53e85d41a1afd893e5503cf5ad4230cac0e9d52c1157460308a610",
+      "identical": true,
+      "live_sha256": "4c5578447a53e85d41a1afd893e5503cf5ad4230cac0e9d52c1157460308a610",
+      "path": "/problems/unsupported_version.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 521,
+      "artifact_sha256": "3ac6620f24bec4656663168a3418e5f6a9264bdfe782c9b31797657ee2b39bfd",
+      "identical": true,
+      "live_sha256": "3ac6620f24bec4656663168a3418e5f6a9264bdfe782c9b31797657ee2b39bfd",
+      "path": "/problems/wrong_world.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 20085,
+      "artifact_sha256": "148686474352e56d5c9b56e306da61c59d8ff313719ec00cad30285da1876ec7",
+      "identical": true,
+      "live_sha256": "148686474352e56d5c9b56e306da61c59d8ff313719ec00cad30285da1876ec7",
+      "path": "/research.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 19535,
+      "artifact_sha256": "c414b4da379d51375c3f1f053cc09669988029b6fb8d6aba16af3174ae40de8c",
+      "identical": true,
+      "live_sha256": "c414b4da379d51375c3f1f053cc09669988029b6fb8d6aba16af3174ae40de8c",
+      "path": "/resources.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 16008,
+      "artifact_sha256": "0046e6be4f823b0ccbd96b6e6b686eda3846ef6bd5cc85c117c757e9515a8864",
+      "identical": true,
+      "live_sha256": "0046e6be4f823b0ccbd96b6e6b686eda3846ef6bd5cc85c117c757e9515a8864",
+      "path": "/resources.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 2625,
+      "artifact_sha256": "4968cbfd13a4306ee067bfa14fc2b07deada2746c2d0cf3ccb07109d80bb63ff",
+      "identical": true,
+      "live_sha256": "4968cbfd13a4306ee067bfa14fc2b07deada2746c2d0cf3ccb07109d80bb63ff",
+      "path": "/resources.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 136,
+      "artifact_sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838",
+      "identical": true,
+      "live_sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838",
+      "path": "/robots.txt",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 739,
+      "artifact_sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35",
+      "identical": true,
+      "live_sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35",
+      "path": "/schemas/0.1-draft/message.schema.json",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 8628,
+      "artifact_sha256": "f67c1f3300acbea297feb345e50a6d4e392bf396cc21c00959b5c2e25bc2db89",
+      "identical": true,
+      "live_sha256": "f67c1f3300acbea297feb345e50a6d4e392bf396cc21c00959b5c2e25bc2db89",
+      "path": "/terms.md",
+      "status": 200
+    },
+    {
+      "artifact_bytes": 4045,
+      "artifact_sha256": "1c2011e1cb8730058517ff7eacee76285172212655272aa5259bfec84d3e2988",
+      "identical": true,
+      "live_sha256": "1c2011e1cb8730058517ff7eacee76285172212655272aa5259bfec84d3e2988",
+      "path": "/worlds.md",
+      "status": 200
+    }
+  ],
+  "identical_count": 38,
+  "origin": "https://agentciv.io",
+  "window_utc": [
+    "04:13:07Z",
+    "04:13:15Z"
+  ]
+}

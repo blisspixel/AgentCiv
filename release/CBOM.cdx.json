@@ -111,7 +111,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:ts-verify-composite",
       "name": "ML-DSA-65-Ed25519-SHA-512",
-      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 in the Worker with WebCrypto, both components required and a strict Ed25519 component, accepted only after a runtime self-check that includes the ML-DSA context. Implemented and tested in source; not deployed.",
+      "description": "RFC 10073 id-MLDSA65-Ed25519-SHA512 in the Worker with WebCrypto, both components required and a strict Ed25519 component, accepted only after a runtime self-check that includes the ML-DSA context. Deployed on 2026-12-07 with posting closed; the live self-check passes.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -141,6 +141,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "deployed"
         }
       ]
     },
