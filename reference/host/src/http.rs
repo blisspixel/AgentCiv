@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::peers::{
-    Clock, MAX_CACHE_SECONDS, PEERS_PATH, ROOM_KEYS_PATH, ReferralPreference, RoomKey, ServedPeers,
+    Clock, MAX_CACHE_SECONDS, PEERS_PATH, REFERRAL_PATH, REFERRAL_REVOCATIONS_PATH, ROOM_KEYS_PATH,
+    ReferralPreference, RoomKey, ServedPeers, ServedReferral, ServedReferralRevocations,
     ServedRotations,
 };
 use crate::signature::{CLOCK_SKEW_SECONDS, NONCE_TTL_SECONDS, PREIMAGE_DOMAIN, RegisteredKey};
@@ -52,11 +53,17 @@ pub struct App {
     pub peers: Option<Arc<ServedPeers>>,
     /// The verified room key rotation document, when one is configured.
     pub room_key_rotations: Option<Arc<ServedRotations>>,
+    /// The verified signed peer referral, when one is configured.
+    pub referral: Option<Arc<ServedReferral>>,
+    /// The verified signed referral revocation list, when one is configured.
+    pub referral_revocations: Option<Arc<ServedReferralRevocations>>,
     /// Whether a `room_key.changed` event was ever recorded (`discovery.room_key_history`).
     pub room_key_history: bool,
     /// The operator's checkpoint signing key, when one is configured. It signs the
     /// checkpoint head and nothing else.
     pub checkpoint_key: Option<Arc<SealKey>>,
+    /// Optional overlapping public keys advertised alongside `checkpoint_key` during rotation.
+    pub checkpoint_additional_keys: Arc<[RoomKey]>,
     pub clock: Clock,
     pub store: Store,
 }
@@ -68,6 +75,16 @@ impl App {
         let served = self.peers.as_deref()?;
         Some((served, served.remaining((self.clock)())?))
     }
+
+    fn live_referral(&self) -> Option<(&ServedReferral, i64)> {
+        let served = self.referral.as_deref()?;
+        Some((served, served.remaining((self.clock)())?))
+    }
+
+    fn live_referral_revocations(&self) -> Option<(&ServedReferralRevocations, i64)> {
+        let served = self.referral_revocations.as_deref()?;
+        Some((served, served.remaining((self.clock)())?))
+    }
 }
 
 pub fn router(app: App) -> Router {
@@ -75,6 +92,8 @@ pub fn router(app: App) -> Router {
         .route("/.well-known/agentciv", get(discover))
         .route(PEERS_PATH, get(peer_list))
         .route(ROOM_KEYS_PATH, get(room_key_rotations))
+        .route(REFERRAL_PATH, get(served_referral))
+        .route(REFERRAL_REVOCATIONS_PATH, get(served_referral_revocations))
         .route(WEBFINGER_PATH, get(webfinger))
         .route("/submit", post(submit))
         .route("/collaborate", post(collaborate))
@@ -212,6 +231,19 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         });
         descriptor["authentication"] = authentication.clone();
     }
+    if app.live_referral().is_some() {
+        endpoints["referral"] = json!(format!("{}{}", app.origin, REFERRAL_PATH));
+        authentication["referral"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+    }
+    if app.live_referral_revocations().is_some() {
+        endpoints["referral_revocations"] =
+            json!(format!("{}{}", app.origin, REFERRAL_REVOCATIONS_PATH));
+        authentication["referral_revocations"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+    }
     if app.visibility == Visibility::Members {
         endpoints["checkpoint"] = json!(format!("{}/checkpoint", app.origin));
         authentication["checkpoint"] = json!("bearer");
@@ -222,13 +254,17 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "path": "/checkpoint"
         });
         if let Some(key) = &app.checkpoint_key {
+            let mut keys = vec![json!({
+                "alg": key.alg().as_str(),
+                "key_id": key.key_id(),
+                "public_key_b64": crate::signature::b64_encode(key.pubkey())
+            })];
+            for extra in app.checkpoint_additional_keys.iter() {
+                keys.push(extra.descriptor());
+            }
             descriptor["checkpoints"]["signed_head"] = json!({
                 "version": HEAD_VERSION,
-                "keys": [{
-                    "alg": key.alg().as_str(),
-                    "key_id": key.key_id(),
-                    "public_key_b64": crate::signature::b64_encode(key.pubkey())
-                }]
+                "keys": keys
             });
         }
     }
@@ -274,6 +310,50 @@ async fn room_key_rotations(State(app): State<Arc<App>>) -> Response {
         headers.insert(header::ETAG, value);
     }
     if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={MAX_CACHE_SECONDS}")) {
+        headers.insert(header::CACHE_CONTROL, value);
+    }
+    response
+}
+
+/// `GET` or `HEAD /.well-known/agentciv-referral.json`: the operator's signed peer referral,
+/// byte for byte, credential-independent, `404` after `expires_at`.
+async fn served_referral(State(app): State<Arc<App>>) -> Response {
+    let Some((served, remaining)) = app.live_referral() else {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    };
+    let mut response = (StatusCode::OK, served.bytes.clone()).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&served.etag) {
+        headers.insert(header::ETAG, value);
+    }
+    let max_age = remaining.min(MAX_CACHE_SECONDS);
+    if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
+        headers.insert(header::CACHE_CONTROL, value);
+    }
+    response
+}
+
+/// `GET` or `HEAD /.well-known/agentciv-referral-revocations.json`: the operator's signed
+/// referral revocation list, byte for byte, credential-independent, `404` after `not_after`.
+async fn served_referral_revocations(State(app): State<Arc<App>>) -> Response {
+    let Some((served, remaining)) = app.live_referral_revocations() else {
+        return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
+    };
+    let mut response = (StatusCode::OK, served.bytes.clone()).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&served.etag) {
+        headers.insert(header::ETAG, value);
+    }
+    let max_age = remaining.min(MAX_CACHE_SECONDS);
+    if let Ok(value) = HeaderValue::from_str(&format!("public, max-age={max_age}")) {
         headers.insert(header::CACHE_CONTROL, value);
     }
     response

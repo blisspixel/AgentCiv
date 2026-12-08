@@ -65,6 +65,10 @@ pub enum ReferralError {
     AudienceMissing,
     NotYetValid,
     Expired,
+    InvalidRevocationList,
+    RevocationListExpired,
+    RevocationSignerMismatch,
+    Revoked,
     InvalidSeenLedger,
     SeenLedgerFull,
     Replayed,
@@ -89,6 +93,10 @@ impl ReferralError {
             Self::AudienceMissing => "referral_audience_missing",
             Self::NotYetValid => "not_yet_valid",
             Self::Expired => "expired",
+            Self::InvalidRevocationList => "invalid_revocation_list",
+            Self::RevocationListExpired => "revocation_list_expired",
+            Self::RevocationSignerMismatch => "revocation_signer_mismatch",
+            Self::Revoked => "referral_revoked",
             Self::InvalidSeenLedger => "invalid_seen_ledger",
             Self::SeenLedgerFull => "seen_ledger_full",
             Self::Replayed => "referral_replayed",
@@ -192,6 +200,10 @@ pub struct ReferralOptions<'a> {
     /// Exact text of the caller's seen ledger. When supplied, a referral already recorded
     /// there is refused.
     pub seen: Option<&'a str>,
+    /// Exact text of a signed pre-expiry revocation list from the referrer. When supplied,
+    /// the list must verify under the same pinned keys and clock and match the referral's
+    /// `referrer_key_id`; a listed `referral_id` is refused with `referral_revoked`.
+    pub revocations: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +234,8 @@ pub struct ReferralReport {
     pub signer_pinned: bool,
     /// True only when the caller supplied its seen ledger.
     pub replay_checked: bool,
+    /// True only when the caller supplied a verified revocation list for this referrer.
+    pub revocation_checked: bool,
     /// The entry to add to the caller's seen ledger.
     pub seen_entry: SeenEntry,
     pub pq_seal_feature_enabled: bool,
@@ -475,6 +489,35 @@ pub fn verify_referral<V: SealVerifier + ?Sized>(
     if options.now >= expires_at {
         return Err(ReferralError::Expired);
     }
+    if let Some(revocations) = options.revocations {
+        let rev_report = crate::referral_revocation::verify_referral_revocation(
+            revocations,
+            &crate::referral_revocation::RevocationOptions {
+                now: options.now,
+                trusted_key_ids: options.trusted_key_ids,
+            },
+            verifier,
+        )
+        .map_err(|error| match error {
+            crate::referral_revocation::RevocationError::Expired => {
+                ReferralError::RevocationListExpired
+            }
+            crate::referral_revocation::RevocationError::UntrustedReferrer => {
+                ReferralError::RevocationSignerMismatch
+            }
+            _ => ReferralError::InvalidRevocationList,
+        })?;
+        if rev_report.referrer_key_id != referral.referrer_key_id {
+            return Err(ReferralError::RevocationSignerMismatch);
+        }
+        if rev_report
+            .revoked_referral_ids
+            .iter()
+            .any(|id| id == &referral.referral_id)
+        {
+            return Err(ReferralError::Revoked);
+        }
+    }
     let seen_entry = SeenEntry {
         referrer_key_id: referral.referrer_key_id.clone(),
         referral_id: referral.referral_id.clone(),
@@ -527,6 +570,7 @@ pub fn verify_referral<V: SealVerifier + ?Sized>(
         cryptographic_signature_verified: true,
         signer_pinned: true,
         replay_checked: options.seen.is_some(),
+        revocation_checked: options.revocations.is_some(),
         seen_entry,
         pq_seal_feature_enabled: PQ_SEAL_ENABLED,
         verification_scope: "signature_pin_audience_expiry_and_reuse".to_owned(),
@@ -648,6 +692,7 @@ pub fn sign_referral(
             audiences: &audiences,
             require_audience: false,
             seen: None,
+            revocations: None,
         },
         &DefaultSealVerifier,
     )

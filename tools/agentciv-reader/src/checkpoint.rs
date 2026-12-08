@@ -9,8 +9,8 @@
 
 use agentciv_archive::DefaultSealVerifier;
 use agentciv_archive::checkpoint_head::{
-    HEAD_VERSION, HeadFields, HeadRole, HeadSignError, HeadSignature, sign_head,
-    verify_head_signature,
+    HeadFields, HeadRole, HeadScope, HeadSignError, HeadSignature, sign_scoped_head,
+    valid_world_id, verify_scoped_head_signature,
 };
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 use agentciv_archive::seal::{SealError, SealVerifier};
@@ -456,13 +456,27 @@ pub struct SignedHead {
 }
 
 impl SignedHead {
-    /// The unsigned checkpoint this head names, for [`verify_consistency`]. Its origin is the
-    /// `agentciv/<world_id>` origin the host's checkpoint note uses.
+    /// Which protocol scope this signed head's `head_version` names.
+    pub fn scope(&self) -> Result<HeadScope, SignedHeadError> {
+        HeadScope::from_version(&self.head_version).ok_or(SignedHeadError::InvalidDocument)
+    }
+
+    /// The unsigned checkpoint this head names, for [`verify_consistency`]. Its origin matches
+    /// the head's scope (`agentciv/<world_id>` for HTTP Commons or `agentciv-mls/<group_id>` for
+    /// the MLS relay).
     pub fn checkpoint(&self) -> Result<Checkpoint, SignedHeadError> {
+        let scope = self.scope()?;
+        if !valid_world_id(&self.world_id) {
+            return Err(SignedHeadError::InvalidDocument);
+        }
+        let root_hash = self.root_hash()?;
+        if self.tree_size == 0 && root_hash != empty_root_hash() {
+            return Err(SignedHeadError::InvalidDocument);
+        }
         Ok(Checkpoint {
-            origin: format!("agentciv/{}", self.world_id),
+            origin: format!("{}/{}", scope.origin_prefix(), self.world_id),
             tree_size: self.tree_size,
-            root_hash: self.root_hash()?,
+            root_hash,
         })
     }
 
@@ -481,8 +495,10 @@ impl SignedHead {
 /// What the caller requires of a signed head. None of it is read from the head itself.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HeadPolicy<'a> {
-    /// The world the caller expects.
+    /// The world (or MLS group) the caller expects.
     pub world_id: &'a str,
+    /// Protocol scope expected (`HttpCommons` by default, or `MlsRelay` for per-group relay heads).
+    pub scope: HeadScope,
     /// Key ids the caller pins for the host. At least one is required, and one must have
     /// signed. A key learned from the same host's discovery document is not a pin.
     pub host_key_ids: &'a [String],
@@ -493,7 +509,7 @@ pub struct HeadPolicy<'a> {
     /// Evaluation time in POSIX seconds. When set, a counted signature dated more than
     /// [`HEAD_FUTURE_SKEW_SECONDS`] ahead is refused.
     pub now: Option<i64>,
-    /// Longest accepted age of the host signature. Needs `now`.
+    /// Longest accepted age of pinned host signatures (non-negative). Needs `now`.
     pub max_age_seconds: Option<i64>,
 }
 
@@ -559,9 +575,12 @@ pub enum SignedHeadError {
     TooManySignatures,
     /// The same key id appears on more than one signature.
     DuplicateSigner,
-    /// The policy pins no host key, too many keys, a key in both roles, a repeated witness,
-    /// asks for more witnesses than it pins, or sets a maximum age without a time.
+    /// The policy pins no host key, too many keys, repeated keys, a key in both roles,
+    /// asks for more witnesses than it pins, sets an invalid world id, or sets an invalid
+    /// maximum age.
     InvalidPolicy,
+    /// The head's protocol scope (`http_commons` vs `mls_relay`) does not match the policy.
+    ScopeMismatch,
     WorldMismatch,
     /// No pinned host key signed. An unsigned head and a head signed by another key both end
     /// here.
@@ -591,6 +610,7 @@ impl SignedHeadError {
             Self::TooManySignatures => "too_many_signatures",
             Self::DuplicateSigner => "duplicate_signer",
             Self::InvalidPolicy => "invalid_head_policy",
+            Self::ScopeMismatch => "scope_mismatch",
             Self::WorldMismatch => "world_mismatch",
             Self::HostSignatureMissing => "host_signature_missing",
             Self::Signature(error) => error.code(),
@@ -643,11 +663,15 @@ pub fn parse_signed_head(text: &str) -> Result<SignedHead, SignedHeadError> {
     Ok(head)
 }
 
-fn check_structure(head: &SignedHead) -> Result<[u8; 32], SignedHeadError> {
-    if head.head_version != HEAD_VERSION {
+fn check_structure(head: &SignedHead) -> Result<(HeadScope, [u8; 32]), SignedHeadError> {
+    let scope = head.scope()?;
+    if !valid_world_id(&head.world_id) {
         return Err(SignedHeadError::InvalidDocument);
     }
     let root = head.root_hash()?;
+    if head.tree_size == 0 && root != empty_root_hash() {
+        return Err(SignedHeadError::InvalidDocument);
+    }
     if head.signatures.len() > MAX_HEAD_SIGNATURES {
         return Err(SignedHeadError::TooManySignatures);
     }
@@ -659,23 +683,30 @@ fn check_structure(head: &SignedHead) -> Result<[u8; 32], SignedHeadError> {
             return Err(SignedHeadError::DuplicateSigner);
         }
     }
-    Ok(root)
+    Ok((scope, root))
 }
 
 fn check_policy(policy: &HeadPolicy<'_>) -> Result<(), SignedHeadError> {
     let host = policy.host_key_ids;
     let witnesses = policy.witness_key_ids;
-    let repeated = witnesses
+    let repeated_host = host
+        .iter()
+        .enumerate()
+        .any(|(index, id)| host[..index].contains(id));
+    let repeated_witness = witnesses
         .iter()
         .enumerate()
         .any(|(index, id)| witnesses[..index].contains(id));
-    if host.is_empty()
+    if !valid_world_id(policy.world_id)
+        || host.is_empty()
         || host.len() > MAX_PINNED_HEAD_KEYS
+        || repeated_host
         || witnesses.len() > MAX_PINNED_HEAD_KEYS
         || policy.witness_threshold > witnesses.len()
-        || repeated
+        || repeated_witness
         || witnesses.iter().any(|id| host.contains(id))
         || (policy.max_age_seconds.is_some() && policy.now.is_none())
+        || policy.max_age_seconds.is_some_and(|age| age < 0)
     {
         return Err(SignedHeadError::InvalidPolicy);
     }
@@ -684,7 +715,7 @@ fn check_policy(policy: &HeadPolicy<'_>) -> Result<(), SignedHeadError> {
 
 /// Verify a signed head against caller-pinned keys.
 ///
-/// The order is fixed: structure, policy, world, every signature by a pinned key, the host
+/// The order is fixed: structure, policy, scope, world, every signature by a pinned key, the host
 /// signature, the witness threshold, then time. A signature by a pinned key that fails to
 /// verify refuses the whole head. Signatures by keys the caller does not pin are not checked
 /// and count for nothing.
@@ -698,8 +729,11 @@ pub fn verify_signed_head<V: SealVerifier + ?Sized>(
     policy: &HeadPolicy<'_>,
     verifier: &V,
 ) -> Result<VerifiedHead, SignedHeadError> {
-    let root_hash = check_structure(head)?;
+    let (scope, root_hash) = check_structure(head)?;
     check_policy(policy)?;
+    if scope != policy.scope {
+        return Err(SignedHeadError::ScopeMismatch);
+    }
     if head.world_id != policy.world_id {
         return Err(SignedHeadError::WorldMismatch);
     }
@@ -709,6 +743,7 @@ pub fn verify_signed_head<V: SealVerifier + ?Sized>(
         root_hash: &root_hash,
     };
     let mut host: Option<(String, i64)> = None;
+    let mut oldest_host_signed_at = i64::MAX;
     let mut witness_key_ids = Vec::new();
     let mut unpinned_signatures = 0;
     let mut latest = i64::MIN;
@@ -721,11 +756,12 @@ pub fn verify_signed_head<V: SealVerifier + ?Sized>(
             unpinned_signatures += 1;
             continue;
         }
-        let signed_at = verify_head_signature(&fields, signature, verifier)
+        let signed_at = verify_scoped_head_signature(scope, &fields, signature, verifier)
             .map_err(SignedHeadError::Signature)?;
         latest = latest.max(signed_at);
         match signature.role {
             HeadRole::Host => {
+                oldest_host_signed_at = oldest_host_signed_at.min(signed_at);
                 host.get_or_insert((signature.key_id.clone(), signed_at));
             }
             HeadRole::Witness => witness_key_ids.push(signature.key_id.clone()),
@@ -743,14 +779,14 @@ pub fn verify_signed_head<V: SealVerifier + ?Sized>(
             return Err(SignedHeadError::SignedInFuture);
         }
         if let Some(max_age) = policy.max_age_seconds
-            && now.saturating_sub(host_signed_at) > max_age
+            && now.saturating_sub(oldest_host_signed_at) > max_age
         {
             return Err(SignedHeadError::Stale);
         }
     }
     Ok(VerifiedHead {
         checkpoint: Checkpoint {
-            origin: format!("agentciv/{}", head.world_id),
+            origin: format!("{}/{}", scope.origin_prefix(), head.world_id),
             tree_size: head.tree_size,
             root_hash,
         },
@@ -818,7 +854,8 @@ pub fn witness_cosign<V: SealVerifier + ?Sized>(
         tree_size: head.tree_size,
         root_hash: &verified.checkpoint.root_hash,
     };
-    let cosignature = sign_head(
+    let cosignature = sign_scoped_head(
+        policy.scope,
         key,
         &fields,
         HeadRole::Witness,
@@ -1108,6 +1145,7 @@ mod tests {
     // test code; none is a real room or witness key.
 
     use agentciv_archive::PQ_SEAL_ENABLED;
+    use agentciv_archive::checkpoint_head::{HEAD_VERSION, MLS_HEAD_VERSION, sign_head};
     use agentciv_archive::seal::SealAlgorithm;
 
     const HEAD_WORLD: &str = "civ:signed-head-test";
@@ -1672,6 +1710,7 @@ mod tests {
             (SignedHeadError::TooManySignatures, "too_many_signatures"),
             (SignedHeadError::DuplicateSigner, "duplicate_signer"),
             (SignedHeadError::InvalidPolicy, "invalid_head_policy"),
+            (SignedHeadError::ScopeMismatch, "scope_mismatch"),
             (SignedHeadError::WorldMismatch, "world_mismatch"),
             (
                 SignedHeadError::HostSignatureMissing,
@@ -1731,6 +1770,194 @@ mod tests {
         tampered.tree_size = 5;
         assert_eq!(
             verify_signed_head_with_default_verifier(&tampered, &policy),
+            Err(SignedHeadError::Signature(
+                SealError::CryptographicVerificationFailed
+            ))
+        );
+    }
+
+    #[test]
+    fn signed_head_hardening_rejects_empty_root_forgery_bad_policy_and_cross_scope_replay() {
+        let host_a = ed_key("host-a");
+        let host_b = ed_key("host-b");
+        let witness = ed_key("witness-mls");
+        let host_pins = pins(&[&host_a, &host_b]);
+        let dup_host_pins = pins(&[&host_a, &host_a]);
+
+        // Tree size 0 with non-empty root is refused as invalid_signed_head.
+        let bad_empty = host_signed(&host_a, 0, &[9u8; 32], SIGNED_AT);
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&bad_empty, &host_policy(&host_pins)),
+            Err(SignedHeadError::InvalidDocument)
+        );
+        assert_eq!(
+            bad_empty.checkpoint(),
+            Err(SignedHeadError::InvalidDocument)
+        );
+
+        // Tree size 0 with the true empty root hash passes.
+        let good_empty = host_signed(&host_a, 0, &empty_root_hash(), SIGNED_AT);
+        let verified_empty =
+            verify_signed_head_with_default_verifier(&good_empty, &host_policy(&host_pins))
+                .expect("true empty tree");
+        assert_eq!(verified_empty.checkpoint.tree_size, 0);
+        assert_eq!(verified_empty.checkpoint.root_hash, empty_root_hash());
+
+        // Whitespace / control characters in head world_id are refused.
+        let mut bad_world_head = good_empty.clone();
+        bad_world_head.world_id = "civ:bad world".to_owned();
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&bad_world_head, &host_policy(&host_pins)),
+            Err(SignedHeadError::InvalidDocument)
+        );
+        assert_eq!(
+            bad_world_head.checkpoint(),
+            Err(SignedHeadError::InvalidDocument)
+        );
+
+        // Policy rejects duplicate host keys, invalid world_id, and negative max_age_seconds.
+        let base = host_policy(&host_pins);
+        for bad_policy in [
+            HeadPolicy {
+                host_key_ids: &dup_host_pins,
+                ..base
+            },
+            HeadPolicy {
+                world_id: "",
+                ..base
+            },
+            HeadPolicy {
+                world_id: "civ:bad\nworld",
+                ..base
+            },
+            HeadPolicy {
+                now: Some(SIGNED_AT),
+                max_age_seconds: Some(-1),
+                ..base
+            },
+        ] {
+            assert_eq!(
+                verify_signed_head_with_default_verifier(&good_empty, &bad_policy),
+                Err(SignedHeadError::InvalidPolicy)
+            );
+        }
+
+        // Multi-host-key staleness: a stale second pinned host signature cannot hide behind a fresh one.
+        let leaves = make_leaves(2);
+        let root = mth(&leaves);
+        let fields = HeadFields {
+            world_id: HEAD_WORLD,
+            tree_size: 2,
+            root_hash: &root,
+        };
+        let fresh_sig = sign_head(
+            &host_a,
+            &fields,
+            HeadRole::Host,
+            SIGNED_AT,
+            MlDsaRandomness::Hedged,
+        )
+        .expect("fresh");
+        let stale_sig = sign_head(
+            &host_b,
+            &fields,
+            HeadRole::Host,
+            SIGNED_AT - 500,
+            MlDsaRandomness::Hedged,
+        )
+        .expect("stale");
+        let multi_head = SignedHead {
+            head_version: HEAD_VERSION.to_owned(),
+            world_id: HEAD_WORLD.to_owned(),
+            tree_size: 2,
+            root_hash_sha256: encode_sha256_hex(&root),
+            signatures: vec![fresh_sig, stale_sig],
+        };
+        let freshness_policy = HeadPolicy {
+            now: Some(SIGNED_AT),
+            max_age_seconds: Some(60),
+            ..base
+        };
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&multi_head, &freshness_policy),
+            Err(SignedHeadError::Stale)
+        );
+
+        // MLS relay scope uses distinct domain and origin prefix `agentciv-mls/<group_id>`.
+        let mls_fields = HeadFields {
+            world_id: "grp:private-1",
+            tree_size: 2,
+            root_hash: &root,
+        };
+        let mls_sig = sign_scoped_head(
+            HeadScope::MlsRelay,
+            &host_a,
+            &mls_fields,
+            HeadRole::Host,
+            SIGNED_AT,
+            MlDsaRandomness::Hedged,
+        )
+        .expect("mls sign");
+        let mls_head = SignedHead {
+            head_version: MLS_HEAD_VERSION.to_owned(),
+            world_id: "grp:private-1".to_owned(),
+            tree_size: 2,
+            root_hash_sha256: encode_sha256_hex(&root),
+            signatures: vec![mls_sig.clone()],
+        };
+        let mls_policy = HeadPolicy {
+            world_id: "grp:private-1",
+            scope: HeadScope::MlsRelay,
+            host_key_ids: &host_pins,
+            ..HeadPolicy::default()
+        };
+        let verified_mls =
+            verify_signed_head_with_default_verifier(&mls_head, &mls_policy).expect("mls head");
+        assert_eq!(verified_mls.checkpoint.origin, "agentciv-mls/grp:private-1");
+
+        // Witness cosigning on MLS scope succeeds and preserves scope.
+        let mls_empty = Checkpoint {
+            origin: "agentciv-mls/grp:private-1".to_owned(),
+            tree_size: 0,
+            root_hash: empty_root_hash(),
+        };
+        let cosigned_mls = witness_cosign(
+            &witness,
+            &mls_empty,
+            &[],
+            &mls_head,
+            &mls_policy,
+            SIGNED_AT,
+            &DefaultSealVerifier,
+        )
+        .expect("mls cosign");
+        let witness_pins = pins(&[&witness]);
+        let mls_witness_policy = HeadPolicy {
+            witness_key_ids: &witness_pins,
+            witness_threshold: 1,
+            ..mls_policy
+        };
+        assert!(
+            verify_signed_head_with_default_verifier(&cosigned_mls, &mls_witness_policy).is_ok()
+        );
+
+        // Presenting an MLS head to an HTTP Commons policy is refused with ScopeMismatch.
+        let http_same_id_policy = HeadPolicy {
+            world_id: "grp:private-1",
+            scope: HeadScope::HttpCommons,
+            host_key_ids: &host_pins,
+            ..HeadPolicy::default()
+        };
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&mls_head, &http_same_id_policy),
+            Err(SignedHeadError::ScopeMismatch)
+        );
+
+        // Relabeling an MLS signature as an HTTP Commons head fails cryptographic verification.
+        let mut relabeled = mls_head.clone();
+        relabeled.head_version = HEAD_VERSION.to_owned();
+        assert_eq!(
+            verify_signed_head_with_default_verifier(&relabeled, &http_same_id_policy),
             Err(SignedHeadError::Signature(
                 SealError::CryptographicVerificationFailed
             ))

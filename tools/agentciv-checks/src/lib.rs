@@ -230,6 +230,8 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "release-keys.schema.json"
                         | "release-key-statement.schema.json"
                         | "peer-referral.schema.json"
+                        | "peer-referral-revocation.schema.json"
+                        | "checkpoint-head.schema.json"
                         | "postcard.schema.json"
                         | "webfinger-jrd.schema.json"
                 ) {
@@ -928,6 +930,8 @@ mod tests {
                 "file-seal.schema.json" => Some("file_seal_version"),
                 "release-keys.schema.json" => Some("keyset_version"),
                 "release-key-statement.schema.json" => Some("statement_version"),
+                "checkpoint-head.schema.json" => Some("head_version"),
+                "peer-referral-revocation.schema.json" => Some("revocation_version"),
                 _ => None,
             } {
                 let mut wrong_version = record.clone();

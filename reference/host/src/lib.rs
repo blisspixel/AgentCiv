@@ -21,16 +21,18 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agentciv_archive::checkpoint_head::{MAX_HEAD_WORLD_BYTES, head_algorithm_allowed};
+use agentciv_archive::checkpoint_head::{head_algorithm_allowed, valid_world_id};
 use agentciv_archive::issue::{SealKey, files::read_key_file};
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
 use crate::listener::{BoundedListener, ConnectionLimits, DEFAULT_LIMITS};
 use crate::peers::{
-    Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers, ServedRotations,
+    Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers, ServedReferral,
+    ServedReferralRevocations, ServedRotations,
 };
 use crate::signature::{RegisteredKey, SignatureAlg};
 use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
@@ -98,6 +100,10 @@ pub struct HostConfig {
     /// head with. `None`, the default, serves unsigned checkpoints exactly as before.
     /// Needs `members` visibility, the only kind that serves checkpoints.
     pub checkpoint_signing_key: Option<PathBuf>,
+    /// Optional additional public checkpoint head keys advertised alongside the active
+    /// signing key during key rotation (at most 3 additional keys, 4 total in discovery).
+    /// Public keys only: the host never needs old or next private keys on disk.
+    pub checkpoint_additional_keys: Vec<RoomKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -150,7 +156,13 @@ struct ConfigFile {
     #[serde(default)]
     webfinger: bool,
     #[serde(default)]
+    referral_path: Option<PathBuf>,
+    #[serde(default)]
+    referral_revocations_path: Option<PathBuf>,
+    #[serde(default)]
     checkpoint_signing_key_path: Option<PathBuf>,
+    #[serde(default)]
+    checkpoint_additional_keys: Vec<RoomKeyFile>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +234,16 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             .ok_or_else(|| HostError::Config("room key is not canonical base64".to_owned()))?;
         room_keys.push(RoomKey { alg, public_key });
     }
+    let mut checkpoint_additional_keys = Vec::new();
+    for key in &file.checkpoint_additional_keys {
+        let alg = SignatureAlg::parse(&key.alg).ok_or_else(|| {
+            HostError::Config("checkpoint additional key algorithm is invalid".to_owned())
+        })?;
+        let public_key = signature::canonical_b64decode(&key.public_key_b64).ok_or_else(|| {
+            HostError::Config("checkpoint additional key is not canonical base64".to_owned())
+        })?;
+        checkpoint_additional_keys.push(RoomKey { alg, public_key });
+    }
     let referral_preference = match &file.referral_preference {
         Some(text) => Some(ReferralPreference::parse(text).ok_or_else(|| {
             HostError::Config(
@@ -264,8 +286,11 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             room_key_rotations_path: file.room_key_rotations_path,
             referral_preference,
             webfinger: file.webfinger,
+            referral_path: file.referral_path,
+            referral_revocations_path: file.referral_revocations_path,
         },
         checkpoint_signing_key: file.checkpoint_signing_key_path,
+        checkpoint_additional_keys,
     })
 }
 
@@ -298,13 +323,35 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
         ));
     }
     if config.checkpoint_signing_key.is_some()
-        && (config.visibility != Visibility::Members
-            || config.world_id.len() > MAX_HEAD_WORLD_BYTES)
+        && (config.visibility != Visibility::Members || !valid_world_id(&config.world_id))
     {
         return Err(HostError::Config(
-            "checkpoint signing needs members visibility and a world id of at most 1024 bytes"
+            "checkpoint signing needs members visibility and a valid world id without whitespace or control characters (at most 1024 bytes)"
                 .to_owned(),
         ));
+    }
+    if !config.checkpoint_additional_keys.is_empty() && config.checkpoint_signing_key.is_none() {
+        return Err(HostError::Config(
+            "checkpoint additional keys require checkpoint_signing_key_path".to_owned(),
+        ));
+    }
+    if config.checkpoint_additional_keys.len() > 3 {
+        return Err(HostError::Config(
+            "at most 3 additional checkpoint keys may be configured (4 keys total)".to_owned(),
+        ));
+    }
+    let mut additional_ids = BTreeSet::new();
+    for key in &config.checkpoint_additional_keys {
+        if !signature::public_key_is_valid(key.alg, &key.public_key) {
+            return Err(HostError::Config(
+                "a checkpoint additional key does not decode for its algorithm".to_owned(),
+            ));
+        }
+        if !additional_ids.insert(key.key_id()) {
+            return Err(HostError::Config(
+                "a checkpoint additional key may be configured only once".to_owned(),
+            ));
+        }
     }
     peers::check_config(&config.discovery)
         .map_err(|detail| HostError::Config(detail.to_owned()))?;
@@ -482,6 +529,20 @@ async fn bind(
         Some(path) => load_checkpoint_key(path, &failed)?,
         None => None,
     };
+    let mut checkpoint_additional_keys = Vec::new();
+    if let Some(active) = &checkpoint_key {
+        for key in config.checkpoint_additional_keys {
+            if key.key_id() == active.key_id() {
+                return Err(HostError::Config(
+                    "checkpoint additional key duplicates the active checkpoint signing key"
+                        .to_owned(),
+                ));
+            }
+            if !failed.contains(&key.alg) {
+                checkpoint_additional_keys.push(key);
+            }
+        }
+    }
     let grants = config
         .credentials
         .iter()
@@ -576,6 +637,38 @@ async fn bind(
         ),
         None => None,
     };
+    let served_referral = match &config.discovery.referral_path {
+        Some(path) => Some(
+            ServedReferral::load(
+                path,
+                &peers::Expectation {
+                    now: clock(),
+                    world_id: Some(&config.world_id),
+                    origin: Some(&origin),
+                    trusted_key_ids: &room_key_ids,
+                    unavailable: &failed,
+                },
+            )
+            .map_err(HostError::Config)?,
+        ),
+        None => None,
+    };
+    let served_referral_revocations = match &config.discovery.referral_revocations_path {
+        Some(path) => Some(
+            ServedReferralRevocations::load(
+                path,
+                &peers::Expectation {
+                    now: clock(),
+                    world_id: Some(&config.world_id),
+                    origin: Some(&origin),
+                    trusted_key_ids: &room_key_ids,
+                    unavailable: &failed,
+                },
+            )
+            .map_err(HostError::Config)?,
+        ),
+        None => None,
+    };
     // Every discovery check has passed, so a refused start records nothing. A changed room key
     // set appends one `room_key.changed` event; the same set appends nothing.
     let links = served_rotations
@@ -601,12 +694,21 @@ async fn bind(
         webfinger: config.discovery.webfinger,
         peers: served_peers.map(Arc::new),
         room_key_rotations: served_rotations.map(Arc::new),
+        referral: served_referral.map(Arc::new),
+        referral_revocations: served_referral_revocations.map(Arc::new),
         room_key_history,
         checkpoint_key,
+        checkpoint_additional_keys: Arc::from(checkpoint_additional_keys),
         clock,
         store,
     };
     Ok((listener, app, local))
+}
+
+/// Load a checkpoint signing key after running the startup signature self-tests.
+pub fn load_checkpoint_signing_key(path: &Path) -> Result<Option<Arc<SealKey>>, HostError> {
+    let failed = signature::self_test::failed_algorithms(&[]);
+    load_checkpoint_key(path, &failed)
 }
 
 /// Read the operator's checkpoint signing key. The file must be an owner-only seal key file

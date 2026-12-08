@@ -26,6 +26,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agentciv_archive::peer_list::{PeerListError, PeerListOptions, verify_peer_list_bytes};
+use agentciv_archive::referral::{MAX_REFERRAL_BYTES, ReferralOptions, verify_referral};
+use agentciv_archive::referral_revocation::{
+    MAX_REVOCATION_BYTES, RevocationOptions, verify_referral_revocation,
+};
 use agentciv_archive::room_key_rotation::{
     MAX_ROTATIONS_BYTES, RotationError, RotationOptions, verify_room_key_rotations_bytes,
 };
@@ -42,6 +46,10 @@ use crate::store::RotationLink;
 pub const PEERS_PATH: &str = "/.well-known/agentciv-peers.json";
 /// Path of the served room key rotation statements on the discovery origin.
 pub const ROOM_KEYS_PATH: &str = "/.well-known/agentciv-room-keys.json";
+/// Path of an optional operator-signed peer referral served on loopback discovery.
+pub const REFERRAL_PATH: &str = "/.well-known/agentciv-referral.json";
+/// Path of an optional operator-signed peer referral revocation list.
+pub const REFERRAL_REVOCATIONS_PATH: &str = "/.well-known/agentciv-referral-revocations.json";
 pub use agentciv_archive::peer_list::MAX_PEER_LIST_BYTES;
 /// Most room keys a world publishes: the current key plus overlapping rotation.
 pub const MAX_ROOM_KEYS: usize = 4;
@@ -107,6 +115,12 @@ pub struct DiscoveryConfig {
     pub referral_preference: Option<ReferralPreference>,
     /// Answer `/.well-known/webfinger` for this world's origin and id (`discovery.webfinger`).
     pub webfinger: bool,
+    /// Optional operator-signed peer referral served read-only at [`REFERRAL_PATH`].
+    /// Needs at least one room key; expires at `expires_at`.
+    pub referral_path: Option<PathBuf>,
+    /// Optional operator-signed referral revocation list served read-only at
+    /// [`REFERRAL_REVOCATIONS_PATH`]. Needs at least one room key; expires after `not_after`.
+    pub referral_revocations_path: Option<PathBuf>,
 }
 
 /// Seconds since the Unix epoch. Tests replace it to move time.
@@ -340,6 +354,105 @@ impl ServedRotations {
     }
 }
 
+/// A verified signed referral held in memory until `expires_at` (exclusive).
+#[derive(Debug)]
+pub struct ServedReferral {
+    pub bytes: Bytes,
+    pub etag: String,
+    pub expires_at: i64,
+}
+
+impl ServedReferral {
+    pub fn load(path: &Path, expected: &Expectation<'_>) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take(u64::try_from(MAX_REFERRAL_BYTES).unwrap_or(u64::MAX) + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| "referral file could not be read".to_owned())?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "referral file is not valid UTF-8".to_owned())?;
+        let parsed = agentciv_archive::referral::parse_referral(text)
+            .map_err(|refusal| format!("referral refused: {}", refusal.code()))?;
+        let audiences: Vec<String> = parsed.audience.into_iter().collect();
+        let report = verify_referral(
+            text,
+            &ReferralOptions {
+                now: expected.now,
+                trusted_key_ids: expected.trusted_key_ids,
+                audiences: &audiences,
+                require_audience: false,
+                seen: None,
+                revocations: None,
+            },
+            &HostVerifier {
+                unavailable: expected.unavailable,
+            },
+        )
+        .map_err(|refusal| format!("referral refused: {}", refusal.code()))?;
+        let expires_at = parse_utc_seconds(&report.expires_at)
+            .ok_or_else(|| "referral refused: invalid_timestamp".to_owned())?;
+        Ok(Self {
+            etag: format!("\"{}\"", hex(&Sha256::digest(&bytes))),
+            bytes: Bytes::from(bytes),
+            expires_at,
+        })
+    }
+
+    /// Remaining seconds before `expires_at` (exclusive), or `None` once expired.
+    pub fn remaining(&self, now: i64) -> Option<i64> {
+        let remaining = self.expires_at.saturating_sub(now);
+        (remaining > 0).then_some(remaining)
+    }
+}
+
+/// A verified signed referral revocation list held in memory until `not_after` (inclusive).
+#[derive(Debug)]
+pub struct ServedReferralRevocations {
+    pub bytes: Bytes,
+    pub etag: String,
+    pub not_after: i64,
+}
+
+impl ServedReferralRevocations {
+    pub fn load(path: &Path, expected: &Expectation<'_>) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take(u64::try_from(MAX_REVOCATION_BYTES).unwrap_or(u64::MAX) + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|_| "referral revocations file could not be read".to_owned())?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "referral revocations file is not valid UTF-8".to_owned())?;
+        let report = verify_referral_revocation(
+            text,
+            &RevocationOptions {
+                now: expected.now,
+                trusted_key_ids: expected.trusted_key_ids,
+            },
+            &HostVerifier {
+                unavailable: expected.unavailable,
+            },
+        )
+        .map_err(|refusal| format!("referral revocations refused: {}", refusal.code()))?;
+        let not_after = parse_utc_seconds(&report.not_after)
+            .ok_or_else(|| "referral revocations refused: invalid_timestamp".to_owned())?;
+        Ok(Self {
+            etag: format!("\"{}\"", hex(&Sha256::digest(&bytes))),
+            bytes: Bytes::from(bytes),
+            not_after,
+        })
+    }
+
+    /// Remaining seconds through `not_after` (inclusive), or `None` once expired.
+    pub fn remaining(&self, now: i64) -> Option<i64> {
+        let remaining = self.not_after.saturating_sub(now);
+        (remaining >= 0).then_some(remaining)
+    }
+}
+
 /// Configuration rules for the discovery settings, with fixed diagnostics.
 pub fn check_config(discovery: &DiscoveryConfig) -> Result<(), &'static str> {
     if discovery.room_keys.len() > MAX_ROOM_KEYS {
@@ -359,6 +472,12 @@ pub fn check_config(discovery: &DiscoveryConfig) -> Result<(), &'static str> {
     }
     if discovery.room_key_rotations_path.is_some() && discovery.room_keys.is_empty() {
         return Err("room key rotations need at least one room key");
+    }
+    if discovery.referral_path.is_some() && discovery.room_keys.is_empty() {
+        return Err("a served referral needs at least one room key");
+    }
+    if discovery.referral_revocations_path.is_some() && discovery.room_keys.is_empty() {
+        return Err("served referral revocations need at least one room key");
     }
     Ok(())
 }

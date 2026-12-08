@@ -1527,15 +1527,17 @@ class PublicRunnerTest(unittest.TestCase):
         self.assertEqual(report["runner_scope"], "credentialed-extended")
         summary = expect_dict(report["summary"])
         self.assertEqual(summary["failed"], 0)
-        # No signing keys are registered and no peer list is served here, so the 16
-        # signed-request cases, the 8 peer list cases, the 4 room key rotation cases, and the
-        # room key history case are optional skips that say the extension was not tested,
-        # and so are the 7 WebFinger cases; validate.py runs them.
-        self.assertEqual(summary["skipped"], 47)
+        # No signing keys are registered, no peer list is served, and no signed
+        # checkpoint heads are advertised here, so the 16 signed-request cases,
+        # the 8 peer list cases, the 4 room key rotation cases, the room key
+        # history case, the 7 WebFinger cases, and the 4 signed checkpoint head
+        # cases are optional skips that say the extension was not tested;
+        # validate.py runs them.
+        self.assertEqual(summary["skipped"], 51)
         self.assertEqual(summary["passed"], 93)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 140)
+        self.assertEqual(len(ids), 144)
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -1573,6 +1575,12 @@ class PublicRunnerTest(unittest.TestCase):
             if case["id"] in webfinger_ids:
                 self.assertIn("not tested", expect_str(case["detail"]))
         hidden_ids |= webfinger_ids
+        checkpoint_head_ids = {case_id for case_id in ids if case_id.startswith("checkpoint.signed_head_")}
+        self.assertEqual(len(checkpoint_head_ids), 4)
+        for case in cases:
+            if case["id"] in checkpoint_head_ids:
+                self.assertIn("not tested", expect_str(case["detail"]))
+        hidden_ids |= checkpoint_head_ids
         self.assertEqual(
             {case["id"] for case in cases if case["status"] == "skipped"},
             hidden_ids,

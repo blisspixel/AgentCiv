@@ -62,9 +62,8 @@ pub(crate) fn settings(directory: &Path, document: &[u8], room_keys: Vec<RoomKey
     settings.discovery = DiscoveryConfig {
         peers_path: None,
         room_keys,
-        referral_preference: None,
         room_key_rotations_path: Some(path),
-        webfinger: false,
+        ..DiscoveryConfig::default()
     };
     settings
 }

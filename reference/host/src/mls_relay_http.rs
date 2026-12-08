@@ -22,7 +22,12 @@ use crate::mls_relay::{
     self, EnvelopeRecord, MAX_ENVELOPES_PER_GROUP, MAX_OPAQUE_BLOB_BYTES, MlsRelayStore,
     PROFILE_ID, RelayError, SUPPORTED_CIPHERSUITES, WelcomeSubmission,
 };
+use crate::peers::RoomKey;
 use crate::validate::parse_unique_json;
+use agentciv_archive::checkpoint_head::{
+    HeadFields, HeadRole, HeadScope, MLS_HEAD_VERSION, sign_scoped_head,
+};
+use agentciv_archive::issue::{MlDsaRandomness, SealKey};
 
 /// Maximum JSON request body size for non-commit POST routes (128 KiB).
 pub const MAX_JSON_BODY_BYTES: usize = 128 * 1024;
@@ -41,6 +46,8 @@ pub const MAX_HTTP_FETCH_LIMIT: usize = 200;
 pub struct MlsRelayState {
     store: Arc<Mutex<MlsRelayStore>>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    checkpoint_key: Option<Arc<SealKey>>,
+    checkpoint_additional_keys: Arc<[RoomKey]>,
 }
 
 impl MlsRelayState {
@@ -57,7 +64,21 @@ impl MlsRelayState {
         Self {
             store: Arc::new(Mutex::new(store)),
             clock: Arc::new(clock),
+            checkpoint_key: None,
+            checkpoint_additional_keys: Arc::from(Vec::new()),
         }
+    }
+
+    /// Configure an optional checkpoint signing key for per-group signed heads
+    /// (`agentciv-mls-checkpoint-head/0.1-draft`), plus optional overlapping public keys.
+    pub fn with_checkpoint_signing_key(
+        mut self,
+        key: Arc<SealKey>,
+        additional_keys: Vec<RoomKey>,
+    ) -> Self {
+        self.checkpoint_key = Some(key);
+        self.checkpoint_additional_keys = Arc::from(additional_keys);
+        self
     }
 
     /// Return the current timestamp from the configured clock.
@@ -202,9 +223,8 @@ struct WelcomesResponse {
 
 async fn info(State(state): State<MlsRelayState>) -> Response {
     match state.run_store(|store| Ok(store.config())).await {
-        Ok(config) => json_response(
-            StatusCode::OK,
-            json!({
+        Ok(config) => {
+            let mut body = json!({
                 "profile": PROFILE_ID,
                 "writes_enabled": config.writes_enabled,
                 "retention_seconds": config.retention_seconds,
@@ -213,8 +233,26 @@ async fn info(State(state): State<MlsRelayState>) -> Response {
                 "max_envelopes_per_group": MAX_ENVELOPES_PER_GROUP,
                 "content_trust": "untrusted_opaque_ciphertext",
                 "outside_systems": "not_granted"
-            }),
-        ),
+            });
+            if let Some(key) = &state.checkpoint_key {
+                let mut keys = vec![json!({
+                    "alg": key.alg().as_str(),
+                    "key_id": key.key_id(),
+                    "public_key_b64": crate::signature::b64_encode(key.pubkey())
+                })];
+                for extra in state.checkpoint_additional_keys.iter() {
+                    keys.push(extra.descriptor());
+                }
+                body["checkpoints"] = json!({
+                    "format": "c2sp.org/tlog-checkpoint",
+                    "signed_head": {
+                        "version": MLS_HEAD_VERSION,
+                        "keys": keys
+                    }
+                });
+            }
+            json_response(StatusCode::OK, body)
+        }
         Err(err) => relay_error_response(err),
     }
 }
@@ -488,11 +526,64 @@ async fn checkpoint(
         }
     };
     let now = state.now();
+    let group_id_for_head = group_id.clone();
     let result = state
         .run_store(move |store| store.checkpoint(&group_id, old_size, now))
         .await;
     match result {
-        Ok(cp) => serializable_response(StatusCode::OK, &cp),
+        Ok(cp) => {
+            if let Some(key) = &state.checkpoint_key {
+                let mut body = match serde_json::to_value(&cp) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return problem(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "internal_error",
+                            "Internal error",
+                            "response serialization failed",
+                        );
+                    }
+                };
+                let Some(root_hash) = crate::merkle::decode_hex(&cp.root_hash_hex) else {
+                    return problem(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "checkpoint_signing_failed",
+                        "Checkpoint signing failed",
+                        "MLS group checkpoint head could not be signed",
+                    );
+                };
+                let fields = HeadFields {
+                    world_id: &group_id_for_head,
+                    tree_size: cp.tree_size,
+                    root_hash: &root_hash,
+                };
+                let Ok(signature) = sign_scoped_head(
+                    HeadScope::MlsRelay,
+                    key,
+                    &fields,
+                    HeadRole::Host,
+                    now,
+                    MlDsaRandomness::Hedged,
+                ) else {
+                    return problem(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "checkpoint_signing_failed",
+                        "Checkpoint signing failed",
+                        "MLS group checkpoint head could not be signed",
+                    );
+                };
+                body["signed_head"] = json!({
+                    "head_version": MLS_HEAD_VERSION,
+                    "world_id": group_id_for_head,
+                    "tree_size": cp.tree_size,
+                    "root_hash_sha256": cp.root_hash_hex,
+                    "signatures": [signature]
+                });
+                json_response(StatusCode::OK, body)
+            } else {
+                serializable_response(StatusCode::OK, &cp)
+            }
+        }
         Err(err) => relay_error_response(err),
     }
 }

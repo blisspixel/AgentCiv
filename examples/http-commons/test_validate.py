@@ -35,8 +35,8 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "charter.descriptor", "charter.addressed", "charter.history",
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
-        "basis.recorded", "basis.second_digest", "basis.malformed", "basis.mismatch", "basis.future",
-    } | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
+        "basis.recorded", "basis.second_digest", "basis.malformed",
+    } | validate.CHECKPOINT_CASES | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
         | validate.WEBFINGER_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",

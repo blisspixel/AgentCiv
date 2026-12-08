@@ -2,6 +2,7 @@
 //! Reading does not authorize copying, authenticate content, or execute records.
 
 pub mod checkpoint;
+pub mod checkpoint_cli;
 pub mod corrections;
 pub mod http;
 pub mod locate;
@@ -10,6 +11,7 @@ pub mod offers;
 pub mod peers;
 pub mod quarantine;
 pub mod referral;
+pub mod referral_fetch;
 pub mod requests;
 pub mod webfinger;
 

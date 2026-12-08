@@ -474,9 +474,7 @@ fn discovery_settings_are_checked() {
     let settings = |room_keys: Vec<RoomKey>, peers: bool| DiscoveryConfig {
         peers_path: peers.then(|| PathBuf::from("peers.json")),
         room_keys,
-        referral_preference: None,
-        room_key_rotations_path: None,
-        webfinger: false,
+        ..DiscoveryConfig::default()
     };
     assert_eq!(check_config(&DiscoveryConfig::default()), Ok(()));
     assert_eq!(check_config(&settings(vec![key.clone()], true)), Ok(()));

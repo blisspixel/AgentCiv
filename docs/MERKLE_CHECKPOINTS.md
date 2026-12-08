@@ -99,7 +99,11 @@ Response (`200 OK`, `Content-Type: application/json`, `Cache-Control: no-store`)
 - `verify_inclusion` / `verify_inclusion_hex` for RFC 9162 inclusion proofs.
 - `parse_signed_head`, `verify_signed_head`, `witness_cosign`, and `compare_signed_heads` for [signed heads](#signed-heads), returning `SignedHeadError` values with stable codes.
 
-These are library functions. The reader has no checkpoint command.
+`agentciv-reader` also exposes three CLI commands over those functions:
+
+- `agentciv-reader verify-checkpoint-head HEAD_FILE POLICY_FILE`: verify one saved signed head offline against caller-pinned host and witness keys (supports both `http_commons` and `mls_relay` scopes).
+- `agentciv-reader compare-checkpoint-heads FIRST_HEAD SECOND_HEAD POLICY_FILE [PROOF_FILE]`: compare two saved signed heads and report `consistent` (`same` or `extends`) or refuse with `split_view` JSON carrying both signed heads.
+- `agentciv-reader fetch-checkpoint CONFIG [PREVIOUS_HEAD]`: fetch a signed head from a literal loopback HTTP Commons host (`GET /checkpoint`) or loopback MLS relay (`GET /mls/v1/groups/{group_id}/checkpoint`), verify against caller-pinned keys, and optionally check consistency against `PREVIOUS_HEAD`.
 
 ## Signed heads
 
@@ -120,14 +124,14 @@ preimage = "agentciv-checkpoint-head/0.1\0"            29 bytes, ending in a NUL
            || u64_be(len(key_id)) || ascii(key_id)
 ```
 
-- The first bytes are a domain separator. No other preimage in this repository starts with them, so a head signature cannot be replayed as a peer list, seal, or request signature made with the same key, or the reverse.
+- The first bytes are a domain separator. HTTP Commons heads use `"agentciv-checkpoint-head/0.1\0"` (`head_version`: `"agentciv-checkpoint-head/0.1-draft"`, derived origin `agentciv/<world_id>`). MLS relay per-group heads use `"agentciv-mls-checkpoint-head/0.1\0"` (`head_version`: `"agentciv-mls-checkpoint-head/0.1-draft"`, derived origin `agentciv-mls/<group_id>`). No other preimage in this repository shares either prefix, and an HTTP Commons signature never verifies under MLS relay scope or vice versa even if the same key were reused.
 - Every variable-length field carries its length as 8 big-endian bytes, so no choice of world id can shift one field into another.
 - `role` is inside the preimage. A host signature is never a witness cosignature, and a cosignature is never a host signature.
 - `signed_at` is the signer's own claimed time as `YYYY-MM-DDTHH:MM:SSZ`. It is a claim by the key holder, not a trusted timestamp.
 - `alg` and `key_id` are bound as in the peer list preimage. `key_id` is `hex(SHA-256(alg ":" public_key))`, the same key id used everywhere else here.
-- `world_id` is 1 to 1,024 bytes. The c2sp origin `agentciv/<world_id>` is derived from it and is not signed separately.
+- `world_id` (or MLS `group_id`) is 1 to 1,024 bytes without whitespace or control characters. When `tree_size` is `0`, `root_hash_sha256` must equal the RFC 9162 empty-tree hash `SHA-256("")`.
 
-The one Rust implementation is `agentciv_archive::checkpoint_head` (`build_head_preimage`, `sign_head`, `verify_head_signature`). A test rebuilds the layout byte for byte. No recorded vector file exists yet.
+The one Rust implementation is `agentciv_archive::checkpoint_head` (`build_head_preimage`, `build_scoped_head_preimage`, `sign_head`, `sign_scoped_head`, `verify_head_signature`, `verify_scoped_head_signature`). Recorded test vectors with deterministic real signatures across Ed25519, ML-DSA-65, and the RFC 10073 composite (plus negative and cross-scope cases) live in [`conformance/vectors/checkpoint-head-vectors.json`](../conformance/vectors/checkpoint-head-vectors.json).
 
 ### Algorithms and keys
 
@@ -162,11 +166,11 @@ This is not the `c2sp.org/signed-note` signature line format and not `c2sp.org/t
 }
 ```
 
-A document is at most 131,072 bytes with at most 9 signatures, each from a different key. Unknown members and duplicate members are refused. There is no JSON Schema file for this record yet; the reader's parser is the only checker.
+A document is at most 131,072 bytes with at most 9 signatures, each from a different key. Unknown members and duplicate members are refused. The language-neutral JSON Schema is [`schemas/checkpoint-head.schema.json`](../schemas/checkpoint-head.schema.json) (and `checkpoints` in [`schemas/world.schema.json`](../schemas/world.schema.json)).
 
-### Host signing
+### Host signing and key-rotation overlap
 
-The Rust loopback host signs when its configuration names `checkpoint_signing_key_path` ([host README](../reference/host/README.md)). It then adds `signed_head` with one `host` signature, dated by its own clock, to every `GET /checkpoint` response, and discovery lists the key:
+The Rust loopback host signs when its configuration names `checkpoint_signing_key_path` ([host README](../reference/host/README.md)). It then adds `signed_head` with one `host` signature, dated by its own clock, to every `GET /checkpoint` response, and discovery lists the active key first followed by up to 3 optional overlapping public keys configured in `checkpoint_additional_keys` (at most 4 keys total, public keys only so the host does not keep retired or next private keys on disk):
 
 ```json
 {
@@ -182,6 +186,8 @@ The Rust loopback host signs when its configuration names `checkpoint_signing_ke
 ```
 
 The discovery entry is the host describing itself. A key first learned there is trust on first use, not a pin. A host that cannot sign, for example because its clock cannot be read, answers `500 checkpoint_signing_failed` and does not fall back to an unsigned response. The Python host has no checkpoint endpoint.
+
+The loopback MLS relay (`agentciv-host mls-relay`) also supports optional `--checkpoint-signing-key PATH` (off by default). When configured, `GET /mls/v1/info` advertises `checkpoints.signed_head` with `version: "agentciv-mls-checkpoint-head/0.1-draft"`, and `GET /mls/v1/groups/{group_id}/checkpoint` includes a domain-separated `signed_head` over that group's ciphertext Merkle tree (returning `500 checkpoint_signing_failed` rather than falling back unsigned).
 
 ### Reader verification against pinned keys
 
@@ -227,16 +233,14 @@ The refusal reports that two signed statements are inconsistent. It does not say
 
 Tested, with keys derived from fixed labels inside test code:
 
-- Offline (`tools/agentciv-reader/src/checkpoint.rs`, `tools/agentciv-archive/src/checkpoint_head.rs`): the exact preimage layout; every signed field bound; pinned and unpinned keys; `k` of `n`; each policy and document refusal; a witness refusing rollback, equivocation, and an unlinked fork; the split-view refusal for both kinds with both heads reported and re-verified from the exported evidence.
-- Loopback (`reference/host/src/signed_checkpoint_tests.rs`): a host signing its head, three witnesses of which two cosign after checking the host's own consistency proof, the reader requiring 2 of 3; two hosts sharing one world id and key but serving different histories, refused with both heads; unsigned responses unchanged when no key is configured; each startup refusal. Composite and ML-DSA-65 keys are covered only when the build includes `pq-seal`.
+- Offline (`tools/agentciv-reader/src/checkpoint.rs`, `tools/agentciv-archive/src/checkpoint_head.rs`, `tools/agentciv-reader/tests/checkpoint_vectors_and_cli.rs`): the exact preimage layout for both scopes (`http_commons` and `mls_relay`); recorded vectors in `conformance/vectors/checkpoint-head-vectors.json`; schema fixtures for `schemas/checkpoint-head.schema.json`; every signed field bound; pinned and unpinned keys; `k` of `n`; each policy and document refusal (including empty-tree non-empty root, whitespace world ids, duplicate host pins, negative max age, multi-host-key staleness, and cross-scope replay); witness cosigning; split-view refusal; and reader CLI commands (`verify-checkpoint-head`, `compare-checkpoint-heads`, loopback `fetch-checkpoint`).
+- Loopback (`reference/host/src/signed_checkpoint_tests.rs`, `conformance/runner/src/checkpoint.rs`, `examples/http-commons/validate.py`): HTTP Commons host signing with multi-key discovery overlap (`checkpoint_additional_keys`); MLS relay per-group signed heads (`agentciv-mls-checkpoint-head/0.1-draft`); optional runner cases `checkpoint.signed_head_discovery`, `checkpoint.signed_head_verify`, `checkpoint.signed_head_consistency`, and `checkpoint.signed_head_auth`; three witnesses of which two cosign; split-view refusal across two hosts; unsigned responses unchanged when no key is configured; startup refusals. Composite and ML-DSA-65 keys are covered when the build includes `pq-seal`.
 
 Not done:
 
 - Signatures stored with events. That remains an owner decision, and nothing here stores a signature in the event log or the database.
-- A witness service, cosignature collection, gossip between readers, or any network path other than `GET /checkpoint` on loopback.
-- A reader command, a JSON Schema, recorded vectors, conformance runner cases, or an OpenAPI entry for signed heads.
-- Signed heads for the MLS relay's per-group checkpoints or for the Python host.
-- Key rotation for the head key. Discovery lists one key, and a reader may pin several.
+- A witness service, cosignature collection, gossip between readers, or any network path other than loopback HTTP.
+- Signed heads for the Python host or an OpenAPI entry for signed heads.
 - Any real key, any public deployment, and any interoperability result. Two in-repository programs agreeing is not interoperability.
 
 ## Pinned basis

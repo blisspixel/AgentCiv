@@ -18,13 +18,68 @@ use crate::timestamp::{format_utc_seconds, parse_utc_seconds};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Version string of the signed head document.
+/// Version string of the signed HTTP Commons head document.
 pub const HEAD_VERSION: &str = "agentciv-checkpoint-head/0.1-draft";
-/// Domain separator, the first bytes of every head preimage. It ends in a NUL byte, so no
+/// Domain separator for HTTP Commons checkpoint heads, ending in a NUL byte so no
 /// line-based preimage in this repository can share a prefix with it.
 pub const HEAD_PREIMAGE_DOMAIN: &[u8] = b"agentciv-checkpoint-head/0.1\0";
-/// Upper bound on a world id in a signed head.
+/// Version string of a signed MLS relay per-group checkpoint head document.
+pub const MLS_HEAD_VERSION: &str = "agentciv-mls-checkpoint-head/0.1-draft";
+/// Domain separator for MLS relay per-group checkpoint heads, strictly separate from HTTP Commons
+/// heads so a signature made under one scope can never replay under the other even if a key were
+/// reused.
+pub const MLS_HEAD_PREIMAGE_DOMAIN: &[u8] = b"agentciv-mls-checkpoint-head/0.1\0";
+/// Upper bound on a world or group id in a signed head.
 pub const MAX_HEAD_WORLD_BYTES: usize = 1024;
+
+/// Which protocol log a signed checkpoint head commits to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadScope {
+    /// HTTP Commons world log (`origin = agentciv/<world_id>`).
+    #[default]
+    HttpCommons,
+    /// MLS relay per-group ciphertext log (`origin = agentciv-mls/<group_id>`).
+    MlsRelay,
+}
+
+impl HeadScope {
+    pub const fn version(self) -> &'static str {
+        match self {
+            Self::HttpCommons => HEAD_VERSION,
+            Self::MlsRelay => MLS_HEAD_VERSION,
+        }
+    }
+
+    pub const fn preimage_domain(self) -> &'static [u8] {
+        match self {
+            Self::HttpCommons => HEAD_PREIMAGE_DOMAIN,
+            Self::MlsRelay => MLS_HEAD_PREIMAGE_DOMAIN,
+        }
+    }
+
+    pub const fn origin_prefix(self) -> &'static str {
+        match self {
+            Self::HttpCommons => "agentciv",
+            Self::MlsRelay => "agentciv-mls",
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HttpCommons => "http_commons",
+            Self::MlsRelay => "mls_relay",
+        }
+    }
+
+    pub fn from_version(version: &str) -> Option<Self> {
+        match version {
+            HEAD_VERSION => Some(Self::HttpCommons),
+            MLS_HEAD_VERSION => Some(Self::MlsRelay),
+            _ => None,
+        }
+    }
+}
 
 /// Who signed. The role is part of the preimage, so a host signature is never a witness
 /// cosignature and the reverse.
@@ -114,8 +169,14 @@ pub const fn head_algorithm_allowed(alg: SealAlgorithm) -> bool {
     )
 }
 
-fn valid_world(world_id: &str) -> bool {
-    !world_id.is_empty() && world_id.len() <= MAX_HEAD_WORLD_BYTES
+/// Whether `world_id` (or MLS `group_id`) is safe to embed in a signed head and c2sp origin:
+/// non-empty, bounded to [`MAX_HEAD_WORLD_BYTES`], and free of whitespace or control characters.
+pub fn valid_world_id(world_id: &str) -> bool {
+    !world_id.is_empty()
+        && world_id.len() <= MAX_HEAD_WORLD_BYTES
+        && !world_id
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
 }
 
 fn push_prefixed(output: &mut Vec<u8>, bytes: &[u8]) {
@@ -123,10 +184,10 @@ fn push_prefixed(output: &mut Vec<u8>, bytes: &[u8]) {
     output.extend_from_slice(bytes);
 }
 
-/// The exact bytes one signature covers:
+/// The exact bytes one signature covers for `scope`:
 ///
 /// ```text
-/// "agentciv-checkpoint-head/0.1\0"
+/// scope.preimage_domain()                   "agentciv-checkpoint-head/0.1\0" or "agentciv-mls-checkpoint-head/0.1\0"
 /// || u8(role)                               0x01 host, 0x02 witness
 /// || u64_be(len(world_id)) || utf8(world_id)
 /// || u64_be(tree_size)
@@ -135,17 +196,18 @@ fn push_prefixed(output: &mut Vec<u8>, bytes: &[u8]) {
 /// || u64_be(len(alg)) || ascii(alg)
 /// || u64_be(len(key_id)) || ascii(key_id)
 /// ```
-pub fn build_head_preimage(
+pub fn build_scoped_head_preimage(
+    scope: HeadScope,
     head: &HeadFields<'_>,
     role: HeadRole,
     signed_at: &str,
     alg: SealAlgorithm,
     key_id: &str,
 ) -> Vec<u8> {
-    let mut preimage = Vec::with_capacity(
-        HEAD_PREIMAGE_DOMAIN.len() + 1 + 8 * 5 + head.world_id.len() + 32 + 20 + 17 + 64,
-    );
-    preimage.extend_from_slice(HEAD_PREIMAGE_DOMAIN);
+    let domain = scope.preimage_domain();
+    let mut preimage =
+        Vec::with_capacity(domain.len() + 1 + 8 * 5 + head.world_id.len() + 32 + 20 + 17 + 64);
+    preimage.extend_from_slice(domain);
     preimage.push(role.byte());
     push_prefixed(&mut preimage, head.world_id.as_bytes());
     preimage.extend_from_slice(&head.tree_size.to_be_bytes());
@@ -156,8 +218,20 @@ pub fn build_head_preimage(
     preimage
 }
 
-/// Sign `head` as `role` at `signed_at` (POSIX seconds) with a local seal key.
-pub fn sign_head(
+/// The exact bytes one HTTP Commons head signature covers.
+pub fn build_head_preimage(
+    head: &HeadFields<'_>,
+    role: HeadRole,
+    signed_at: &str,
+    alg: SealAlgorithm,
+    key_id: &str,
+) -> Vec<u8> {
+    build_scoped_head_preimage(HeadScope::HttpCommons, head, role, signed_at, alg, key_id)
+}
+
+/// Sign `head` for `scope` as `role` at `signed_at` (POSIX seconds) with a local seal key.
+pub fn sign_scoped_head(
+    scope: HeadScope,
     key: &SealKey,
     head: &HeadFields<'_>,
     role: HeadRole,
@@ -167,11 +241,12 @@ pub fn sign_head(
     if !head_algorithm_allowed(key.alg()) {
         return Err(HeadSignError::UnsupportedAlgorithm);
     }
-    if !valid_world(head.world_id) {
+    if !valid_world_id(head.world_id) {
         return Err(HeadSignError::InvalidWorld);
     }
     let signed_at = format_utc_seconds(signed_at).ok_or(HeadSignError::InvalidTime)?;
-    let preimage = build_head_preimage(head, role, &signed_at, key.alg(), key.key_id());
+    let preimage =
+        build_scoped_head_preimage(scope, head, role, &signed_at, key.alg(), key.key_id());
     let signature = key
         .sign(&preimage, randomness)
         .map_err(HeadSignError::Signing)?;
@@ -185,11 +260,30 @@ pub fn sign_head(
     })
 }
 
-/// Check one signature over `head` and return its `signed_at` in POSIX seconds.
+/// Sign an HTTP Commons `head` as `role` at `signed_at` (POSIX seconds) with a local seal key.
+pub fn sign_head(
+    key: &SealKey,
+    head: &HeadFields<'_>,
+    role: HeadRole,
+    signed_at: i64,
+    randomness: MlDsaRandomness,
+) -> Result<HeadSignature, HeadSignError> {
+    sign_scoped_head(
+        HeadScope::HttpCommons,
+        key,
+        head,
+        role,
+        signed_at,
+        randomness,
+    )
+}
+
+/// Check one signature over `head` for `scope` and return its `signed_at` in POSIX seconds.
 ///
 /// The public key is the one the signature carries; the caller decides whether its `key_id`
 /// is one it pins. Without that pin a passing check means nothing.
-pub fn verify_head_signature<V: SealVerifier + ?Sized>(
+pub fn verify_scoped_head_signature<V: SealVerifier + ?Sized>(
+    scope: HeadScope,
     head: &HeadFields<'_>,
     signature: &HeadSignature,
     verifier: &V,
@@ -197,7 +291,7 @@ pub fn verify_head_signature<V: SealVerifier + ?Sized>(
     if !head_algorithm_allowed(signature.alg) {
         return Err(SealError::UnsupportedAlgorithm);
     }
-    if !valid_world(head.world_id) {
+    if !valid_world_id(head.world_id) {
         return Err(SealError::CryptographicVerificationFailed);
     }
     let pubkey = decode_base64_canonical(&signature.pubkey_b64)?;
@@ -213,7 +307,8 @@ pub fn verify_head_signature<V: SealVerifier + ?Sized>(
     }
     let signed_at =
         parse_utc_seconds(&signature.signed_at).ok_or(SealError::InvalidEvaluationTime)?;
-    let preimage = build_head_preimage(
+    let preimage = build_scoped_head_preimage(
+        scope,
         head,
         signature.role,
         &signature.signed_at,
@@ -222,6 +317,15 @@ pub fn verify_head_signature<V: SealVerifier + ?Sized>(
     );
     verifier.verify(signature.alg, &pubkey, &preimage, &bytes)?;
     Ok(signed_at)
+}
+
+/// Check one HTTP Commons signature over `head` and return its `signed_at` in POSIX seconds.
+pub fn verify_head_signature<V: SealVerifier + ?Sized>(
+    head: &HeadFields<'_>,
+    signature: &HeadSignature,
+    verifier: &V,
+) -> Result<i64, SealError> {
+    verify_scoped_head_signature(HeadScope::HttpCommons, head, signature, verifier)
 }
 
 #[cfg(test)]
@@ -410,7 +514,14 @@ mod tests {
         let head = fields(&root);
         let key = key(SealAlgorithm::Ed25519, "head-host");
         let long_world = "w".repeat(MAX_HEAD_WORLD_BYTES + 1);
-        for world_id in ["", long_world.as_str()] {
+        for world_id in [
+            "",
+            long_world.as_str(),
+            "civ:bad world",
+            "civ:bad\nworld",
+            "civ:bad\u{00a0}world",
+            "civ:bad\x00world",
+        ] {
             let error = sign_head(
                 &key,
                 &HeadFields { world_id, ..head },
@@ -422,6 +533,42 @@ mod tests {
             assert_eq!(error, HeadSignError::InvalidWorld);
             assert_eq!(error.to_string(), "invalid_world");
         }
+        let mls_sig = sign_scoped_head(
+            HeadScope::MlsRelay,
+            &key,
+            &head,
+            HeadRole::Host,
+            AT,
+            MlDsaRandomness::ZeroForTestVectors,
+        )
+        .expect("mls sign");
+        assert_eq!(
+            verify_scoped_head_signature(
+                HeadScope::MlsRelay,
+                &head,
+                &mls_sig,
+                &DefaultSealVerifier
+            ),
+            Ok(AT)
+        );
+        // Cross-scope replay under the exact same key and id MUST fail.
+        assert_eq!(
+            verify_head_signature(&head, &mls_sig, &DefaultSealVerifier),
+            Err(SealError::CryptographicVerificationFailed)
+        );
+        assert_eq!(HeadScope::HttpCommons.as_str(), "http_commons");
+        assert_eq!(HeadScope::MlsRelay.as_str(), "mls_relay");
+        assert_eq!(HeadScope::HttpCommons.origin_prefix(), "agentciv");
+        assert_eq!(HeadScope::MlsRelay.origin_prefix(), "agentciv-mls");
+        assert_eq!(
+            HeadScope::from_version(HEAD_VERSION),
+            Some(HeadScope::HttpCommons)
+        );
+        assert_eq!(
+            HeadScope::from_version(MLS_HEAD_VERSION),
+            Some(HeadScope::MlsRelay)
+        );
+        assert_eq!(HeadScope::from_version("other"), None);
         let error = sign_head(&key, &head, HeadRole::Host, -1, MlDsaRandomness::default())
             .expect_err("time");
         assert_eq!(error.code(), "invalid_timestamp");

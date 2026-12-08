@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use agentciv_host::listener::{BoundedListener, DEFAULT_LIMITS};
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, PROFILE_ID, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
-use agentciv_host::{load_config, serve};
+use agentciv_host::{load_checkpoint_signing_key, load_config, serve};
 use serde_json::json;
 use tokio::net::TcpListener;
 
@@ -23,6 +23,7 @@ Options:\n\
   --port PORT                  TCP port (0..=65535, 0 for ephemeral; default: 8788)\n\
   --retention-seconds SECONDS  Hard TTL in seconds (60..=86400; default: 86400)\n\
   --writes-enabled             Enable mutating relay routes (default: disabled / 503)\n\
+  --checkpoint-signing-key PATH Optional seal key file for signed per-group checkpoint heads\n\
   --help, -h                   Show this help message";
 
 const MIN_RETENTION_SECONDS: i64 = 60;
@@ -35,6 +36,7 @@ struct MlsRelayCliArgs {
     port: u16,
     retention_seconds: i64,
     writes_enabled: bool,
+    checkpoint_signing_key: Option<PathBuf>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -52,6 +54,7 @@ where
     let mut port: u16 = DEFAULT_MLS_RELAY_PORT;
     let mut retention_seconds: i64 = DEFAULT_RETENTION_SECONDS;
     let mut writes_enabled = false;
+    let mut checkpoint_signing_key: Option<PathBuf> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -109,6 +112,18 @@ where
             "--writes-enabled" => {
                 writes_enabled = true;
             }
+            "--checkpoint-signing-key" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "missing value for --checkpoint-signing-key".to_owned())?;
+                if value.is_empty() {
+                    return Err("--checkpoint-signing-key path must not be empty".to_owned());
+                }
+                if checkpoint_signing_key.is_some() {
+                    return Err("duplicate --checkpoint-signing-key flag".to_owned());
+                }
+                checkpoint_signing_key = Some(PathBuf::from(value));
+            }
             other => {
                 return Err(format!("unknown argument for mls-relay: {other}"));
             }
@@ -125,6 +140,7 @@ where
         port,
         retention_seconds,
         writes_enabled,
+        checkpoint_signing_key,
     }))
 }
 
@@ -162,7 +178,19 @@ where
             return ExitCode::FAILURE;
         }
     };
-    let state = MlsRelayState::new(store);
+    let mut state = MlsRelayState::new(store);
+    if let Some(key_path) = &parsed.checkpoint_signing_key {
+        match load_checkpoint_signing_key(key_path) {
+            Ok(Some(key)) => {
+                state = state.with_checkpoint_signing_key(key, Vec::new());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -298,6 +326,7 @@ mod tests {
                 port: DEFAULT_MLS_RELAY_PORT,
                 retention_seconds: DEFAULT_RETENTION_SECONDS,
                 writes_enabled: false,
+                checkpoint_signing_key: None,
             })
         );
 
@@ -311,6 +340,8 @@ mod tests {
             "--retention-seconds",
             "3600",
             "--writes-enabled",
+            "--checkpoint-signing-key",
+            "/tmp/head.key.json",
         ]))
         .expect("valid custom args");
         assert_eq!(
@@ -321,6 +352,7 @@ mod tests {
                 port: 0,
                 retention_seconds: 3600,
                 writes_enabled: true,
+                checkpoint_signing_key: Some(PathBuf::from("/tmp/head.key.json")),
             })
         );
 

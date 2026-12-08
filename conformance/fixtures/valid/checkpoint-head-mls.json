@@ -1,0 +1,16 @@
+{
+  "head_version": "agentciv-mls-checkpoint-head/0.1-draft",
+  "world_id": "grp:example-private.01",
+  "tree_size": 2,
+  "root_hash_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "signatures": [
+    {
+      "role": "host",
+      "alg": "ed25519",
+      "key_id": "e469e588b7ee7248b6787c6b9343436b61d4ef0c049209b19253acb9709ab82b",
+      "pubkey_b64": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+      "signed_at": "2026-12-08T00:00:00Z",
+      "signature_b64": "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA=="
+    }
+  ]
+}
