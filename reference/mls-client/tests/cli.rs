@@ -2595,7 +2595,7 @@ fn a_classical_or_missing_post_quantum_key_cannot_meet_a_required_policy() {
     // A classical archive key, a damaged file, and a missing file are refused at init.
     let (classical, _) = archive_key_file(root.path(), "ed.key", SealAlgorithm::Ed25519);
     let damaged = root.path().join("damaged.key");
-    fs::write(&damaged, b"{\"key_file_version\":").expect("file");
+    private_file(&damaged, b"{\"key_file_version\":");
     for (path, code) in [
         (classical.to_str().expect("path"), "pq_key_classical"),
         (damaged.to_str().expect("path"), "pq_key_invalid"),

@@ -29,19 +29,23 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use agentciv_archive::issue::{IssueOptions, IssuedFile, MlDsaRandomness, issue_seal};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize as _;
 
+use crate::custody::AnchorStore;
 use crate::engine::{
-    ClientError, Incoming, Member, PendingCommit, Processed, RosterEntry, Suite, validate_principal,
+    ClientError, Incoming, Member, PendingCommit, Processed, RosterEntry, Suite, is_valid_group_id,
+    validate_principal,
 };
 use crate::pq::{self, Binding, PqError, PqKey, PqPolicy};
 use crate::relay::{RelayClient, is_epoch_conflict, loopback_origin};
 use crate::store::{
-    AtRest, MLS_ENGINE, Protection, RollbackGuard, STATE_FORMAT, SavedCommit, SavedPin, SavedState,
-    SavedVerified, SavedWelcome, StateDir, StoreError,
+    AtRest, MLS_ENGINE, Protection, RollbackGuard, STATE_FORMAT, SavedCommit, SavedPetname,
+    SavedPin, SavedState, SavedVerified, SavedWelcome, StateDir, StoreError,
 };
 use crate::{decode_base64, encode_base64};
 
@@ -93,6 +97,12 @@ pub enum Failure {
     ReservedPrefix,
     /// Most expected keys this participant keeps.
     TooManyPins,
+    /// A local petname is empty, too long, or contains control characters.
+    InvalidPetname,
+    /// Most local petnames this participant keeps.
+    TooManyPetnames,
+    /// Offline Tier 2 archive sealing failed with a fixed archive error code.
+    Tier2Export(&'static str),
 }
 
 impl Failure {
@@ -113,6 +123,9 @@ impl Failure {
             Self::PqUnverified(_) => "pq_unverified_members",
             Self::ReservedPrefix => "reserved_prefix",
             Self::TooManyPins => "too_many_pins",
+            Self::InvalidPetname => "invalid_petname",
+            Self::TooManyPetnames => "too_many_petnames",
+            Self::Tier2Export(code) => code,
         }
     }
 }
@@ -197,6 +210,7 @@ pub struct StateView {
     pub welcome_cursor: u64,
     pub pq_key: Option<PqKeyView>,
     pub pq_pins: Vec<SavedPin>,
+    pub petnames: Vec<SavedPetname>,
 }
 
 /// A Commit the relay accepted and this participant merged.
@@ -338,12 +352,7 @@ fn own_added(pending: &SavedCommit) -> Vec<String> {
 }
 
 fn validate_group_id(group_id: &str) -> Result<(), Failure> {
-    let valid = !group_id.is_empty()
-        && group_id.len() <= 128
-        && group_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'));
-    if valid {
+    if is_valid_group_id(group_id) {
         Ok(())
     } else {
         Err(Failure::InvalidGroupId)
@@ -352,6 +361,26 @@ fn validate_group_id(group_id: &str) -> Result<(), Failure> {
 
 /// Most expected or first-seen keys kept.
 pub const MAX_PINS: usize = 1_024;
+/// Most local private petnames kept.
+pub const MAX_PETNAMES: usize = 1_024;
+/// Longest local private petname in UTF-8 bytes.
+pub const MAX_PETNAME_BYTES: usize = 64;
+
+/// Check a participant-private local petname: 1..=64 UTF-8 bytes, trimmed non-empty, free of
+/// ASCII control characters and Unicode line separators.
+pub fn validate_petname(name: &str) -> Result<(), Failure> {
+    if name.is_empty()
+        || name.len() > MAX_PETNAME_BYTES
+        || name.trim().is_empty()
+        || name != name.trim()
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(Failure::InvalidPetname);
+    }
+    Ok(())
+}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -372,6 +401,7 @@ pub struct Participant {
     pq_policy: PqPolicy,
     pq_verified: Vec<SavedVerified>,
     pq_pins: Vec<SavedPin>,
+    petnames: Vec<SavedPetname>,
 }
 
 impl Drop for Participant {
@@ -419,6 +449,30 @@ impl Participant {
         validate_principal(principal)?;
         let relay = RelayClient::loopback(relay, RELAY_TIMEOUT)?;
         let dir = StateDir::create_at(path, protection, anchor)?;
+        Self::finish_init(dir, principal, relay, pq_key)
+    }
+
+    /// [`Participant::init_with`] using an explicit [`AnchorStore`] (such as an OS keyring anchor).
+    pub fn init_with_anchor(
+        path: &Path,
+        anchor_store: Arc<dyn AnchorStore>,
+        principal: &str,
+        relay: &str,
+        protection: Protection,
+        pq_key: PqKey,
+    ) -> Result<Self, Failure> {
+        validate_principal(principal)?;
+        let relay = RelayClient::loopback(relay, RELAY_TIMEOUT)?;
+        let dir = StateDir::create_with_anchor(path, protection, anchor_store)?;
+        Self::finish_init(dir, principal, relay, pq_key)
+    }
+
+    fn finish_init(
+        dir: StateDir,
+        principal: &str,
+        relay: RelayClient,
+        pq_key: PqKey,
+    ) -> Result<Self, Failure> {
         let seed = crate::engine::generate_seed()?;
         let participant = Self {
             dir,
@@ -434,6 +488,7 @@ impl Participant {
             pq_policy: PqPolicy::Off,
             pq_verified: Vec::new(),
             pq_pins: Vec::new(),
+            petnames: Vec::new(),
         };
         participant.save()?;
         Ok(participant)
@@ -458,6 +513,24 @@ impl Participant {
         restored
     }
 
+    /// [`Participant::open`] using an explicit [`AnchorStore`] (such as an OS keyring anchor).
+    pub fn open_with_anchor(
+        path: &Path,
+        anchor_store: Arc<dyn AnchorStore>,
+        protection: Protection,
+    ) -> Result<Self, Failure> {
+        let dir = StateDir::open_with_anchor(path, protection, anchor_store)?;
+        let mut saved = dir.load()?;
+        let restored = Self::restore(dir, &saved);
+        saved.wipe();
+        restored
+    }
+
+    /// Machine-readable kind of the rollback anchor backend (`"file"` or `"keyring"`).
+    pub fn anchor_store_kind(&self) -> &'static str {
+        self.dir.anchor_store_kind()
+    }
+
     fn restore(dir: StateDir, saved: &SavedState) -> Result<Self, Failure> {
         let seed: [u8; 32] = decode_base64(&saved.seed_b64)
             .and_then(|bytes| bytes.try_into().ok())
@@ -471,6 +544,23 @@ impl Participant {
         // A state file cannot point this client at a relay that is not on loopback.
         if loopback_origin(&saved.relay).ok().as_deref() != Some(saved.relay.as_str()) {
             return Err(StoreError::Corrupt.into());
+        }
+        if let Some(group_id) = &saved.group_id
+            && !is_valid_group_id(group_id)
+        {
+            return Err(StoreError::Corrupt.into());
+        }
+        if saved.petnames.len() > MAX_PETNAMES {
+            return Err(StoreError::Corrupt.into());
+        }
+        let mut seen_petname_principals = std::collections::BTreeSet::new();
+        for entry in &saved.petnames {
+            if validate_principal(&entry.principal).is_err()
+                || validate_petname(&entry.petname).is_err()
+                || !seen_petname_principals.insert(entry.principal.as_str())
+            {
+                return Err(StoreError::Corrupt.into());
+            }
         }
         let relay = RelayClient::loopback(&saved.relay, RELAY_TIMEOUT)?;
         let member = Member::restore(&saved.principal, seed, entries, saved.group_id.as_deref())?;
@@ -505,6 +595,7 @@ impl Participant {
             pq_policy,
             pq_verified: saved.pq_verified.clone(),
             pq_pins: saved.pq_pins.clone(),
+            petnames: saved.petnames.clone(),
         })
     }
 
@@ -537,6 +628,7 @@ impl Participant {
                 .map(|_| self.pq_policy.name().to_owned()),
             pq_verified: self.pq_verified.clone(),
             pq_pins: self.pq_pins.clone(),
+            petnames: self.petnames.clone(),
         };
         let saved = self.dir.save(&state);
         state.wipe();
@@ -660,7 +752,87 @@ impl Participant {
                 key_id: key.key_id().to_owned(),
             }),
             pq_pins: self.pq_pins.clone(),
+            petnames: self.petnames.clone(),
         })
+    }
+
+    /// Assign a local private petname to `principal`. Stored only in this participant's state;
+    /// never sent on the wire or disclosed to peers or the relay. Returns any replaced petname.
+    pub fn set_petname(
+        &mut self,
+        principal: &str,
+        petname: &str,
+    ) -> Result<Option<String>, Failure> {
+        validate_principal(principal)?;
+        validate_petname(petname)?;
+        let previous = self
+            .petnames
+            .iter()
+            .position(|entry| entry.principal == principal)
+            .map(|index| self.petnames.remove(index).petname);
+        if self.petnames.len() >= MAX_PETNAMES {
+            if let Some(prev) = previous {
+                self.petnames.push(SavedPetname {
+                    principal: principal.to_owned(),
+                    petname: prev,
+                });
+            }
+            return Err(Failure::TooManyPetnames);
+        }
+        self.petnames.push(SavedPetname {
+            principal: principal.to_owned(),
+            petname: petname.to_owned(),
+        });
+        self.petnames.sort_by(|a, b| a.principal.cmp(&b.principal));
+        self.save()?;
+        Ok(previous)
+    }
+
+    /// Remove the local private petname for `principal`, returning the removed value if present.
+    pub fn remove_petname(&mut self, principal: &str) -> Result<Option<String>, Failure> {
+        validate_principal(principal)?;
+        let removed = self
+            .petnames
+            .iter()
+            .position(|entry| entry.principal == principal)
+            .map(|index| self.petnames.remove(index).petname);
+        if removed.is_some() {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Current local private petnames.
+    pub fn petnames(&self) -> &[SavedPetname] {
+        &self.petnames
+    }
+
+    /// Look up the local private petname for `principal`, if set.
+    pub fn petname_of(&self, principal: &str) -> Option<&str> {
+        self.petnames
+            .iter()
+            .find(|entry| entry.principal == principal)
+            .map(|entry| entry.petname.as_str())
+    }
+
+    /// Sign a detached Tier 2 offline archive seal (`agentciv-archive-seal/0.1-draft`) over a
+    /// participant-selected archive bundle JSON document using this participant's post-quantum
+    /// identity key. Never contacts the relay and never exports MLS conversation history.
+    pub fn export_tier2_archive_seal(
+        &self,
+        bundle_json: &str,
+        note: Option<&str>,
+        sealed_at: &str,
+    ) -> Result<IssuedFile, Failure> {
+        let key = self.pq_key.as_ref().ok_or(PqError::KeyMissing)?;
+        let options = IssueOptions {
+            sealed_at,
+            signer_note: note,
+            time_anchor_json: None,
+            ml_dsa_randomness: MlDsaRandomness::Hedged,
+        };
+        issue_seal(bundle_json, key.seal_key(), &options)
+            .map_err(|err| Failure::Tier2Export(err.code()))
     }
 
     /// Record the post-quantum `key_id` expected for `principal`, replacing any earlier pin.
@@ -914,7 +1086,9 @@ impl Participant {
         match result {
             Ok(receipt) => {
                 let local = self.member.confirm_commit()?;
+                let added = own_added(&pending);
                 self.pending = None;
+                self.prune_verified(&added)?;
                 if receipt.new_epoch != local {
                     self.save()?;
                     return Err(ClientError::EpochMismatch {
@@ -1014,8 +1188,15 @@ impl Participant {
                 }
                 self.welcome_cursor = envelope.seq;
                 examined += 1;
+                if validate_group_id(&envelope.group_id).is_err() {
+                    last = Failure::InvalidGroupId;
+                    if examined >= MAX_WELCOMES_PER_JOIN {
+                        break 'pages;
+                    }
+                    continue;
+                }
                 match envelope.blob().and_then(|bytes| self.member.join(&bytes)) {
-                    Ok(_) if self.member.group_id().as_ref() != Some(&envelope.group_id) => {
+                    Ok(_) if self.member.group_id_bytes() != Some(envelope.group_id.as_bytes()) => {
                         self.member.forget_group()?;
                         last = Failure::WelcomeGroupMismatch;
                     }
@@ -1242,24 +1423,30 @@ impl Participant {
                     }
                     // The digest is trusted only once the bytes are seen to match it.
                     let blob = envelope.blob();
-                    if blob.is_ok() && self.forget_own(&envelope.blob_sha256) {
-                        let own_commit = self
+                    let own_pending_commit = blob.is_ok()
+                        && self
                             .pending
                             .as_ref()
                             .is_some_and(|pending| pending.commit_sha256 == envelope.blob_sha256);
-                        if own_commit && envelope.kind == "commit" {
-                            let epoch = self.member.confirm_commit()?;
-                            if let Some(pending) = self.pending.take() {
-                                let added = own_added(&pending);
-                                self.prune_verified(&added)?;
-                                added_now.extend(added);
-                            }
-                            settlement = Some(Settlement::Committed);
-                            events.push(Event::OwnCommit {
-                                seq: envelope.seq,
-                                epoch,
-                            });
+                    if own_pending_commit {
+                        // The bytes matched our staged Commit's SHA-256; settle it regardless of
+                        // the untrusted relay's `kind` label so a mislabeled envelope cannot strip
+                        // the digest while stranding `pending_commit`.
+                        self.forget_own(&envelope.blob_sha256);
+                        let epoch = self.member.confirm_commit()?;
+                        if let Some(pending) = self.pending.take() {
+                            let added = own_added(&pending);
+                            self.prune_verified(&added)?;
+                            added_now.extend(added);
                         }
+                        settlement = Some(Settlement::Committed);
+                        events.push(Event::OwnCommit {
+                            seq: envelope.seq,
+                            epoch,
+                        });
+                        continue;
+                    }
+                    if blob.is_ok() && self.forget_own(&envelope.blob_sha256) {
                         continue;
                     }
                     let event = self.apply(envelope.seq, envelope.kind, blob);

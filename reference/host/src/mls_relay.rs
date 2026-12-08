@@ -29,6 +29,9 @@ pub const MAX_OPAQUE_BLOB_BYTES: usize = 65_536;
 /// Maximum live unconsumed KeyPackages retained per principal.
 pub const MAX_KEY_PACKAGES_PER_PRINCIPAL: usize = 32;
 
+/// Maximum total live unconsumed KeyPackages retained across all principals.
+pub const MAX_TOTAL_KEY_PACKAGES: usize = 4_096;
+
 /// Maximum active (unexpired) groups permitted in a single relay store.
 pub const MAX_GROUPS: usize = 256;
 
@@ -382,6 +385,13 @@ impl MlsRelayStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| RelayError::Storage(format!("begin immediate failed: {err}")))?;
 
+        // Lazily purge an expired key package holding this kp_id so expired ids can be reclaimed.
+        tx.execute(
+            "DELETE FROM mls_key_packages WHERE kp_id = ?1 AND expires_at <= ?2",
+            params![kp_id, now],
+        )
+        .map_err(|err| RelayError::Storage(format!("expired kp purge failed: {err}")))?;
+
         let existing: Option<String> = tx
             .query_row(
                 "SELECT kp_id FROM mls_key_packages WHERE kp_id = ?1",
@@ -393,6 +403,20 @@ impl MlsRelayStore {
         if existing.is_some() {
             return Err(RelayError::Conflict(format!(
                 "key package already exists: {kp_id}"
+            )));
+        }
+
+        let total_live: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM mls_key_packages
+                 WHERE consumed = 0 AND expires_at > ?1",
+                params![now],
+                |row| row.get(0),
+            )
+            .map_err(|err| RelayError::Storage(format!("total kp count failed: {err}")))?;
+        if total_live >= MAX_TOTAL_KEY_PACKAGES as i64 {
+            return Err(RelayError::QuotaExceeded(format!(
+                "relay global key package limit of {MAX_TOTAL_KEY_PACKAGES} reached"
             )));
         }
 
@@ -521,6 +545,14 @@ impl MlsRelayStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| RelayError::Storage(format!("begin immediate failed: {err}")))?;
+
+        // Lazily purge an expired group holding this id (ON DELETE CASCADE removes its envelopes)
+        // so expired identifiers do not permanently collide before manual prune calls.
+        tx.execute(
+            "DELETE FROM mls_groups WHERE group_id = ?1 AND expires_at <= ?2",
+            params![group_id, now],
+        )
+        .map_err(|err| RelayError::Storage(format!("expired group purge failed: {err}")))?;
 
         let existing: Option<String> = tx
             .query_row(
@@ -930,8 +962,12 @@ impl MlsRelayStore {
     ) -> Result<RelayCheckpoint, RelayError> {
         validate_identifier("group_id", group_id)?;
 
-        let group_exists: Option<i64> = self
+        let tx = self
             .conn
+            .unchecked_transaction()
+            .map_err(|err| RelayError::Storage(format!("checkpoint read tx failed: {err}")))?;
+
+        let group_exists: Option<i64> = tx
             .query_row(
                 "SELECT 1 FROM mls_groups WHERE group_id = ?1 AND expires_at > ?2",
                 params![group_id, now],
@@ -943,33 +979,36 @@ impl MlsRelayStore {
             return Err(RelayError::NotFound(format!("group not found: {group_id}")));
         }
 
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT blob_sha256
-                 FROM mls_envelopes
-                 WHERE group_id = ?1
-                   AND kind IN ('commit', 'private_message')
-                   AND expires_at > ?2
-                 ORDER BY seq ASC",
-            )
-            .map_err(|err| {
-                RelayError::Storage(format!("checkpoint query prepare failed: {err}"))
-            })?;
-
-        let rows = stmt
-            .query_map(params![group_id, now], |row| row.get::<_, String>(0))
-            .map_err(|err| RelayError::Storage(format!("checkpoint query failed: {err}")))?;
-
         let mut leaves = Vec::new();
-        for row in rows {
-            let hex_digest =
-                row.map_err(|err| RelayError::Storage(format!("checkpoint row failed: {err}")))?;
-            let blob_sha256 = merkle::decode_hex(&hex_digest).ok_or_else(|| {
-                RelayError::Storage(format!("corrupt blob_sha256 in database: {hex_digest}"))
-            })?;
-            leaves.push(ciphertext_leaf_hash(&blob_sha256));
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT blob_sha256
+                     FROM mls_envelopes
+                     WHERE group_id = ?1
+                       AND kind IN ('commit', 'private_message')
+                       AND expires_at > ?2
+                     ORDER BY seq ASC",
+                )
+                .map_err(|err| {
+                    RelayError::Storage(format!("checkpoint query prepare failed: {err}"))
+                })?;
+
+            let rows = stmt
+                .query_map(params![group_id, now], |row| row.get::<_, String>(0))
+                .map_err(|err| RelayError::Storage(format!("checkpoint query failed: {err}")))?;
+
+            for row in rows {
+                let hex_digest = row
+                    .map_err(|err| RelayError::Storage(format!("checkpoint row failed: {err}")))?;
+                let blob_sha256 = merkle::decode_hex(&hex_digest).ok_or_else(|| {
+                    RelayError::Storage(format!("corrupt blob_sha256 in database: {hex_digest}"))
+                })?;
+                leaves.push(ciphertext_leaf_hash(&blob_sha256));
+            }
         }
+        tx.commit()
+            .map_err(|err| RelayError::Storage(format!("checkpoint read commit failed: {err}")))?;
 
         let tree_size = leaves.len() as u64;
         let root = merkle::root_hash(&leaves);
@@ -1218,6 +1257,11 @@ fn validate_identifier(field: &str, value: &str) -> Result<(), RelayError> {
             "{field} length must be within 1..={MAX_IDENTIFIER_BYTES}"
         )));
     }
+    if matches!(value, "." | "..") {
+        return Err(RelayError::InvalidInput(format!(
+            "{field} must not be a relative path segment"
+        )));
+    }
     if !value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
@@ -1234,6 +1278,11 @@ fn validate_principal_id(value: &str) -> Result<(), RelayError> {
         return Err(RelayError::InvalidInput(format!(
             "principal_id length must be within 1..={MAX_IDENTIFIER_BYTES}"
         )));
+    }
+    if matches!(value, "." | "..") {
+        return Err(RelayError::InvalidInput(
+            "principal_id must not be a relative path segment".to_owned(),
+        ));
     }
     if !value
         .bytes()
@@ -2145,5 +2194,74 @@ mod tests {
             )
             .expect("count total rows");
         assert_eq!(total_rows as usize, MAX_ENVELOPES_PER_GROUP);
+    }
+
+    #[test]
+    fn dot_identifiers_lazy_group_reclaim_and_global_kp_cap_are_enforced() {
+        let mut store = MlsRelayStore::open_in_memory(RelayConfig {
+            writes_enabled: true,
+            retention_seconds: 60,
+        })
+        .expect("store");
+        for bad in [".", ".."] {
+            assert_eq!(
+                store
+                    .create_group(bad, PQ_SUITE, T0)
+                    .expect_err("dot group id refused")
+                    .error_code(),
+                "invalid_input"
+            );
+            assert_eq!(
+                store
+                    .publish_key_package("kp:dot", bad, PQ_SUITE, &b64(b"kp"), T0)
+                    .expect_err("dot principal refused")
+                    .error_code(),
+                "invalid_input"
+            );
+        }
+
+        // Expired group id is lazily reclaimed on create_group without a manual prune call.
+        store
+            .create_group("grp:reclaim", PQ_SUITE, T0)
+            .expect("initial create");
+        store
+            .submit_private_message("grp:reclaim", 0, &b64(b"old-msg"), T0 + 1)
+            .expect("old msg");
+        let recreated = store
+            .create_group("grp:reclaim", PQ_SUITE, T0 + 100)
+            .expect("recreate after expiry");
+        assert_eq!(recreated.current_epoch, 0);
+        let cp = store
+            .checkpoint("grp:reclaim", None, T0 + 100)
+            .expect("checkpoint");
+        assert_eq!(cp.tree_size, 0);
+
+        // Global KeyPackage cap stops unbounded distinct-principal fanout.
+        let blob = b64(b"kp");
+        let sha = merkle::encode_hex(&merkle::sha256_bytes(b"kp"));
+        let tx = store.conn.transaction().expect("tx");
+        for i in 0..MAX_TOTAL_KEY_PACKAGES {
+            tx.execute(
+                "INSERT INTO mls_key_packages
+                   (kp_id, principal_id, ciphersuite, blob_b64, blob_sha256, created_at, expires_at, consumed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+                params![
+                    format!("kp-fill-{i}"),
+                    format!("p-{i}"),
+                    PQ_SUITE,
+                    blob,
+                    sha,
+                    T0,
+                    T0 + 600
+                ],
+            )
+            .expect("seed kp");
+        }
+        tx.commit().expect("commit");
+        let cap_err = store
+            .publish_key_package("kp-overflow", "brand-new-principal", PQ_SUITE, &blob, T0)
+            .expect_err("global kp cap exceeded");
+        assert_eq!(cap_err.status_code(), 429);
+        assert_eq!(cap_err.error_code(), "quota_exceeded");
     }
 }
