@@ -4,8 +4,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from email.message import Message
+from http.client import BadStatusLine
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -143,6 +145,12 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(refused["key_exchange_group"])
         # A nonzero exit after a printed handshake is not treated as established.
         self.assertFalse(tls_probe.parse_brief(1, HYBRID_BRIEF)["established"])
+        # OpenSSL prints "Verification error:" when verification fails; do not report established.
+        self_signed = HYBRID_BRIEF.replace("Verification: OK", "Verification error: self-signed certificate")
+        failed_verify = tls_probe.parse_brief(0, self_signed)
+        self.assertFalse(failed_verify["established"])
+        self.assertEqual(failed_verify["verification"], "error: self-signed certificate")
+        self.assertIsNone(failed_verify["key_exchange_group"])
 
     def test_negotiated_group_fallbacks(self) -> None:
         self.assertEqual(tls_probe.negotiated_group("Server Temp Key: ECDH, prime256v1, 256 bits\n"), "ECDH")
@@ -159,6 +167,28 @@ class ParserTests(unittest.TestCase):
         self.assertFalse(tls_probe.parse_handshake_trace(1, "")["established"])
         no_group = HRR_TRACE.replace("            NamedGroup: X25519MLKEM768 (4588)\n\nSent", "\nSent")
         self.assertIsNone(tls_probe.parse_handshake_trace(0, no_group)["hello_retry_group"])
+        # Real OpenSSL classical TLS 1.3 trace prints Peer Temp Key rather than Negotiated TLS1.3 group.
+        classical_trace = (
+            "    ClientHello, Length=239\n"
+            "    ServerHello, Length=90\n"
+            "      Random:\n"
+            "        gmt_unix_time=0x1A2B3C4D\n"
+            "        random_bytes (len=28): 00112233445566778899AABBCCDDEEFF00112233445566778899AABB\n"
+            "Peer Temp Key: X25519, 253 bits\n"
+            "DONE\n"
+        )
+        classical_res = tls_probe.parse_handshake_trace(0, classical_trace)
+        self.assertTrue(classical_res["established"])
+        self.assertEqual(classical_res["key_exchange_group"], "X25519")
+        # HRR random appearing without any ServerHello must not raise IndexError.
+        orphan_hrr = (
+            "    ClientHello, Length=239\n"
+            "        gmt_unix_time=0xCF21AD74\n"
+            "        random_bytes (len=28): E59A6111BE1D8C021E65B891C2A211167ABB8C5E079E09E2C8A8339C\n"
+        )
+        orphan_res = tls_probe.parse_handshake_trace(1, orphan_hrr)
+        self.assertFalse(orphan_res["hello_retry_request"])
+        self.assertFalse(orphan_res["established"])
 
     def test_chain_and_trace_parsing(self) -> None:
         chain = tls_probe.parse_chain("   i:orphan line before any certificate\n" + CHAIN)
@@ -203,7 +233,18 @@ class ObserveTests(unittest.TestCase):
         handshakes = [call for call in runner.calls if call[1] == "s_client"]
         self.assertEqual(len(handshakes), len(tls_probe.BRIEF_PROBES) + 2)
         for call in handshakes:
-            self.assertEqual(call[2:6], ["-connect", "example.org:443", "-servername", "example.org"])
+            self.assertEqual(
+                call[2:9],
+                [
+                    "-connect",
+                    "example.org:443",
+                    "-servername",
+                    "example.org",
+                    "-verify_hostname",
+                    "example.org",
+                    "-verify_return_error",
+                ],
+            )
             self.assertIn("-4", call)
 
     def test_family_any_and_six(self) -> None:
@@ -235,6 +276,18 @@ class ObserveTests(unittest.TestCase):
         record = tls_probe.observe("example.org", 443, FakeOpenSsl(), lambda url, timeout: (404, b""), lambda: FIXED_NOW)
         self.assertEqual(record["cdn_trace_error"], "status 404")
         self.assertIsNone(record["summary"]["trace_kex"])
+
+        def bad_http(url: str, timeout: float) -> tuple[int, bytes]:
+            raise BadStatusLine("bad")
+
+        record = tls_probe.observe("example.org", 443, FakeOpenSsl(), bad_http, lambda: FIXED_NOW)
+        self.assertEqual(record["cdn_trace_error"], "BadStatusLine")
+        self.assertIsNone(record["cdn_trace"])
+
+        with self.assertRaises(ValueError):
+            tls_probe.observe("https://evil.org", 443, FakeOpenSsl(), None, lambda: FIXED_NOW)
+        with self.assertRaises(ValueError):
+            tls_probe.observe("example.org", 0, FakeOpenSsl(), None, lambda: FIXED_NOW)
 
     def test_empty_chain_summary(self) -> None:
         class NoChain(FakeOpenSsl):
@@ -273,7 +326,11 @@ class CommandAndFetchTests(unittest.TestCase):
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("User-agent"), tls_probe.CONTROL_AGENT)
-        response.read.assert_called_once_with(tls_probe.TRACE_MAX_BYTES)
+        response.read.assert_called_once_with(tls_probe.TRACE_MAX_BYTES + 1)
+        response.read.return_value = b"x" * (tls_probe.TRACE_MAX_BYTES + 1)
+        with mock.patch.object(tls_probe, "build_opener", return_value=opener):
+            with self.assertRaises(ValueError):
+                tls_probe.fetch_url("https://example.org/cdn-cgi/trace", 2.0)
         opener.open.side_effect = HTTPError("https://example.org/cdn-cgi/trace", 403, "Forbidden", Message(), io.BytesIO(b""))
         with mock.patch.object(tls_probe, "build_opener", return_value=opener):
             self.assertEqual(tls_probe.fetch_url("https://example.org/cdn-cgi/trace", 2.0), (403, b""))
@@ -310,6 +367,22 @@ class MainTests(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()) as stderr:
             self.assertEqual(tls_probe.main(["--host", "example.org", "--port", "0"], FakeOpenSsl(), fake_fetch), 1)
             self.assertIn("port", stderr.getvalue())
+        if os.name == "posix":
+            with tempfile.TemporaryDirectory() as directory:
+                victim = Path(directory) / "victim.json"
+                victim.write_text("keep-me", encoding="utf-8")
+                link = Path(directory) / "out.json"
+                link.symlink_to(victim)
+                with mock.patch("sys.stderr", io.StringIO()) as stderr:
+                    code = tls_probe.main(
+                        ["--host", "example.org", "--output", str(link)],
+                        FakeOpenSsl(),
+                        fake_fetch,
+                        lambda: FIXED_NOW,
+                    )
+                self.assertEqual(code, 1)
+                self.assertIn("symlink", stderr.getvalue())
+                self.assertEqual(victim.read_text(encoding="utf-8"), "keep-me")
 
 
 if __name__ == "__main__":

@@ -12,12 +12,15 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
+from http.client import HTTPException
 import json
+import os
 from pathlib import Path
 import re
 import ssl
 import subprocess
 import sys
+import tempfile
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -79,7 +82,10 @@ def fetch_url(url: str, timeout: float) -> tuple[int, bytes]:
     request = Request(url, headers={"User-Agent": CONTROL_AGENT, "Accept": "text/plain"}, method="GET")
     try:
         with opener.open(request, timeout=timeout) as response:
-            return int(response.status), response.read(TRACE_MAX_BYTES)
+            body = response.read(TRACE_MAX_BYTES + 1)
+            if len(body) > TRACE_MAX_BYTES:
+                raise ValueError(f"trace response exceeded {TRACE_MAX_BYTES} byte limit")
+            return int(response.status), body
     except HTTPError as error:
         with error:
             return int(error.code), b""
@@ -111,32 +117,43 @@ def negotiated_group(text: str) -> str | None:
 
 def parse_brief(returncode: int, text: str) -> dict[str, Any]:
     alert = re.search(r"SSL alert number (\d+)", text)
-    established = "CONNECTION ESTABLISHED" in text and returncode == 0
+    verification = _line_value(text, "Verification:")
+    verification_error = _line_value(text, "Verification error:")
+    if verification is None and verification_error is not None:
+        verification = f"error: {verification_error}"
+    established = "CONNECTION ESTABLISHED" in text and returncode == 0 and verification_error is None
     return {
         "established": established,
         "protocol": _line_value(text, "Protocol version:"),
         "ciphersuite": _line_value(text, "Ciphersuite:"),
         "key_exchange_group": negotiated_group(text) if established else None,
         "peer_signature_type": _line_value(text, "Signature type:"),
-        "verification": _line_value(text, "Verification:"),
+        "verification": verification,
         "alert": int(alert.group(1)) if alert else None,
     }
 
 
 def parse_handshake_trace(returncode: int, text: str) -> dict[str, Any]:
-    randoms = re.findall(r"gmt_unix_time=0x([0-9A-Fa-f]{8})\s+random_bytes \(len=28\): ([0-9A-Fa-f]{56})", text)
-    hello_retry = any((head + tail).upper() == HRR_RANDOM for head, tail in randoms)
+    hello_retry = False
     retry_group: str | None = None
-    if hello_retry:
+    if "ServerHello," in text:
         first_server_hello = text.split("ServerHello,", 1)[1].split("Header:", 1)[0]
-        match = re.search(r"NamedGroup: (\S+)", first_server_hello)
-        retry_group = match.group(1) if match else None
+        randoms = re.findall(
+            r"gmt_unix_time=0x([0-9A-Fa-f]{8})\s+random_bytes \(len=28\): ([0-9A-Fa-f]{56})",
+            first_server_hello,
+        )
+        hello_retry = any((head + tail).upper() == HRR_RANDOM for head, tail in randoms)
+        if hello_retry:
+            match = re.search(r"NamedGroup: (\S+)", first_server_hello)
+            retry_group = match.group(1) if match else None
+    group = negotiated_group(text)
+    established = returncode == 0 and group is not None
     return {
-        "established": returncode == 0 and "Negotiated TLS1.3 group:" in text,
+        "established": established,
         "client_hello_count": text.count("ClientHello,"),
         "hello_retry_request": hello_retry,
         "hello_retry_group": retry_group,
-        "key_exchange_group": negotiated_group(text),
+        "key_exchange_group": group if established else None,
     }
 
 
@@ -192,6 +209,9 @@ def summarize(record: dict[str, Any]) -> dict[str, Any]:
 
 def observe(host: str, port: int, run: Runner, fetch: Fetcher | None,
             now: Callable[[], datetime], family: str = "4") -> dict[str, Any]:
+    host = host_value(host)
+    if type(port) is not int or not 0 < port < 65536:
+        raise ValueError("port must be an integer between 1 and 65535")
     code, version_text = run(["openssl", "version"], TIMEOUT_SECONDS)
     version = parse_openssl_version(version_text) if code == 0 else None
     record: dict[str, Any] = {
@@ -205,7 +225,17 @@ def observe(host: str, port: int, run: Runner, fetch: Fetcher | None,
     if version is None or version < MINIMUM_OPENSSL:
         record["skipped"] = "openssl 3.5 or later is required to offer the X25519MLKEM768 group"
         return record
-    base = ["openssl", "s_client", "-connect", f"{host}:{port}", "-servername", host]
+    base = [
+        "openssl",
+        "s_client",
+        "-connect",
+        f"{host}:{port}",
+        "-servername",
+        host,
+        "-verify_hostname",
+        host,
+        "-verify_return_error",
+    ]
     if family in ("4", "6"):
         base.append(f"-{family}")
     record["probes"] = {name: parse_brief(*run([*base, *flags], TIMEOUT_SECONDS)) for name, flags in BRIEF_PROBES}
@@ -215,7 +245,7 @@ def observe(host: str, port: int, run: Runner, fetch: Fetcher | None,
     if fetch is not None:
         try:
             status, body = fetch(f"https://{host}:{port}/cdn-cgi/trace", TIMEOUT_SECONDS)
-        except (URLError, OSError, ValueError) as error:
+        except (URLError, OSError, ValueError, HTTPException) as error:
             record["cdn_trace_error"] = type(error).__name__
         else:
             record["cdn_trace"] = parse_cdn_trace(body) if status == 200 else None
@@ -223,6 +253,23 @@ def observe(host: str, port: int, run: Runner, fetch: Fetcher | None,
                 record["cdn_trace_error"] = f"status {status}"
     record["summary"] = summarize(record)
     return record
+
+
+def _write_output_atomic(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink output path: {path}")
+    fd, tmp_name = tempfile.mkstemp(prefix=".tls-probe-", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def main(argv: Sequence[str] | None = None, run: Runner = run_command, fetch: Fetcher = fetch_url,
@@ -243,10 +290,13 @@ def main(argv: Sequence[str] | None = None, run: Runner = run_command, fetch: Fe
     if not 0 < args.port < 65536:
         print("error: port must be between 1 and 65535", file=sys.stderr)
         return 1
+    if args.output is not None and args.output.is_symlink():
+        print(f"error: refusing to write through symlink output path: {args.output}", file=sys.stderr)
+        return 1
     record = observe(host, args.port, run, None if args.no_trace else fetch, now, args.family)
     text = json.dumps(record, indent=2, sort_keys=True) + "\n"
     if args.output is not None:
-        args.output.write_text(text, encoding="utf-8")
+        _write_output_atomic(args.output, text)
     sys.stdout.write(text)
     if "skipped" in record:
         print(f"skipped: {record['skipped']}", file=sys.stderr)

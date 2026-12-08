@@ -35,6 +35,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Callable
 import uuid
@@ -96,14 +97,21 @@ def descendants(root_pid: int, proc: Path = Path("/proc")) -> list[int]:
         except OSError:
             continue
         # The command name is parenthesized and can contain spaces.
-        fields = stat[stat.rfind(")") + 2 :].split()
+        close = stat.rfind(")")
+        if close < 0:
+            continue
+        fields = stat[close + 2 :].split()
         if len(fields) > 1 and fields[1].isdigit():
             parents[int(entry.name)] = int(fields[1])
     found: list[int] = []
+    visited = {root_pid}
     frontier = [root_pid]
     while frontier:
         current = frontier.pop()
-        children = sorted(pid for pid, parent in parents.items() if parent == current)
+        children = sorted(
+            pid for pid, parent in parents.items() if parent == current and pid not in visited
+        )
+        visited.update(children)
         found.extend(children)
         frontier.extend(children)
     return found
@@ -189,6 +197,45 @@ def cache_label(cache_status: str | None) -> str:
     return " (cache hit)" if cache_status.endswith("; hit") else " (cache miss)"
 
 
+def cpu_delta_us(before_ns: int, after_ns: int) -> tuple[float, bool]:
+    """Compute non-negative CPU delta in microseconds and flag underflow if a thread exited."""
+    if after_ns < before_ns:
+        return 0.0, True
+    return (after_ns - before_ns) / 1000, False
+
+
+def command_stdout(argv: list[str], timeout: float = 15.0) -> str:
+    """Run a metadata command safely, returning empty string on timeout or OS failure."""
+    try:
+        return subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def write_output_atomic(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"refusing to write through symlink output path: {path}")
+    fd, tmp_name = tempfile.mkstemp(prefix=".measure-edge-", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def load_average() -> list[float]:
     if sys.platform == "win32":
         return []
@@ -212,20 +259,24 @@ class Round:
 
         self.runtime_class = Runtime
         Runtime.setUpClass()
-        port = int(Runtime.origin.rsplit(":", 1)[1])
-        Runtime.stop()
-        dev_vars = (Runtime.workspace / ".dev.vars").read_text(encoding="utf-8")
-        dev_vars += (
-            "BOARD_WRITES_ENABLED=true\n"
-            f"CHALLENGE_HMAC_SECRET={CHALLENGE_SECRET}\n"
-            f"ADMIN_TAKEDOWN_SECRET={ADMIN_SECRET}\n"
-            "AGENTCIV_STORAGE_METRICS=true\n"
-        )
-        (Runtime.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
-        self.port = port
-        Runtime.start(port, ready_path="/v1/policy")
-        self.client = Runtime("run")
-        self.origin = Runtime.origin
+        try:
+            port = int(Runtime.origin.rsplit(":", 1)[1])
+            Runtime.stop()
+            dev_vars = (Runtime.workspace / ".dev.vars").read_text(encoding="utf-8")
+            dev_vars += (
+                "BOARD_WRITES_ENABLED=true\n"
+                f"CHALLENGE_HMAC_SECRET={CHALLENGE_SECRET}\n"
+                f"ADMIN_TAKEDOWN_SECRET={ADMIN_SECRET}\n"
+                "AGENTCIV_STORAGE_METRICS=true\n"
+            )
+            (Runtime.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
+            self.port = port
+            Runtime.start(port, ready_path="/v1/policy")
+            self.client = Runtime("run")
+            self.origin = Runtime.origin
+        except BaseException:
+            Runtime.tearDownClass()
+            raise
 
     def close(self) -> None:
         self.runtime_class.tearDownClass()
@@ -239,6 +290,15 @@ class Round:
     def log_text(self) -> str:
         return (self.runtime_class.workspace / "runtime.log").read_text(encoding="utf-8", errors="replace")
 
+    def _wait_edge_marker(self, offset: int, method: str, route: str) -> dict[str, Any]:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            attributed = attribute(parse_measure_lines(self.log_text()[offset:]), method, route)
+            if attributed is not None:
+                return attributed
+            time.sleep(0.02)
+        raise RuntimeError(f"no measurement marker for {method} {route}")
+
     def measure(self, label: str, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None, by_cache: bool = False) -> tuple[int, dict[str, str], Any]:
         pids = self.workerd_pids()
         offset = len(self.log_text())
@@ -246,19 +306,14 @@ class Round:
         status, response_headers, document = self.client.request(method, path, body, extra_headers=headers)
         after = cpu_ns(pids)
         route = path.split("?", 1)[0]
-        deadline = time.monotonic() + 10
-        attributed = None
-        while time.monotonic() < deadline:
-            attributed = attribute(parse_measure_lines(self.log_text()[offset:]), method, route)
-            if attributed is not None:
-                break
-            time.sleep(0.02)
-        if attributed is None:
-            raise RuntimeError(f"no measurement marker for {method} {route}")
+        attributed = self._wait_edge_marker(offset, method, route)
         if attributed["status"] != status:
             raise RuntimeError(f"marker status {attributed['status']} differs from response {status} for {label}")
+        cpu_us, underflow = cpu_delta_us(before, after)
+        if underflow:
+            self.extra["cpu_underflows"] = int(self.extra.get("cpu_underflows", 0)) + 1
         sample = dict(attributed)
-        sample["cpu_us"] = (after - before) / 1000
+        sample["cpu_us"] = cpu_us
         sample["cache_status"] = self.edge._header(response_headers, "Cache-Status")
         if by_cache:
             label += cache_label(sample["cache_status"])
@@ -275,13 +330,18 @@ class Round:
         else:
             status = self.client.request("GET", path, accept="*/*")[0]
         after = cpu_ns(pids)
-        sample = {"status": status, "cpu_us": (after - before) / 1000, "do_requests": 0, "rows_read": 0, "rows_written": 0, "alarm_sets": 0}
+        cpu_us, underflow = cpu_delta_us(before, after)
+        if underflow:
+            self.extra["cpu_underflows"] = int(self.extra.get("cpu_underflows", 0)) + 1
+        sample = {"status": status, "cpu_us": cpu_us, "do_requests": 0, "rows_read": 0, "rows_written": 0, "alarm_sets": 0}
         self.results.setdefault(label, []).append(sample)
 
     def challenge(self, action: str) -> dict[str, Any]:
+        offset = len(self.log_text())
         status, _, challenge = self.client.request("GET", f"/v1/challenge?action={action}")
         if status != 200:
             raise RuntimeError(f"challenge {action} failed: {challenge}")
+        self._wait_edge_marker(offset, "GET", "/v1/challenge")
         document: dict[str, Any] = challenge
         return document
 
@@ -377,7 +437,9 @@ class Round:
         )
         if status != 429:
             raise RuntimeError(f"expected the per-key cap, got {status}")
+        offset = len(self.log_text())
         epoch = self.client.request("GET", "/v1/changes?limit=1")[2]["epoch"]
+        self._wait_edge_marker(offset, "GET", "/v1/changes")
         for index in range(n):
             # Limits 41 to 50 return the same 40 items under different cache
             # keys, and a pinned epoch is another key, so the first read of
@@ -500,6 +562,9 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.rounds < 1 or arguments.samples < 1:
         parser.error("rounds and samples must be positive")
 
+    if arguments.output.is_symlink():
+        parser.error("refusing to write through symlink output path")
+
     def log(message: str) -> None:
         print(message, file=sys.stderr, flush=True)
 
@@ -532,8 +597,8 @@ def main(argv: list[str] | None = None) -> int:
         for label, samples in measurement.results.items():
             merged.setdefault(label, []).extend(samples)
     wrangler = os.environ.get("AGENTCIV_WRANGLER") or shutil.which("wrangler") or "wrangler"
-    version = subprocess.run([wrangler, "--version"], check=False, capture_output=True, text=True).stdout.strip()
-    revision = subprocess.run(["git", "rev-parse", "HEAD"], check=False, capture_output=True, text=True).stdout.strip()
+    version = command_stdout([wrangler, "--version"])
+    revision = command_stdout(["git", "rev-parse", "HEAD"])
     combined = {label: summarize(samples) for label, samples in merged.items()}
     document = {
         "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -545,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
         "rounds": rounds,
         "combined": combined,
     }
-    arguments.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    write_output_atomic(arguments.output, json.dumps(document, indent=2) + "\n")
     print(markdown_table(combined), end="")
     return 0
 

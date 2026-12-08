@@ -27,12 +27,11 @@ pub(super) fn current_build_utc() -> Result<String, String> {
     Ok(utc)
 }
 
-pub(super) fn current_metadata() -> Result<String, String> {
-    let utc = current_build_utc()?;
+pub(super) fn current_metadata_for(utc: &str) -> Result<String, String> {
     let revision = std::env::var("AGENTCIV_SOURCE_REVISION")
         .or_else(|_| std::env::var("GITHUB_SHA"))
         .unwrap_or_else(|_| "unrecorded-development".into());
-    metadata(&utc, &revision)
+    metadata(utc, &revision)
 }
 
 fn text(value: &str) -> String {
@@ -58,23 +57,65 @@ fn link(label: &str, url: &str) -> String {
     let url = url::Url::parse(url)
         .expect("validated catalog URL")
         .to_string()
+        .replace('\\', "%5C")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
         .replace('(', "%28")
         .replace(')', "%29")
         .replace('|', "%7C");
     format!("[{}](<{url}>)", text(label))
 }
 
+fn find_tag_close(html: &str, tag_name: &str) -> Option<usize> {
+    let open = format!("<{tag_name}");
+    let close = format!("</{tag_name}>");
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+    while pos < html.len() {
+        let rest = &html[pos..];
+        let next_open = rest.find(&open).and_then(|rel| {
+            let after = rest.as_bytes().get(rel + open.len()).copied();
+            matches!(after, Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')).then_some(rel)
+        });
+        let next_close = rest.find(&close);
+        match (next_open, next_close) {
+            (_, None) => return None,
+            (Some(o), Some(c)) if o < c => {
+                depth += 1;
+                pos += o + open.len();
+            }
+            (_, Some(c)) => {
+                if depth == 0 {
+                    return Some(pos + c);
+                }
+                depth -= 1;
+                pos += c + close.len();
+            }
+        }
+    }
+    None
+}
+
 fn strip_blocks(html: &str, open_prefix: &str, close_tag: &str) -> String {
+    let tag_name = close_tag
+        .strip_prefix("</")
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or("");
     let mut output = String::with_capacity(html.len());
     let mut remaining = html;
     while let Some(start) = remaining.find(open_prefix) {
         output.push_str(&remaining[..start]);
-        let after = &remaining[start..];
-        if let Some(end) = after.find(close_tag) {
-            remaining = &after[end + close_tag.len()..];
+        let after_prefix = &remaining[start + open_prefix.len()..];
+        let Some(open_end) = after_prefix.find('>') else {
+            output.push_str(&remaining[start..]);
+            return output;
+        };
+        let inside = &after_prefix[open_end + 1..];
+        if let Some(end) = find_tag_close(inside, tag_name) {
+            remaining = &inside[end + close_tag.len()..];
         } else {
-            remaining = "";
-            break;
+            output.push_str(&remaining[start..]);
+            return output;
         }
     }
     output.push_str(remaining);
@@ -84,18 +125,24 @@ fn strip_blocks(html: &str, open_prefix: &str, close_tag: &str) -> String {
 fn unwrap_same_page_anchors(html: &str) -> String {
     let mut output = String::with_capacity(html.len());
     let mut remaining = html;
-    while let Some(start) = remaining.find("<a href=\"#") {
-        output.push_str(&remaining[..start]);
+    while let Some(start) = remaining.find("<a ") {
         let after = &remaining[start..];
         let Some(tag_end) = after.find('>') else {
-            output.push_str(after);
+            output.push_str(remaining);
             return output;
         };
+        let open_tag = &after[..=tag_end];
+        if !open_tag.contains("href=\"#") {
+            output.push_str(&remaining[..start + tag_end + 1]);
+            remaining = &after[tag_end + 1..];
+            continue;
+        }
         let inside = &after[tag_end + 1..];
         let Some(close) = inside.find("</a>") else {
-            output.push_str(after);
+            output.push_str(remaining);
             return output;
         };
+        output.push_str(&remaining[..start]);
         output.push_str(&inside[..close]);
         remaining = &inside[close + 4..];
     }
@@ -103,40 +150,96 @@ fn unwrap_same_page_anchors(html: &str) -> String {
     output
 }
 
+fn next_dl_item(cursor: &str) -> Option<(bool, &str, &str)> {
+    let find_tag = |tag: &str| -> Option<(usize, usize)> {
+        let mut offset = 0usize;
+        let prefix = format!("<{tag}");
+        while let Some(rel) = cursor[offset..].find(&prefix) {
+            let start = offset + rel;
+            let after = cursor.as_bytes().get(start + prefix.len()).copied();
+            if matches!(after, Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')) {
+                let open_end = cursor[start..].find('>')?;
+                return Some((start, start + open_end + 1));
+            }
+            offset = start + prefix.len();
+        }
+        None
+    };
+    let dt = find_tag("dt");
+    let dd = find_tag("dd");
+    let (is_dt, body_start, close_tag) = match (dt, dd) {
+        (Some((s1, b1)), Some((s2, b2))) => {
+            if s1 < s2 {
+                (true, b1, "</dt>")
+            } else {
+                (false, b2, "</dd>")
+            }
+        }
+        (Some((_, b1)), None) => (true, b1, "</dt>"),
+        (None, Some((_, b2))) => (false, b2, "</dd>"),
+        (None, None) => return None,
+    };
+    let rest = &cursor[body_start..];
+    let end = rest.find(close_tag)?;
+    Some((is_dt, rest[..end].trim(), &rest[end + close_tag.len()..]))
+}
+
 fn convert_definition_lists(html: &str) -> String {
     let mut output = String::with_capacity(html.len());
     let mut remaining = html;
-    while let Some(start) = remaining.find("<dl>") {
-        output.push_str(&remaining[..start]);
-        let after = &remaining[start + 4..];
-        let Some(end) = after.find("</dl>") else {
-            output.push_str(&remaining[start..]);
+    while let Some(start) = remaining.find("<dl") {
+        let after_prefix = &remaining[start + 3..];
+        if !matches!(
+            after_prefix.as_bytes().first().copied(),
+            Some(b'>' | b' ' | b'\t' | b'\n' | b'\r')
+        ) {
+            output.push_str(&remaining[..start + 3]);
+            remaining = after_prefix;
+            continue;
+        }
+        let Some(open_end) = after_prefix.find('>') else {
+            output.push_str(remaining);
             return output;
         };
+        let after = &after_prefix[open_end + 1..];
+        let Some(end) = after.find("</dl>") else {
+            output.push_str(remaining);
+            return output;
+        };
+        output.push_str(&remaining[..start]);
         let inner = &after[..end];
-        output.push_str("<ul>");
+        let mut items: Vec<String> = Vec::new();
+        let mut pending_terms: Vec<&str> = Vec::new();
+        let mut last_terms: Vec<&str> = Vec::new();
         let mut cursor = inner;
-        while let Some(dt_start) = cursor.find("<dt>") {
-            let after_dt = &cursor[dt_start + 4..];
-            let Some(dt_end) = after_dt.find("</dt>") else {
-                break;
-            };
-            let term = after_dt[..dt_end].trim();
-            let rest = &after_dt[dt_end + 5..];
-            let Some(dd_start) = rest.find("<dd>") else {
-                break;
-            };
-            let after_dd = &rest[dd_start + 4..];
-            let Some(dd_end) = after_dd.find("</dd>") else {
-                break;
-            };
-            let desc = after_dd[..dd_end]
-                .trim()
-                .replace("</a><span>", "</a> <span>");
-            output.push_str(&format!("<li>{term}: {desc}</li>"));
-            cursor = &after_dd[dd_end + 5..];
+        while let Some((is_dt, content, rest)) = next_dl_item(cursor) {
+            cursor = rest;
+            if is_dt {
+                pending_terms.push(content);
+            } else {
+                if !pending_terms.is_empty() {
+                    last_terms = std::mem::take(&mut pending_terms);
+                }
+                let desc = content.replace("</a><span>", "</a> <span>");
+                if last_terms.is_empty() {
+                    items.push(format!("<li>{desc}</li>"));
+                } else {
+                    items.push(format!("<li>{}: {desc}</li>", last_terms.join(" / ")));
+                }
+            }
         }
-        output.push_str("</ul>");
+        for term in pending_terms {
+            items.push(format!("<li>{term}</li>"));
+        }
+        if items.is_empty() {
+            output.push_str(&remaining[start..start + 3 + open_end + 1 + end + 5]);
+        } else {
+            output.push_str("<ul>");
+            for item in items {
+                output.push_str(&item);
+            }
+            output.push_str("</ul>");
+        }
         remaining = &after[end + 5..];
     }
     output.push_str(remaining);
@@ -449,6 +552,9 @@ mod tests {
         assert!(destination.contains("%3Cx%3E%29"));
         assert!(destination.contains("%7C"));
         assert_eq!(destination.matches('>').count(), 1);
+        let escaped_backslash = link("source", "https://example.org/?x=\\");
+        assert!(escaped_backslash.contains("%5C"));
+        assert!(!escaped_backslash.contains("\\>"));
         for guide in &library.guides {
             for value in [
                 &guide.id,
@@ -461,5 +567,22 @@ mod tests {
                 assert!(resources.contains(&text(value)));
             }
         }
+    }
+
+    #[test]
+    fn normalization_preserves_multi_dd_attributed_dl_attributed_anchors_and_nested_blocks() {
+        let html = "<main><div class=\"page-jumps\"><div>nested</div>jump</div><a class=\"small-link\" href=\"#read\">Jump</a><dl class=\"meta\"><dt id=\"a\">T1</dt><dt>T2</dt><dd class=\"d\">One</dd><dd>Two</dd></dl><p>After</p></main>";
+        let md = article(html).unwrap();
+        assert!(!md.contains("nested"));
+        assert!(!md.contains("jump"));
+        assert!(md.contains("Jump"));
+        assert!(!md.contains("(#read)"));
+        assert!(md.contains("T1 / T2: One"));
+        assert!(md.contains("T1 / T2: Two"));
+        assert!(md.contains("After"));
+
+        // Unclosed page-jumps block preserves remaining text instead of dropping it.
+        let unclosed = "<main><div class=\"page-jumps\"><p>Keep me</p></main>";
+        assert!(article(unclosed).unwrap().contains("Keep me"));
     }
 }

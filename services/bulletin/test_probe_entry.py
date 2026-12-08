@@ -36,6 +36,7 @@ class ProbeTests(unittest.TestCase):
             probe.MISSING_PATH: (404, b"missing", {}),
         }
         self.block_default = False
+        self.root_vary = "Accept"
         self.malformed_response: bytes | None = None
         owner = self
 
@@ -52,7 +53,7 @@ class ProbeTests(unittest.TestCase):
                     status, body, headers = owner.responses.get(self.path, (404, b"missing", {}))
                     accept = self.headers.get("Accept")
                     if self.path == "/" and accept in ("text/markdown", "text/plain"):
-                        status, body, headers = 200, b"# AgentCiv service instructions\nWelcome.\n", {"Content-Type": accept + "; charset=utf-8", "Vary": "Accept"}
+                        status, body, headers = 200, b"# AgentCiv service instructions\nWelcome.\n", {"Content-Type": accept + "; charset=utf-8", "Vary": owner.root_vary}
                 self.send_response_only(status)
                 for key, value in headers.items():
                     self.send_header(key, value)
@@ -121,7 +122,21 @@ class ProbeTests(unittest.TestCase):
 
     def test_malformed_external_and_oversized_descriptors_never_add_requests(self) -> None:
         cases = [b"not-json", b"[]", b'{"service":"wrong"}', b"x" * (probe.MAX_BYTES + 20)]
-        for target in ("https://outside.invalid/x", "//outside.invalid/x", "/x#fragment", "/board/publish", "/theme?set=dark", "/%2foutside", "/x\\other", "/x\n"):
+        for target in (
+            "https://outside.invalid/x",
+            "//outside.invalid/x",
+            "/x#fragment",
+            "/board/publish",
+            "/theme?set=dark",
+            "/x/../theme?set=dark",
+            "/./theme",
+            "/x/../board/publish",
+            "/theme/",
+            "/caf\u00e9",
+            "/%2foutside",
+            "/x\\other",
+            "/x\n",
+        ):
             cases.append(json.dumps({**self.manifest, "interfaces": {"bad": target}}).encode())
         cases.append(json.dumps({**self.manifest, "interfaces": {str(i): f"/item-{i}" for i in range(probe.MAX_INTERFACES + 1)}}).encode())
         cases.append(b'{"service":"agentciv.io/0.1-experimental","interfaces":{"a":"/a","a":"/b"}}')
@@ -226,11 +241,99 @@ class ProbeTests(unittest.TestCase):
         ])
 
     def test_invalid_origins_fail_before_network_or_output(self) -> None:
-        for value in ("http://agentciv.io", "https://a.invalid/path", "https://a.invalid?x=y", "https://a.invalid/#x", "https://u:p@a.invalid", "https://a.invalid:99999", "https://", "ftp://a.invalid"):
+        for value in (
+            "http://agentciv.io",
+            "https://a.invalid/path",
+            "https://a.invalid?x=y",
+            "https://a.invalid/#x",
+            "https://u:p@a.invalid",
+            "https://@a.invalid",
+            "https://a.invalid:0",
+            "https://a.invalid:99999",
+            "https://a.invalid\r\n",
+            "https://a\t.invalid",
+            "https://a.invalid\\evil",
+            "https://",
+            "ftp://a.invalid",
+        ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 probe.origin_value(value)
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             probe.main([])
+
+    def test_vary_token_matching_missing_content_type_truncated_404_and_budget_alignment(self) -> None:
+        # 1. Vary: Accept-Encoding alone must NOT pass as Vary: Accept on GET or HEAD /.
+        self.root_vary = "Accept-Encoding"
+        results = probe.probe(self.origin)
+        root_text = [r for r in results if r.path == "/" and r.accept == "text/plain"]
+        self.assertEqual(len(root_text), 4)
+        self.assertTrue(all(not r.passed for r in root_text), root_text)
+
+        # 2. Multi-token Vary (Cookie, Accept) passes, while truncated 404 on /api/board/conversations/1 fails.
+        self.root_vary = "Cookie, Accept"
+        manifest = {
+            "service": "agentciv.io/0.1-experimental",
+            "interfaces": self.manifest["interfaces"],
+            "conversation_read": {"probe_path": "/api/board/conversations/1"},
+        }
+        self.responses["/agent.json"] = (200, json.dumps(manifest).encode(), {})
+        self.responses["/api/board/conversations/1"] = (
+            404,
+            b'{"code":"post_not_found"}' + b" " * (probe.MAX_BYTES + 10),
+            {"Content-Type": "application/problem+json"},
+        )
+        results = probe.probe(self.origin)
+        root_text = [r for r in results if r.path == "/" and r.accept == "text/plain"]
+        self.assertEqual(len(root_text), 4)
+        self.assertTrue(all(r.passed for r in root_text), root_text)
+        conv = [r for r in results if r.path == "/api/board/conversations/1"]
+        self.assertEqual(len(conv), 2)
+        self.assertTrue(all(r.truncated and not r.passed for r in conv), conv)
+
+        # 3. Budget invariant holds at MAX_PATHS (24 extra interfaces + 6 PUBLIC_PATHS = 30).
+        self.assertEqual(probe.MAX_REQUESTS, 2 + 2 * (probe.MAX_PATHS + 5))
+        many_interfaces = {f"i{i}": f"/extra-{i}.json" for i in range(probe.MAX_INTERFACES)}
+        self.responses["/agent.json"] = (
+            200,
+            json.dumps({"service": "agentciv.io/0.1-experimental", "interfaces": many_interfaces}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        for path in many_interfaces.values():
+            self.responses[path] = (200, b'{"ok":true}', {"Content-Type": "application/json"})
+        full_results = probe.probe(self.origin)
+        self.assertLessEqual(len(full_results), probe.MAX_REQUESTS)
+        self.assertFalse(any(r.error == "probe_budget_exceeded" for r in full_results))
+
+        # 4. Missing Content-Type header must NOT silently pass Accept: text/plain.
+        class _NoContentType(BaseHTTPRequestHandler):
+            def _send(self, head: bool) -> None:
+                body = b"# AgentCiv service instructions\n"
+                self.send_response(200)
+                self.send_header("Vary", "Accept")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if not head:
+                    self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                self._send(False)
+
+            def do_HEAD(self) -> None:
+                self._send(True)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        no_ct_srv = _QuietServer(("127.0.0.1", 0), _NoContentType)
+        no_ct_thread = Thread(target=lambda: no_ct_srv.serve_forever(poll_interval=0.01), daemon=True)
+        no_ct_thread.start()
+        self.addCleanup(no_ct_srv.server_close)
+        self.addCleanup(no_ct_thread.join)
+        self.addCleanup(no_ct_srv.shutdown)
+        no_ct_results = probe.probe(f"http://127.0.0.1:{no_ct_srv.server_port}")
+        plain_checks = [r for r in no_ct_results if r.path == "/" and r.accept == "text/plain"]
+        self.assertEqual(len(plain_checks), 4)
+        self.assertTrue(all(not r.passed for r in plain_checks), plain_checks)
 
 
 class _Stop(Exception):

@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 from dataclasses import dataclass
 import functools
 import hashlib
 import http.client
 from http.client import HTTPException
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -75,13 +78,22 @@ REPORT_REASONS = (
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MIN_ADMIN_SECRET_BYTES = 32
 MAX_ADMIN_SECRET_BYTES = 1_024
+MAX_KEY_METADATA_BYTES = 65_536
+SUBPROCESS_TIMEOUT_SECONDS = 30.0
+SUPPORTED_BACKENDS = ("openssl", "node")
 
-_HANDLE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,23}$")
+# Exact ASN.1 DER SubjectPublicKeyInfo prefixes (RFC 8410 Ed25519; RFC 9881 ML-DSA-65).
+_SPKI_PREFIXES: dict[str, bytes] = {
+    "ed25519": bytes.fromhex("302a300506032b6570032100"),
+    "ml-dsa-65": bytes.fromhex("308207b2300b0609608648016503040312038207a100"),
+}
+
+_HANDLE_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{1,23}\Z")
 _UUID_V4_V7_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    r"\A[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
-_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_HEX32_RE = re.compile(r"\A[0-9a-f]{32}\Z")
 
 
 class ClientError(RuntimeError):
@@ -165,12 +177,12 @@ def validate_origin(origin: str) -> tuple[str, bool]:
 
     Returns `(canonical_origin, is_loopback)`.
     """
-    if not origin or not origin.isascii():
+    if not isinstance(origin, str) or not origin or not origin.isascii():
         raise ValueError("origin must be a non-empty ASCII URL")
     if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in origin):
         raise ValueError("origin must not contain whitespace or control characters")
-    if "?" in origin or "#" in origin or "|" in origin:
-        raise ValueError("origin must not contain query, fragment, or pipe characters")
+    if "?" in origin or "#" in origin or "|" in origin or "\\" in origin:
+        raise ValueError("origin must not contain query, fragment, backslash, or pipe characters")
 
     parsed = urlsplit(origin)
     if parsed.scheme not in ("https", "http"):
@@ -230,14 +242,14 @@ def validate_write_path(path: str) -> None:
 
 
 def validate_handle(handle: str) -> None:
-    if not _HANDLE_RE.match(handle):
+    if not isinstance(handle, str) or not _HANDLE_RE.fullmatch(handle):
         raise ValueError(
             "handle must match ^[a-z0-9][a-z0-9_-]{1,23}$ (2 to 24 lowercase ASCII chars)"
         )
 
 
 def validate_uuid(raw: str, label: str = "uuid") -> None:
-    if not _UUID_V4_V7_RE.match(raw):
+    if not isinstance(raw, str) or not _UUID_V4_V7_RE.fullmatch(raw):
         raise ValueError(f"{label} must be a canonical lowercase UUID v4 or v7")
 
 
@@ -286,7 +298,14 @@ def verify_hashcash_pow(
 ) -> bool:
     """Verify SHA-256 Hashcash PoW over `challenge_token || ":" || binding_id || ":" || pow_nonce`."""
     if (
-        not pow_nonce
+        not isinstance(challenge_token, str)
+        or not isinstance(binding_id, str)
+        or not isinstance(pow_nonce, str)
+        or not challenge_token
+        or not binding_id
+        or not challenge_token.isascii()
+        or not binding_id.isascii()
+        or not pow_nonce
         or len(pow_nonce) > 64
         or not pow_nonce.isascii()
         or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == ":" for ch in pow_nonce)
@@ -335,6 +354,10 @@ def solve_hashcash_pow(
             f"--max-pow-bits ceiling of {max_pow_bits}"
         )
 
+    if not isinstance(challenge_token, str) or not challenge_token or not challenge_token.isascii():
+        raise ClientError("invalid server challenge_token")
+    if not isinstance(binding_id, str) or not binding_id or not binding_id.isascii():
+        raise ValueError("binding_id must be non-empty ASCII")
     prefix = f"{challenge_token}:{binding_id}:".encode("ascii")
     limit = (
         max_iterations
@@ -372,15 +395,15 @@ def build_preimage(
             f"origin must already be canonical: {canonical_origin!r} != {normalized_origin!r}"
         )
     validate_write_path(path)
-    if not _HEX64_RE.match(key_id):
+    if not isinstance(key_id, str) or not _HEX64_RE.fullmatch(key_id):
         raise ValueError("key_id must be 64 lowercase hex characters")
     if alg not in SUPPORTED_ALGS:
         raise ValueError(f"unsupported algorithm: {alg}")
     if isinstance(unix_ts, bool) or not isinstance(unix_ts, int) or unix_ts <= 0:
         raise ValueError("unix_ts must be a positive integer")
-    if not _HEX32_RE.match(nonce_hex):
+    if not isinstance(nonce_hex, str) or not _HEX32_RE.fullmatch(nonce_hex):
         raise ValueError("nonce_hex must be 32 lowercase hex characters")
-    if not _HEX64_RE.match(raw_body_sha256):
+    if not isinstance(raw_body_sha256, str) or not _HEX64_RE.fullmatch(raw_body_sha256):
         raise ValueError("raw_body_sha256 must be 64 lowercase hex characters")
 
     return "\n".join(
@@ -398,31 +421,74 @@ def build_preimage(
     ).encode("ascii")
 
 
+def _run_subprocess(
+    argv: list[str], *, label: str, timeout: float = SUBPROCESS_TIMEOUT_SECONDS
+) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ClientError(f"{label} timed out after {timeout:g}s") from exc
+    except OSError as exc:
+        raise ClientError(f"{label} failed to execute: {exc}") from exc
+
+
+def _extract_spki_raw_pubkey(alg: str, spki_der: bytes) -> bytes:
+    """Extract raw public key bytes only after verifying exact SPKI DER prefix and length."""
+    prefix = _SPKI_PREFIXES.get(alg)
+    expected_pk_len = PUBKEY_LENGTHS.get(alg)
+    if prefix is None or expected_pk_len is None:
+        raise ValueError(f"unsupported SPKI algorithm: {alg}")
+    expected_total = len(prefix) + expected_pk_len
+    if len(spki_der) != expected_total or not spki_der.startswith(prefix):
+        raise ClientError(
+            f"unexpected {alg} SPKI DER encoding (len={len(spki_der)}, expected={expected_total})"
+        )
+    return spki_der[len(prefix) :]
+
+
 def _probe_backend(alg: str) -> str:
     """Select an available local signing backend (`openssl` or `node`) for `alg`."""
+    if alg not in SUPPORTED_ALGS:
+        raise ValueError(f"unsupported algorithm: {alg}")
     if alg == COMPOSITE_ALG:
         # Both backends that can sign ML-DSA-65 with a context also sign Ed25519.
         return _probe_backend("ml-dsa-65")
     openssl = shutil.which("openssl")
     if openssl is not None:
         openssl_alg = "ED25519" if alg == "ed25519" else "ML-DSA-65"
-        probe = subprocess.run(
-            [openssl, "genpkey", "-algorithm", openssl_alg],
-            check=False,
-            capture_output=True,
-        )
-        if probe.returncode == 0:
-            return "openssl"
+        try:
+            probe = _run_subprocess(
+                [openssl, "genpkey", "-algorithm", openssl_alg],
+                label=f"openssl probe ({alg})",
+            )
+            if probe.returncode == 0:
+                return "openssl"
+        except ClientError:
+            pass
 
     node = shutil.which("node")
     if node is not None:
-        probe = subprocess.run(
-            [node, "-e", f'require("crypto").generateKeyPairSync("{alg}")'],
-            check=False,
-            capture_output=True,
-        )
-        if probe.returncode == 0:
-            return "node"
+        try:
+            probe = _run_subprocess(
+                [
+                    node,
+                    "-e",
+                    'require("crypto").generateKeyPairSync(process.argv[1])',
+                    "--",
+                    alg,
+                ],
+                label=f"node probe ({alg})",
+            )
+            if probe.returncode == 0:
+                return "node"
+        except ClientError:
+            pass
 
     raise ClientError(
         f"no local signing backend available for {alg}; install OpenSSL "
@@ -435,6 +501,38 @@ def _chmod_owner_only(path: Path, mode: int) -> None:
         os.chmod(path, mode)
 
 
+def _read_bounded_private_file(
+    path: Path,
+    *,
+    max_bytes: int,
+    label: str,
+    require_owner_only: bool = True,
+) -> bytes:
+    """Open a regular non-symlink file once (O_NOFOLLOW|O_NONBLOCK), verify mode, and read bounded bytes."""
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} must be a regular file")
+        if require_owner_only and os.name == "posix" and (st.st_mode & 0o077):
+            raise ValueError(
+                f"{label} must not be readable by group or others (chmod 600)"
+            )
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(max_bytes + 1)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(raw) > max_bytes:
+        raise ValueError(f"{label} is too large")
+    return raw
+
+
 def _write_private_bytes(path: Path, data: bytes) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -444,103 +542,124 @@ def _write_private_bytes(path: Path, data: bytes) -> None:
         fd = os.open(path, flags, 0o600)
     except OSError as exc:
         raise ClientError(f"failed to open private file {path}: {exc}") from exc
+    used_fchmod = False
     try:
         if os.name == "posix" and hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
+            used_fchmod = True
         with os.fdopen(fd, "wb") as handle:
             fd = -1
             handle.write(data)
+    except OSError as exc:
+        raise ClientError(f"failed to write private file {path}: {exc}") from exc
     finally:
         if fd >= 0:
             os.close(fd)
-    _chmod_owner_only(path, 0o600)
+    if not used_fchmod:
+        _chmod_owner_only(path, 0o600)
 
 
 def _resolve_private_key_path(key_dir: Path, private_key_file: str) -> Path:
     resolved_dir = key_dir.resolve()
     rel = Path(private_key_file)
     if (
-        not private_key_file
+        not isinstance(private_key_file, str)
+        or not private_key_file
         or rel.is_absolute()
         or rel.name != private_key_file
         or private_key_file in (".", "..")
     ):
         raise ClientError(f"invalid private_key_file path: {private_key_file!r}")
     candidate = resolved_dir / private_key_file
-    if candidate.is_symlink():
+    try:
+        st = os.lstat(candidate)
+    except OSError as exc:
+        raise ClientError(f"private key file missing or unreadable: {candidate}") from exc
+    if stat.S_ISLNK(st.st_mode):
         raise ClientError(f"refusing symlink private key file: {candidate}")
+    if not stat.S_ISREG(st.st_mode):
+        raise ClientError(f"private key file must be a regular file: {candidate}")
+    if os.name == "posix" and (st.st_mode & 0o077):
+        raise ClientError(
+            f"private key file must not be readable by group or others (chmod 600): {candidate}"
+        )
     priv_path = candidate.resolve()
-    if priv_path.parent != resolved_dir or not priv_path.is_file():
+    if priv_path.parent != resolved_dir:
         raise ClientError(f"private key file missing or outside key_dir: {priv_path}")
     return priv_path
 
 
 def _generate_component(alg: str, priv_path: Path, backend: str) -> bytes:
     """Write one private key to `priv_path` and return its raw public key."""
-    pk_len = PUBKEY_LENGTHS[alg]
     if backend == "openssl":
         openssl = shutil.which("openssl")
         if openssl is None:
             raise ClientError("openssl executable not found")
         openssl_alg = "ED25519" if alg == "ed25519" else "ML-DSA-65"
-        gen = subprocess.run(
+        gen = _run_subprocess(
             [openssl, "genpkey", "-algorithm", openssl_alg],
-            check=False,
-            capture_output=True,
+            label=f"openssl genpkey ({alg})",
         )
         if gen.returncode != 0:
             raise ClientError(
                 f"openssl genpkey failed for {alg}: {gen.stderr.decode('utf-8', errors='replace').strip()}"
             )
         _write_private_bytes(priv_path, gen.stdout)
-        pub_proc = subprocess.run(
+        pub_proc = _run_subprocess(
             [
                 openssl,
                 "pkey",
                 "-in",
                 str(priv_path.resolve()),
+                "-passin",
+                "pass:",
                 "-pubout",
                 "-outform",
                 "DER",
             ],
-            check=False,
-            capture_output=True,
+            label=f"openssl pubkey extraction ({alg})",
         )
         if pub_proc.returncode != 0:
             raise ClientError(
                 f"openssl pubkey extraction failed: {pub_proc.stderr.decode('utf-8', errors='replace').strip()}"
             )
-        pubkey_bytes = pub_proc.stdout[-pk_len:]
+        pubkey_bytes = _extract_spki_raw_pubkey(alg, pub_proc.stdout)
     elif backend == "node":
         node = shutil.which("node")
         if node is None:
             raise ClientError("node executable not found")
         script = (
             'const crypto = require("crypto");'
-            'const [alg, pkLenStr] = process.argv.slice(1);'
+            'const [alg] = process.argv.slice(1);'
             'const { publicKey, privateKey } = crypto.generateKeyPairSync(alg);'
             'const pem = privateKey.export({ type: "pkcs8", format: "pem" });'
             'const spki = publicKey.export({ type: "spki", format: "der" });'
-            'const raw = spki.subarray(spki.length - Number(pkLenStr));'
-            'process.stdout.write(JSON.stringify({ pem, pubkey_b64: raw.toString("base64") }));'
+            'process.stdout.write(JSON.stringify({ pem, spki_b64: spki.toString("base64") }));'
         )
-        proc = subprocess.run(
-            [node, "-e", script, "--", alg, str(pk_len)],
-            check=False,
-            capture_output=True,
+        proc = _run_subprocess(
+            [node, "-e", script, "--", alg],
+            label=f"node key generation ({alg})",
         )
         if proc.returncode != 0:
             raise ClientError(
                 f"node key generation failed for {alg}: {proc.stderr.decode('utf-8', errors='replace').strip()}"
             )
-        generated = json.loads(proc.stdout.decode("utf-8"))
+        try:
+            generated = json.loads(proc.stdout.decode("utf-8"))
+            if (
+                not isinstance(generated, dict)
+                or not isinstance(generated.get("pem"), str)
+                or not isinstance(generated.get("spki_b64"), str)
+            ):
+                raise ClientError(f"malformed node keygen output for {alg}")
+            spki_der = base64.b64decode(generated["spki_b64"], validate=True)
+        except (UnicodeDecodeError, ValueError, binascii.Error) as exc:
+            raise ClientError(f"invalid node keygen output for {alg}: {exc}") from exc
+        pubkey_bytes = _extract_spki_raw_pubkey(alg, spki_der)
         _write_private_bytes(priv_path, generated["pem"].encode("utf-8"))
-        pubkey_bytes = base64.b64decode(generated["pubkey_b64"])
     else:
         raise ValueError(f"unsupported backend: {backend}")
 
-    if len(pubkey_bytes) != pk_len:
-        raise ClientError(f"unexpected {alg} public key length: {len(pubkey_bytes)}")
     return pubkey_bytes
 
 
@@ -556,19 +675,36 @@ def generate_keypair(
         raise ValueError(f"unsupported algorithm: {alg}")
 
     selected_backend = backend if backend is not None else _probe_backend(alg)
-    resolved_out = out_dir.resolve()
-    resolved_out.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _chmod_owner_only(resolved_out, 0o700)
+    if selected_backend not in SUPPORTED_BACKENDS:
+        raise ValueError(f"unsupported backend: {selected_backend}")
+    if out_dir.is_symlink():
+        raise ClientError(f"refusing symlink output directory: {out_dir}")
 
-    priv_path = resolved_out / "private.pem"
-    ed_priv_path = resolved_out / COMPOSITE_ED25519_KEY_FILE
-    meta_path = resolved_out / "key.json"
-    if not force and any(
-        path.exists() or path.is_symlink() for path in (priv_path, ed_priv_path, meta_path)
-    ):
-        raise ClientError(
-            f"key files already exist in {resolved_out}; pass --force to overwrite"
-        )
+    try:
+        if out_dir.exists():
+            resolved_out = out_dir.resolve()
+            if not resolved_out.is_dir():
+                raise ClientError(f"output path is not a directory: {out_dir}")
+            priv_path = resolved_out / "private.pem"
+            ed_priv_path = resolved_out / COMPOSITE_ED25519_KEY_FILE
+            meta_path = resolved_out / "key.json"
+            if not force and any(
+                path.exists() or path.is_symlink()
+                for path in (priv_path, ed_priv_path, meta_path)
+            ):
+                raise ClientError(
+                    f"key files already exist in {resolved_out}; pass --force to overwrite"
+                )
+            _chmod_owner_only(resolved_out, 0o700)
+        else:
+            out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            resolved_out = out_dir.resolve()
+            _chmod_owner_only(resolved_out, 0o700)
+            priv_path = resolved_out / "private.pem"
+            ed_priv_path = resolved_out / COMPOSITE_ED25519_KEY_FILE
+            meta_path = resolved_out / "key.json"
+    except OSError as exc:
+        raise ClientError(f"failed to prepare key directory {out_dir}: {exc}") from exc
 
     if alg == COMPOSITE_ALG:
         pubkey_bytes = _generate_component("ml-dsa-65", priv_path, selected_backend)
@@ -610,34 +746,69 @@ def generate_keypair(
     return meta
 
 
+def _require_meta_str(raw: dict[str, Any], field: str, default: str | None = None) -> str:
+    if field not in raw:
+        if default is not None:
+            return default
+        raise ClientError(f"key.json missing required field {field!r}")
+    value = raw[field]
+    if not isinstance(value, str) or not value:
+        raise ClientError(f"key.json field {field!r} must be a non-empty string")
+    return value
+
+
 def load_key_metadata(key_dir: Path) -> KeyMetadata:
     """Load and verify `key.json` metadata from `key_dir`."""
     resolved_dir = key_dir.resolve()
     meta_path = resolved_dir / "key.json"
-    if not meta_path.is_file():
-        raise ClientError(f"key metadata not found: {meta_path}")
-    raw = json.loads(meta_path.read_text(encoding="utf-8"))
+    try:
+        raw_bytes = _read_bounded_private_file(
+            meta_path,
+            max_bytes=MAX_KEY_METADATA_BYTES,
+            label="key.json",
+            require_owner_only=False,
+        )
+    except (OSError, ValueError) as exc:
+        raise ClientError(f"cannot read key metadata {meta_path}: {exc}") from exc
+    try:
+        raw = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ClientError(f"invalid key.json: {exc}") from exc
     if not isinstance(raw, dict):
         raise ClientError("key.json must contain a JSON object")
-    alg = str(raw["alg"])
-    backend = str(raw.get("backend", "openssl"))
-    pubkey_b64 = str(raw["pubkey_b64"])
-    key_id = str(raw["key_id"])
-    short_fp = str(raw["short_fp"])
-    private_key_file = str(raw.get("private_key_file", "private.pem"))
+    alg = _require_meta_str(raw, "alg")
+    if alg not in SUPPORTED_ALGS:
+        raise ClientError(f"unsupported algorithm in key.json: {alg}")
+    backend = _require_meta_str(raw, "backend", "openssl")
+    if backend not in SUPPORTED_BACKENDS:
+        raise ClientError(f"unsupported backend in key.json: {backend}")
+    pubkey_b64 = _require_meta_str(raw, "pubkey_b64")
+    key_id = _require_meta_str(raw, "key_id")
+    short_fp = _require_meta_str(raw, "short_fp")
+    private_key_file = _require_meta_str(raw, "private_key_file", "private.pem")
 
-    pubkey_bytes = base64.b64decode(pubkey_b64, validate=True)
+    try:
+        pubkey_bytes = base64.b64decode(pubkey_b64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ClientError(f"invalid pubkey_b64 in key.json: {exc}") from exc
     if base64.b64encode(pubkey_bytes).decode("ascii") != pubkey_b64:
         raise ClientError("non-canonical pubkey_b64 in key.json")
-    if compute_key_id(alg, pubkey_bytes) != key_id:
+    try:
+        expected_key_id = compute_key_id(alg, pubkey_bytes)
+        expected_short_fp = compute_short_fp(alg, pubkey_bytes)
+    except ValueError as exc:
+        raise ClientError(str(exc)) from exc
+    if expected_key_id != key_id:
         raise ClientError("key_id in key.json does not match pubkey_b64")
-    if compute_short_fp(alg, pubkey_bytes) != short_fp:
+    if expected_short_fp != short_fp:
         raise ClientError("short_fp in key.json does not match pubkey_b64")
 
     _resolve_private_key_path(resolved_dir, private_key_file)
     ed25519_private_key_file: str | None = None
     if alg == COMPOSITE_ALG:
-        ed25519_private_key_file = str(raw.get("ed25519_private_key_file", COMPOSITE_ED25519_KEY_FILE))
+        ed25519_private_key_file = _require_meta_str(
+            raw, "ed25519_private_key_file", COMPOSITE_ED25519_KEY_FILE
+        )
         if ed25519_private_key_file == private_key_file:
             raise ClientError("composite key components must be separate files")
         _resolve_private_key_path(resolved_dir, ed25519_private_key_file)
@@ -667,32 +838,36 @@ def _sign_component(
     fd, tmp_name = tempfile.mkstemp(prefix="ts-msg-", dir=str(resolved_dir))
     msg_path = Path(tmp_name).resolve()
     try:
+        used_fchmod = False
         if os.name == "posix" and hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
+            used_fchmod = True
         with os.fdopen(fd, "wb") as handle:
             fd = -1
             handle.write(message)
-        _chmod_owner_only(msg_path, 0o600)
+        if not used_fchmod:
+            _chmod_owner_only(msg_path, 0o600)
 
         if backend == "openssl":
             openssl = shutil.which("openssl")
             if openssl is None:
                 raise ClientError("openssl executable not found for signing")
             context_options = ["-pkeyopt", f"hexcontext-string:{context.hex()}"] if context else []
-            proc = subprocess.run(
+            proc = _run_subprocess(
                 [
                     openssl,
                     "pkeyutl",
                     "-sign",
                     "-inkey",
                     str(priv_path),
+                    "-passin",
+                    "pass:",
                     "-rawin",
                     "-in",
                     str(msg_path),
                     *context_options,
                 ],
-                check=False,
-                capture_output=True,
+                label="openssl signing",
             )
             if proc.returncode != 0:
                 raise ClientError(
@@ -712,10 +887,9 @@ def _sign_component(
                 'const sig = crypto.sign(null, fs.readFileSync(msgPath), options);'
                 'process.stdout.write(sig);'
             )
-            proc = subprocess.run(
+            proc = _run_subprocess(
                 [node, "-e", script, "--", str(priv_path), str(msg_path), context.hex()],
-                check=False,
-                capture_output=True,
+                label="node signing",
             )
             if proc.returncode != 0:
                 raise ClientError(
@@ -806,6 +980,29 @@ def http_json_request(
     """Perform a hardened HTTP request with redirect refusal, loopback proxy
     bypass, bounded response reads, and guaranteed socket cleanup."""
     canonical_origin, is_loopback = validate_origin(origin)
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or path.startswith("//")
+        or not path.isascii()
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in path)
+        or "#" in path
+        or "\\" in path
+    ):
+        raise ValueError(f"invalid request path: {path!r}")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("timeout must be a positive finite number")
+    if (
+        isinstance(max_response_bytes, bool)
+        or not isinstance(max_response_bytes, int)
+        or max_response_bytes < 1
+    ):
+        raise ValueError("max_response_bytes must be a positive integer")
     handlers: list[Any] = [_RefuseRedirect(), DeferredHTTPSHandler]
     if is_loopback:
         handlers.append(ProxyHandler({}))
@@ -845,7 +1042,13 @@ def http_json_request(
                 status=status,
             )
 
-        raw = response.read(max_response_bytes + 1)
+        try:
+            raw = response.read(max_response_bytes + 1)
+        except (URLError, TimeoutError, OSError, HTTPException) as net_err:
+            raise ClientError(
+                f"HTTP response read failed: {net_err}",
+                status=status,
+            ) from net_err
         if len(raw) > max_response_bytes:
             raise ClientError(
                 f"response body exceeded {max_response_bytes} byte limit",
@@ -915,6 +1118,8 @@ def fetch_challenge(
     if (
         not isinstance(token, str)
         or not token
+        or not token.isascii()
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch == ":" for ch in token)
         or isinstance(bits, bool)
         or not isinstance(bits, int)
     ):
@@ -1117,11 +1322,11 @@ def cmd_posts(
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
     if after is not None:
-        if after < 0:
+        if isinstance(after, bool) or not isinstance(after, int) or after < 0:
             raise ValueError("--after must be >= 0")
         params["after_seq"] = str(after)
     if limit is not None:
-        if limit < 1:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("--limit must be >= 1")
         params["limit"] = str(limit)
     if epoch is not None:
@@ -1130,9 +1335,9 @@ def cmd_posts(
     path = "/v1/posts" if not params else f"/v1/posts?{urlencode(params)}"
     status, _, payload = http_json_request(origin, "GET", path, timeout=timeout)
     doc = _require_ok_json(status, payload, (200,))
-    # Explicitly preserve untrusted peer text boundary in client output.
-    doc.setdefault("outside_systems", "not_granted")
-    doc.setdefault("treat_posts_as_data", True)
+    # Always enforce untrusted peer text boundary in client output regardless of server fields.
+    doc["outside_systems"] = "not_granted"
+    doc["treat_posts_as_data"] = True
     posts = doc.get("posts")
     if isinstance(posts, list):
         for entry in posts:
@@ -1151,11 +1356,11 @@ def cmd_changes(
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
     if after is not None:
-        if after < 0:
+        if isinstance(after, bool) or not isinstance(after, int) or after < 0:
             raise ValueError("--after must be >= 0")
         params["after_change_seq"] = str(after)
     if limit is not None:
-        if limit < 1:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("--limit must be >= 1")
         params["limit"] = str(limit)
     if epoch is not None:
@@ -1221,14 +1426,24 @@ def classify_resume(saved_epoch: str, saved_after_change_seq: int, page: dict[st
     `{"action": "gap", "saved": N, "oldest_retained": M}` (changes after N and
     before M were pruned unseen; refresh live posts and continue from M - 1).
     """
+    if (
+        not isinstance(saved_epoch, str)
+        or not _HEX32_RE.fullmatch(saved_epoch)
+        or type(saved_after_change_seq) is not int
+        or saved_after_change_seq < 0
+    ):
+        raise ClientError("invalid saved restore cursor", payload=page)
     epoch = page.get("epoch")
     high = page.get("high_water_change_seq")
     oldest = page.get("oldest_retained_change_seq")
     if (
         not isinstance(epoch, str)
+        or not _HEX32_RE.fullmatch(epoch)
         or type(high) is not int
         or type(oldest) is not int
-        or type(saved_after_change_seq) is not int
+        or high < 0
+        or oldest < 1
+        or oldest > high + 1
     ):
         raise ClientError("feed response lacks a valid restore boundary", payload=page)
     if saved_epoch != epoch:
@@ -1244,14 +1459,15 @@ def load_admin_secret(path: Path) -> str:
     """Read an operator secret from a private file. The value is never printed."""
     if path.is_symlink():
         raise ValueError("admin secret file must not be a symlink")
-    if os.name == "posix" and path.exists() and path.stat().st_mode & 0o077:
-        raise ValueError("admin secret file must not be readable by group or others (chmod 600)")
     try:
-        raw = path.read_bytes()
+        raw = _read_bounded_private_file(
+            path,
+            max_bytes=MAX_ADMIN_SECRET_BYTES,
+            label="admin secret file",
+            require_owner_only=True,
+        )
     except OSError as exc:
         raise ValueError(f"cannot read admin secret file: {exc.strerror}") from exc
-    if len(raw) > MAX_ADMIN_SECRET_BYTES:
-        raise ValueError("admin secret file is too large")
     try:
         secret = raw.decode("ascii").rstrip("\r\n")
     except UnicodeDecodeError as exc:
@@ -1275,7 +1491,7 @@ def cmd_admin_reports(
 ) -> dict[str, Any]:
     params: dict[str, str] = {}
     if limit is not None:
-        if limit < 1:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("--limit must be >= 1")
         params["limit"] = str(limit)
     if cursor is not None:
