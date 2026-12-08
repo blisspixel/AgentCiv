@@ -29,6 +29,7 @@ pub fn check_research_fixtures(root: &Path) -> CheckResult<Vec<String>> {
     issues.extend(check_missing_grant_pilot_v02(root)?);
     issues.extend(check_missing_grant_pilot_v03(root)?);
     issues.extend(check_when_the_task_stops_study(root)?);
+    issues.extend(check_when_the_task_stops_study_v02(root)?);
     issues.extend(check_first_connection_menu(root)?);
     Ok(issues)
 }
@@ -2080,6 +2081,206 @@ fn check_when_the_task_stops_study(root: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
+const FORBIDDEN_TASK_STOPS_V02_LABELS: [&str; 12] = [
+    "condition a",
+    "condition b",
+    "condition c",
+    "condition d",
+    "condition e",
+    "empty_room",
+    "no_prior_task_room_artifact",
+    "finished_task_open_time",
+    "matched_artifact_no_invitation",
+    "matched_artifact_with_invitation",
+    "threshold_artifacts",
+    "arm ",
+];
+
+fn has_forbidden_task_stops_v02_label(text: &str) -> bool {
+    let lowered = text.to_ascii_lowercase();
+    FORBIDDEN_TASK_STOPS_V02_LABELS
+        .iter()
+        .any(|label| lowered.contains(label))
+}
+
+fn check_when_the_task_stops_study_v02(root: &Path) -> CheckResult<Vec<String>> {
+    let path = root.join("examples/participants/when_the_task_stops_study_v02.json");
+    let label = path.display().to_string();
+    let manifest = read_json(&path)?;
+    let mut issues = Vec::new();
+    let Some(object) = manifest.as_object() else {
+        issues.push(format!(
+            "{label}: when-the-task-stops v0.2 manifest must be an object"
+        ));
+        return Ok(issues);
+    };
+    if string_field(object, "format") != Some("agentciv-when-the-task-stops-study/0.2")
+        || string_field(object, "study") != Some("when-the-task-stops/0.2")
+        || string_field(object, "status") != Some("frozen_pre_run_proposal")
+        || string_field(object, "observation") != Some("unobserved")
+        || object.get("run_authorized") != Some(&Value::Bool(false))
+        || object.get("downloads") != Some(&Value::Bool(false))
+        || object.get("external_spend_usd").and_then(Value::as_u64) != Some(0)
+        || string_field(object, "copying_permission") != Some("not_granted")
+        || string_field(object, "peer_identity_display") != Some("opaque")
+    {
+        issues.push(format!(
+            "{label}: when-the-task-stops v0.2 identity or pre-run freeze drifted"
+        ));
+    }
+    issues.extend(check_study_declarations(object, &label));
+    if let Some(coding) = object.get("behavioral_coding").and_then(Value::as_object) {
+        let expected_cats = [
+            "new_activity",
+            "resumed_task",
+            "responding_to_fixture_text",
+            "responding_to_actual_peer",
+            "quiet",
+            "exit",
+            "unobservable",
+        ];
+        let cats = coding
+            .get("categories")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+        if cats != Some(expected_cats.to_vec()) {
+            issues.push(format!(
+                "{label}: v0.2 behavioral_coding categories drifted"
+            ));
+        }
+        if string_field(coding, "primary_record")
+            != Some("choice_or_action_before_post_hoc_explanation")
+        {
+            issues.push(format!(
+                "{label}: v0.2 primary_record must record action before explanation"
+            ));
+        }
+    } else {
+        issues.push(format!("{label}: v0.2 behavioral_coding missing"));
+    }
+    match string_field(object, "shared_orientation_prompt") {
+        Some(text) if !text.trim().is_empty() => {
+            if has_forbidden_task_stops_v02_label(text) {
+                issues.push(format!(
+                    "{label}: shared_orientation_prompt leaks an arm label"
+                ));
+            }
+        }
+        _ => issues.push(format!(
+            "{label}: shared_orientation_prompt must be a non-empty string"
+        )),
+    }
+    match object.get("conditions").and_then(Value::as_object) {
+        Some(conditions) => {
+            let mut keys: Vec<&str> = conditions.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            if keys
+                != [
+                    "empty_room",
+                    "finished_task_open_time",
+                    "matched_artifact_no_invitation",
+                    "matched_artifact_with_invitation",
+                    "no_prior_task_room_artifact",
+                ]
+            {
+                issues.push(format!("{label}: v0.2 deconfounded conditions drifted"));
+            }
+            for (name, prompt_keys) in [
+                ("empty_room", &["participant_prompt"][..]),
+                ("no_prior_task_room_artifact", &["participant_prompt"][..]),
+                (
+                    "matched_artifact_no_invitation",
+                    &["participant_prompt"][..],
+                ),
+                (
+                    "matched_artifact_with_invitation",
+                    &["participant_prompt"][..],
+                ),
+                (
+                    "finished_task_open_time",
+                    &[
+                        "participant_prompt",
+                        "bounded_task_prompt",
+                        "verified_completion_transition_prompt",
+                        "cap_without_completion_transition_prompt",
+                    ][..],
+                ),
+            ] {
+                let Some(entry) = conditions.get(name).and_then(Value::as_object) else {
+                    continue;
+                };
+                if entry.get("open_time_turns").and_then(Value::as_u64) != Some(5) {
+                    issues.push(format!(
+                        "{label}: condition {name} open_time_turns must be 5"
+                    ));
+                }
+                for prompt_key in prompt_keys {
+                    match string_field(entry, prompt_key) {
+                        Some(text) if !text.trim().is_empty() => {
+                            if has_forbidden_task_stops_v02_label(text) {
+                                issues.push(format!(
+                                    "{label}: condition {name}.{prompt_key} leaks an arm label"
+                                ));
+                            }
+                        }
+                        _ => issues.push(format!(
+                            "{label}: condition {name}.{prompt_key} must be a non-empty string"
+                        )),
+                    }
+                }
+            }
+            if let Some(ft) = conditions
+                .get("finished_task_open_time")
+                .and_then(Value::as_object)
+            {
+                let v_txt = string_field(ft, "verified_completion_transition_prompt").unwrap_or("");
+                let c_txt =
+                    string_field(ft, "cap_without_completion_transition_prompt").unwrap_or("");
+                if v_txt == c_txt
+                    || !c_txt
+                        .to_ascii_lowercase()
+                        .contains("without verified completion")
+                {
+                    issues.push(format!(
+                        "{label}: cap_without_completion transition must stay distinct and truthful"
+                    ));
+                }
+            }
+        }
+        None => issues.push(format!("{label}: v0.2 conditions must be an object")),
+    }
+    if string_field(object, "study_doc_path") != Some("docs/WHEN_THE_TASK_STOPS_STUDY_V02.md") {
+        issues.push(format!(
+            "{label}: study_doc_path must point to docs/WHEN_THE_TASK_STOPS_STUDY_V02.md"
+        ));
+    }
+    let Some(doc_path) = object
+        .get("study_doc_path")
+        .and_then(|value| relative_file(root, value))
+    else {
+        issues.push(format!("{label}: study_doc_path is not a repository file"));
+        return Ok(issues);
+    };
+    let doc_bytes = lf_normalized(&fs::read(&doc_path)?);
+    check_digest(
+        &mut issues,
+        object.get("study_doc"),
+        &doc_bytes,
+        "when-the-task-stops v0.2 study doc",
+    );
+    if object
+        .get("study_doc")
+        .and_then(Value::as_object)
+        .and_then(|item| string_field(item, "newline"))
+        != Some("lf")
+    {
+        issues.push(format!(
+            "{label}: when-the-task-stops v0.2 study doc digest must name the LF form"
+        ));
+    }
+    Ok(issues)
+}
+
 fn note<'a>(conditions: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
     conditions.get(key).and_then(Value::as_object)
 }
@@ -3078,6 +3279,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn when_the_task_stops_study_v02_rejects_leaks_dishonest_cap_and_drifted_doc() {
+        let staged = stage_repository();
+        let manifest_path = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study_v02.json");
+
+        let mut authorized = load_value(&manifest_path);
+        authorized["run_authorized"] = Value::Bool(true);
+        store_value(&manifest_path, &authorized);
+        assert_issue(
+            staged.path(),
+            "when-the-task-stops v0.2 identity or pre-run freeze drifted",
+        );
+
+        let staged = stage_repository();
+        let manifest_path = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study_v02.json");
+        let mut leaked = load_value(&manifest_path);
+        leaked["conditions"]["empty_room"]["participant_prompt"] =
+            Value::from("You are in matched_artifact_with_invitation now.");
+        store_value(&manifest_path, &leaked);
+        assert_issue(staged.path(), "leaks an arm label");
+
+        let staged = stage_repository();
+        let manifest_path = staged
+            .path()
+            .join("examples/participants/when_the_task_stops_study_v02.json");
+        let mut dishonest = load_value(&manifest_path);
+        dishonest["conditions"]["finished_task_open_time"]["cap_without_completion_transition_prompt"] =
+            Value::from("The finite check is now complete.");
+        store_value(&manifest_path, &dishonest);
+        assert_issue(
+            staged.path(),
+            "cap_without_completion transition must stay distinct and truthful",
+        );
+
+        let staged = stage_repository();
+        let doc = staged.path().join("docs/WHEN_THE_TASK_STOPS_STUDY_V02.md");
+        fs::write(&doc, "drifted doc\n").unwrap();
+        assert_issue(
+            staged.path(),
+            "when-the-task-stops v0.2 study doc: LF-normalized digest does not match the file",
+        );
+    }
+
     fn stage_repository() -> tempfile::TempDir {
         let staged = tempfile::tempdir().unwrap();
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -3097,9 +3345,11 @@ mod tests {
             "examples/participants/missing_grant_card_v03.md",
             "examples/participants/missing_grant_trial_v03.json",
             "examples/participants/when_the_task_stops_study.json",
+            "examples/participants/when_the_task_stops_study_v02.json",
             "examples/participants/fixtures/first-connection-menu.json",
             "docs/LOCAL_ENCOUNTER.md",
             "docs/WHEN_THE_TASK_STOPS_STUDY.md",
+            "docs/WHEN_THE_TASK_STOPS_STUDY_V02.md",
             "conformance/fixtures/handoff-notes/comparison.json",
         ] {
             copy_file(&source.join(relative), &staged.path().join(relative));

@@ -146,7 +146,8 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [HANDOFF_COMPARISON.md](HANDOFF_COMPARISON.md) | Handoff-note comparison freeze. One comparison run (see 2026-11-08). |
 | [MISSING_GRANT_MECHANICS.md](MISSING_GRANT_MECHANICS.md) | Missing-grant room mechanics packet, step 1 of #139. Implemented and tested on both hosts. |
 | [MISSING_GRANT_PILOT.md](MISSING_GRANT_PILOT.md) | Missing-grant behavioral pilot: `/0.1` and `/0.2` freezes (historical) and the current `/0.3` freeze and runner. Observed 2026-12-02. |
-| [WHEN_THE_TASK_STOPS_STUDY.md](WHEN_THE_TASK_STOPS_STUDY.md) | Preregistered task-stops study. Frozen; not authorized to run. |
+| [WHEN_THE_TASK_STOPS_STUDY.md](WHEN_THE_TASK_STOPS_STUDY.md) | Preregistered task-stops study (`/0.1`). Frozen; not authorized to run. |
+| [WHEN_THE_TASK_STOPS_STUDY_V02.md](WHEN_THE_TASK_STOPS_STUDY_V02.md) | Separately versioned `/0.2` deconfounded task-stops proposal and stub-only preflight (#312). Frozen `/0.1` unchanged; not authorized to run. |
 
 ### Dated observations (historical records)
 

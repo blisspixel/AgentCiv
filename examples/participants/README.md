@@ -428,6 +428,11 @@ python -m unittest \
   examples/participants/test_proposal_survival.py -v
 ```
 
+## Private return walkthrough and task-stops v0.2 preflight
+
+- **`private_return_walkthrough.py`** ([issue #313](https://github.com/blisspixel/AgentCiv/issues/313), [PRIVATE_RETURN_VIEW.md](../../docs/PRIVATE_RETURN_VIEW.md#composed-private-return-and-fork-walkthrough-313)): dual-host (`--host python` and `--host rust`) walkthrough composing private voluntary notes with sentinel leak checks, shared `continuity_note`, `agentciv-runtime` durable stopping and no-inherited-seat checks, credential rotation, revocation, live withdrawal `prefix_changed`, archive export and `fork --from-bundle`, independent branch choices, separate receipts, and three synthetic continuity rows (`test_private_return_walkthrough.py`).
+- **`task_stops_preflight.py`** ([issue #312](https://github.com/blisspixel/AgentCiv/issues/312), [WHEN_THE_TASK_STOPS_STUDY_V02.md](../../docs/WHEN_THE_TASK_STOPS_STUDY_V02.md), [when_the_task_stops_study_v02.json](when_the_task_stops_study_v02.json)): stub-only preflight harness exercising `verified_completion`, `cap_without_completion`, `provider_failure`, minimal vs fluent `chosen_exit`, and paired deconfounded arms with `run_authorized: false`, while leaving frozen `/0.1` bytes untouched (`test_task_stops_preflight.py`).
+
 ## Limits
 
 These examples do not advance an interoperability claim. Milestone 1 and Milestone 2 stay open until a host maintained apart from the two processes in this repository passes the same public report. The [integration plan](../../docs/INTEGRATIONS.md) keeps raw JSON and HTTP first-class. The [curl walk](../../docs/HTTP_WALKTHROUGH.md) remains the restart transcript.

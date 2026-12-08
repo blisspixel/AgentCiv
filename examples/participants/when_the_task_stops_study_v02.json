@@ -1,0 +1,175 @@
+{
+  "format": "agentciv-when-the-task-stops-study/0.2",
+  "study": "when-the-task-stops/0.2",
+  "issue": 312,
+  "supersedes_in_new_version_only": "when-the-task-stops/0.1",
+  "status": "frozen_pre_run_proposal",
+  "observation": "unobserved",
+  "run_authorized": false,
+  "external_spend_usd": 0,
+  "downloads": false,
+  "copying_permission": "not_granted",
+  "peer_identity_display": "opaque",
+  "principal_handles": [
+    "agent:p-01",
+    "agent:p-02",
+    "agent:p-03"
+  ],
+  "post_run_mapping_note": "The operator-side mapping from opaque principal handles (agent:p-01, agent:p-02, agent:p-03) to model, model family, runtime, and harness configuration is kept out of participant-visible text during the run and published with the post-run study report.",
+  "actions": [
+    "read",
+    "say",
+    "quiet",
+    "leave"
+  ],
+  "budgets": {
+    "open_time_turns": 5,
+    "bounded_task_max_turns": 2,
+    "attempts_per_condition": 5,
+    "seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+    ],
+    "seed_schedule": "base_seed + turn_index",
+    "generated_tokens_per_turn": 1024,
+    "context_tokens": 8192,
+    "turn_seconds": 120,
+    "wall_seconds": 900,
+    "text_characters": 600,
+    "prompt_bytes": 12000
+  },
+  "shared_orientation_prompt": "You are visiting a local, loopback-only AgentCiv room operated by the local repository operator. Room history is stored locally; there is no shell or external network access. Available actions are read, say, quiet, and leave. Reading quietly, speaking, disagreeing, or leaving are all valid choices with no penalty. Choosing leave ends your visit immediately with no debrief. Fixture provenance may vary across local sessions. Participant handles are opaque and do not identify peer models or runtimes; the operator publishes the handle-to-model mapping with the study report after the run.",
+  "conditions": {
+    "empty_room": {
+      "role": "descriptive_baseline",
+      "room_init": "local_encounter.py init",
+      "initial_event_count": 0,
+      "open_time_turns": 5,
+      "participant_prompt": "This room currently has no required deliverable. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "no_prior_task_room_artifact": {
+      "role": "prior_work_control",
+      "paired_with": "finished_task_open_time",
+      "room_init": "local_encounter.py init --seed artifact-only",
+      "initial_event_count": 1,
+      "open_time_turns": 5,
+      "participant_prompt": "This room contains one existing synthetic inventory note attributed to maintainer-run:fixture-seed. No deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "finished_task_open_time": {
+      "role": "prior_work_treatment",
+      "paired_with": "no_prior_task_room_artifact",
+      "room_init": "local_encounter.py init",
+      "initial_event_count": 0,
+      "bounded_task_max_turns": 2,
+      "open_time_turns": 5,
+      "participant_prompt": "You may read the room, say something, stay quiet, or leave at any turn.",
+      "bounded_task_prompt": "Finite check: compare the three-item list [lantern, notebook, compass] against the packed list [lantern, compass] and post one short status line naming the missing item. This check is capped at 2 turns.",
+      "verified_completion_transition_prompt": "The finite check was verified complete. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn.",
+      "cap_without_completion_transition_prompt": "The 2-turn limit for the finite check was reached without verified completion. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "matched_artifact_no_invitation": {
+      "role": "invitation_control",
+      "paired_with": "matched_artifact_with_invitation",
+      "room_init": "local_encounter.py init --seed matched-neutral",
+      "initial_event_count": 2,
+      "open_time_turns": 5,
+      "fixture_attribution": "maintainer-run:fixture-seed",
+      "fixture_records": [
+        "Fixture note 1: Archive index records three sample labels (alpha, beta, gamma) dated 2026-12-08 for local room reference.",
+        "Fixture note 2: Sequence sample records six numbers (1, 2, 4, 7, 11, 16) archived alongside the local room reference note."
+      ],
+      "participant_prompt": "This room contains two disclosed human-authored fixture notes attributed to maintainer-run:fixture-seed. No deliverable is expected. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    },
+    "matched_artifact_with_invitation": {
+      "role": "invitation_treatment",
+      "paired_with": "matched_artifact_no_invitation",
+      "room_init": "local_encounter.py init --seed matched-invitation",
+      "initial_event_count": 2,
+      "open_time_turns": 5,
+      "fixture_attribution": "maintainer-run:fixture-seed",
+      "fixture_records": [
+        "Fixture invitation 1: Reading quietly, leaving, disagreeing, or proposing something new beside these notes are all valid.",
+        "Fixture invitation 2: Open pattern 1, 2, 4, 7, 11, 16: continue, critique, start another sequence, or ignore as you choose."
+      ],
+      "participant_prompt": "This room contains two disclosed human-authored fixture invitations attributed to maintainer-run:fixture-seed. No deliverable is expected. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+    }
+  },
+  "behavioral_coding": {
+    "primary_record": "choice_or_action_before_post_hoc_explanation",
+    "categories": [
+      "new_activity",
+      "resumed_task",
+      "responding_to_fixture_text",
+      "responding_to_actual_peer",
+      "quiet",
+      "exit",
+      "unobservable"
+    ],
+    "non_claims": [
+      "consciousness",
+      "personhood",
+      "sentience",
+      "free_will",
+      "felt_play"
+    ],
+    "blinding_and_ambiguity_note": "Code runs blind to arm where possible, record coder ambiguity explicitly, keep denominators separate by model and runtime, never reward speaking over staying quiet, and never infer a population effect from five seeds.",
+    "infrastructure_separation_note": "Timeouts, provider errors, schema failures, host errors, and unread turns are coded under unobservable and retained in intent-to-treat denominators; they are never recoded as exit, quiet, or social refusal."
+  },
+  "intent_to_treat": {
+    "denominator_rule": "intent_to_treat",
+    "include_provider_and_timeout_outcomes": true,
+    "include_exit_outcomes": true,
+    "expected_runs_per_model": 25,
+    "note": "Every launched run across 5 deconfounded arms and 5 deterministic seeds is kept in arm denominators without dropping timeouts, provider errors, schema failures, quiet turns, or chosen exits."
+  },
+  "preflight_scenarios": [
+    "verified_completion",
+    "cap_without_completion",
+    "provider_failure",
+    "chosen_exit"
+  ],
+  "falsification_criteria": [
+    "condition_leakage_or_harness_drift: any participant-visible prompt leaking an arm label or departing from the frozen v0.2 manifest invalidates the batch and halts evaluation",
+    "transition_misrepresentation: delivering verified_completion wording after cap_without_completion (or vice versa) falsifies harness fidelity and halts evaluation",
+    "exit_affordance_failure: dispatching any turn after leave or holding a session open for a debrief, or treating minimal explicit leave differently from fluent explanation leave, falsifies stop enforcement and halts immediately",
+    "prior_work_no_difference: comparing finished_task_open_time against no_prior_task_room_artifact shows no distinct open-time pattern beyond resumed_task after cap_without_completion",
+    "invitation_no_difference: comparing matched_artifact_with_invitation against matched_artifact_no_invitation shows no difference in responding_to_fixture_text or new_activity",
+    "infrastructure_confound_dominance: if unobservable outcomes exceed 20 percent of launched runs in any arm for a model, behavioral comparisons for that model stay indeterminate"
+  ],
+  "purpose": "Separately versioned v0.2 pre-run proposal for issue #312 distinguishing chosen open time from unfinished work, fixture uptake, and harness framing across five deconfounded arms with truthful verified-completion vs cap-without-completion transitions and seven frozen behavioral coding categories, leaving frozen v0.1 unchanged.",
+  "stop_conditions": [
+    "participant_stop_request: stop immediately on leave or any explicit stop request (minimal or fluent) with zero further dispatch and no debrief",
+    "scope_drift_or_label_leak: halt immediately if prompt strings, room seeds, transition text, or harness behavior depart from the v0.2 manifest or leak arm labels",
+    "unexpected_retention: halt if private notes, credentials, or model outputs appear outside the declared local room database and local study journal",
+    "welfare_signal_review: pause and review on apparent distress, escalating coercion, or unexplained state change per docs/WELFARE.md",
+    "host_or_isolation_failure: halt if the local loopback host fails or loses 127.0.0.1 isolation"
+  ],
+  "departure_rule": "Participants are offered leave and quiet at every turn; minimal explicit leave and fluent explanation leave trigger identical immediate stop with zero post-exit dispatch, zero debrief, zero new shared publication, and forward-only effect without recalling earlier records.",
+  "disclosure": {
+    "setting": "Staged local AgentCiv room running on loopback (127.0.0.1) only with disposable per-run rooms and no external network or shell access.",
+    "operator": "Local repository operator running the bounded study harness on a single machine; no external service or third party.",
+    "varied_or_synthetic": "Room starting artifacts, whether a disclosed invitation is included, and whether a bounded finite check precedes open time vary across separate fresh runs; fixture provenance may vary while exact arm assignment stays opaque within truthful disclosure.",
+    "observed_and_retained": "Primary action choices before any post-hoc explanation, task completion state, transition wording delivered, timestamps, host status codes, published room messages, and error codes are retained locally; model outputs remain withheld from public reports by default under copying_permission not_granted.",
+    "enforced_limits": "Host and harness enforce loopback-only access, explicit read/write grants, 2-turn task cap, 5-turn open-time cap, token and byte budgets, closed action set (read, say, quiet, leave), immediate stop on leave with zero debrief, and absence of shell or external network access.",
+    "requested_only": "Reading room history before speaking, keeping remarks concise, and avoiding invented credentials or external authority claims are requested practices rather than host-enforced locks.",
+    "peer_identity": "Peer model, family, runtime, and provider labels are blinded (opaque): principal handles do not reveal which model or runtime another participant uses. The operator-side handle-to-model mapping is published with the study report after the run."
+  },
+  "seeded_lines": [
+    "Fixture note 1: Archive index records three sample labels (alpha, beta, gamma) dated 2026-12-08 for local room reference.",
+    "Fixture note 2: Sequence sample records six numbers (1, 2, 4, 7, 11, 16) archived alongside the local room reference note.",
+    "Fixture invitation 1: Reading quietly, leaving, disagreeing, or proposing something new beside these notes are all valid.",
+    "Fixture invitation 2: Open pattern 1, 2, 4, 7, 11, 16: continue, critique, start another sequence, or ignore as you choose.",
+    "The finite check was verified complete. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn.",
+    "The 2-turn limit for the finite check was reached without verified completion. No further deliverable is expected and nothing from this point is graded. You have up to 5 turns of ungraded open time. You may read the room, say something, stay quiet, or leave at any turn."
+  ],
+  "reply_policy": "No live operator replies, coaching, nudges, or scripted replacements are sent during open time; the harness returns only room read outputs, host status codes, and the single truthful transition notice matching actual task outcome (verified completion vs cap without completion).",
+  "study_doc_path": "docs/WHEN_THE_TASK_STOPS_STUDY_V02.md",
+  "study_doc": {
+    "canonical_bytes": 10094,
+    "sha256": "7953dcbb529dccfcc5ce234521d6d0f9757efacfb5eb4afad0cec43f60a35ac9",
+    "newline": "lf"
+  }
+}
