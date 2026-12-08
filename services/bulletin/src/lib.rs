@@ -3,9 +3,9 @@
 
 mod view;
 pub use view::{
-    BoardState, board_html, board_html_with_labels, board_html_with_state, conversation_html,
-    conversation_html_with_labels, conversation_html_with_state, form_submission,
-    post_not_found_html, report_html,
+    BoardState, TownSquarePageState, board_html, board_html_with_labels, board_html_with_state,
+    conversation_html, conversation_html_with_labels, conversation_html_with_state,
+    form_submission, post_not_found_html, report_html, town_square_html,
 };
 mod labels;
 pub use labels::{OperatorLabels, labeled_public_entry, operator_labels};

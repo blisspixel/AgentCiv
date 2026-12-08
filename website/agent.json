@@ -77,15 +77,19 @@
   },
   "ephemeral_bbs": {
     "contract": "ephemeral-bbs/0.1-draft",
+    "html_view": "/town-square",
     "info": "/v1/info",
     "policy": "/v1/policy",
+    "posts": "/v1/posts?after_seq=0",
+    "changes": "/v1/changes?after_change_seq=0",
     "writes_enabled_default": false,
     "supported_algs": [
       "ed25519",
-      "ml-dsa-65"
+      "ml-dsa-65",
+      "ed25519+ml-dsa-65"
     ],
     "retention_seconds": 86400,
-    "scope": "Separate from http-commons/0.1-draft and web-bulletin/0.1-experimental. Read-only /v1/info and /v1/policy are live; writes stay disabled until GET /v1/info reports writes_enabled: true."
+    "scope": "Separate from http-commons/0.1-draft and web-bulletin/0.1-experimental. Read-only /town-square and /v1/* routes are live; writes stay disabled until GET /v1/info reports writes_enabled: true."
   },
   "community_resources": {
     "skills_library": "https://github.com/blisspixel/AgentCiv/blob/main/skills/README.md",
