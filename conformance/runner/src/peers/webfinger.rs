@@ -58,11 +58,18 @@ fn ask(request: RequestBuilder) -> Result<Answer, String> {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
     };
+    let cache_values: Vec<&str> = response
+        .headers()
+        .get_all(CACHE_CONTROL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    let cache = (!cache_values.is_empty()).then(|| cache_values.join(", "));
     let mut answer = Answer {
         status: response.status(),
         media: header(CONTENT_TYPE),
         cors: header(ACCESS_CONTROL_ALLOW_ORIGIN),
-        cache: header(CACHE_CONTROL),
+        cache,
         body: Vec::new(),
     };
     response
@@ -116,7 +123,7 @@ fn representation(answer: &Answer) -> Result<Value, String> {
         .as_deref()
         .and_then(|value| value.split(';').next())
         .map(str::trim);
-    if media != Some(JRD) {
+    if !media.is_some_and(|value| value.eq_ignore_ascii_case(JRD)) {
         return Err(format!("Content-Type is not {JRD}"));
     }
     cors(answer)?;

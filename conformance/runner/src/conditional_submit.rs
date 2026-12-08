@@ -71,7 +71,7 @@ fn expect_basis_changed(response: Response, token: &str) -> Result<(), String> {
         ));
     }
     let problem = read_json(response, "application/problem+json")?;
-    if problem.to_string().contains(token) {
+    if contains_secret(&problem.to_string(), &[token]) {
         return Err("basis_changed reflected credential".into());
     }
     validate(PROBLEM_SCHEMA, &problem)?;

@@ -9,17 +9,22 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	maxResponseBytes = 2 * 1024 * 1024
+	maxVectorBytes   = 2 * 1024 * 1024
 	maxEventPages    = 64
+	defaultTimeout   = 10 * time.Second
+	maxSnippetBytes  = 256
 )
 
 type wireVectors struct {
@@ -117,13 +122,160 @@ func encodeNoEscapeHTML(v any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+// checkStrictJSONValue validates unique object keys and rejects trailing tokens.
+func checkStrictJSONValue(dec *json.Decoder, depth int) error {
+	if depth > 64 {
+		return fmt.Errorf("JSON nesting exceeded limit")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("expected string key")
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			seen[key] = struct{}{}
+			if err := checkStrictJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	case '[':
+		for dec.More() {
+			if err := checkStrictJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	}
+	return nil
+}
+
+// decodeStrictJSONObject enforces valid UTF-8, a non-null JSON object, no
+// duplicate keys, and exact-case member matching (no Go case-folding).
+func decodeStrictJSONObject(raw []byte, dst any) error {
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("response is not valid UTF-8")
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("expected JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := checkStrictJSONValue(dec, 0); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("trailing JSON tokens")
+	}
+	// Reject case-folded keys by verifying every member name in the raw tree
+	// against lowercase/exact expectations on top-level object keys via standard
+	// unmarshal plus an exact-case key check.
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &top); err != nil {
+		return err
+	}
+	for k := range top {
+		if k != strings.ToLower(k) {
+			return fmt.Errorf("non-lowercase JSON member %q", k)
+		}
+	}
+	return json.Unmarshal(trimmed, dst)
+}
+
+func safeBodySnippet(body []byte, secrets ...string) string {
+	text := string(body)
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+		if quoted, err := json.Marshal(secret); err == nil && len(quoted) >= 2 {
+			escaped := string(quoted[1 : len(quoted)-1])
+			if escaped != "" && escaped != secret {
+				text = strings.ReplaceAll(text, escaped, "[redacted]")
+			}
+		}
+	}
+	if len(text) > maxSnippetBytes {
+		text = text[:maxSnippetBytes] + "...(truncated)"
+	}
+	return fmt.Sprintf("%q", text)
+}
+
+func checkMediaType(headers http.Header, want string) error {
+	raw := headers.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return fmt.Errorf("invalid content-type %q", raw)
+	}
+	if !strings.EqualFold(mediaType, want) {
+		return fmt.Errorf("content-type was %q, want %s", raw, want)
+	}
+	return nil
+}
+
+func hasNoStoreCacheControl(headers http.Header) bool {
+	for _, headerVal := range headers.Values("Cache-Control") {
+		for _, part := range strings.Split(headerVal, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "no-store") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasForbiddenHeader(headers http.Header, names []string) (string, bool) {
+	for _, name := range names {
+		if len(headers.Values(name)) > 0 {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 func loadVectors(path string) (*wireVectors, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("read vectors %s: %w", path, err)
 	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat vectors %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("vectors path %s must be a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxVectorBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read vectors %s: %w", path, err)
+	}
+	if len(raw) > maxVectorBytes {
+		return nil, fmt.Errorf("vectors file %s exceeded %d bytes", path, maxVectorBytes)
+	}
 	var vectors wireVectors
-	if err := json.Unmarshal(raw, &vectors); err != nil {
+	if err := decodeStrictJSONObject(raw, &vectors); err != nil {
 		return nil, fmt.Errorf("parse vectors %s: %w", path, err)
 	}
 	if vectors.Format != "agentciv-wire-vectors/0.1" {
@@ -139,24 +291,46 @@ func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
-func canonicalOrigin(u *url.URL) (string, error) {
+func hasEmptyPortSuffix(u *url.URL) bool {
+	h := u.Host
+	if strings.HasPrefix(h, "[") {
+		idx := strings.LastIndex(h, "]")
+		return idx >= 0 && idx+1 < len(h) && h[idx+1:] == ":"
+	}
+	return strings.HasSuffix(h, ":")
+}
+
+func canonicalOrigin(u *url.URL) (string, string, error) {
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+		return "", "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+	if hasEmptyPortSuffix(u) {
+		return "", "", fmt.Errorf("dangling empty port in host %q", u.Host)
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return "", fmt.Errorf("missing host")
+		return "", "", fmt.Errorf("missing host")
 	}
 	port := u.Port()
-	if port == "" {
+	canonPort := port
+	if canonPort == "" {
 		if scheme == "https" {
-			port = "443"
+			canonPort = "443"
 		} else {
-			port = "80"
+			canonPort = "80"
 		}
 	}
-	return scheme + "://" + net.JoinHostPort(host, port), nil
+	canon := scheme + "://" + net.JoinHostPort(host, canonPort)
+	var normalizedHost string
+	if port != "" {
+		normalizedHost = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		normalizedHost = "[" + host + "]"
+	} else {
+		normalizedHost = host
+	}
+	return scheme + "://" + normalizedHost, canon, nil
 }
 
 func validateOrigin(rawOrigin string) (string, string, error) {
@@ -185,44 +359,46 @@ func validateOrigin(rawOrigin string) (string, string, error) {
 	if u.Path != "" && u.Path != "/" {
 		return "", "", fmt.Errorf("origin must not contain a path: %q", u.Path)
 	}
-	canon, err := canonicalOrigin(u)
+	normalized, canon, err := canonicalOrigin(u)
 	if err != nil {
 		return "", "", fmt.Errorf("invalid origin %q: %w", rawOrigin, err)
 	}
 	if strings.EqualFold(u.Scheme, "http") && !isLoopbackHost(u.Hostname()) {
 		return "", "", fmt.Errorf("non-loopback http origin is not allowed: %q", rawOrigin)
 	}
-	return strings.TrimRight(rawOrigin, "/"), canon, nil
+	return normalized, canon, nil
 }
 
-func validateSameOriginEndpoint(name, rawEndpoint, expectedOriginCanon string) error {
+func validateSameOriginEndpoint(name, rawEndpoint, expectedOriginCanon string) (string, error) {
 	if rawEndpoint == "" {
-		return fmt.Errorf("%s endpoint must not be empty", name)
+		return "", fmt.Errorf("%s endpoint must not be empty", name)
 	}
 	if strings.Contains(rawEndpoint, "#") {
-		return fmt.Errorf("%s endpoint must not contain a fragment", name)
+		return "", fmt.Errorf("%s endpoint must not contain a fragment", name)
 	}
 	u, err := url.Parse(rawEndpoint)
 	if err != nil {
-		return fmt.Errorf("parse %s endpoint %q: %w", name, rawEndpoint, err)
+		return "", fmt.Errorf("parse %s endpoint %q: %w", name, rawEndpoint, err)
 	}
 	if u.Opaque != "" {
-		return fmt.Errorf("%s endpoint must not be opaque", name)
+		return "", fmt.Errorf("%s endpoint must not be opaque", name)
 	}
 	if u.User != nil {
-		return fmt.Errorf("%s endpoint must not contain userinfo", name)
+		return "", fmt.Errorf("%s endpoint must not contain userinfo", name)
 	}
 	if u.Fragment != "" {
-		return fmt.Errorf("%s endpoint must not contain a fragment", name)
+		return "", fmt.Errorf("%s endpoint must not contain a fragment", name)
 	}
-	epCanon, err := canonicalOrigin(u)
+	normalizedOrigin, epCanon, err := canonicalOrigin(u)
 	if err != nil {
-		return fmt.Errorf("invalid %s endpoint %q: %w", name, rawEndpoint, err)
+		return "", fmt.Errorf("invalid %s endpoint %q: %w", name, rawEndpoint, err)
 	}
 	if epCanon != expectedOriginCanon {
-		return fmt.Errorf("%s endpoint origin %q does not match configured origin %q", name, epCanon, expectedOriginCanon)
+		return "", fmt.Errorf("%s endpoint origin %q does not match configured origin %q", name, epCanon, expectedOriginCanon)
 	}
-	return nil
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.TrimPrefix(normalizedOrigin, u.Scheme+"://")
+	return u.String(), nil
 }
 
 func buildEventsURL(baseEndpoint, cursor string) (string, error) {
@@ -242,9 +418,22 @@ func newNoRedirectClient(base *http.Client) *http.Client {
 	var cloned http.Client
 	if base != nil {
 		cloned = *base
-	} else {
-		cloned.Timeout = 10 * time.Second
 	}
+	if cloned.Timeout <= 0 {
+		cloned.Timeout = defaultTimeout
+	}
+	if cloned.Transport == nil {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := dt.Clone()
+			tr.Proxy = nil
+			cloned.Transport = tr
+		}
+	} else if tr, ok := cloned.Transport.(*http.Transport); ok {
+		trClone := tr.Clone()
+		trClone.Proxy = nil
+		cloned.Transport = trClone
+	}
+	cloned.Jar = nil
 	cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -288,6 +477,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		return err
 	}
 	client = newNoRedirectClient(client)
+	secrets := []string{cfg.WriterToken, cfg.ReaderToken}
 
 	vectors, err := loadVectors(cfg.VectorsPath)
 	if err != nil {
@@ -300,13 +490,13 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		return fmt.Errorf("discovery request failed: %w", err)
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("discovery returned HTTP %d: %s", status, string(body))
+		return fmt.Errorf("discovery returned HTTP %d: %s", status, safeBodySnippet(body, secrets...))
 	}
-	if !strings.HasPrefix(strings.ToLower(headers.Get("Content-Type")), "application/json") {
-		return fmt.Errorf("discovery content-type was %q", headers.Get("Content-Type"))
+	if err := checkMediaType(headers, "application/json"); err != nil {
+		return fmt.Errorf("discovery %w", err)
 	}
 	var world worldDescriptor
-	if err := json.Unmarshal(body, &world); err != nil {
+	if err := decodeStrictJSONObject(body, &world); err != nil {
 		return fmt.Errorf("decode discovery: %w", err)
 	}
 	if world.Profile != vectors.Profile || world.ID != vectors.World {
@@ -315,46 +505,59 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 	if world.Endpoints.Submit == "" || world.Endpoints.Events == "" {
 		return fmt.Errorf("discovery omitted submit or events endpoint")
 	}
-	if err := validateSameOriginEndpoint("submit", world.Endpoints.Submit, originCanon); err != nil {
+	submitEndpoint, err := validateSameOriginEndpoint("submit", world.Endpoints.Submit, originCanon)
+	if err != nil {
 		return err
 	}
-	if err := validateSameOriginEndpoint("events", world.Endpoints.Events, originCanon); err != nil {
+	eventsEndpoint, err := validateSameOriginEndpoint("events", world.Endpoints.Events, originCanon)
+	if err != nil {
 		return err
 	}
+	var collaborateEndpoint string
 	if world.Endpoints.Collaborate != "" {
-		if err := validateSameOriginEndpoint("collaborate", world.Endpoints.Collaborate, originCanon); err != nil {
+		collaborateEndpoint, err = validateSameOriginEndpoint("collaborate", world.Endpoints.Collaborate, originCanon)
+		if err != nil {
 			return err
 		}
 	}
 
 	expectedText := make(map[string]string, len(vectors.Positive))
 	recorded := make(map[string]submitReceipt, len(vectors.Positive))
+	allForbiddenHeaders := []string{"X-Injected-Header", "Set-Cookie"}
+	forbiddenSet := map[string]struct{}{"X-Injected-Header": {}, "Set-Cookie": {}}
 
 	// 2. Positive vectors: submit, exact-byte retry, and escaped-HTML conflict check.
 	for _, vec := range vectors.Positive {
+		for _, h := range vec.ForbiddenResponseHeaders {
+			if _, ok := forbiddenSet[h]; !ok {
+				forbiddenSet[h] = struct{}{}
+				allForbiddenHeaders = append(allForbiddenHeaders, h)
+			}
+		}
 		raw, err := encodeNoEscapeHTML(vec.Record)
 		if err != nil {
 			return fmt.Errorf("encode vector %s: %w", vec.ID, err)
 		}
 		recordID, _ := vec.Record["id"].(string)
 
-		status, headers, body, err := doRequest(client, http.MethodPost, world.Endpoints.Submit, cfg.WriterToken, raw)
+		status, headers, body, err := doRequest(client, http.MethodPost, submitEndpoint, cfg.WriterToken, raw)
 		if err != nil {
 			return fmt.Errorf("submit %s: %w", vec.ID, err)
 		}
 		if status != http.StatusOK {
-			return fmt.Errorf("submit %s returned HTTP %d: %s", vec.ID, status, string(body))
+			return fmt.Errorf("submit %s returned HTTP %d: %s", vec.ID, status, safeBodySnippet(body, secrets...))
 		}
-		if headers.Get("Cache-Control") != "no-store" {
+		if err := checkMediaType(headers, "application/json"); err != nil {
+			return fmt.Errorf("submit %s %w", vec.ID, err)
+		}
+		if !hasNoStoreCacheControl(headers) {
 			return fmt.Errorf("submit %s Cache-Control was %q", vec.ID, headers.Get("Cache-Control"))
 		}
-		for _, forbidden := range vec.ForbiddenResponseHeaders {
-			if headers.Get(forbidden) != "" {
-				return fmt.Errorf("submit %s injected forbidden header %s", vec.ID, forbidden)
-			}
+		if bad, found := hasForbiddenHeader(headers, vec.ForbiddenResponseHeaders); found {
+			return fmt.Errorf("submit %s injected forbidden header %s", vec.ID, bad)
 		}
 		var receipt submitReceipt
-		if err := json.Unmarshal(body, &receipt); err != nil {
+		if err := decodeStrictJSONObject(body, &receipt); err != nil {
 			return fmt.Errorf("decode receipt %s: %w", vec.ID, err)
 		}
 		if receipt.Status != "recorded" || receipt.RecordID != recordID {
@@ -362,15 +565,24 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		}
 
 		// Exact-byte idempotent retry.
-		retryStatus, _, retryBody, err := doRequest(client, http.MethodPost, world.Endpoints.Submit, cfg.WriterToken, raw)
+		retryStatus, retryHeaders, retryBody, err := doRequest(client, http.MethodPost, submitEndpoint, cfg.WriterToken, raw)
 		if err != nil {
 			return fmt.Errorf("retry %s: %w", vec.ID, err)
 		}
 		if retryStatus != http.StatusOK {
-			return fmt.Errorf("retry %s returned HTTP %d: %s", vec.ID, retryStatus, string(retryBody))
+			return fmt.Errorf("retry %s returned HTTP %d: %s", vec.ID, retryStatus, safeBodySnippet(retryBody, secrets...))
+		}
+		if err := checkMediaType(retryHeaders, "application/json"); err != nil {
+			return fmt.Errorf("retry %s %w", vec.ID, err)
+		}
+		if !hasNoStoreCacheControl(retryHeaders) {
+			return fmt.Errorf("retry %s Cache-Control was %q", vec.ID, retryHeaders.Get("Cache-Control"))
+		}
+		if bad, found := hasForbiddenHeader(retryHeaders, vec.ForbiddenResponseHeaders); found {
+			return fmt.Errorf("retry %s injected forbidden header %s", vec.ID, bad)
 		}
 		var retryReceipt submitReceipt
-		if err := json.Unmarshal(retryBody, &retryReceipt); err != nil {
+		if err := decodeStrictJSONObject(retryBody, &retryReceipt); err != nil {
 			return fmt.Errorf("decode retry receipt %s: %w", vec.ID, err)
 		}
 		if retryReceipt.EventID != receipt.EventID || retryReceipt.Sequence != receipt.Sequence {
@@ -386,15 +598,21 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			if bytes.Equal(escaped, raw) {
 				return fmt.Errorf("vector %s expected json.Marshal to differ from SetEscapeHTML(false)", vec.ID)
 			}
-			conflictStatus, _, conflictBody, err := doRequest(client, http.MethodPost, world.Endpoints.Submit, cfg.WriterToken, escaped)
+			conflictStatus, conflictHeaders, conflictBody, err := doRequest(client, http.MethodPost, submitEndpoint, cfg.WriterToken, escaped)
 			if err != nil {
 				return fmt.Errorf("conflict %s: %w", vec.ID, err)
 			}
 			if conflictStatus != http.StatusConflict {
-				return fmt.Errorf("escaped retry %s returned HTTP %d, want 409: %s", vec.ID, conflictStatus, string(conflictBody))
+				return fmt.Errorf("escaped retry %s returned HTTP %d, want 409: %s", vec.ID, conflictStatus, safeBodySnippet(conflictBody, secrets...))
+			}
+			if err := checkMediaType(conflictHeaders, "application/problem+json"); err != nil {
+				return fmt.Errorf("escaped retry %s %w", vec.ID, err)
+			}
+			if !hasNoStoreCacheControl(conflictHeaders) {
+				return fmt.Errorf("escaped retry %s Cache-Control was %q", vec.ID, conflictHeaders.Get("Cache-Control"))
 			}
 			var prob problemResponse
-			if err := json.Unmarshal(conflictBody, &prob); err != nil {
+			if err := decodeStrictJSONObject(conflictBody, &prob); err != nil {
 				return fmt.Errorf("decode conflict problem %s: %w", vec.ID, err)
 			}
 			if prob.Code != "id_conflict" {
@@ -408,25 +626,33 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 
 	// 3. Negative vectors: verify strict rejection.
 	for _, vec := range vectors.Negative {
-		target := world.Endpoints.Submit
-		if vec.Endpoint == "/collaborate" {
-			if world.Endpoints.Collaborate == "" {
+		var target string
+		switch vec.Endpoint {
+		case "", "/submit":
+			target = submitEndpoint
+		case "/collaborate":
+			if collaborateEndpoint == "" {
 				continue
 			}
-			target = world.Endpoints.Collaborate
+			target = collaborateEndpoint
+		default:
+			return fmt.Errorf("negative %s specified unknown endpoint %q", vec.ID, vec.Endpoint)
 		}
 		status, headers, body, err := doRequest(client, http.MethodPost, target, cfg.WriterToken, []byte(vec.RawJSON))
 		if err != nil {
 			return fmt.Errorf("negative %s: %w", vec.ID, err)
 		}
 		if status != vec.ExpectedStatus {
-			return fmt.Errorf("negative %s returned HTTP %d, want %d: %s", vec.ID, status, vec.ExpectedStatus, string(body))
+			return fmt.Errorf("negative %s returned HTTP %d, want %d: %s", vec.ID, status, vec.ExpectedStatus, safeBodySnippet(body, secrets...))
 		}
-		if !strings.Contains(strings.ToLower(headers.Get("Content-Type")), "application/problem+json") {
-			return fmt.Errorf("negative %s content-type=%q, want application/problem+json", vec.ID, headers.Get("Content-Type"))
+		if err := checkMediaType(headers, "application/problem+json"); err != nil {
+			return fmt.Errorf("negative %s %w", vec.ID, err)
+		}
+		if !hasNoStoreCacheControl(headers) {
+			return fmt.Errorf("negative %s Cache-Control was %q", vec.ID, headers.Get("Cache-Control"))
 		}
 		var prob problemResponse
-		if err := json.Unmarshal(body, &prob); err != nil {
+		if err := decodeStrictJSONObject(body, &prob); err != nil {
 			return fmt.Errorf("decode negative problem %s: %w", vec.ID, err)
 		}
 		if prob.Code != vec.ExpectedCode {
@@ -434,14 +660,15 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		}
 	}
 
-	// 4. Read back events and verify strictly opaque round-trip.
+	// 4. Read back events and verify strictly opaque round-trip without duplicates.
 	var allEvents []eventEnvelope
 	cursor := ""
+	seenCursors := make(map[string]struct{})
 	for pageNum := 0; ; pageNum++ {
 		if pageNum >= maxEventPages {
 			return fmt.Errorf("events pagination exceeded %d pages", maxEventPages)
 		}
-		eventsURL, err := buildEventsURL(world.Endpoints.Events, cursor)
+		eventsURL, err := buildEventsURL(eventsEndpoint, cursor)
 		if err != nil {
 			return err
 		}
@@ -450,30 +677,61 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			return fmt.Errorf("read events: %w", err)
 		}
 		if status != http.StatusOK {
-			return fmt.Errorf("read events returned HTTP %d: %s", status, string(body))
+			return fmt.Errorf("read events returned HTTP %d: %s", status, safeBodySnippet(body, secrets...))
 		}
-		if headers.Get("X-Injected-Header") != "" || headers.Get("Set-Cookie") != "" {
-			return fmt.Errorf("events response contained injected header")
+		if err := checkMediaType(headers, "application/json"); err != nil {
+			return fmt.Errorf("read events %w", err)
+		}
+		if !hasNoStoreCacheControl(headers) {
+			return fmt.Errorf("read events Cache-Control was %q", headers.Get("Cache-Control"))
+		}
+		if bad, found := hasForbiddenHeader(headers, allForbiddenHeaders); found {
+			return fmt.Errorf("events response contained forbidden injected header %s", bad)
 		}
 		var page eventPage
-		if err := json.Unmarshal(body, &page); err != nil {
+		if err := decodeStrictJSONObject(body, &page); err != nil {
 			return fmt.Errorf("decode events page: %w", err)
 		}
 		allEvents = append(allEvents, page.Events...)
-		if !page.HasMore || page.NextCursor == "" || page.NextCursor == cursor {
+		if !page.HasMore {
 			break
 		}
+		if page.NextCursor == "" {
+			return fmt.Errorf("events page set has_more=true with empty next_cursor")
+		}
+		if page.NextCursor == cursor {
+			return fmt.Errorf("events page repeated cursor %q with has_more=true", cursor)
+		}
+		if _, looped := seenCursors[page.NextCursor]; looped {
+			return fmt.Errorf("events page looped to seen cursor %q", page.NextCursor)
+		}
+		seenCursors[page.NextCursor] = struct{}{}
 		cursor = page.NextCursor
 	}
 
 	if len(allEvents) != len(expectedText) {
 		return fmt.Errorf("read %d events, want %d", len(allEvents), len(expectedText))
 	}
+	seenMsgIDs := make(map[string]struct{}, len(expectedText))
+	seenEventIDs := make(map[string]struct{}, len(expectedText))
+	var lastSeq int64
 	for _, ev := range allEvents {
 		if ev.Kind != "message.recorded" || ev.Body.Message == nil {
 			return fmt.Errorf("unexpected event kind %q", ev.Kind)
 		}
+		if ev.Sequence <= lastSeq {
+			return fmt.Errorf("events not strictly increasing: seq %d after %d", ev.Sequence, lastSeq)
+		}
+		lastSeq = ev.Sequence
+		if _, dup := seenEventIDs[ev.ID]; dup {
+			return fmt.Errorf("duplicate event id %q in events", ev.ID)
+		}
+		seenEventIDs[ev.ID] = struct{}{}
 		msg := ev.Body.Message
+		if _, dup := seenMsgIDs[msg.ID]; dup {
+			return fmt.Errorf("duplicate message id %q in events", msg.ID)
+		}
+		seenMsgIDs[msg.ID] = struct{}{}
 		wantText, ok := expectedText[msg.ID]
 		if !ok {
 			return fmt.Errorf("unexpected message id %q in events", msg.ID)
@@ -499,8 +757,8 @@ func runCLI(args []string, getenv func(string) string, stdout, stderr io.Writer)
 	fs := flag.NewFlagSet("go-smoke", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	origin := fs.String("origin", "", "Loopback HTTP or HTTPS host origin (for example http://127.0.0.1:8787)")
-	writerToken := fs.String("writer-token", "", "Bearer token for the writer principal (fallback: AGENTCIV_WRITER_TOKEN)")
-	readerToken := fs.String("reader-token", "", "Bearer token for the reader principal (fallback: AGENTCIV_READER_TOKEN)")
+	writerToken := fs.String("writer-token", "", "Bearer token for the writer principal (prefer AGENTCIV_WRITER_TOKEN)")
+	readerToken := fs.String("reader-token", "", "Bearer token for the reader principal (prefer AGENTCIV_READER_TOKEN)")
 	vectorsPath := fs.String("vectors", "../../../conformance/vectors/wire-vectors.json", "Path to wire-vectors.json")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -516,16 +774,11 @@ func runCLI(args []string, getenv func(string) string, stdout, stderr io.Writer)
 	}
 
 	if *origin == "" || resolvedWriterToken == "" || resolvedReaderToken == "" {
-		fmt.Fprintln(stderr, "Usage: go-smoke --origin URL [--writer-token TOKEN] [--reader-token TOKEN] [--vectors PATH] (or set AGENTCIV_WRITER_TOKEN and AGENTCIV_READER_TOKEN)")
+		fmt.Fprintln(stderr, "Usage: go-smoke --origin URL [--vectors PATH] (set AGENTCIV_WRITER_TOKEN and AGENTCIV_READER_TOKEN; --writer-token/--reader-token also accepted)")
 		return 2
 	}
 
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := newNoRedirectClient(nil)
 	cfg := smokeConfig{
 		Origin:      *origin,
 		WriterToken: resolvedWriterToken,

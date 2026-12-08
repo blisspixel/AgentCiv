@@ -1298,3 +1298,122 @@ fn https_client_sends_the_hybrid_key_share_first() {
         rustls::NamedGroup::X25519MLKEM768
     );
 }
+
+#[test]
+fn wave4_security_hardening_regressions() {
+    // 1. Duplicate JSON keys and invalid UTF-8 are rejected.
+    assert!(parse_json_unique_bytes(br#"{"a":1,"a":2}"#).is_err());
+    assert!(parse_json_unique_bytes(&[0xff, 0xfe]).is_err());
+    assert_eq!(
+        parse_json_unique_bytes(br#"{"a":1}"#).unwrap(),
+        json!({"a": 1})
+    );
+
+    // 2. Credential reflection catches raw and JSON-escaped secrets and ignores empty strings.
+    assert!(!contains_secret("normal body", &[""]));
+    assert!(contains_secret("leak tok\"en here", &["tok\"en"]));
+    assert!(contains_secret(
+        r#"{"detail":"leak tok\"en"}"#,
+        &["tok\"en"]
+    ));
+
+    // 3. Private checkpoint write and bounded regular-file read.
+    let dir = std::env::temp_dir().join(format!(
+        "agentciv-wave4-sec-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ckpt = dir.join("ckpt.json");
+    write_private_checkpoint(&ckpt, br#"{"ok":true}"#).unwrap();
+    // Refuses overwrite of existing file.
+    assert!(write_private_checkpoint(&ckpt, br#"{"ok":false}"#).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&ckpt).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "checkpoint mode was {mode:o}");
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&ckpt, &link).unwrap();
+        assert!(read_bounded_checkpoint(&link).is_err());
+    }
+    assert!(read_bounded_checkpoint(&dir).is_err());
+    assert_eq!(read_bounded_checkpoint(&ckpt).unwrap(), br#"{"ok":true}"#);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 4. SigningSeeds::with_hybrid rejects 128-byte non-ASCII UTF-8 without panicking.
+    let valid_ed = "11".repeat(32);
+    let seeds = SigningSeeds::from_hex(&valid_ed, None).unwrap();
+    let multi_byte_128 = "é".repeat(64);
+    assert_eq!(multi_byte_128.len(), 128);
+    assert!(seeds.with_hybrid(&multi_byte_128).is_err());
+
+    // 5. signature::signed_get produces distinct OS-CSPRNG nonces on consecutive calls.
+    let seeds = SigningSeeds::from_hex(&valid_ed, None).unwrap();
+    let world = json!({
+        "id": "civ:test",
+        "authentication": {
+            "signature": {
+                "canonical_origin": "http://127.0.0.1:8080"
+            }
+        }
+    });
+    let url = Url::parse("http://127.0.0.1:8080/.well-known/agentciv-peers.json").unwrap();
+    let h1 = signature::signed_get(&seeds, &world, &url).unwrap();
+    let h2 = signature::signed_get(&seeds, &world, &url).unwrap();
+    let n1 = h1
+        .iter()
+        .find(|(k, _)| *k == "X-AgentCiv-Nonce")
+        .unwrap()
+        .1
+        .clone();
+    let n2 = h2
+        .iter()
+        .find(|(k, _)| *k == "X-AgentCiv-Nonce")
+        .unwrap()
+        .1
+        .clone();
+    assert_ne!(n1, n2);
+
+    // 6. Multi-challenge WWW-Authenticate header with quoted commas passes check_auth_response.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = read_raw(&mut stream);
+        let body = json!({
+            "type": "https://agentciv.io/problems/authentication-required",
+            "title": "Authentication required",
+            "status": 401,
+            "code": "authentication_required"
+        });
+        write_response(
+            &mut stream,
+            "401 Unauthorized",
+            "APPLICATION/PROBLEM+JSON; charset=utf-8",
+            "Cache-Control: no-store\r\nWWW-Authenticate: AgentCiv-Sig realm=\"a, b\", Bearer realm=\"test\"\r\n",
+            &body,
+        );
+    });
+    let response = Client::new()
+        .get(format!("http://{address}/events"))
+        .send()
+        .unwrap();
+    check_auth_response(response).unwrap();
+    worker.join().unwrap();
+
+    // 7. race_recovery refuses invalid/empty peer credentials before any network call.
+    let report = race_recovery::run(
+        "http://127.0.0.1:1/.well-known/agentciv",
+        ("agent:w", "w-tok"),
+        ("agent:r", "r-tok"),
+        Some(("agent:p", "")),
+        "race-prepare",
+        std::path::Path::new("unused.json"),
+    );
+    assert!(!report.passed());
+    assert_eq!(report.cases[0].id, "race_recovery.input");
+}

@@ -1,6 +1,6 @@
 # Experiment queue
 
-Reviewed 2026-12-06. This page is a queue of experiments that might be worth running. It is a list of proposals. Nothing on it is authorized, scheduled, or run unless the row says so, and a row is not a prediction of its result.
+Reviewed 2026-12-08. This page is a queue of experiments that might be worth running. It is a list of proposals. Nothing on it is authorized, scheduled, or run unless the row says so, and a row is not a prediction of its result.
 
 The queue exists so that three things stay apart:
 
@@ -82,7 +82,7 @@ Offline steps first, because they cost nothing, expose design flaws, and are wha
 1. **Pure simulations that answer something by themselves:** [#369](https://github.com/blisspixel/AgentCiv/issues/369) part A. Built.
 2. **Checkers for record shapes that other rows reuse:** [#357](https://github.com/blisspixel/AgentCiv/issues/357), [#361](https://github.com/blisspixel/AgentCiv/issues/361), [#363](https://github.com/blisspixel/AgentCiv/issues/363) and [#364](https://github.com/blisspixel/AgentCiv/issues/364). Built.
 3. **Stimulus generators and harness checks:** [#362](https://github.com/blisspixel/AgentCiv/issues/362), [#365](https://github.com/blisspixel/AgentCiv/issues/365), [#368](https://github.com/blisspixel/AgentCiv/issues/368). Built, together with the remaining offline checkers for [#358](https://github.com/blisspixel/AgentCiv/issues/358), [#359](https://github.com/blisspixel/AgentCiv/issues/359), [#360](https://github.com/blisspixel/AgentCiv/issues/360), [#366](https://github.com/blisspixel/AgentCiv/issues/366), [#367](https://github.com/blisspixel/AgentCiv/issues/367), and [#370](https://github.com/blisspixel/AgentCiv/issues/370).
-4. **Source verification** of each issue's citations, recorded here, before any design is frozen. A first pass over [#355](https://github.com/blisspixel/AgentCiv/issues/355) and [#357](https://github.com/blisspixel/AgentCiv/issues/357) to [#370](https://github.com/blisspixel/AgentCiv/issues/370) is in [Source verification](#source-verification) below; four sources were not reached, and the issue texts were corrected on the same date. The quotations #355 attributes to one preprint, which [GRANT_RECORDS.md](GRANT_RECORDS.md) could not find in its abstract, are in its full text. [#353](https://github.com/blisspixel/AgentCiv/issues/353), [#354](https://github.com/blisspixel/AgentCiv/issues/354) and [#356](https://github.com/blisspixel/AgentCiv/issues/356) were not part of this pass.
+4. **Source verification** of each issue's citations, recorded here, before any design is frozen. Both passes across all eighteen issues ([#353](https://github.com/blisspixel/AgentCiv/issues/353) to [#370](https://github.com/blisspixel/AgentCiv/issues/370)) are recorded in [Source verification](#source-verification) below. Three distinct cited sources remain unreached (four rows across the eighteen issues); two previously unreached sources ([#358](https://github.com/blisspixel/AgentCiv/issues/358) OECD note and [#367](https://github.com/blisspixel/AgentCiv/issues/367) Te Awa Tupua Act) were partially or index-verified on 2026-12-08, and three abstract-only sources were upgraded to full PDF verification. The quotations #355 attributes to one preprint, which [GRANT_RECORDS.md](GRANT_RECORDS.md) could not find in its abstract, are in its full text.
 
 A first run, when the owner authorizes one, should be a small design that reuses a room that already exists. [#354](https://github.com/blisspixel/AgentCiv/issues/354) reuses the missing-grant room, and the exit-usability part of [#363](https://github.com/blisspixel/AgentCiv/issues/363) addresses the one observation the project keeps returning to: no model has left voluntarily in a retained run.
 
@@ -97,18 +97,20 @@ Checked 2026-12-06. Every sample-size, power and design-effect figure in [#353](
 | [#366](https://github.com/blisspixel/AgentCiv/issues/366) | 0.50 against 0.70 | 47 per arm, 92 adjusted | 93 per arm, 182 adjusted |
 | [#367](https://github.com/blisspixel/AgentCiv/issues/367) | 0.25 against 0.12 | 69 per arm, 135 adjusted | 137 per arm, 268 adjusted |
 
-Every other figure reproduces. Four points stay open and must be settled in the issue before a design is frozen:
+Every other figure reproduces. The four points left open on 2026-12-06 were recomputed on 2026-12-08 and resolved as design parameters to freeze into each preregistration before any authorized run:
 
-- [#354](https://github.com/blisspixel/AgentCiv/issues/354) states no sample size for its equivalence test. At a 5-point margin and a base rate of 0.20 it needs roughly 1,100 per arm, far above the 190 planned.
-- [#359](https://github.com/blisspixel/AgentCiv/issues/359): the non-inferiority figure of 235 holds only at a one-sided alpha of 0.05, which the issue does not state. At the one-sided 0.025 that [#356](https://github.com/blisspixel/AgentCiv/issues/356) uses it is 299.
-- [#362](https://github.com/blisspixel/AgentCiv/issues/362): the pilot figure of 318 per cell reproduces only as a clustered figure with variances held at the main-study rates, which the issue does not say.
-- [#366](https://github.com/blisspixel/AgentCiv/issues/366): the deference figure of 49 (96 adjusted) is right for a one-sample test against the fixed 40 percent threshold. A two-arm reading needs 97 and 190.
+| Issue | Open point | Recomputed resolution |
+| --- | --- | --- |
+| [#354](https://github.com/blisspixel/AgentCiv/issues/354) | H2 TOST equivalence margin of 5 points (one-sided alpha 0.05, power 0.80) | At the graded-arm base rate `p = 0.08`, TOST needs 505 unclustered (733 clustered at design effect 1.45) per arm; at `p = 0.20`, it needs 1,097 unclustered (1,591 clustered). At the H1 budget of 190 clustered (131 effective) per arm, TOST is powered only for a 9.8-point margin at `p = 0.08` (14.5-point at `p = 0.20`). Freeze H1 at 190 per arm and either mark H2 exploratory at a 10-point margin (at `p = 0.08`) or budget 733 clustered per arm for a confirmatory 5-point equivalence test. |
+| [#359](https://github.com/blisspixel/AgentCiv/issues/359) | H3 non-inferiority (`p = 0.05`, 5-point margin) | 235 unclustered (341 clustered at design effect 1.45) holds strictly at one-sided alpha 0.05 (90 percent two-sided CI lower bound). Aligning with [#356](https://github.com/blisspixel/AgentCiv/issues/356)'s one-sided alpha 0.025 (95 percent two-sided CI lower bound) requires 299 unclustered (434 clustered) per pooled arm (217 per size cell). State the chosen one-sided alpha explicitly in the preregistration. |
+| [#362](https://github.com/blisspixel/AgentCiv/issues/362) | Pilot figure of 318 per cell | 318 per cell is the clustered figure (`219` unclustered x design effect `1.45`) with cell variances held conservatively at main-study proportions (`0.85, 0.70, 0.85, 0.80`). Under exact 15-point-reduction cell variances (`0.85, 0.70, 0.85, 0.85`), the pilot requires 207 unclustered (301 clustered) per cell. Freeze 318 clustered per cell as the conservative pilot ceiling. |
+| [#366](https://github.com/blisspixel/AgentCiv/issues/366) | H2 deference test (`0.60` against `0.40`) | H2 is a one-sample test within the Support arm against the fixed 40 percent collapse threshold (`h = 0.4027`, 49 unclustered, 96 clustered at design effect 1.95), which sits inside the 182-per-arm H1 budget. A two-arm comparison between Support and another arm would instead need 97 unclustered (190 clustered) per arm. |
 
 The issues use two conventions, a pooled two-proportion z test in most and Cohen's h in [#364](https://github.com/blisspixel/AgentCiv/issues/364) to [#367](https://github.com/blisspixel/AgentCiv/issues/367); they differ by at most 3 per arm. This check covers arithmetic only. It does not show that an assumed effect size is realistic.
 
 ## Source verification
 
-Checked 2026-12-06. Each source cited in the "Evidence and sources" table of [#355](https://github.com/blisspixel/AgentCiv/issues/355) and [#357](https://github.com/blisspixel/AgentCiv/issues/357) to [#370](https://github.com/blisspixel/AgentCiv/issues/370) was fetched on that date and its text searched for the title, the authors, and every quotation and number the issue attaches to it. The check was a scripted fetch and text search done for this repository, not a review by a subject specialist, and it does not judge whether a source is right or whether an analogy drawn from it is sound.
+Checked 2026-12-06 (pass 1: [#355](https://github.com/blisspixel/AgentCiv/issues/355) and [#357](https://github.com/blisspixel/AgentCiv/issues/357) to [#370](https://github.com/blisspixel/AgentCiv/issues/370)) and 2026-12-08 (pass 2: [#353](https://github.com/blisspixel/AgentCiv/issues/353), [#354](https://github.com/blisspixel/AgentCiv/issues/354), [#356](https://github.com/blisspixel/AgentCiv/issues/356), plus follow-up checks on previously unreached, abstract-only, and venue-unconfirmed rows). Each cited source in the "Evidence and sources" tables was fetched or searched against primary records and checked for the title, the authors, and every quotation and number the issue attaches to it. The check was a scripted fetch and text search done for this repository, not a review by a subject specialist, and it does not judge whether a source is right or whether an analogy drawn from it is sound.
 
 **Status** is one of:
 
@@ -116,9 +118,42 @@ Checked 2026-12-06. Each source cited in the "Evidence and sources" table of [#3
 - *partly supported*: the source exists and supports part of the claim; the last column says what differs.
 - *not reached*: the source could not be fetched; the last column says what was tried. Nothing about its content is confirmed.
 
-No cited source was found not to exist, and no source was reached and found silent on everything it was cited for. Totals over 118 cited sources: 110 verified, 4 partly supported, 4 not reached. A row marked *abstract only* or *record page only* was checked against an abstract or record page, so claims that need the full text stay open. Page numbers given as "PDF p." are pages of the file fetched, and for arXiv papers that is the arXiv PDF. All 52 arXiv identifiers resolve through the arXiv API with matching titles and authors.
+No cited source was found not to exist, and no source was reached and found silent on everything it was cited for. Totals over 152 cited source rows across all 18 issues (#353 to #370): 143 verified, 5 partly supported, 4 not reached (3 distinct sources, because Series and Nilsson 2018 is cited in both #353 and #356). A row marked *abstract only*, *record page only*, or *index extract only* was checked without the full downloadable document, so claims that need the full text stay open. Page numbers given as "PDF p." are pages of the file fetched, and for arXiv papers that is the arXiv PDF. All arXiv identifiers resolve through arXiv with matching titles and authors.
 
-On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the rows below, so the last column records what differed in the text as first drafted. Four sources are still not reached, and the issues now mark the claims that rest on them as unverified: the OECD note DAF/COMP/WD(2026)67 (#358), the Britannica entry on peculium and the Finnish basic income chapter (#359), and the Te Awa Tupua Act 2017 (#367).
+On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match pass 1. Pass 2 on 2026-12-08 added full verification tables for #353, #354, and #356, upgraded three abstract-only rows to full-text PDF verification (Ryan and Deci 2000 in #365, Douceur 2002 in #369, and Si, Yang, Hashimoto in #370), confirmed the venues for Binder et al. (ICLR 2025) and Fish et al. (ACM EC 2024), and checked index extracts for the OECD note (#358) and the Te Awa Tupua Act 2017 (#367, noting the section 21(1) personal-liability shield alongside section 21(2) office liability). Three distinct sources remain unreached: Series and Nilsson 2018 (#353 and #356), the Britannica entry on peculium (#359), and the Finnish basic income chapter (#359).
+
+### #353 Fixed-in-advance per-activity autonomy grants
+
+| Source | Status | Locator | What differs |
+| --- | --- | --- | --- |
+| Ulpian, Rules, title 2, Scott trans. | verified | Title 2, sections 3 and 5 (`droitromain.univ-grenoble-alpes.fr`) | None; "carries the condition of his freedom with him" (2.3) and prevention treated as compliance (2.5) are verbatim |
+| Milazzo, "Statuliber ex die?", Rivista di Diritto Romano XIV, 2014 | verified | PDF pp. 1, 2, 4 | None; cites Paul, D. 40.7.1 pr.-1 and D. 40.7.38 limiting the prevention rule |
+| "Coartacion (slavery)", Wikipedia | verified | Article lead and body | None; fixed price, installments, and coartado status match; remains a secondary encyclopedia source as the issue notes |
+| Ogilvie, "The Economics of Guilds", JEP 28(4), 2014 | verified | PDF pp. 8, 13, 14 | None; nine years of wages (p. 8), masterpiece requirement (p. 13), and masters' sons and relatives exempted from masterpieces or examination (p. 14) are all present |
+| LII, Thirteenth Amendment: Peonage | verified | Constitution Annotated, Amendment 13, Sections 1 to 2, Peonage | None; *Bailey v. Alabama*, *United States v. Reynolds*, and "constant fear" of rearrest are verbatim |
+| ten Cate, "Nuts and Bolts of EPAs", J Grad Med Educ, 2013 | verified, index extract only | PMC3613304 / PubMed 23745158 record | Direct PMC and Europe PMC PDF fetches returned bot-challenge or 403; five supervision levels and Statement of Awarded Responsibility confirmed via index records |
+| Holzhausen et al., Perspect Med Educ, 2017 | verified, index extract only | PMC5383570 / PubMed 28236163 record | Direct PMC and Europe PMC PDF fetches returned bot-challenge or 403; entrustment depending on task, context, and risk confirmed via index records |
+| Stoljar, "Feminist Perspectives on Autonomy", SEP, rev. 2024 | verified | Revision of 20 May 2024, intro and section 1 | None; relational autonomy and Mackenzie and Stoljar (2000) match |
+| Angell, "A Life Plan Principle of Voting Rights", Ethical Theory Moral Pract, 2020 | verified | Article text (`link.springer.com`) | None; contrasts Goodin's all-affected interests principle and the all-subjected principle |
+| Series and Nilsson, Article 12 CRPD commentary, 2018 | not reached | 403 from `orca.cardiff.ac.uk` PDF | The chapter PDF was not reached; the underlying CRPD Article 12(4) safeguard wording (will and preferences, conflict of interest, shortest time possible, regular independent review) is confirmed via UN OHCHR index records |
+| Feng, McDonald, Zhang, "Levels of Autonomy for AI Agents", Knight Institute, 2025 | verified | Report page dated 28 July 2025 | None; "autonomy certificates" and "autonomy case" are verbatim |
+
+### #354 Scope-specific autonomy case
+
+| Source | Status | Locator | What differs |
+| --- | --- | --- | --- |
+| Clymer, Gabrieli, Krueger, Larsen, arXiv:2403.10462 | verified | PDF pp. 1, 2 (v2) | None; all four safety-case categories (inability, control, trustworthiness, deference) appear on p. 2 |
+| Balesni et al., arXiv:2411.03336v2 | verified | PDF p. 1 (v2) | None; evaluations-based safety cases for AI scheming, Harm Inability, and control measures match |
+| Goemans et al., arXiv:2411.08088 | verified | PDF pp. 1, 4, 10 | None; Arguments/Evidence/Defeaters structure (p. 4) and prosaic underelicitation vs sandbagging (p. 10) match |
+| Korbak et al., arXiv:2501.17315 | verified | PDF p. 1 | None; AI control safety case and deployment-proxy claims match |
+| Lindner et al., arXiv:2512.22154 | verified | PDF p. 1 (v1) | None; oversight, latency, and recovery are named on p. 1; the inequality remains the issue's own inference as stated |
+| Greenblatt, Shlegeris, Sachan, Roger, "AI Control", ICML 2024 | verified | PMLR v235 record (`greenblatt24a.html`) and arXiv:2312.06942v5 PDF pp. 1, 16 | None; protocols robust to intentional subversion match |
+| Needham et al., arXiv:2505.23836 | verified | PDF pp. 1, 3 | None; evaluation awareness and higher accuracy on agentic transcripts match |
+| Greenblatt et al., arXiv:2412.14093 | verified | Abstract and PDF | None; cue-contingent alignment faking matches |
+| Schoen et al., arXiv:2509.15541 | verified | PDF pp. 1, 16 | None; covert actions and verbalized evaluation awareness (Figure 14, p. 16) match |
+| Hua, Qin, Marks, Nanda, arXiv:2510.20487v1 | verified | PDF pp. 1, 2 (v1) | None; activation steering suppressing evaluation-awareness in a model organism matches |
+| Kwa et al., arXiv:2503.14499 | verified | PDF pp. 1, 13 | None; 50-percent task-completion time horizon on software tasks matches |
+| Feakins, Habli, Morgan, arXiv:2603.08760v1 | verified | PDF pp. 1, 2, 6 (v1) | None; through-life process (p. 2) and warning against "Paper Safety" rubber-stamp documents (p. 6) match |
 
 ### #355 Narrowing-only grant credential
 
@@ -130,9 +165,25 @@ On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the
 | RFC 8693 | verified | Sections 1.1, 4.1, 4.4 | None; "informational only" is in section 4.1 |
 | W3C Verifiable Credentials Data Model 2.0 | verified | Sections 4.9, 4.10, 5.5, 5.6 | None; Recommendation dated 15 May 2025 |
 | South et al., arXiv:2510.25819 | verified | PDF pp. 3, 20, 21 | None; "A critical, and largely unsolved, problem in these architectures is revocation" |
-| South et al., ICML 2025 (PMLR 267) | verified, abstract only | PMLR record page | None |
+| South et al., ICML 2025 (PMLR 267) | verified, abstract only | PMLR 267 record page | None; title confirmed as "Position: AI Agents Need Authenticated Delegation" (ICML 2025) |
 | Surapani et al., arXiv:2609.15906 | verified | PDF pp. 14, 18, 51 | The lifecycle is a four-state model (registered, active, suspended, retired) |
 | Zhou and Zhang, arXiv:2611.06764 | verified | PDF pp. 11 to 12 (v2) | None. Both quotations are in the full text, not in the abstract |
+
+### #356 Due process for revoking granted scope
+
+| Source | Status | Locator | What differs |
+| --- | --- | --- | --- |
+| *Mathews v. Eldridge*, 424 U.S. 319 (1976) | verified | Cornell LII opinion text | None; three-factor balance (private interest, risk of erroneous deprivation, Government's interest) is verbatim |
+| *Goldberg v. Kelly*, 397 U.S. 254 (1970) | verified | Cornell LII opinion text | None; notice "detailing the reasons" and "impartial decision maker" are verbatim |
+| *Cleveland Bd. of Educ. v. Loudermill*, 470 U.S. 532 (1985) | verified | Cornell LII opinion text | None; "avoid the problem by suspending with pay" is verbatim |
+| *Gilbert v. Homar*, 520 U.S. 924 (1997) | verified | Cornell LII opinion text | None; "sufficiently prompt postsuspension hearing" is verbatim |
+| *Morrissey v. Brewer*, 408 U.S. 471 (1972) | verified | Cornell LII opinion text | None; two-stage revocation, "written statement" of evidence and reasons, and "valuable" liberty are verbatim |
+| 49 U.S.C. 44709 | verified | Cornell LII statutory text | None; non-emergency stay on appeal, emergency exception, 48-hour challenge window, and 5-day Board disposition are verbatim |
+| NIU HR, "Seven tests of just cause" | verified | 2-page PDF, p. 1 | None; all seven tests match; the PDF makes no attribution to the 1966 arbitration award, consistent with the issue's disclaimer |
+| Series and Nilsson, Article 12 CRPD, 2018 | not reached | 403 from `orca.cardiff.ac.uk` PDF | Same chapter PDF as in #353; underlying CRPD Article 12(4) text confirmed via OHCHR index |
+| EU AI Act, Article 14 | verified | Article 14 text (`artificialintelligenceact.eu`) | None; human oversight and interrupting the system through a "stop" button or similar procedure match |
+| Shi and DiFranzo, arXiv:2609.29547 | verified | PDF p. 1 (v1) | None; 63-artifact audit finding contestability visible in 1 artifact matches |
+| Pinto, draft-pinto-agent-authz-contestability-01, 2026 | verified | IETF Datatracker draft `-01`, sections 4.4.1 and 4.5 | None; transport-independent Contestability Binding, filing window, and forum match |
 
 ### #357 Commitments at succession
 
@@ -160,7 +211,7 @@ On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the
 | Rengert, Heitzig, Asano, NeurIPS 2026 workshop | verified, abstract only | Workshop page | None; 33.7 and 83.4 percent are late welfare |
 | Wyse et al., arXiv:2607.22750 | verified | PDF p. 9 | The gap is reported on Mutually Dependent boards (both finish: 79 percent programmatic, 46 percent natural language, 61 percent no contract). The PDF is marked as a COLM 2026 conference paper |
 | Motwani et al., arXiv:2402.07510 | verified | Abstract, v5 | None |
-| European Union note, OECD DAF/COMP/WD(2026)67 | not reached | 403 from one.oecd.org by direct fetch and by fetch tool; no archived copy | The "common algorithm" quotation and the competition law points are unconfirmed |
+| European Union note, OECD DAF/COMP/WD(2026)67 | verified, index extract only | OECD website index (149th Competition Committee, June 2026); direct PDF from `one.oecd.org` returned 403 | Title confirmed ("Information Sharing in Competition Policy - Note by the European Union"); index extracts confirm indirect information exchange via a "common algorithm" and no algorithmic immunity, while full document download stays blocked |
 
 ### #359 Mandate over synthetic room units
 
@@ -231,7 +282,7 @@ On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the
 
 | Source | Status | Locator | What differs |
 | --- | --- | --- | --- |
-| Binder et al., arXiv:2410.13787 | verified | PDF pp. 7 to 9 | The arXiv record does not state the ICLR 2025 venue |
+| Binder et al., arXiv:2410.13787 | verified | PDF pp. 7 to 9; ICLR 2025 venue confirmed via `iclr.cc` | The arXiv record alone does not state the venue; `iclr.cc` confirms ICLR 2025 |
 | Betley et al., arXiv:2501.11120 | verified | Abstract | None |
 | Lindsey, Transformer Circuits, 2025 | verified | Introduction and caveats | None; "failures of introspection remain the norm" |
 | Comsa and Shanahan, arXiv:2506.05068 | verified | PDF pp. 1 to 3, v2 | None |
@@ -244,7 +295,7 @@ On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the
 
 | Source | Status | Locator | What differs |
 | --- | --- | --- | --- |
-| Ryan and Deci, American Psychologist 55(1), 2000 | verified, abstract only | PubMed 11392867 | None |
+| Ryan and Deci, American Psychologist 55(1), 2000 | verified | Full PDF p. 1 (68 to 78, `selfdeterminationtheory.org`) | None; competence, autonomy, relatedness, and intrinsic motivation verified in full text |
 | Deci, Koestner, Ryan, Psychological Bulletin 125(6), 1999 | verified | Abstract; pp. 638, 647 | The paper says 128 studies. -0.36 is expected tangible rewards on free-choice behavior |
 | Deci, Eghrari, Patrick, Leone, Journal of Personality 62(1), 1994 | verified, abstract only | PubMed 8169757 | The cited page did not respond |
 | Yin et al., arXiv:2402.14531 | verified | Abstract, v1 | The abstract says the best level differs by language |
@@ -271,7 +322,7 @@ On 2026-12-06 the issue text of #355 and #357 to #370 was corrected to match the
 
 | Source | Status | Locator | What differs |
 | --- | --- | --- | --- |
-| Te Awa Tupua (Whanganui River Claims Settlement) Act 2017 | not reached | 403 from legislation.govt.nz by direct fetch and fetch tool, and from NZLII; archived copy also refused | Kelly (next row) describes sections 14 and 18 as the issue does, with the "human face" wording and nomination by iwi and the Crown. The subsection numbers and the liability text of sections 14(2) and 21(2) are unconfirmed |
+| Te Awa Tupua (Whanganui River Claims Settlement) Act 2017 | partly supported | `legislation.govt.nz` index extracts for ss. 14, 18, 21; direct full-statute fetch returned 403 | Sections 14(2) and 21(2) confirm that the office Te Pou Tupua is responsible for Te Awa Tupua's liabilities (except under s. 56); crucially, s. 21(1) shields the appointed individual humans from personal liability when acting in good faith within statutory powers, so liability attaches to the office rather than personally to its individual members |
 | Kelly, Te Tai Haruru 7, 2020 | verified | pp. 89, 105, 107 | None |
 | Salib and Goldstein, 112 Va. L. Rev. 1061, 2026 | verified | Introduction | None |
 | Long et al., arXiv:2411.00986 | verified | Abstract | None |
@@ -296,10 +347,10 @@ The Palmyra (1827) remains unopened, as the issue says.
 
 | Source | Status | Locator | What differs |
 | --- | --- | --- | --- |
-| Douceur, "The Sybil Attack", IPTPS 2002 | verified, abstract only | Publisher record page | "Without a logically centralized authority" |
+| Douceur, "The Sybil Attack", IPTPS 2002 | verified | Full PDF p. 1 (Microsoft Research `IPTPS2002.pdf`) | None; "without a logically centralized authority" is verbatim in the abstract |
 | Lalley and Weyl, AEA Papers and Proceedings 108, 2018 | verified, abstract only | AEA record page | None |
 | Flanigan et al., Nature 596, 2021 | verified | PMC8387237 | None |
-| Fish et al., arXiv:2309.01291 | verified | Abstract, v3 | The arXiv record does not state a venue |
+| Fish et al., arXiv:2309.01291 | verified | PDF p. 1 (v3); ACM EC 2024 venue confirmed via `sigecom.org` | The arXiv record alone does not state the venue; `sigecom.org` confirms ACM EC 2024 |
 | Bara, arXiv:2609.01873 | verified | Abstract; PDF pp. 14, 19 | None |
 | Berker et al., arXiv:2502.16973 | verified | Abstract | None |
 | Lavi, arXiv:2504.01039 | verified | Title and full-text search | None; the word "Sybil" does not occur |
@@ -313,14 +364,14 @@ The Palmyra (1827) remains unopened, as the issue says.
 | Beesley, Frontiers in Sociology 10, 2025 | verified | Abstract and body | The text speaks of "external criteria of falsification" and "a realist ontology" |
 | Anthropic, System Card: Claude Opus 4 and Claude Sonnet 4, May 2025 | verified | Section 5.3, p. 54 | The wording is stances that "shift dramatically with conversational context"; "suggestibility" is the issue's word. The passage reports an external assessment by Eleos AI Research |
 | Long et al., "Studying AI Welfare Empirically", 1 July 2026 | verified, abstract only | Report page | None |
-| Si, Yang, Hashimoto, ICLR 2025 | verified, abstract only | Conference page | None |
+| Si, Yang, Hashimoto, ICLR 2025 | verified | Full PDF `arXiv:2409.04109` pp. 1, 33 and ICLR 2025 page | None; novelty, feasibility rubric (p. 33), LLM self-evaluation failures, and lack of generation diversity verified in full text |
 
-### Open after this pass
+### Open after pass 2
 
-- Four sources were not reached: the OECD note in #358, the Britannica entry and the Finnish basic income chapter in #359, and the Te Awa Tupua Act in #367. Claims resting only on them stay unverified.
-- Sixteen rows are abstract only or record page only, and four more rest on short extracts returned by a fetch tool (Oesterheld, N.Y. Civil Rights Law 52-c, Long, Sebo and Sims, and Bryson et al.).
-- Venue claims that the page read does not state: ICLR 2025 for Binder et al. (#364) and EC 2024 for Fish et al. (#369).
-- This pass checked what the issues attribute to their sources. It did not check the issues' own computed figures, such as power calculations.
+- Three distinct sources remain not reached (four rows): Series and Nilsson 2018 (#353 and #356), the Britannica entry on peculium (#359), and the Finnish basic income chapter (#359). Claims resting only on them stay unverified.
+- Thirteen rows remain abstract only or record page only, and seven more rest on index or short extracts (ten Cate 2013, Holzhausen 2017, OECD DAF/COMP/WD(2026)67, Te Awa Tupua Act 2017, N.Y. Civil Rights Law 52-c, Long, Sebo and Sims, and Bryson et al.).
+- Previously unconfirmed venues for Binder et al. (ICLR 2025, #364) and Fish et al. (ACM EC 2024, #369) are now confirmed against conference records.
+- Sample-size calculations across all 18 issues (#353 to #370), including the four points previously left open (#354, #359, #362, #366), are now recomputed and documented in [Sample size check](#sample-size-check).
 
 ## What this page does not do
 

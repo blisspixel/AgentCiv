@@ -328,7 +328,7 @@ func TestValidateSameOriginEndpoint(t *testing.T) {
 		"HTTPS://COMMONS.EXAMPLE.ORG/collaborate",
 	}
 	for _, ep := range valid {
-		if err := validateSameOriginEndpoint("endpoint", ep, originCanon); err != nil {
+		if _, err := validateSameOriginEndpoint("endpoint", ep, originCanon); err != nil {
 			t.Errorf("validateSameOriginEndpoint(%q) unexpected error: %v", ep, err)
 		}
 	}
@@ -341,10 +341,11 @@ func TestValidateSameOriginEndpoint(t *testing.T) {
 		"https://user@commons.example.org/submit",
 		"https://commons.example.org/submit#frag",
 		"https://commons.example.org/submit#",
+		"https://commons.example.org:/submit",
 		"/submit",
 	}
 	for _, ep := range invalid {
-		if err := validateSameOriginEndpoint("endpoint", ep, originCanon); err == nil {
+		if _, err := validateSameOriginEndpoint("endpoint", ep, originCanon); err == nil {
 			t.Errorf("validateSameOriginEndpoint(%q) succeeded, want error", ep)
 		}
 	}
@@ -638,5 +639,158 @@ func TestRunSmokeStopsRunawayPagination(t *testing.T) {
 	}
 	if got := int(eventPages.Load()); got != maxEventPages {
 		t.Fatalf("fetched %d pages before stopping, want %d", got, maxEventPages)
+	}
+}
+
+func TestWave4SecurityHardening(t *testing.T) {
+	// 1. Proxy disabled + default timeout enforced even when base has Timeout==0.
+	c := newNoRedirectClient(&http.Client{Timeout: 0})
+	if c.Timeout != defaultTimeout {
+		t.Fatalf("expected default timeout %v, got %v", defaultTimeout, c.Timeout)
+	}
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("expected cloned Transport with nil Proxy")
+	}
+
+	// 2. Dangling empty port rejected and uppercase LOCALHOST normalized.
+	if _, _, err := validateOrigin("http://127.0.0.1:"); err == nil {
+		t.Fatalf("expected error for dangling empty port")
+	}
+	norm, _, err := validateOrigin("http://LOCALHOST:8787/")
+	if err != nil || norm != "http://localhost:8787" {
+		t.Fatalf("expected normalized http://localhost:8787, got %q (err=%v)", norm, err)
+	}
+
+	// 3. Strict JSON rejects duplicate keys, top-level null, non-lowercase keys, invalid UTF-8.
+	var dst map[string]any
+	for _, bad := range [][]byte{
+		[]byte(`null`),
+		[]byte(`{"a":1,"a":2}`),
+		[]byte(`{"CODE":"ok"}`),
+		[]byte{0xff, 0xfe},
+		[]byte(`{"a":1} {"b":2}`),
+	} {
+		if err := decodeStrictJSONObject(bad, &dst); err == nil {
+			t.Fatalf("decodeStrictJSONObject(%q) unexpectedly succeeded", string(bad))
+		}
+	}
+
+	// 4. Error body snippet redacts raw and JSON-escaped bearer tokens and caps length.
+	secret := `tok"en\secret`
+	rawBody := []byte(`error: ` + secret + ` and escaped tok\"en\\secret ` + strings.Repeat("x", 500))
+	snippet := safeBodySnippet(rawBody, secret)
+	if strings.Contains(snippet, secret) || strings.Contains(snippet, `tok\"en\\secret`) {
+		t.Fatalf("secret leaked into snippet: %s", snippet)
+	}
+	if !strings.Contains(snippet, "truncated") {
+		t.Fatalf("expected truncation marker in snippet: %s", snippet)
+	}
+
+	// 5. Media type, Cache-Control, and empty-value forbidden header checks.
+	if err := checkMediaType(http.Header{"Content-Type": []string{"application/json-evil"}}, "application/json"); err == nil {
+		t.Fatalf("expected media type mismatch for application/json-evil")
+	}
+	if !hasNoStoreCacheControl(http.Header{"Cache-Control": []string{"private, NO-STORE"}}) {
+		t.Fatalf("expected no-store detected in multi-directive Cache-Control")
+	}
+	if _, found := hasForbiddenHeader(http.Header{"X-Injected-Header": []string{""}}, []string{"X-Injected-Header"}); !found {
+		t.Fatalf("expected empty-value forbidden header to be caught")
+	}
+
+	// 6. Duplicate event bypass in /events is refused.
+	vectorsPath := filepath.Join("..", "..", "..", "conformance", "vectors", "wire-vectors.json")
+	vectors, err := loadVectors(vectorsPath)
+	if err != nil {
+		t.Fatalf("loadVectors: %v", err)
+	}
+	var srv *httptest.Server
+	var firstRec map[string]any
+	submittedRaw := make(map[string][]byte)
+	submittedSeq := make(map[string]int)
+	nextSeq := 0
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/.well-known/agentciv":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"protocol_version": "0.1-draft",
+				"profile":          vectors.Profile,
+				"id":               vectors.World,
+				"endpoints":        map[string]string{"events": srv.URL + "/events", "submit": srv.URL + "/submit"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/submit":
+			raw, _ := io.ReadAll(r.Body)
+			if validateUniqueJSON(raw) != nil {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 400, "code": "malformed_json", "title": "bad"})
+				return
+			}
+			var rec map[string]any
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 400, "code": "malformed_json", "title": "bad"})
+				return
+			}
+			idStr, _ := rec["id"].(string)
+			if idStr == "" || rec["type"] != "message" {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": 400, "code": "invalid_record", "title": "bad"})
+				return
+			}
+			if prev, exists := submittedRaw[idStr]; exists {
+				if !bytes.Equal(prev, raw) {
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.Header().Set("Cache-Control", "no-store")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": 409, "code": "id_conflict", "title": "conflict"})
+					return
+				}
+				seq := submittedSeq[idStr]
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": "recorded", "event_id": fmt.Sprintf("event:%d", seq), "record_id": idStr, "sequence": seq})
+				return
+			}
+			nextSeq++
+			submittedRaw[idStr] = append([]byte(nil), raw...)
+			submittedSeq[idStr] = nextSeq
+			if firstRec == nil {
+				firstRec = rec
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "recorded", "event_id": fmt.Sprintf("event:%d", nextSeq), "record_id": idStr, "sequence": nextSeq})
+		case r.Method == http.MethodGet && r.URL.Path == "/events":
+			items := make([]map[string]any, 0, len(vectors.Positive))
+			for i := range vectors.Positive {
+				items = append(items, map[string]any{
+					"id":       fmt.Sprintf("event:%d", i+1),
+					"kind":     "message.recorded",
+					"sequence": i + 1,
+					"body":     map[string]any{"message": firstRec},
+				})
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(map[string]any{"events": items, "has_more": false, "next_cursor": ""})
+		}
+	}))
+	defer srv.Close()
+
+	err = runSmoke(smokeConfig{
+		Origin:      srv.URL,
+		WriterToken: "writer-token-secret",
+		ReaderToken: "reader-token-secret",
+		VectorsPath: vectorsPath,
+	}, srv.Client())
+	if err == nil || !strings.Contains(err.Error(), "duplicate message id") {
+		t.Fatalf("expected duplicate message id refusal, got: %v", err)
 	}
 }

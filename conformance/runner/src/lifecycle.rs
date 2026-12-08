@@ -1,5 +1,3 @@
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 
 use super::*;
@@ -517,14 +515,7 @@ fn prepare(
     let bytes = serde_json::to_vec_pretty(&checkpoint)
         .map_err(|error| format!("checkpoint serialization failed: {error}"))?;
     ensure_no_credentials(&bytes, parties)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(checkpoint_path)
-        .map_err(|error| format!("checkpoint create failed: {error}"))?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| format!("checkpoint write failed: {error}"))?;
+    write_private_checkpoint(checkpoint_path, &bytes)?;
     cases.push(Case::passed("lifecycle.checkpoint"));
     Ok(())
 }
@@ -686,15 +677,8 @@ fn verify_seed(history: &Value, records: &[Value], parties: &[(&str, &str)]) -> 
 }
 
 fn load_checkpoint(path: &Path) -> Result<Value, String> {
-    let file = File::open(path).map_err(|error| format!("checkpoint open failed: {error}"))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_RESPONSE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("checkpoint read failed: {error}"))?;
-    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-        return Err("checkpoint exceeds the size limit".to_owned());
-    }
-    let saved: Value = serde_json::from_slice(&bytes)
+    let bytes = read_bounded_checkpoint(path)?;
+    let saved = parse_json_unique_bytes(&bytes)
         .map_err(|error| format!("checkpoint JSON invalid: {error}"))?;
     validate_checkpoint(&saved)?;
     Ok(saved)
@@ -1070,11 +1054,12 @@ fn verify_access(
         };
         let result = (|| {
             for after in [None, Some(""), Some("cursor:unknown-access"), Some(cursor)] {
-                expect_problem(
-                    read_events(ctx.client, ctx.events, ctx.reader.token, after)?,
-                    status,
-                    code,
-                )?;
+                let response = read_events(ctx.client, ctx.events, ctx.reader.token, after)?;
+                if status == StatusCode::UNAUTHORIZED {
+                    check_auth_response(response)?;
+                } else {
+                    expect_problem(response, status, code)?;
+                }
             }
             Ok(())
         })();
@@ -1097,13 +1082,8 @@ fn verify_access(
             }
             cases.push(result_case(
                 "access.old_credential_rejected",
-                read_events(ctx.client, ctx.events, &previous, Some("")).and_then(|response| {
-                    expect_problem(
-                        response,
-                        StatusCode::UNAUTHORIZED,
-                        "authentication_required",
-                    )
-                }),
+                read_events(ctx.client, ctx.events, &previous, Some(""))
+                    .and_then(check_auth_response),
             ));
             cases.push(result_case(
                 "access.rotation_cursor_preserved",

@@ -172,11 +172,18 @@ fn send_capped(request: RequestBuilder, cap: usize) -> Result<Fetched, String> {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned)
     };
+    let cache_values: Vec<&str> = response
+        .headers()
+        .get_all(CACHE_CONTROL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect();
+    let cache = (!cache_values.is_empty()).then(|| cache_values.join(", "));
     let mut fetched = Fetched {
         status: response.status(),
         media: header(CONTENT_TYPE),
         etag: header(ETAG),
-        cache: header(CACHE_CONTROL),
+        cache,
         allow: header(ALLOW),
         length: header(CONTENT_LENGTH),
         body: Vec::new(),
@@ -239,14 +246,33 @@ fn max_age(cache: Option<&str>) -> Result<i64, String> {
         .ok_or("the peer list response has no Cache-Control")?
         .split(',')
         .map(str::trim)
+        .filter(|directive| !directive.is_empty())
         .collect();
-    let seconds = directives
+    let mut found_max_age: Option<i64> = None;
+    for directive in &directives {
+        if let Some((name, raw)) = directive.split_once('=')
+            && name.trim().eq_ignore_ascii_case("max-age")
+        {
+            let value = raw.trim();
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err("Cache-Control needs max-age of at most 3600 seconds".to_owned());
+            }
+            let seconds = value
+                .parse::<i64>()
+                .ok()
+                .filter(|seconds| (0..=MAX_CACHE_SECONDS).contains(seconds))
+                .ok_or("Cache-Control needs max-age of at most 3600 seconds")?;
+            if found_max_age.is_some() {
+                return Err("Cache-Control must not repeat max-age".to_owned());
+            }
+            found_max_age = Some(seconds);
+        }
+    }
+    let seconds = found_max_age.ok_or("Cache-Control needs max-age of at most 3600 seconds")?;
+    if !directives
         .iter()
-        .find_map(|directive| directive.strip_prefix("max-age="))
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|seconds| (0..=MAX_CACHE_SECONDS).contains(seconds))
-        .ok_or("Cache-Control needs max-age of at most 3600 seconds")?;
-    if !directives.contains(&"public") {
+        .any(|directive| directive.eq_ignore_ascii_case("public"))
+    {
         return Err(
             "Cache-Control must be public: the list is the same for every caller".to_owned(),
         );
@@ -286,7 +312,7 @@ fn check_representation(fetched: &Fetched, body: &[u8]) -> Result<(), String> {
         .as_deref()
         .and_then(|value| value.split(';').next())
         .map(str::trim);
-    if media != Some("application/json") {
+    if !media.is_some_and(|value| value.eq_ignore_ascii_case("application/json")) {
         return Err("expected Content-Type: application/json".to_owned());
     }
     if fetched.etag.as_deref() != Some(&format!("\"{}\"", sha256_hex(body))) {
@@ -377,7 +403,11 @@ fn credential_independent(
     input: &PeersInput<'_>,
     url: &Url,
     baseline: &Fetched,
+    cap: usize,
 ) -> Result<Value, String> {
+    if baseline.body.len() > cap {
+        return Err(format!("baseline response exceeds {cap} bytes"));
+    }
     let get = || input.client.get(url.clone());
     let mut with_query = url.clone();
     with_query.set_query(Some("after=1&credential=none"));
@@ -413,7 +443,10 @@ fn credential_independent(
     }
     let mut sent = Vec::new();
     for (name, request) in variants {
-        let fetched = send(request)?;
+        let fetched = send_capped(request, cap)?;
+        if fetched.body.len() > cap {
+            return Err(format!("{name}: response exceeds {cap} bytes"));
+        }
         if fetched.status != StatusCode::OK
             || fetched.body != baseline.body
             || fetched.etag != baseline.etag
@@ -488,14 +521,16 @@ pub(super) fn run(input: &PeersInput<'_>, cases: &mut Vec<Case>) {
     ));
     let verified = verify(input.world, input.discovery, &key_ids, &fetched.body, now);
     verification_cases(&verified, fetched.cache.as_deref(), now, cases);
-    cases.push(match credential_independent(input, &url, &fetched) {
-        Ok(evidence) => {
-            let mut case = Case::passed(PEERS_CASES[6]);
-            case.evidence = Some(evidence);
-            case
-        }
-        Err(detail) => Case::failed(PEERS_CASES[6], detail),
-    });
+    cases.push(
+        match credential_independent(input, &url, &fetched, MAX_PEER_LIST_BYTES) {
+            Ok(evidence) => {
+                let mut case = Case::passed(PEERS_CASES[6]);
+                case.evidence = Some(evidence);
+                case
+            }
+            Err(detail) => Case::failed(PEERS_CASES[6], detail),
+        },
+    );
     cases.push(result_case(PEERS_CASES[7], methods(input.client, &url)));
 }
 

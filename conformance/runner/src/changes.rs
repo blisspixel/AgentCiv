@@ -339,12 +339,7 @@ fn pagination(ctx: &CollaborationRun<'_>, url: &Url) -> Result<(), String> {
 
 fn cursor_errors(ctx: &CollaborationRun<'_>, url: &Url) -> Result<(), String> {
     let unauthenticated = get(ctx, url, None, None)?;
-    if unauthenticated.status() != StatusCode::UNAUTHORIZED {
-        return Err(format!(
-            "unauthenticated change read returned {}",
-            unauthenticated.status()
-        ));
-    }
+    check_auth_response(unauthenticated)?;
     for after in ["", "conformance-unknown-change-cursor"] {
         expect_problem(
             get(ctx, url, Some(ctx.writer.token), Some(after))?,

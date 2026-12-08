@@ -111,6 +111,31 @@ pub struct SigningSeeds {
     hybrid: Option<([u8; 32], [u8; 32])>,
 }
 
+impl Drop for SigningSeeds {
+    fn drop(&mut self) {
+        fn clear_seed(buf: &mut [u8; 32]) {
+            for byte in buf.iter_mut() {
+                // SAFETY: `byte` is a valid, aligned mutable reference into `self`.
+                unsafe {
+                    std::ptr::write_volatile(byte, 0);
+                }
+            }
+        }
+        clear_seed(&mut self.ed25519);
+        if let Some(ref mut seed) = self.ml_dsa_65 {
+            clear_seed(seed);
+        }
+        if let Some(ref mut seed) = self.expired_ed25519 {
+            clear_seed(seed);
+        }
+        if let Some((ref mut ml_dsa, ref mut ed25519)) = self.hybrid {
+            clear_seed(ml_dsa);
+            clear_seed(ed25519);
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl fmt::Debug for SigningSeeds {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -156,7 +181,7 @@ impl SigningSeeds {
     /// to the writer. This enables the `signature.hybrid_*` cases.
     pub fn with_hybrid(mut self, key: &str) -> Result<Self, String> {
         let key = key.trim();
-        if key.len() != 128 {
+        if key.len() != 128 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("an ed25519+ml-dsa-65 key must be 128 hexadecimal characters".to_owned());
         }
         let ml_dsa = parse_seed(&key[..64])?;
@@ -472,6 +497,9 @@ pub(super) fn run(input: &SignatureInput<'_>, cases: &mut Vec<Case>) {
             .unwrap_or(0)
             .to_be_bytes(),
     );
+    if let Ok(os_nonce) = agentciv_archive::request_signing::fresh_nonce() {
+        entropy_input.extend_from_slice(os_nonce.as_bytes());
+    }
     let run = Run {
         client: input.client,
         world_id: input.world["id"].as_str().unwrap_or_default(),
@@ -556,37 +584,6 @@ fn check_discovery(
     Ok((origin.to_owned(), skew))
 }
 
-/// Scheme names from every `WWW-Authenticate` value, lowercased.
-fn challenge_schemes(response: &Response) -> Vec<String> {
-    let mut schemes = Vec::new();
-    for value in response.headers().get_all(WWW_AUTHENTICATE) {
-        let Ok(text) = value.to_str() else {
-            continue;
-        };
-        let mut quoted = false;
-        let mut start = 0;
-        let mut pieces = Vec::new();
-        for (index, character) in text.char_indices() {
-            match character {
-                '"' => quoted = !quoted,
-                ',' if !quoted => {
-                    pieces.push(&text[start..index]);
-                    start = index + 1;
-                }
-                _ => {}
-            }
-        }
-        pieces.push(&text[start..]);
-        for piece in pieces {
-            let token = piece.trim().split(' ').next().unwrap_or_default();
-            if !token.is_empty() && !token.contains('=') {
-                schemes.push(token.to_ascii_lowercase());
-            }
-        }
-    }
-    schemes
-}
-
 fn read_raw_body(response: Response) -> Result<(Option<String>, Vec<u8>), String> {
     let media_type = response
         .headers()
@@ -620,11 +617,13 @@ fn expect_signed_401(response: Response) -> Result<Vec<u8>, String> {
         return Err("401 does not carry both Bearer and AgentCiv-Sig challenges".to_owned());
     }
     let (media_type, body) = read_raw_body(response)?;
-    if media_type.as_deref() != Some("application/problem+json") {
+    if !media_type
+        .as_deref()
+        .is_some_and(|media| media.eq_ignore_ascii_case("application/problem+json"))
+    {
         return Err("expected Content-Type: application/problem+json".to_owned());
     }
-    let problem: Value =
-        serde_json::from_slice(&body).map_err(|error| format!("invalid JSON response: {error}"))?;
+    let problem = parse_json_unique_bytes(&body)?;
     validate(PROBLEM_SCHEMA, &problem)?;
     if problem["status"] != 401 || problem["code"] != "authentication_required" {
         return Err("problem status or code does not match authentication failure".to_owned());
@@ -669,15 +668,6 @@ pub(super) fn signed_get(
         .as_str()
         .ok_or("signature canonical_origin is missing")?;
     let key = seeds.keys()[0];
-    let mut entropy = seeds.ed25519.to_vec();
-    entropy.extend_from_slice(&std::process::id().to_be_bytes());
-    entropy.extend_from_slice(
-        &SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or(0)
-            .to_be_bytes(),
-    );
     let draft = Draft {
         key,
         alg: key.alg.tag(),
@@ -687,7 +677,8 @@ pub(super) fn signed_get(
         body: b"",
         ts: now_unix(),
     };
-    let nonce = hex(&Sha256::digest(&entropy)[..16]);
+    let nonce = agentciv_archive::request_signing::fresh_nonce()
+        .map_err(|error| format!("failed to generate request nonce: {error}"))?;
     Ok(signed_headers(origin, &draft, nonce)?.0)
 }
 
@@ -1311,27 +1302,9 @@ fn preimage_of(origin: &str, draft: &Draft<'_>, headers: &Headers) -> Vec<u8> {
     .to_bytes()
 }
 
-/// Decode standard padded base64 produced by [`b64`].
+/// Decode canonical standard padded base64 produced by [`b64`].
 fn b64_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    for chunk in text.as_bytes().chunks(4) {
-        let mut value = 0_u32;
-        let mut padding = 0;
-        for byte in chunk {
-            value <<= 6;
-            if *byte == b'=' {
-                padding += 1;
-            } else {
-                value |= u32::try_from(ALPHABET.iter().position(|item| item == byte)?).ok()?;
-            }
-        }
-        let bytes = value.to_be_bytes();
-        out.extend_from_slice(&bytes[1..4 - padding]);
-    }
-    Some(out)
+    agentciv_archive::seal::decode_base64_canonical(text).ok()
 }
 
 struct Recorded {
