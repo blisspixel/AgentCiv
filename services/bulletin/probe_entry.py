@@ -23,7 +23,8 @@ from urllib.request import AbstractHTTPHandler, HTTPRedirectHandler, HTTPSHandle
 
 MAX_INTERFACES = 24
 MAX_PATHS = 30
-MAX_REQUESTS = 64
+# Two bootstrap /agent.json fetches plus, per client, every path, one HEAD, and four Accept checks.
+MAX_REQUESTS = 2 + 2 * (MAX_PATHS + 5)
 MAX_SECONDS = 120
 MISSING_PATH = "/.agentciv-entry-probe-missing"
 PUBLIC_PATHS = ("/", "/robots.txt", "/.well-known/agentciv-services", "/llms.txt", "/api/board/info", MISSING_PATH)
@@ -79,15 +80,27 @@ class Observation:
 
 
 def origin_value(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or not value.isascii()
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value)
+        or "\\" in value
+        or "@" in value
+    ):
+        raise ValueError("origin must be HTTPS or loopback HTTP, without credentials, path, query, or fragment")
     parsed = urlsplit(value)
     if (parsed.scheme not in ("http", "https") or not parsed.hostname
             or parsed.username is not None or parsed.password is not None
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment
             or (parsed.scheme == "http" and parsed.hostname not in ("127.0.0.1", "localhost", "::1"))):
         raise ValueError("origin must be HTTPS or loopback HTTP, without credentials, path, query, or fragment")
-    # Accessing port also rejects malformed or out-of-range ports before any GET.
-    _ = parsed.port
-    return value.rstrip("/")
+    port = parsed.port
+    if port is not None and port == 0:
+        raise ValueError("origin port must be between 1 and 65535")
+    host = parsed.hostname.lower()
+    host_part = f"[{host}]" if ":" in host else host
+    return f"{parsed.scheme}://{host_part}" if port is None else f"{parsed.scheme}://{host_part}:{port}"
 
 
 def expected_body(path: str, data: bytes) -> bool:
@@ -146,12 +159,20 @@ def descriptor_paths(data: bytes) -> list[str]:
             raise ValueError("invalid conversation probe")
         values.append(conversation["probe_path"])
     for value in values:
-        if not isinstance(value, str) or len(value) > 2048 or any(ord(char) < 33 or ord(char) == 127 for char in value):
+        if (
+            not isinstance(value, str)
+            or not value.isascii()
+            or len(value) > 2048
+            or any(ord(char) < 33 or ord(char) == 127 for char in value)
+        ):
             raise ValueError("invalid read path")
         parsed = urlsplit(value)
+        segments = parsed.path.split("/")
+        normalized_path = parsed.path.rstrip("/") or "/"
         if (not value.startswith("/") or value.startswith("//") or "\\" in value
+            or "//" in parsed.path or "." in segments or ".." in segments
             or parsed.scheme or parsed.netloc or parsed.fragment or "{" in value or "}" in value
-            or parsed.path in ("/board/publish", "/theme") or "%" in parsed.path):
+            or normalized_path in ("/board/publish", "/theme") or "%" in parsed.path):
             raise ValueError("invalid read path")
         paths.append(value)
     return list(dict.fromkeys(paths))
@@ -184,7 +205,18 @@ def probe(origin: str) -> list[Observation]:
                 response = refusal
             with response:
                 result.status = response.status
-                result.headers = {name: response.headers[name] for name in ("Content-Type", "Server", "CF-Ray", "CF-Mitigated", "Vary", "Cache-Control") if name in response.headers}
+                vary_values = response.headers.get_all("Vary") or []
+                vary_tokens = {
+                    token.strip().lower()
+                    for header_value in vary_values
+                    for token in header_value.split(",")
+                    if token.strip()
+                }
+                result.headers = {
+                    name: (", ".join(vary_values) if name == "Vary" else response.headers[name])
+                    for name in ("Content-Type", "Server", "CF-Ray", "CF-Mitigated", "Vary", "Cache-Control")
+                    if name in response.headers
+                }
                 chunks = bytearray()
                 while len(chunks) <= MAX_BYTES:
                     if time.monotonic() >= deadline:
@@ -198,18 +230,38 @@ def probe(origin: str) -> list[Observation]:
                 result.truncated = len(data) > MAX_BYTES
                 result.body_sha256 = hashlib.sha256(data).hexdigest()
                 result.body_text = data.decode("utf-8", errors="replace")
+                has_content_type = "Content-Type" in response.headers
                 if method == "HEAD":
-                    result.passed = result.status == 200 and not data and (accept is None or response.headers.get_content_type() == accept)
+                    result.passed = (
+                        result.status == 200
+                        and not data
+                        and (
+                            accept is None
+                            or (
+                                has_content_type
+                                and response.headers.get_content_type() == accept
+                                and "accept" in vary_tokens
+                            )
+                        )
+                    )
                 elif accept is not None:
-                    result.passed = (result.status == 200 and not result.truncated
-                                     and response.headers.get_content_type() == accept
-                                     and "accept" in response.headers.get("Vary", "").lower()
-                                     and expected_body("/llms.txt", data))
+                    result.passed = (
+                        result.status == 200
+                        and not result.truncated
+                        and has_content_type
+                        and response.headers.get_content_type() == accept
+                        and "accept" in vary_tokens
+                        and expected_body("/llms.txt", data)
+                    )
                 elif path == MISSING_PATH:
                     result.passed = result.status == 404 and not result.truncated
                 elif path == "/api/board/conversations/1" and result.status == 404:
                     document = json.loads(data)
-                    result.passed = isinstance(document, dict) and document.get("code") == "post_not_found"
+                    result.passed = (
+                        not result.truncated
+                        and isinstance(document, dict)
+                        and document.get("code") == "post_not_found"
+                    )
                 else:
                     result.passed = result.status == 200 and not result.truncated and expected_body(path, data)
                 if path == "/agent.json" and method == "GET" and result.passed:

@@ -1,14 +1,19 @@
 """Tests for the pure parts of the Town Square measurement script."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from services.bulletin.measure_edge import (
     attribute,
     COMPOSITE_ALG,
     cache_label,
+    command_stdout,
+    cpu_delta_us,
     cpu_ns,
     descendants,
     keys_per_algorithm,
@@ -18,6 +23,7 @@ from services.bulletin.measure_edge import (
     process_name,
     summarize,
     supported_algorithms,
+    write_output_atomic,
 )
 
 
@@ -96,6 +102,32 @@ class ProcTests(unittest.TestCase):
         self.assertEqual(process_name(11, self.proc), "workerd")
         self.assertEqual(process_name(404, self.proc), "")
         self.assertEqual(cpu_ns([11, 12, 404], self.proc), 1250)
+
+    def test_descendants_handles_pid_cycle_and_truncated_stat(self) -> None:
+        self.process(10, 11, "node", {})
+        self.process(11, 10, "workerd", {})
+        (self.proc / "99").mkdir()
+        (self.proc / "99" / "stat").write_text("99 (truncated without close", encoding="utf-8")
+        self.assertEqual(descendants(10, self.proc), [11])
+
+    def test_cpu_delta_underflow_command_stdout_and_atomic_output(self) -> None:
+        self.assertEqual(cpu_delta_us(1000, 2500), (1.5, False))
+        self.assertEqual(cpu_delta_us(2500, 1000), (0.0, True))
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(command_stdout(["missing-tool"]), "")
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("tool", 1.0)):
+            self.assertEqual(command_stdout(["slow-tool"]), "")
+        out = self.proc / "out.json"
+        write_output_atomic(out, '{"ok":true}\n')
+        self.assertEqual(out.read_text(encoding="utf-8"), '{"ok":true}\n')
+        if os.name == "posix":
+            victim = self.proc / "victim.json"
+            victim.write_text("keep", encoding="utf-8")
+            link = self.proc / "sym.json"
+            link.symlink_to(victim)
+            with self.assertRaises(ValueError):
+                write_output_atomic(link, "bad")
+            self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
 
 
 class SummaryTests(unittest.TestCase):

@@ -131,14 +131,36 @@ struct Source {
 }
 
 fn https_url(value: &str) -> Result<(), String> {
-    let url = Url::parse(value).map_err(|error| format!("invalid URL: {error}"))?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
+    if value.contains('\\')
         || value
             .chars()
             .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(
+            "listing URLs must use HTTPS without embedded credentials, backslashes, or whitespace"
+                .into(),
+        );
+    }
+    let Some(after_scheme) = value.strip_prefix("https://") else {
+        return Err(
+            "listing URLs must use HTTPS without embedded credentials or whitespace".into(),
+        );
+    };
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') {
+        return Err(
+            "listing URLs must use HTTPS without embedded credentials or whitespace".into(),
+        );
+    }
+    let url = Url::parse(value).map_err(|error| format!("invalid URL: {error}"))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || url.port() == Some(0)
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(
             "listing URLs must use HTTPS without embedded credentials or whitespace".into(),
@@ -442,9 +464,72 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
 }
 
 /// Write only static public assets. Private history, credentials, and models are not read.
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!(
+            "refusing to write through symlink: {}",
+            path.display()
+        ));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("output path has no parent: {}", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("invalid output file name: {}", path.display()))?;
+    let pid = std::process::id();
+    let mut attempt = 0u64;
+    let temp = loop {
+        let candidate = parent.join(format!(".{name}.{pid}.{attempt}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                if let Err(error) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = fs::remove_file(&candidate);
+                    return Err(error.to_string());
+                }
+                break candidate;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                attempt = attempt.saturating_add(1);
+                if attempt > 1_000 {
+                    return Err("could not allocate temporary output file".into());
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    if let Err(error) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
-    let resources = include_str!("../../../website/resources.json");
-    let library = parse_resources(resources.as_bytes())?;
+    build_with_resources(
+        directory,
+        include_bytes!("../../../website/resources.json"),
+        output,
+    )
+}
+
+fn build_with_resources(
+    directory: &Directory,
+    resources_bytes: &[u8],
+    output: &Path,
+) -> Result<(), String> {
+    let resources =
+        std::str::from_utf8(resources_bytes).map_err(|_| "resources catalog must be UTF-8")?;
+    let library = parse_resources(resources_bytes)?;
     fs::create_dir_all(output).map_err(|error| error.to_string())?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;
     let html = render(directory);
@@ -456,7 +541,7 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
     let guides = pages::resources(&library);
     let build_utc = markdown::current_build_utc()?;
     let lastmod = &build_utc[..10];
-    let metadata = markdown::current_metadata()?;
+    let metadata = markdown::current_metadata_for(&build_utc)?;
     let world_intro = render_directory(
         directory,
         &pages::fill(
@@ -499,11 +584,10 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
         ),
         ("problems", problems::render_index_markdown()),
     ] {
-        fs::write(
-            output.join(format!("{name}.md")),
-            format!("{metadata}{content}"),
-        )
-        .map_err(|error| error.to_string())?;
+        write_file_atomic(
+            &output.join(format!("{name}.md")),
+            format!("{metadata}{content}").as_bytes(),
+        )?;
     }
     let mut sitemap = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">",
@@ -570,42 +654,41 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
         ("sitemap.xml", sitemap.as_str()),
         ("404.html", include_str!("../../../website/404.html")),
     ] {
-        fs::write(output.join(name), value).map_err(|error| error.to_string())?;
+        write_file_atomic(&output.join(name), value.as_bytes())?;
     }
-    fs::write(
-        output.join("preview.png"),
+    write_file_atomic(
+        &output.join("preview.png"),
         include_bytes!("../../../website/preview.png"),
-    )
-    .map_err(|error| error.to_string())?;
+    )?;
     fs::create_dir_all(output.join("problems")).map_err(|error| error.to_string())?;
-    fs::write(output.join("problems/index.html"), problems::render_index())
-        .map_err(|error| error.to_string())?;
+    write_file_atomic(
+        &output.join("problems/index.html"),
+        problems::render_index().as_bytes(),
+    )?;
     for doc in problems::ALL {
-        fs::write(
-            output.join(format!("problems/{}.html", doc.code)),
-            problems::render_problem(doc),
-        )
-        .map_err(|error| error.to_string())?;
-        fs::write(
-            output.join(format!("problems/{}.md", doc.code)),
-            format!("{metadata}{}", problems::render_problem_markdown(doc)),
-        )
-        .map_err(|error| error.to_string())?;
+        write_file_atomic(
+            &output.join(format!("problems/{}.html", doc.code)),
+            problems::render_problem(doc).as_bytes(),
+        )?;
+        write_file_atomic(
+            &output.join(format!("problems/{}.md", doc.code)),
+            format!("{metadata}{}", problems::render_problem_markdown(doc)).as_bytes(),
+        )?;
     }
     fs::create_dir_all(output.join(".well-known")).map_err(|error| error.to_string())?;
-    fs::write(
-        output.join(".well-known/agentciv-services"),
-        include_str!("../../../website/agent.json"),
-    )
-    .map_err(|error| error.to_string())?;
-    fs::write(output.join(".well-known/api-catalog"), api_catalog_json()?)
-        .map_err(|error| error.to_string())?;
+    write_file_atomic(
+        &output.join(".well-known/agentciv-services"),
+        include_bytes!("../../../website/agent.json"),
+    )?;
+    write_file_atomic(
+        &output.join(".well-known/api-catalog"),
+        api_catalog_json()?.as_bytes(),
+    )?;
     fs::create_dir_all(output.join("schemas/0.1-draft")).map_err(|error| error.to_string())?;
-    fs::write(
-        output.join("schemas/0.1-draft/message.schema.json"),
-        include_str!("../../../schemas/message.schema.json"),
-    )
-    .map_err(|error| error.to_string())?;
+    write_file_atomic(
+        &output.join("schemas/0.1-draft/message.schema.json"),
+        include_bytes!("../../../schemas/message.schema.json"),
+    )?;
     Ok(())
 }
 
@@ -694,13 +777,36 @@ fn api_catalog_json() -> Result<String, String> {
     Ok(rendered)
 }
 
-fn read_catalog(reader: impl Read) -> Result<Directory, String> {
+const MAX_CONFIG_BYTES: usize = 8 * 1024;
+
+fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
-        .take((MAX_CATALOG_BYTES + 1) as u64)
+        .take((limit + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+fn read_catalog(reader: impl Read) -> Result<Directory, String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
     parse(&bytes)
+}
+
+fn read_resources(reader: impl Read) -> Result<(Vec<u8>, Library), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let library = parse_resources(&bytes)?;
+    Ok((bytes, library))
+}
+
+fn read_config(reader: impl Read) -> Result<String, String> {
+    let bytes = read_bounded(reader, MAX_CONFIG_BYTES)
+        .map_err(|_| "bulletin source configuration could not be read".to_owned())?;
+    if bytes.len() > MAX_CONFIG_BYTES {
+        return Err("bulletin source configuration exceeds its byte limit".to_owned());
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| "bulletin source configuration could not be read".to_owned())
 }
 
 /// Run the bounded check, static build, or prebuilt package without network requests.
@@ -730,12 +836,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
     }
     let input = fs::File::open(&input).map_err(|error| error.to_string())?;
     let directory = read_catalog(input)?;
-    let resources =
-        fs::read(format!("{ROOT}/resources.json")).map_err(|error| error.to_string())?;
-    let library = parse_resources(&resources)?;
+    let resources_file =
+        fs::File::open(format!("{ROOT}/resources.json")).map_err(|error| error.to_string())?;
+    let (resources_bytes, library) = read_resources(resources_file)?;
     let service = Path::new(ROOT).join("../services/bulletin");
-    let source_config = fs::read_to_string(service.join("wrangler.toml"))
+    let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
+    let source_config = read_config(config_file)?;
     checked_prebuilt_config(&source_config)?;
     if let Some(output) = output {
         if command == "package" {
@@ -747,7 +854,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
             )?;
             Ok(format!("Prebuilt website and Worker packaged in {output}"))
         } else {
-            build(&directory, Path::new(output))?;
+            build_with_resources(&directory, &resources_bytes, Path::new(output))?;
             Ok(format!("Static directory built in {output}"))
         }
     } else {
@@ -808,5 +915,45 @@ mod tests {
         assert!(date("2026-01-01"));
         assert!(!date("+026-+1-+1"));
         assert!(!date("2026-+1-+1"));
+    }
+
+    #[test]
+    fn https_url_rejects_empty_userinfo_backslashes_and_port_zero() {
+        for bad in [
+            "https://@example.org",
+            "https://:@example.org",
+            "https://evil.com\\@agentciv.io",
+            "https://example.org:0",
+            "https://example.org/?x=\\",
+        ] {
+            assert!(https_url(bad).is_err(), "{bad}");
+        }
+        assert!(https_url("https://example.org/path?x=1").is_ok());
+    }
+
+    #[test]
+    fn bounded_resources_and_config_readers_stop_at_limit() {
+        let mut oversized = OversizedInput { received: 0 };
+        assert!(read_resources(&mut oversized).is_err());
+        assert_eq!(oversized.received, MAX_CATALOG_BYTES + 1);
+
+        let oversized_cfg = vec![b'a'; MAX_CONFIG_BYTES + 10];
+        assert!(read_config(oversized_cfg.as_slice()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_build_refuses_preexisting_symlink_without_touching_target() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let victim = temp.path().join("victim.txt");
+        fs::write(&victim, "keep-me").unwrap();
+        let out = temp.path().join("site");
+        fs::create_dir(&out).unwrap();
+        symlink(&victim, out.join("index.html")).unwrap();
+        let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+        let err = build(&directory, &out).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep-me");
     }
 }
