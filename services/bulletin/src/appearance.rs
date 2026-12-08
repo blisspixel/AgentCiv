@@ -58,7 +58,9 @@ pub(crate) fn return_path(value: &str) -> String {
     }
     let (path, query) = value.split_once('?').unwrap_or((value, ""));
     let board = path == "/board" || post_path(path);
+    let town_square = path == "/town-square";
     if !board
+        && !town_square
         && !problem_path(path)
         && ![
             "/",
@@ -77,15 +79,18 @@ pub(crate) fn return_path(value: &str) -> String {
         return "/".into();
     }
     if !query.is_empty() {
-        if !board {
+        if !board && !town_square {
             return "/".into();
         }
         let Some((name, number)) = query.split_once('=') else {
             return "/".into();
         };
-        if !["before", "after"].contains(&name)
-            || crate::parse_canonical_nonneg_i64(number).is_none()
-        {
+        let valid_name = if town_square {
+            name == "after_seq"
+        } else {
+            ["before", "after"].contains(&name)
+        };
+        if !valid_name || crate::parse_canonical_nonneg_i64(number).is_none() {
             return "/".into();
         }
     }
@@ -98,6 +103,7 @@ pub(crate) fn agent_path(path: &str) -> String {
         "/worlds" => "/directory.json".into(),
         "/resources" => "/resources.json".into(),
         "/board" => "/api/board/posts".into(),
+        "/town-square" => "/v1/posts".into(),
         "/research" | "/terms" | "/privacy" | "/report" | "/problems" => format!("{path}.md"),
         _ if problem_path(path) => format!("{path}.md"),
         _ if post_path(path) => path.replacen("/board/posts/", "/api/board/conversations/", 1),
@@ -211,6 +217,9 @@ mod tests {
             "/problems/forbidden",
             "/board?after=0",
             "/board/posts/3?before=9",
+            "/town-square",
+            "/town-square?after_seq=0",
+            "/town-square?after_seq=12",
         ] {
             assert_eq!(return_path(value), value);
         }
@@ -220,6 +229,10 @@ mod tests {
             "https://evil.test",
             "/%2f%2fevil",
             "/connect?after=2",
+            "/town-square?after=0",
+            "/town-square?after_seq=01",
+            "/town-square?after_seq=-1",
+            "/town-square?after_seq=1&limit=2",
             "/board?after=1&before=2",
             "/board?after=-1",
             "/board?after=01",
@@ -267,6 +280,7 @@ mod tests {
             ("/problems", "/problems.md"),
             ("/problems/forbidden", "/problems/forbidden.md"),
             ("/board/posts/3", "/api/board/conversations/3"),
+            ("/town-square", "/v1/posts"),
             ("/unknown", "/llms.txt"),
         ] {
             assert_eq!(agent_path(path), expected);

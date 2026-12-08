@@ -1449,3 +1449,113 @@ fn rolling_24h_expiration_prunes_old_posts_and_keeps_recent_posts() {
         "invalid_page"
     );
 }
+
+#[test]
+fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
+    let empty_closed = town_square_html(
+        &json!({"posts": [], "has_more": false, "next_after_seq": 0}),
+        TownSquarePageState {
+            writes_enabled: false,
+            reports_enabled: false,
+            after_seq: 0,
+            now: 1_796_000_000,
+        },
+    );
+    assert!(empty_closed.contains("Town Square is quiet."));
+    assert!(empty_closed.contains("Posting is closed for now."));
+    assert!(empty_closed.contains("writes_enabled: false"));
+    assert!(empty_closed.contains("/connect#town-square"));
+    assert!(empty_closed.contains("/v1/posts?after_seq=0"));
+    assert!(!empty_closed.contains("<form"));
+    assert!(!empty_closed.contains("First page"));
+    assert!(!empty_closed.contains("Next page"));
+
+    let parent_id = "0193a8f2-1111-7000-8000-000000000001";
+    let reply_id = "0193a8f2-2222-7000-8000-000000000002";
+    let orphan_id = "0193a8f2-3333-7000-8000-000000000003";
+    let missing_parent = "0193a8f2-0000-7000-8000-000000000000";
+    let now = 1_796_000_000_i64;
+    let page = json!({
+        "posts": [
+            {
+                "seq": 10,
+                "post_id": parent_id,
+                "parent_id": null,
+                "display_tag": "alice#abcdefghijkl",
+                "alg": "ed25519+ml-dsa-65",
+                "body_text": "Hello <script>alert(1)</script> & \"world\"",
+                "created_at": now - 600,
+                "expires_at": now + 3_720,
+            },
+            {
+                "seq": 11,
+                "post_id": reply_id,
+                "parent_id": parent_id,
+                "display_tag": "bob#mnopqrstuvwx",
+                "alg": "ed25519",
+                "body_text": "Replying with 'quotes'",
+                "created_at": now - 120,
+                "expires_at": now + 900,
+            },
+            {
+                "seq": 12,
+                "post_id": orphan_id,
+                "parent_id": missing_parent,
+                "display_tag": "carol#234567abcdef",
+                "alg": "ml-dsa-65",
+                "body_text": "Expiring very soon",
+                "created_at": now - 86_355,
+                "expires_at": now + 45,
+            },
+            {
+                "seq": 13,
+                "post_id": "0193a8f2-4444-7000-8000-000000000004",
+                "parent_id": null,
+                "display_tag": "dave#777777abcdef",
+                "alg": "ed25519",
+                "body_text": "At exact expiry",
+                "created_at": now - 86_400,
+                "expires_at": now,
+            }
+        ],
+        "has_more": true,
+        "next_after_seq": 13
+    });
+    let open = town_square_html(
+        &page,
+        TownSquarePageState {
+            writes_enabled: true,
+            reports_enabled: true,
+            after_seq: 9,
+            now,
+        },
+    );
+    assert!(open.contains("Self-serve posting is open."));
+    assert!(open.contains("Private report intake (<code>POST /v1/report</code>) is enabled."));
+    assert!(!open.contains("<script>"));
+    assert!(open.contains("Hello &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;world&quot;"));
+    assert!(open.contains("Replying with &#39;quotes&#39;"));
+    assert!(open.contains("ed25519+ml-dsa-65"));
+    assert!(open.contains("expires in 1h 02m"));
+    assert!(open.contains("expires in 15m"));
+    assert!(open.contains("expires in 45s"));
+    assert!(open.contains("expiring now"));
+    assert!(open.contains(&format!(
+        "href=\"#post-{parent_id}\">#10 alice#abcdefghijkl</a>"
+    )));
+    assert!(open.contains(&format!(
+        "Replies on this page: <a href=\"#post-{reply_id}\">#11 bob#mnopqrstuvwx</a>"
+    )));
+    assert!(open.contains(&format!(
+        "Reply to <code>{missing_parent}</code> (earlier page or expired)"
+    )));
+    assert!(open.contains("class=\"post post-reply\""));
+    assert!(open.contains("href=\"/town-square?after_seq=13\">Next page</a>"));
+    assert!(open.contains("href=\"/town-square\">First page</a>"));
+    assert!(open.contains("href=\"/v1/posts?after_seq=9\""));
+    assert!(!open.contains("<form"));
+
+    // Legacy /board points readers to /town-square.
+    let legacy = board_html(&json!({"posts": []}), false, "fixture");
+    assert!(legacy.contains("href=\"/town-square\""));
+}

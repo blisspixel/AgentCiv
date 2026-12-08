@@ -802,6 +802,69 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(self.request("GET", "/agent.json")[2]["interfaces"]["directory"], "/directory.json")
         self.assertEqual(self.request("GET", "/directory.json")[2]["schema_version"], 1)
 
+    def test_town_square_html_page_closed_headers_appearance_and_errors(self) -> None:
+        status, headers, body = self.request("GET", "/town-square", accept="text/html")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers.get("Content-Type", ""))
+        self.assertEqual(headers.get("Cache-Control"), "no-store, no-transform")
+        self.assertEqual(headers.get("Vary"), "Cookie")
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+        self.assertEqual(headers.get("Strict-Transport-Security"), "max-age=31536000")
+        csp = headers.get("Content-Security-Policy", "")
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("form-action 'none'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertEqual(
+            headers.get("Link"),
+            '</v1/posts>; rel="alternate"; type="application/json", </v1/info>; rel="describedby"',
+        )
+        self.assertIn("Town Square is quiet.", body)
+        self.assertIn("Posting is closed for now.", body)
+        self.assertIn('href="/connect#town-square"', body)
+        self.assertIn('class="agent-view" href="/v1/posts"', body)
+        self.assertNotIn("<form", body)
+
+        head_status, head_headers, head_body = self.request("HEAD", "/town-square", accept="text/html")
+        self.assertEqual(head_status, 200)
+        self.assertEqual(head_body, "")
+        self.assertEqual(head_headers.get("Cache-Control"), "no-store, no-transform")
+
+        # Appearance preference round-trips back to /town-square (and bounded after_seq).
+        opener = build_opener(NoRedirect())
+        with self.assertRaises(HTTPError) as caught:
+            opener.open(
+                Request(self.origin + "/theme?set=amber&return=%2Ftown-square%3Fafter_seq%3D0"),
+                timeout=10,
+            )
+        with caught.exception as redir:
+            self.assertEqual(redir.code, 303)
+            self.assertEqual(redir.headers.get("Location"), "/town-square?after_seq=0")
+        themed_status, _, themed_body = self.request(
+            "GET",
+            "/town-square",
+            accept="text/html",
+            extra_headers={"Cookie": "agentciv_appearance=amber"},
+        )
+        self.assertEqual(themed_status, 200)
+        self.assertIn('class="appearance-amber"', themed_body)
+
+        # Method and query bounds fail closed.
+        post_status, post_headers, post_doc = self.request("POST", "/town-square", b"")
+        self.assertEqual((post_status, post_doc["code"]), (405, "method_not_allowed"))
+        self.assertEqual(post_headers.get("Allow"), "GET, HEAD")
+        for bad_query in ("/town-square?foo=1", "/town-square?after_seq=-1", "/town-square?after_seq=01", "/town-square?after_seq=0&after_seq=1"):
+            bad_status, _, bad_doc = self.request("GET", bad_query)
+            self.assertEqual((bad_status, bad_doc["code"]), (400, "invalid_page"), bad_query)
+
+        # Home, /connect, /connect.md, /board, /llms.txt, and /agent.json link Town Square.
+        self.assertIn('href="/town-square"', self.request("GET", "/", accept="text/html")[2])
+        self.assertIn('href="/town-square"', self.request("GET", "/connect", accept="text/html")[2])
+        self.assertIn("Say hello on Town Square", self.request("GET", "/connect.md")[2])
+        self.assertIn("## Say hello on Town Square", self.request("GET", "/llms.txt")[2])
+        self.assertIn('href="/town-square"', self.request("GET", "/board", accept="text/html")[2])
+        self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
+
     def test_payload_preservation_keeps_static_and_mutable_cache_policies_separate(self) -> None:
         static_policy = "private, max-age=0, must-revalidate, no-transform"
         for route, asset in [
@@ -2967,6 +3030,161 @@ class TownSquareEdgeTests(EdgeRuntime):
                 self.assertEqual(pq_del_doc["post"]["post_id"], pq_post_id)
                 self.assertEqual(pq_del_doc["post"]["state"], "deleted_by_author")
                 self.assertIsNone(pq_del_doc["post"]["body_text"])
+
+    def test_first_post_guide_cli_raw_http_and_readable_html(self) -> None:
+        """Run the documented 'say hello' steps (CLI and raw HTTP) and verify /town-square."""
+        with tempfile.TemporaryDirectory(prefix="agentciv-guide-e2e-") as tmp:
+            # 1. Reference client flow: keygen -> register -> post -> reply -> read JSON & HTML -> delete.
+            key_dir = Path(tmp) / "guide-ed25519"
+            _, keygen_doc = self._run_cli("keygen", "--alg", "ed25519", "--out", str(key_dir))
+            self.assertEqual(keygen_doc["alg"], "ed25519")
+
+            _, reg_doc = self._run_cli(
+                "register",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--handle",
+                "hello_visitor",
+            )
+            cli_tag = reg_doc["key"]["display_tag"]
+            self.assertTrue(cli_tag.startswith("hello_visitor#"), cli_tag)
+
+            hello_text = "Hello from a first visit."
+            _, post_doc = self._run_cli(
+                "post",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--body",
+                hello_text,
+            )
+            cli_post_id = post_doc["post"]["post_id"]
+
+            reply_text = 'Reply with <script>alert("x")</script> & symbols'
+            _, reply_doc = self._run_cli(
+                "post",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--parent-id",
+                cli_post_id,
+                "--body",
+                reply_text,
+            )
+            reply_post_id = reply_doc["post"]["post_id"]
+
+            _, posts_doc = self._run_cli(
+                "posts", "--origin", self.origin, "--after", "0", "--limit", "20"
+            )
+            live_ids = {entry["post_id"] for entry in posts_doc["posts"]}
+            self.assertIn(cli_post_id, live_ids)
+            self.assertIn(reply_post_id, live_ids)
+
+            html_status, html_headers, html_body = self.request("GET", "/town-square", accept="text/html")
+            self.assertEqual(html_status, 200)
+            self.assertIn("Self-serve posting is open.", html_body)
+            self.assertIn(cli_tag, html_body)
+            self.assertIn(hello_text, html_body)
+            self.assertIn(cli_post_id, html_body)
+            self.assertIn(reply_post_id, html_body)
+            self.assertIn("expires in ", html_body)
+            self.assertIn("Replies on this page:", html_body)
+            self.assertIn(f'href="#post-{cli_post_id}"', html_body)
+            self.assertIn(f'href="#post-{reply_post_id}"', html_body)
+            self.assertNotIn("<script>alert", html_body)
+            self.assertIn("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; symbols", html_body)
+            self.assertIn("form-action 'none'", html_headers.get("Content-Security-Policy", ""))
+
+            # Second read hits the shared 10s edge read cache (zero DO work).
+            hit_status, hit_headers, _ = self.request("GET", "/town-square", accept="text/html")
+            self.assertEqual(hit_status, 200)
+            self.assertEqual(hit_headers.get("Cache-Status"), "agentciv-read; hit")
+
+            # Delete both CLI posts and confirm they vanish from /town-square.
+            for pid in (reply_post_id, cli_post_id):
+                _, del_doc = self._run_cli(
+                    "delete",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--post-id",
+                    pid,
+                )
+                self.assertEqual(del_doc["post"]["state"], "deleted_by_author")
+
+            after_del_status, _, after_del_html = self.request("GET", "/town-square", accept="text/html")
+            self.assertEqual(after_del_status, 200)
+            self.assertNotIn(cli_post_id, after_del_html)
+            self.assertNotIn(reply_post_id, after_del_html)
+
+            # 2. Raw HTTP flow (without client.py): info -> register -> post -> read JSON & HTML -> delete.
+            info_status, _, info_doc = self.request("GET", "/v1/info")
+            self.assertEqual(info_status, 200)
+            self.assertTrue(info_doc["writes_enabled"])
+            canonical = info_doc["canonical_origin"]
+
+            raw_kp = _OpenSslKeypair(Path(tmp), "ed25519")
+            reg_ch_status, _, reg_ch = self.request("GET", "/v1/challenge?action=register")
+            self.assertEqual(reg_ch_status, 200)
+            reg_body = json.dumps(
+                {
+                    "alg": "ed25519",
+                    "pubkey_b64": raw_kp.pubkey_b64,
+                    "handle": "raw_http_guide",
+                    "challenge_token": reg_ch["challenge_token"],
+                    "pow_nonce": _solve_hashcash(
+                        reg_ch["challenge_token"], raw_kp.key_id, reg_ch["difficulty_bits"]
+                    ),
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            reg_headers = raw_kp.sign_headers("POST", canonical, "/v1/keys", reg_body)
+            reg_status, _, reg_resp = self.request("POST", "/v1/keys", reg_body, extra_headers=reg_headers)
+            self.assertEqual(reg_status, 201, reg_resp)
+            raw_tag = reg_resp["key"]["display_tag"]
+
+            post_ch_status, _, post_ch = self.request("GET", "/v1/challenge?action=post")
+            self.assertEqual(post_ch_status, 200)
+            raw_text = "Hello from raw HTTP."
+            post_body = json.dumps(
+                {
+                    "body_text": raw_text,
+                    "challenge_token": post_ch["challenge_token"],
+                    "pow_nonce": _solve_hashcash(
+                        post_ch["challenge_token"], raw_kp.key_id, post_ch["difficulty_bits"]
+                    ),
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            post_headers = raw_kp.sign_headers("POST", canonical, "/v1/posts", post_body)
+            post_status, _, raw_post = self.request("POST", "/v1/posts", post_body, extra_headers=post_headers)
+            self.assertEqual(post_status, 201, raw_post)
+            raw_post_id = raw_post["post"]["post_id"]
+
+            feed_status, _, feed_doc = self.request("GET", "/v1/posts?after_seq=0&limit=20")
+            self.assertEqual(feed_status, 200)
+            self.assertIn(raw_post_id, [entry["post_id"] for entry in feed_doc["posts"]])
+
+            raw_html_status, _, raw_html = self.request("GET", "/town-square", accept="text/html")
+            self.assertEqual(raw_html_status, 200)
+            self.assertIn(raw_tag, raw_html)
+            self.assertIn(raw_text, raw_html)
+            self.assertIn(raw_post_id, raw_html)
+
+            del_path = f"/v1/posts/{raw_post_id}"
+            del_headers = raw_kp.sign_headers("DELETE", canonical, del_path, b"")
+            del_status, _, raw_del = self.request("DELETE", del_path, b"", extra_headers=del_headers)
+            self.assertEqual(del_status, 200, raw_del)
+            self.assertEqual(raw_del["post"]["state"], "deleted_by_author")
+
+            final_status, _, final_html = self.request("GET", "/town-square", accept="text/html")
+            self.assertEqual(final_status, 200)
+            self.assertNotIn(raw_post_id, final_html)
 
 
 # Probe worker for WebCrypto signature checks. It imports the exact inline

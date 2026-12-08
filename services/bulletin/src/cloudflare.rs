@@ -1177,7 +1177,10 @@ fn quota_failure(
 fn failure(problem: Problem) -> Result<Response> {
     response(&problem.json(), problem.status)
 }
-fn html_with_status(value: String, status: u16) -> Result<Response> {
+const READONLY_HTML_CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+const FORM_HTML_CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+fn html_with_csp(value: String, status: u16, csp: &str) -> Result<Response> {
     let value = if value.contains("name=\"theme-color\"") {
         value
     } else {
@@ -1187,7 +1190,7 @@ fn html_with_status(value: String, status: u16) -> Result<Response> {
     response
         .headers_mut()
         .set("Cache-Control", "no-store, no-transform")?;
-    response.headers_mut().set("Content-Security-Policy","default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")?;
+    response.headers_mut().set("Content-Security-Policy", csp)?;
     response
         .headers_mut()
         .set("Permissions-Policy", PERMISSIONS_POLICY)?;
@@ -1201,6 +1204,12 @@ fn html_with_status(value: String, status: u16) -> Result<Response> {
         .headers_mut()
         .set("Strict-Transport-Security", STRICT_TRANSPORT)?;
     Ok(response)
+}
+fn html_with_status(value: String, status: u16) -> Result<Response> {
+    html_with_csp(value, status, FORM_HTML_CSP)
+}
+fn readonly_html(value: String) -> Result<Response> {
+    html_with_csp(value, 200, READONLY_HTML_CSP)
 }
 fn html(value: String) -> Result<Response> {
     html_with_status(value, 200)
@@ -1223,6 +1232,7 @@ async fn appearance_response(
             "Cache-Control",
             if result.status_code() >= 400
                 || target.starts_with("/board")
+                || target.starts_with("/town-square")
                 || target.starts_with("/report")
             {
                 "no-store, no-transform"
@@ -2789,6 +2799,60 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
                 .with_headers(result.headers().clone());
         }
         return Ok(result);
+    }
+    if path == "/town-square" {
+        if !matches!(request.method(), Method::Get | Method::Head) {
+            let mut result = failure(Problem::new(405, "method_not_allowed"))?;
+            result.headers_mut().set("Allow", "GET, HEAD")?;
+            return Ok(result);
+        }
+        let mut after_seq: Option<i64> = None;
+        for (name, value) in url.query_pairs() {
+            if name != "after_seq" || after_seq.is_some() {
+                return strip_head_body(failure(TownSquareError::InvalidPage.into())?, head);
+            }
+            let Some(parsed) = crate::parse_canonical_nonneg_i64(&value) else {
+                return strip_head_body(failure(TownSquareError::InvalidPage.into())?, head);
+            };
+            after_seq = Some(parsed);
+        }
+        let after_seq = after_seq.unwrap_or(0);
+        let origin = url.origin().ascii_serialization();
+        let key_path = format!(
+            "/v1/posts?after_seq={after_seq}&limit={}",
+            town_square::DEFAULT_POSTS_LIMIT
+        );
+        let mut init = worker::RequestInit::new();
+        init.with_method(Method::Get);
+        let forwarded = Request::new_with_init(&format!("{origin}{key_path}"), &init)?;
+        let mut feed_response = cached_public_read(&env, &origin, &key_path, forwarded).await?;
+        let cache_status = feed_response.headers().get("Cache-Status")?;
+        if feed_response.status_code() != 200 {
+            return strip_head_body(feed_response, head);
+        }
+        let page: Value = match feed_response.json().await {
+            Ok(page) => page,
+            Err(_) => return strip_head_body(failure(Problem::new(500, "storage_failed"))?, head),
+        };
+        let config = operating_config(&env);
+        let rendered = crate::town_square_html(
+            &page,
+            crate::TownSquarePageState {
+                writes_enabled: config.writes_enabled(),
+                reports_enabled: config.reports_enabled(),
+                after_seq,
+                now: unix_now_seconds(),
+            },
+        );
+        let mut result = readonly_html(rendered)?;
+        result.headers_mut().set(
+            "Link",
+            "</v1/posts>; rel=\"alternate\"; type=\"application/json\", </v1/info>; rel=\"describedby\"",
+        )?;
+        if let Some(status) = cache_status {
+            result.headers_mut().set("Cache-Status", &status)?;
+        }
+        return appearance_response(result, selected, &target, head).await;
     }
     let board = path == "/board"
         || path == "/board/publish"

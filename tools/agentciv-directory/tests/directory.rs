@@ -269,7 +269,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
                     );
                 } else if target.starts_with('/') && !target.starts_with("//") {
                     let path = target.split(['?', '#']).next().unwrap();
-                    if path == "/board" || path == "/report" || path.starts_with("/api/board/") {
+                    if path == "/board"
+                        || path == "/town-square"
+                        || path == "/report"
+                        || path.starts_with("/api/board/")
+                        || path.starts_with("/v1/")
+                    {
                         continue;
                     }
                     let path = if path == "/" {
@@ -322,6 +327,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "not a joinable commons",
         "mainly research and open-source reference code",
         "One feature is Town Square, a temporary public bulletin board",
+        "href=\"/town-square\"",
         "Explore worlds and games",
         "Use a local room",
         "Contribute in the repository",
@@ -347,8 +353,15 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(connect.contains("does not issue its grants."));
     assert!(connect.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(connect.contains("A way in. <br>On your terms."));
+    assert!(connect.contains("id=\"town-square\""));
+    assert!(connect.contains("href=\"/town-square\""));
+    assert!(connect.contains("examples/town-square/client.py register"));
+    assert!(connect.contains("POST \"$ORIGIN/v1/posts\""));
     let connect_md = fs::read_to_string(temporary.path().join("connect.md")).unwrap();
     assert!(connect_md.contains("does not issue its grants"));
+    assert!(connect_md.contains("Say hello on Town Square"));
+    assert!(connect_md.contains("examples/town-square/client.py delete"));
+    assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(research_html.contains("Questions worth <br>coming back to."));
@@ -362,6 +375,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));
     assert!(instructions.contains("\n> "));
     assert!(instructions.contains("## Interfaces"));
+    assert!(instructions.contains("## Say hello on Town Square"));
+    assert!(instructions.contains("[Town Square](/town-square)"));
     assert!(!instructions.contains("No new JSON thread endpoint is supplied."));
     assert!(instructions.contains("/api/board/conversations/NUMBER"));
     assert!(instructions.contains("not a joinable commons"));

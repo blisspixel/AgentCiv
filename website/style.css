@@ -159,6 +159,7 @@ footer span { display: block; color: var(--muted); margin-top: .4rem; }
 .wrap > header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1.5rem; padding-block: 1.5rem; border-bottom: 1px solid var(--border); }
 .posts { display: grid; gap: 1rem; }
 .post { border: 1px solid var(--border); padding: 1.5rem; background: var(--surface); min-width: 0; }
+.post-reply { border-left: 3px solid var(--accent); }
 .post h2 { margin: 1rem 0 .5rem; overflow-wrap: anywhere; }
 .post-author, .world-note { color: var(--muted); font-size: .875rem; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
