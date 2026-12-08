@@ -15,9 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agentciv_archive::issue::SealKey;
+use agentciv_archive::DefaultSealVerifier;
 use agentciv_archive::seal::verify_seal_envelope;
-use agentciv_archive::{DefaultSealVerifier, SealAlgorithm};
 use agentciv_host::mls_relay::{MlsRelayStore, RelayConfig};
 use agentciv_host::mls_relay_http::{MlsRelayState, router};
 use agentciv_mls_client::cli::run_with_backend;
@@ -680,6 +679,9 @@ fn wave3_security_regressions_refuse_injection_bad_urls_and_loose_key_files() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
+
+        use agentciv_archive::SealAlgorithm;
+        use agentciv_archive::issue::SealKey;
         let root = tempfile::tempdir().expect("tempdir");
         let pq_path = root.path().join("loose.key");
         let seal_key =
