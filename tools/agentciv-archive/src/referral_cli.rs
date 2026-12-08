@@ -17,6 +17,10 @@ use agentciv_archive::referral::{
     ReferralOptions, SignReferralOptions, record_seen, sign_referral,
     verify_referral_with_default_verifier,
 };
+use agentciv_archive::referral_revocation::{
+    MAX_REVOCATION_BYTES, RevocationError, RevocationOptions, SignRevocationOptions,
+    sign_referral_revocation, verify_referral_revocation_with_default_verifier,
+};
 use agentciv_archive::timestamp::parse_utc_seconds;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -30,6 +34,7 @@ struct Arguments<'a> {
     require_audience: bool,
     seen: Option<&'a str>,
     seen_out: Option<&'a str>,
+    revocations: Option<&'a str>,
 }
 
 fn is_key_id(text: &str) -> bool {
@@ -78,6 +83,9 @@ fn parse_arguments(args: &[String]) -> Result<Arguments<'_>> {
             }
             "--seen-out" if parsed.seen_out.is_none() => {
                 parsed.seen_out = Some(rest.next().ok_or(super::USAGE)?);
+            }
+            "--revocations" if parsed.revocations.is_none() => {
+                parsed.revocations = Some(rest.next().ok_or(super::USAGE)?);
             }
             flag if flag.starts_with("--") => return Err(super::USAGE),
             path if parsed.referral.is_none() => parsed.referral = Some(path),
@@ -129,12 +137,21 @@ pub fn run(args: &[String]) -> Result<(Value, bool)> {
                 .map_err(|_| invalid_ledger)
         })
         .transpose()?;
+    let invalid_revocations = ReferralError::InvalidRevocationList.code();
+    let revocations = parsed
+        .revocations
+        .map(|path| {
+            super::read_bounded(path, MAX_REVOCATION_BYTES, invalid_revocations)
+                .map_err(|_| invalid_revocations)
+        })
+        .transpose()?;
     let options = ReferralOptions {
         now,
         trusted_key_ids: &parsed.trusted_key_ids,
         audiences: &parsed.audiences,
         require_audience: parsed.require_audience,
         seen: seen.as_deref(),
+        revocations: revocations.as_deref(),
     };
     let report = match verify_referral_with_default_verifier(&referral, &options) {
         Ok(report) => report,
@@ -197,4 +214,121 @@ pub fn run_sign(args: &[String]) -> Result<(Value, bool)> {
     report["self_verified"] = json!(true);
     report["written"] = json!(out.display().to_string());
     Ok((report, true))
+}
+
+/// Run `revoke-referral DRAFT KEYFILE --out REVOCATIONS [--now TIME]`.
+pub fn run_revoke(args: &[String]) -> Result<(Value, bool)> {
+    let mut positional = Vec::new();
+    let (mut out, mut now) = (None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" if out.is_none() => out = Some(rest.next().ok_or(super::USAGE)?),
+            "--now" if now.is_none() => {
+                let text = rest.next().ok_or(super::USAGE)?;
+                now = Some(parse_utc_seconds(text).ok_or("invalid_evaluation_time")?);
+            }
+            flag if flag.starts_with("--") => return Err(super::USAGE),
+            path => positional.push(path),
+        }
+    }
+    let ([draft, key_path], Some(out)) = (positional.as_slice(), out) else {
+        return Err(super::USAGE);
+    };
+    let out = Path::new(out);
+    ensure_absent(out)?;
+    let key_text = read_key_file(Path::new(key_path))?;
+    let key = SealKey::parse_key_file(&key_text).map_err(|error| error.code())?;
+    let draft = super::read_bounded(
+        draft,
+        MAX_REVOCATION_BYTES,
+        RevocationError::TooLarge.code(),
+    )?;
+    let now = match now {
+        Some(seconds) => seconds,
+        None => super::now_seconds()?,
+    };
+    let options = SignRevocationOptions {
+        now,
+        randomness: MlDsaRandomness::Hedged,
+    };
+    let issued = sign_referral_revocation(&draft, &key, &options).map_err(|error| error.code())?;
+    write_new(out, issued.file.as_bytes(), false)?;
+    let mut report = serde_json::to_value(issued.report).map_err(|_| "serialization_failed")?;
+    report["issued"] = json!(true);
+    report["self_verified"] = json!(true);
+    report["written"] = json!(out.display().to_string());
+    Ok((report, true))
+}
+
+/// Run `verify-referral-revocations FILE --trusted-key-id HEX... [--now TIME]`.
+pub fn run_verify_revocations(args: &[String]) -> Result<(Value, bool)> {
+    let mut file_path: Option<&str> = None;
+    let mut now = None;
+    let mut trusted_key_ids = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--now" if now.is_none() => {
+                let text = rest.next().ok_or(super::USAGE)?;
+                now = Some(parse_utc_seconds(text).ok_or("invalid_evaluation_time")?);
+            }
+            "--trusted-key-id" => {
+                let text = rest.next().ok_or(super::USAGE)?;
+                if !is_key_id(text) {
+                    return Err("invalid_trusted_key_id");
+                }
+                if trusted_key_ids.len() == MAX_TRUSTED_KEY_IDS {
+                    return Err("too_many_trusted_key_ids");
+                }
+                trusted_key_ids.push(text.clone());
+            }
+            flag if flag.starts_with("--") => return Err(super::USAGE),
+            path if file_path.is_none() => file_path = Some(path),
+            _ => return Err(super::USAGE),
+        }
+    }
+    let path = file_path.ok_or(super::USAGE)?;
+    if trusted_key_ids.is_empty() {
+        return Err(RevocationError::PinRequired.code());
+    }
+    let now = match now {
+        Some(seconds) => seconds,
+        None => super::now_seconds()?,
+    };
+    let too_large = RevocationError::TooLarge.code();
+    let text = match super::read_bounded(path, MAX_REVOCATION_BYTES, too_large) {
+        Ok(text) => text,
+        Err(code) if code == too_large => {
+            return Ok((
+                json!({"valid": false, "error": too_large,
+                    "content_trust": "untrusted_peer_referral_revocation",
+                    "outside_systems": "not_granted", "access_granted": false,
+                    "identity_established": false, "authority_transferred": false,
+                    "recalls_existing_copies": false}),
+                false,
+            ));
+        }
+        Err(code) => return Err(code),
+    };
+    match verify_referral_revocation_with_default_verifier(
+        &text,
+        &RevocationOptions {
+            now,
+            trusted_key_ids: &trusted_key_ids,
+        },
+    ) {
+        Ok(report) => Ok((
+            serde_json::to_value(report).map_err(|_| "serialization_failed")?,
+            true,
+        )),
+        Err(error) => Ok((
+            json!({"valid": false, "error": error.code(),
+                "content_trust": "untrusted_peer_referral_revocation",
+                "outside_systems": "not_granted", "access_granted": false,
+                "identity_established": false, "authority_transferred": false,
+                "recalls_existing_copies": false}),
+            false,
+        )),
+    }
 }

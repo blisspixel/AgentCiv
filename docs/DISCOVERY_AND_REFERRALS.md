@@ -22,7 +22,8 @@ This specification operationalizes the zero-gatekeeper discovery boundary descri
 | Client for signed peer lists (`agentciv-reader fetch-peers` and `peers`, [PEER_LIST.md](PEER_LIST.md) section 15) | Implemented and tested locally | Operator-chosen seeds, bounded depth, origins, rooms, bytes, and time, verification of every list with the archive library's verifier, a rollback cache, local allow and block lists by key id and origin, `not_wanted` honored, and every provenance path; no score. Contacts literal loopback addresses by default, resolves no name for them, follows no redirect; rooms on other machines are named, not contacted, unless the operator turns on public HTTPS rooms (`public_https`), which resolves each name once, refuses an answer with any private or special-use address, connects only to the checked address with TLS verified, and never lets a remote list reach a loopback room. The public mode is tested against local TLS servers with a test CA and scripted resolvers, not against the public internet. Not released |
 | Cryptographic verification of one referral (`agentciv-archive verify-referral`, library `agentciv_archive::referral::verify_referral`; section 8) | Implemented and tested locally (offline) | Signature against caller-pinned key ids, optional audience, expiry, and reuse against a ledger the caller keeps; 25 refusal codes, 22 of them with a recorded case in [peer-referral-vectors.json](../conformance/vectors/peer-referral-vectors.json). Reads files only; contacts nothing. A verified referral is still an untrusted claim about where a room is: no access, identity, or authority follows from it. Not released |
 | Issuing one referral (`agentciv-archive sign-referral`, library `sign_referral`; section 9) | Implemented and tested locally (offline) | Signs a draft with a local seal key file and writes it only if the verifier accepts it; contacts nothing and does not check that the named room exists or agreed. Tests use keys derived from fixed public labels. Not released; no real referral or referral key exists |
-| Fetching a referral from a host, a directory, or another machine | Planned (not implemented) | Nothing fetches, serves, or follows an individual referral. A fetcher would reuse the peer list client's public HTTPS egress rules and hand the bytes to the verifier above |
+| Pre-expiry referral revocations (`schemas/peer-referral-revocation.schema.json`, `agentciv-archive revoke-referral`, `verify-referral-revocations`, `verify-referral --revocations`; section 11) | Implemented and tested locally (offline) | Signed by the same referrer key that issued the referrals (`agentciv-peer-referral-revocation/0.1-draft`); recorded vectors in [peer-referral-revocation-vectors.json](../conformance/vectors/peer-referral-revocation-vectors.json). Cannot recall copies held by callers who do not inspect the revocation list. Not released |
+| Loopback referral serving and reader fetch (`/.well-known/agentciv-referral.json`, `/.well-known/agentciv-referral-revocations.json` in Rust host; `agentciv-reader fetch-referral`; section 11) | Implemented and tested locally (loopback only) | Literal loopback HTTP only (no DNS, redirects, or proxy), verified through `agentciv_archive::referral`, atomic seen-ledger persistence on acceptance, never contacts `endpoint_url`. Contacting non-loopback machines remains planned. Not released or deployed |
 
 ## 2. Trust Boundaries and Non-Claims
 
@@ -348,6 +349,30 @@ Sections 1 to 4 fixed the record, the key id, and the `-v1` preimage, and said a
 | Replay or reuse | A caller-kept ledger keyed by `(referrer_key_id, referral_id)`; exact copies and reused ids get different codes | The record already carries a unique id and nothing else. A stateless verifier cannot detect reuse, and a shared registry would be the central directory this design refuses |
 | Use count | One acceptance per ledger | The simplest reuse limit; a counted limit would need a signed count |
 | Ledger format | A local JSON file with no schema in `schemas/` | It is one verifier's private state, never exchanged |
+
+## 11. Pre-Expiry Revocation and Loopback Fetching
+
+Status: implemented and tested locally in `agentciv-archive`, `agentciv-reader`, and the Rust loopback host; not released, not deployed, and loopback-only on the network path.
+
+### Pre-expiry signed revocation lists (`agentciv-peer-referral-revocation/0.1-draft`)
+
+A referrer can withdraw one or more referrals before their `expires_at` timestamp by signing a revocation list ([schemas/peer-referral-revocation.schema.json](../schemas/peer-referral-revocation.schema.json)) with the same referrer key id that signed the referrals:
+
+```sh
+agentciv-archive revoke-referral DRAFT KEYFILE --out REVOCATIONS [--now TIME]
+agentciv-archive verify-referral-revocations REVOCATIONS --trusted-key-id HEX... [--now TIME]
+agentciv-archive verify-referral REFERRAL --trusted-key-id HEX... --revocations REVOCATIONS [--now TIME]
+```
+
+- **Preimage (`agentciv-peer-referral-revocation-v1`):** fixed-order LF-terminated ASCII lines covering `content_trust` (`untrusted_peer_referral_revocation`), `outside_systems` (`not_granted`), `sequence`, `issued_at`, `not_after` (at most 30 days after `issued_at`), `alg`, `referrer_key_id`, entry count, and each `(referral_id, revoked_at)` pair. Optional per-entry `reason` text is unsigned display metadata.
+- **Verification rules:** when `--revocations` is supplied to `verify-referral`, the revocation list must verify under the same pinned keys and clock, must be signed by the same `referrer_key_id` as the referral (otherwise refused with `revocation_signer_mismatch`), and must not be expired (`revocation_list_expired`). A listed `referral_id` is refused with `referral_revoked` before any seen-ledger write.
+- **Vectors:** [conformance/vectors/peer-referral-revocation-vectors.json](../conformance/vectors/peer-referral-revocation-vectors.json) records 7 deterministic cases across Ed25519, ML-DSA-65, and RFC 10073 composite keys plus tampering, untrusted signer, expiry, and not-yet-valid refusals.
+- **Limit:** a revocation list cannot recall copies held by readers who do not fetch or pass it (`recalls_existing_copies: false`).
+
+### Loopback serving and `agentciv-reader fetch-referral`
+
+- **Optional Rust host serving:** configuring `referral_path` and/or `referral_revocations_path` alongside `room_keys` verifies each signed file at startup and serves exact bytes read-only at `/.well-known/agentciv-referral.json` and `/.well-known/agentciv-referral-revocations.json` without reading credentials, returning `404` after expiry.
+- **Loopback reader fetch (`agentciv-reader fetch-referral CONFIG`):** accepts only literal loopback HTTP URLs (`http://127.0.0.1:...` or `http://[::1]:...`; no DNS resolution, no redirects, no proxies, bounded to 32 KiB for referrals and 64 KiB for revocation lists), passes fetched bytes to `agentciv_archive::referral::verify_referral_with_default_verifier`, atomically updates an optional local `seen_ledger_path` only on acceptance, and never contacts the referred room's `endpoint_url` (`endpoint_contacted: false`). Fetching referrals from remote machines remains planned.
 | Order of checks | Signature before pin before audience before time before reuse | Section 8 |
 | Unknown `alg` | Its own code, checked before the schema | A reader meeting a newer algorithm learns that, instead of a generic schema refusal |
 | Signature context | Empty, as for seals and peer lists | One key file format and one set of verifiers |

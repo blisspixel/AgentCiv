@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use agentciv_conformance::{
-    CaseStatus, PEERS_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES, SIGNATURE_CASES,
-    WEBFINGER_CASES, run, run_extended_with_peer,
+    CHECKPOINT_SIGNED_HEAD_CASES, CaseStatus, PEERS_CASES, ROOM_KEY_HISTORY_CASES,
+    ROOM_KEY_ROTATION_CASES, SIGNATURE_CASES, WEBFINGER_CASES, run, run_extended_with_peer,
 };
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
@@ -42,6 +42,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         charter: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,
+        checkpoint_additional_keys: Vec::new(),
     }
 }
 
@@ -607,8 +608,9 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // serves no peer list, so the peer list cases are optional skips too; the peers
     // HTTP tests run them against a served list. It configures no room key, so the
     // `peers.room_key_history` case is an optional skip as well, and so are the
-    // seven `webfinger.*` cases, which the WebFinger HTTP tests and validate.py run.
-    assert_eq!(report.cases.len(), 140, "{report:?}");
+    // seven `webfinger.*` cases and four `checkpoint.signed_head_*` cases, which
+    // their dedicated HTTP tests and validate.py run.
+    assert_eq!(report.cases.len(), 144, "{report:?}");
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",
@@ -637,6 +639,7 @@ async fn public_http_covers_recording_refusal_and_restart() {
                 || ROOM_KEY_ROTATION_CASES.contains(&case.id)
                 || ROOM_KEY_HISTORY_CASES.contains(&case.id)
                 || WEBFINGER_CASES.contains(&case.id)
+                || CHECKPOINT_SIGNED_HEAD_CASES.contains(&case.id)
             {
                 case.status == CaseStatus::Skipped && !case.required
             } else {

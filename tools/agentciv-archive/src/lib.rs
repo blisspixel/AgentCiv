@@ -8,6 +8,7 @@ mod json;
 pub mod peer_list;
 pub mod peer_list_issue;
 pub mod referral;
+pub mod referral_revocation;
 pub mod release_keys;
 pub mod release_trust;
 pub mod renewal;

@@ -8,7 +8,9 @@ conformance/requirements.json text eol=lf
 conformance/requirements/*.json text eol=lf
 
 # Tests compare these files byte for byte with regenerated output.
+conformance/vectors/checkpoint-head-vectors.json text eol=lf
 conformance/vectors/memory-edit-merkle-vectors.json text eol=lf
+conformance/vectors/peer-referral-revocation-vectors.json text eol=lf
 conformance/vectors/peer-referral-vectors.json text eol=lf
 
 # Original third-party notice bytes must not be rewritten by checkout.

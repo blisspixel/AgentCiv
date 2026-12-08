@@ -224,6 +224,7 @@ impl Case {
                 audiences: &audiences,
                 require_audience: self.require_audience,
                 seen: self.seen.as_deref(),
+                revocations: None,
             },
         )
     }
@@ -558,6 +559,7 @@ fn recorded_vectors_verify_as_recorded() {
                 audiences: &audiences,
                 require_audience: options["require_audience"].as_bool().unwrap(),
                 seen: options["seen_ledger_json"].as_str(),
+                revocations: None,
             },
             &DefaultSealVerifier,
         );

@@ -36,7 +36,14 @@ HIDDEN_CASES = {
 }
 # Verified only where a world publishes checkpoints (the Rust host's members world); elsewhere
 # the runner reports them optional and skipped, and anything else is a failure.
-CHECKPOINT_CASES = {"basis.mismatch", "basis.future"}
+CHECKPOINT_CASES = {
+    "basis.mismatch",
+    "basis.future",
+    "checkpoint.signed_head_discovery",
+    "checkpoint.signed_head_verify",
+    "checkpoint.signed_head_consistency",
+    "checkpoint.signed_head_auth",
+}
 # Signed-request cases (docs/SIGNED_REQUESTS.md). Each world registers keys generated fresh
 # for that run, never the published vector keys, so both hosts must pass them. The writer
 # also holds a third, expired Ed25519 key for `signature.key_expired`, and an RFC 10073
@@ -369,6 +376,7 @@ def configure(
     directory: Path, policy: str, charter: bool = False, runner: Path | None = None,
     archive: Path | None = None, peers_lifetime_seconds: int = 86400,
     port: int | None = None, peer_origin: str | None = None,
+    signed_checkpoints: bool = False,
 ) -> tuple[Path, dict[str, str]]:
     if policy not in POLICIES:
         raise ValidationFailure("unknown visibility policy")
@@ -414,6 +422,14 @@ def configure(
         config["peers_path"] = str(directory / "peers.json")
         config["room_key_rotations_path"] = str(directory / "room-keys.json")
         config["webfinger"] = True
+        if signed_checkpoints:
+            head_key_path = directory / "checkpoint-head.key.json"
+            generated_key(archive, head_key_path, "ed25519")
+            overlap = generated_key(archive, directory / "checkpoint-overlap.key.json", "ed25519")
+            config["checkpoint_signing_key_path"] = str(head_key_path)
+            config["checkpoint_additional_keys"] = [
+                {"alg": overlap["alg"], "public_key_b64": overlap["pubkey_b64"]}
+            ]
     path = directory / "host.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     return path, environment
@@ -423,7 +439,14 @@ def run_one(
     label: str, argv_for: Callable[[Path], list[str]], runner: Path, policy: str, archive: Path,
 ) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="agentciv-validation-") as temporary:
-        config, environment = configure(Path(temporary), policy, charter=True, runner=runner, archive=archive)
+        config, environment = configure(
+            Path(temporary),
+            policy,
+            charter=True,
+            runner=runner,
+            archive=archive,
+            signed_checkpoints=(label == "rust" and policy == "members"),
+        )
         host = walk.start_host(argv_for(config))
         try:
             discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"

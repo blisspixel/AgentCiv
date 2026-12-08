@@ -1097,6 +1097,18 @@ fn run_extended_cases(
     peers::run(&peers_input, cases);
     peers::run_rotations(&peers_input, cases);
     peers::run_webfinger(&peers_input, cases);
+    checkpoint::run(
+        &checkpoint::CheckpointInput {
+            client,
+            world,
+            discovery: endpoints.discovery,
+            submit: endpoints.submit,
+            writer_principal: writer,
+            writer_token,
+            reader_token,
+        },
+        cases,
+    );
 }
 
 /// An operator event the host appends for its own configuration: `charter.changed`
@@ -2429,6 +2441,7 @@ mod basis;
 mod boundaries;
 mod changes;
 mod charter;
+mod checkpoint;
 mod collaboration_retries;
 mod concurrent_revisions;
 mod conditional_submit;
@@ -2440,6 +2453,7 @@ mod race_recovery;
 mod references;
 mod retention;
 mod signature;
+pub use checkpoint::CHECKPOINT_SIGNED_HEAD_CASES;
 pub use peers::{
     PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES,
     WEBFINGER_CASES, run_peers_expiry,

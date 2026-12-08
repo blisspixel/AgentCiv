@@ -123,6 +123,32 @@ const ALG_ENUMS: &[AlgEnum] = &[
         surface: Some("Peer referrals"),
     },
     AlgEnum {
+        path: "schemas/peer-referral-revocation.schema.json",
+        pointer: &["properties", "alg", "enum"],
+        surface: Some("Peer referrals"),
+    },
+    AlgEnum {
+        path: "schemas/checkpoint-head.schema.json",
+        pointer: &["$defs", "signature", "properties", "alg", "enum"],
+        surface: Some("Signed checkpoint heads"),
+    },
+    AlgEnum {
+        path: "schemas/world.schema.json",
+        pointer: &[
+            "properties",
+            "checkpoints",
+            "properties",
+            "signed_head",
+            "properties",
+            "keys",
+            "items",
+            "properties",
+            "alg",
+            "enum",
+        ],
+        surface: Some("Signed checkpoint heads"),
+    },
+    AlgEnum {
         path: "schemas/peer-list.schema.json",
         pointer: &["$defs", "signature", "properties", "alg", "enum"],
         surface: Some("Signed peer lists (verification)"),

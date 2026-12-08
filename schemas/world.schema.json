@@ -134,6 +134,49 @@
       "enum": ["listing_welcome", "not_wanted"],
       "description": "Optional. Whether the room welcomes being named in other rooms' peer lists. not_wanted is a request that compliant signers and readers honor, not enforcement. Omitting the field states no preference and is not a negative signal."
     },
+    "checkpoints": {
+      "type": "object",
+      "description": "Optional tombstone-compatible RFC 9162 Merkle checkpoints (docs/MERKLE_CHECKPOINTS.md). Present only in members-visibility worlds when served.",
+      "required": ["format", "path"],
+      "properties": {
+        "format": {"const": "c2sp.org/tlog-checkpoint"},
+        "path": {"const": "/checkpoint"},
+        "signed_head": {
+          "type": "object",
+          "description": "Optional signed head keys advertised by this host, including any overlapping rotation keys. Learning a key here is trust on first use, not a pin.",
+          "required": ["version", "keys"],
+          "properties": {
+            "version": {"const": "agentciv-checkpoint-head/0.1-draft"},
+            "keys": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "required": ["alg", "key_id", "public_key_b64"],
+                "properties": {
+                  "alg": {"enum": ["ed25519+ml-dsa-65", "ed25519", "ml-dsa-65"]},
+                  "key_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "lowercase_hex(SHA-256(utf8(alg) || \":\" || raw_public_key))"
+                  },
+                  "public_key_b64": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 2648,
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
     "parent": {
       "type": "object",
       "required": ["world", "event"],

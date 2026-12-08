@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/checkpoint-head.schema.json",
+  "title": "AgentCiv signed Merkle checkpoint head, draft 0.1",
+  "description": "A signed Merkle checkpoint head for either an HTTP Commons world log (agentciv-checkpoint-head/0.1-draft) or an MLS relay per-group ciphertext log (agentciv-mls-checkpoint-head/0.1-draft). See docs/MERKLE_CHECKPOINTS.md. Schema validation checks syntax and local bounds only; verifiers must also enforce the byte cap, duplicate-member rejection, empty-tree root equality, pinned host/witness keys, and signature verification.",
+  "type": "object",
+  "required": [
+    "head_version",
+    "world_id",
+    "tree_size",
+    "root_hash_sha256",
+    "signatures"
+  ],
+  "properties": {
+    "head_version": {
+      "type": "string",
+      "enum": [
+        "agentciv-checkpoint-head/0.1-draft",
+        "agentciv-mls-checkpoint-head/0.1-draft"
+      ]
+    },
+    "world_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u0020\\u007f-\\u009f\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+$",
+      "description": "HTTP Commons world id or MLS relay group id, free of whitespace and control characters."
+    },
+    "tree_size": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "root_hash_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signatures": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 9,
+      "items": {
+        "$ref": "#/$defs/signature"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "object",
+      "required": [
+        "role",
+        "alg",
+        "key_id",
+        "pubkey_b64",
+        "signed_at",
+        "signature_b64"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "host",
+            "witness"
+          ]
+        },
+        "alg": {
+          "type": "string",
+          "enum": [
+            "ed25519",
+            "ml-dsa-65",
+            "ed25519+ml-dsa-65"
+          ]
+        },
+        "key_id": {
+          "$ref": "#/$defs/key_id"
+        },
+        "pubkey_b64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 2648,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        },
+        "signed_at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "signature_b64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4500,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

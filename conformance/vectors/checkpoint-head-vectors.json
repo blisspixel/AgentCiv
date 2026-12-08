@@ -1,0 +1,655 @@
+{
+  "cases": [
+    {
+      "description": "Ed25519 host-signed HTTP Commons head with exact preimage bytes",
+      "expected": {
+        "origin": "agentciv/civ:checkpoint-vectors.01",
+        "preimage_hex": "6167656e746369762d636865636b706f696e742d686561642f302e31000100000000000000196369763a636865636b706f696e742d766563746f72732e30310000000000000003ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c460000000000000014323032362d31322d30315430303a30303a30305a000000000000000765643235353139000000000000004037376131663434323732643462366231303265666134353239363938383637666435643539366265623562613335616165633631313265616261363434653463",
+        "preimage_sha256": "0c7b759ae24bca176afa590eb01d2e6460f4c6ac44f8733fbe46bac5056c41bc",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "valid-ed25519-http-commons",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "ML-DSA-65 host-signed HTTP Commons head",
+      "expected": {
+        "origin": "agentciv/civ:checkpoint-vectors.01",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ml-dsa-65",
+            "key_id": "24099206d748dc93c5919066f1f495f83ffa6026125a6c485918205d27776e89",
+            "pubkey_b64": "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",
+            "role": "host",
+            "signature_b64": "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",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "valid-ml-dsa-65-http-commons",
+      "policy": {
+        "host_key_ids": [
+          "24099206d748dc93c5919066f1f495f83ffa6026125a6c485918205d27776e89"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": "pq-seal"
+    },
+    {
+      "description": "RFC 10073 ed25519+ml-dsa-65 composite host-signed HTTP Commons head",
+      "expected": {
+        "origin": "agentciv/civ:checkpoint-vectors.01",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519+ml-dsa-65",
+            "key_id": "e45cb337d223bceba9b74ab191117028b843f6226e51b94a3c1ecd6d46753943",
+            "pubkey_b64": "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",
+            "role": "host",
+            "signature_b64": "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",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "valid-composite-http-commons",
+      "policy": {
+        "host_key_ids": [
+          "e45cb337d223bceba9b74ab191117028b843f6226e51b94a3c1ecd6d46753943"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": "pq-seal"
+    },
+    {
+      "description": "Host signature plus two pinned witness cosignatures",
+      "expected": {
+        "origin": "agentciv/civ:checkpoint-vectors.01",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          },
+          {
+            "alg": "ed25519",
+            "key_id": "24dfc570aec9e4a8cc149de400aefd03b8621521618e9d79d726c572a8479552",
+            "pubkey_b64": "w3lr3hireBLE4nwMi9D9LU5qlsqm5fxZzjzPmoh6w2Y=",
+            "role": "witness",
+            "signature_b64": "OVOuULoVzRHvYIitGPjBCi5MsLFDdJfj6s75wFWY34G9mjBZjkpg1eC3GF0TOWJmNPgwVrLqwuu7KVtmyhS3Dw==",
+            "signed_at": "2026-12-01T00:00:05Z"
+          },
+          {
+            "alg": "ed25519",
+            "key_id": "f6135f69ca33f1a098efef9d88c22b53164b75ff56cf6d55a4441e251b756d6f",
+            "pubkey_b64": "ObHNAwsIp/s2W9zSF7CKKjSyuya5RDjJceKDr2TVQxE=",
+            "role": "witness",
+            "signature_b64": "KqKzEO3DqCq2CxwHK3GgBFGNUp3Xv4Y02vLKPKfSrr52ta8GDp5HYMppAdJEJ/cgxBN0drfaHsQqAdovAw3rAw==",
+            "signed_at": "2026-12-01T00:00:10Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "valid-2-of-2-witnesses",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083215,
+        "scope": "http_commons",
+        "witness_key_ids": [
+          "24dfc570aec9e4a8cc149de400aefd03b8621521618e9d79d726c572a8479552",
+          "f6135f69ca33f1a098efef9d88c22b53164b75ff56cf6d55a4441e251b756d6f"
+        ],
+        "witness_threshold": 2,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Empty tree (tree_size 0) with exact RFC 9162 SHA-256(\"\") root",
+      "expected": {
+        "origin": "agentciv/civ:checkpoint-vectors.01",
+        "root_hash_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "eZpK6yEybzmvpToIH6sbQASKuyHF5cNsHWnaXOwX2v77v3ZSmHE4Mm9d9MzikByjhEYhwak6WnBs1KlBU5gfAg==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "valid-empty-tree",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "MLS relay per-group signed head with distinct domain separator",
+      "expected": {
+        "origin": "agentciv-mls/grp:checkpoint-vectors.01",
+        "preimage_hex": "6167656e746369762d6d6c732d636865636b706f696e742d686561642f302e31000100000000000000196772703a636865636b706f696e742d766563746f72732e30310000000000000003ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c460000000000000014323032362d31322d30315430303a30303a30305a000000000000000765643235353139000000000000004037376131663434323732643462366231303265666134353239363938383637666435643539366265623562613335616165633631313265616261363434653463",
+        "preimage_sha256": "fe075d40b2dd81bd442c778a32fb8d409a1ff3a5dd29121c565728a629fc4820",
+        "valid": true
+      },
+      "head": {
+        "head_version": "agentciv-mls-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "d50iXF4LN+BvbQCp00tHw/TcmWotRm2TA7utD5kbIejr+Hpmq6nQ8hDdx8qnbObtr3B3jxREnB2VcnTwgJNDAQ==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "id": "valid-mls-relay-scoped",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "mls_relay",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Root hash modified after signing fails cryptographic verification",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-tampered-root",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Host signature relabeled as witness fails cryptographic verification",
+      "expected": {
+        "error": "host_signature_missing",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "witness",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-role-swap",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [
+          "24dfc570aec9e4a8cc149de400aefd03b8621521618e9d79d726c572a8479552"
+        ],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "MLS relay head checked under HTTP Commons policy is refused with scope_mismatch",
+      "expected": {
+        "error": "scope_mismatch",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-mls-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "d50iXF4LN+BvbQCp00tHw/TcmWotRm2TA7utD5kbIejr+Hpmq6nQ8hDdx8qnbObtr3B3jxREnB2VcnTwgJNDAQ==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "id": "reject-scope-mismatch",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "MLS signature copied into HTTP Commons head fails domain-separated preimage verification",
+      "expected": {
+        "error": "cryptographic_verification_failed",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "d50iXF4LN+BvbQCp00tHw/TcmWotRm2TA7utD5kbIejr+Hpmq6nQ8hDdx8qnbObtr3B3jxREnB2VcnTwgJNDAQ==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "id": "reject-cross-scope-relabeled-signature",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "grp:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "tree_size 0 with non-empty root hash is refused structurally",
+      "expected": {
+        "error": "invalid_signed_head",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "G8uk/OzK6ii45C9iPQCgPHUqqS7OX+MmnWqWEHNpfX2fqnAyMFQ5yf4el9GJQCI4KzKL/fmOvHgBPtg8JsBzDw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-empty-tree-non-empty-root",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Valid signature from an unpinned host key is refused",
+      "expected": {
+        "error": "host_signature_missing",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-unpinned-host-key",
+      "policy": {
+        "host_key_ids": [
+          "3637811428e0c4528b4c205dfcc5e815c7ba126508a2541088ec49fabed496c4"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Host head with 0 witnesses fails threshold 1",
+      "expected": {
+        "error": "insufficient_witnesses",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-insufficient-witnesses",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [
+          "24dfc570aec9e4a8cc149de400aefd03b8621521618e9d79d726c572a8479552"
+        ],
+        "witness_threshold": 1,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Repeated key_id in signatures is refused",
+      "expected": {
+        "error": "duplicate_signer",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          },
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-duplicate-signer",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Host signature older than max_age_seconds is refused",
+      "expected": {
+        "error": "stale_head",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-stale-head",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083800,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Host signature more than 300s ahead of caller clock is refused",
+      "expected": {
+        "error": "signed_in_future",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-future-head",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796082899,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "requires_feature": null
+    },
+    {
+      "description": "Head signed for one world fails policy expecting another",
+      "expected": {
+        "error": "world_mismatch",
+        "valid": false
+      },
+      "head": {
+        "head_version": "agentciv-checkpoint-head/0.1-draft",
+        "root_hash_sha256": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+        "signatures": [
+          {
+            "alg": "ed25519",
+            "key_id": "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c",
+            "pubkey_b64": "+s47tQNkb8LA86fxdPZao9yEsmaf62cKtCf2U+200ZU=",
+            "role": "host",
+            "signature_b64": "U1O/xiB1Q1L3WyQwvYjpkgepk4UKb61ebJehriF+tLQObqg9Com6YX5xuvsNoizVtvXGjRnEMsdKFFV4BOBEAw==",
+            "signed_at": "2026-12-01T00:00:00Z"
+          }
+        ],
+        "tree_size": 3,
+        "world_id": "civ:checkpoint-vectors.01"
+      },
+      "id": "reject-wrong-world",
+      "policy": {
+        "host_key_ids": [
+          "77a1f44272d4b6b102efa4529698867fd5d596beb5ba35aaec6112eaba644e4c"
+        ],
+        "max_age_seconds": 300,
+        "now": 1796083200,
+        "scope": "http_commons",
+        "witness_key_ids": [],
+        "witness_threshold": 0,
+        "world_id": "civ:other-world.01"
+      },
+      "requires_feature": null
+    }
+  ],
+  "note": "Deterministic test-only keys derived from fixed public labels; never real room or witness keys.",
+  "root_hash_size_3": "ac7280afd01c3e6ce838f2be4fa97bed9867f64f362d575331755d5fa0897c46",
+  "vector_version": "agentciv-checkpoint-head-vectors/0.1"
+}

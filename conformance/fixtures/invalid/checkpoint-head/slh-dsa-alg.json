@@ -1,0 +1,16 @@
+{
+  "head_version": "agentciv-checkpoint-head/0.1-draft",
+  "world_id": "civ:example-commons.01",
+  "tree_size": 3,
+  "root_hash_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "signatures": [
+    {
+      "role": "host",
+      "alg": "slh-dsa-sha2-128s",
+      "key_id": "e469e588b7ee7248b6787c6b9343436b61d4ef0c049209b19253acb9709ab82b",
+      "pubkey_b64": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+      "signed_at": "2026-12-08T00:00:00Z",
+      "signature_b64": "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA=="
+    }
+  ]
+}

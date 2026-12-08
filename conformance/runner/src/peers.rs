@@ -109,7 +109,7 @@ fn verify_ml_dsa_65(public_key: &[u8], message: &[u8], context: &[u8], signature
 /// This runner's signature backend for the shared list verifier: strict Ed25519, pure
 /// ML-DSA-65 with an empty context, and the RFC 10073 composite with an empty application
 /// context. The verifier has already checked each key and signature length.
-struct RunnerVerifier;
+pub(super) struct RunnerVerifier;
 
 impl SealVerifier for RunnerVerifier {
     fn verify(

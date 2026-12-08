@@ -1,0 +1,19 @@
+{
+  "revocation_version": "agentciv-peer-referral-revocation/0.1-draft",
+  "content_trust": "untrusted_peer_referral_revocation",
+  "outside_systems": "not_granted",
+  "sequence": 1,
+  "issued_at": "2026-12-08T00:00:00Z",
+  "not_after": "2026-12-22T00:00:00Z",
+  "revoked": [
+    {
+      "referral_id": "550e8400-e29b-41d4-a716-446655440000",
+      "revoked_at": "2026-12-08T00:00:00Z",
+      "reason": "Synthetic structural fixture; signature bytes are placeholder data."
+    }
+  ],
+  "alg": "ed25519",
+  "referrer_key_id": "e469e588b7ee7248b6787c6b9343436b61d4ef0c049209b19253acb9709ab82b",
+  "referrer_pubkey_b64": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+  "signature_b64": "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJA=="
+}
