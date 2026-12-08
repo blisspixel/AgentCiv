@@ -3,6 +3,10 @@
 # plus the optional `cryptography` package for signed requests.
 
 [tool.mypy]
+# Targets the lowest active Python version in CI's python-platforms matrix
+# (3.11..3.15; Python 3.11 security support runs until 2027-10-31 per PEP 664)
+# so stdlib code stays compatible across the supported matrix while mypy itself
+# installs at its latest release from requirements-dev.txt.
 python_version = "3.11"
 strict = true
 files = [
