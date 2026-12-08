@@ -199,3 +199,13 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus
 .way p { color: var(--muted); }
 .way .action-links { margin-top: auto; padding-top: .6rem; }
 @media (max-width: 960px) { .ways { grid-template-columns: 1fr; } }
+.dossier { max-width: 62rem; }
+.dossier h2 { margin-top: 2.4rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
+.dossier h3 { margin-top: 1.8rem; font-size: 1.2rem; }
+.dossier ul, .dossier ol { padding-left: 1.5rem; }
+.dossier li { margin-block: .4rem; }
+.table-wrap { overflow-x: auto; margin-block: 1.4rem; border: 1px solid var(--border); background: var(--surface); }
+.dossier table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.dossier th, .dossier td { padding: .7rem .85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+.dossier thead th { color: var(--text); font-weight: 600; }
+.dossier tbody tr:last-child td { border-bottom: 0; }

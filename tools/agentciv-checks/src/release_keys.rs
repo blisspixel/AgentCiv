@@ -19,7 +19,9 @@ use std::path::Path;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{CheckResult, read_json, schema_registry, validate_with_registry};
+use crate::{
+    CheckResult, parse_json_no_duplicate_keys, read_json, schema_registry, validate_with_registry,
+};
 
 const DIRECTORY: &str = "release/keys";
 const KEYSET: &str = "keyset.json";
@@ -90,6 +92,16 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     (buffer == 0).then_some(output)
+}
+
+fn expected_pubkey_len(alg: &str) -> Option<usize> {
+    match alg {
+        "ed25519" => Some(32),
+        "ml-dsa-65" => Some(1952),
+        "ed25519+ml-dsa-65" => Some(1984),
+        "slh-dsa-sha2-128s" => Some(32),
+        _ => None,
+    }
 }
 
 fn key_id(alg: &str, pubkey: &[u8]) -> String {
@@ -170,7 +182,7 @@ impl Checker<'_> {
         };
         let at = format!("{DIRECTORY}/{relative}");
         let seal: Value =
-            serde_json::from_slice(&bytes).map_err(|error| format!("{at}: {error}"))?;
+            parse_json_no_duplicate_keys(&bytes).map_err(|error| format!("{at}: {error}"))?;
         validate_with_registry(&self.seal_schema, &seal, &self.registry)
             .map_err(|error| format!("{at}: {error}"))?;
         let name = statement
@@ -197,23 +209,24 @@ impl Checker<'_> {
         Ok(true)
     }
 
-    /// Read a statement and check its schema and action.
-    fn statement(&mut self, relative: &str, action: &str) -> Result<(Vec<u8>, Value), String> {
-        let at = format!("{DIRECTORY}/{relative}");
-        // Seal files of a named statement belong to it even when the statement itself fails.
+    fn mark_statement_family_used(&mut self, relative: &str) {
         let prefix = format!("{}.", relative.strip_suffix(".json").unwrap_or(relative));
-        let files = self.files;
         self.used.extend(
-            files
+            self.files
                 .iter()
                 .filter(|file| file.starts_with(&prefix))
                 .cloned(),
         );
+    }
+
+    /// Read a statement and check its schema and action.
+    fn statement(&mut self, relative: &str, action: &str) -> Result<(Vec<u8>, Value), String> {
+        let at = format!("{DIRECTORY}/{relative}");
         let bytes = self
             .read(relative)
             .ok_or_else(|| format!("{at}: statement named by the key set is missing"))?;
         let value: Value =
-            serde_json::from_slice(&bytes).map_err(|error| format!("{at}: {error}"))?;
+            parse_json_no_duplicate_keys(&bytes).map_err(|error| format!("{at}: {error}"))?;
         validate_with_registry(&self.statement_schema, &value, &self.registry)
             .map_err(|error| format!("{at}: {error}"))?;
         if text(&value, "action") != action {
@@ -224,8 +237,22 @@ impl Checker<'_> {
 
     fn transition(&mut self, key: &Value, earlier: &[Value]) -> Result<(), String> {
         let relative = text(key, "introduced_by").to_owned();
+        let result = self.transition_inner(&relative, key, earlier);
+        if result.is_err() {
+            // Suppress secondary unused-seal noise only when the statement itself failed.
+            self.mark_statement_family_used(&relative);
+        }
+        result
+    }
+
+    fn transition_inner(
+        &mut self,
+        relative: &str,
+        key: &Value,
+        earlier: &[Value],
+    ) -> Result<(), String> {
         let at = format!("{DIRECTORY}/{relative}");
-        let (bytes, statement) = self.statement(&relative, "add")?;
+        let (bytes, statement) = self.statement(relative, "add")?;
         for field in ["name", "alg", "key_id", "pubkey_b64", "not_before"] {
             if statement["key"][field] != key[field] {
                 return Err(format!(
@@ -234,7 +261,7 @@ impl Checker<'_> {
                 ));
             }
         }
-        if !self.statement_seal(&relative, &bytes, key)? {
+        if !self.statement_seal(relative, &bytes, key)? {
             return Err(format!(
                 "{at}: missing a seal file from the new key `{}`",
                 text(key, "name")
@@ -245,7 +272,7 @@ impl Checker<'_> {
             .iter()
             .filter(|signer| text(signer, "status") != "revoked")
         {
-            introduced |= self.statement_seal(&relative, &bytes, signer)?;
+            introduced |= self.statement_seal(relative, &bytes, signer)?;
         }
         if !introduced {
             return Err(format!(
@@ -260,8 +287,21 @@ impl Checker<'_> {
         if relative.is_empty() {
             return Ok(());
         }
+        let result = self.revocation_inner(&relative, key, all);
+        if result.is_err() {
+            self.mark_statement_family_used(&relative);
+        }
+        result
+    }
+
+    fn revocation_inner(
+        &mut self,
+        relative: &str,
+        key: &Value,
+        all: &[Value],
+    ) -> Result<(), String> {
         let at = format!("{DIRECTORY}/{relative}");
-        let (bytes, statement) = self.statement(&relative, "revoke")?;
+        let (bytes, statement) = self.statement(relative, "revoke")?;
         for field in ["alg", "key_id"] {
             if statement["key"][field] != key[field] {
                 return Err(format!(
@@ -274,7 +314,7 @@ impl Checker<'_> {
         for signer in all.iter().filter(|signer| {
             signer["key_id"] == key["key_id"] || text(signer, "status") != "revoked"
         }) {
-            sealed |= self.statement_seal(&relative, &bytes, signer)?;
+            sealed |= self.statement_seal(relative, &bytes, signer)?;
         }
         if !sealed {
             return Err(format!(
@@ -324,7 +364,10 @@ pub(crate) fn check_key_directory(directory: &Path, schemas: &Path) -> CheckResu
     let schema_paths = ["release-keys", "release-key-statement", "file-seal"]
         .map(|name| schemas.join(format!("{name}.schema.json")));
     let registry = schema_registry(&schema_paths)?;
-    let keyset = match read_json(&directory.join(KEYSET)) {
+    let keyset = match fs::read(directory.join(KEYSET))
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| parse_json_no_duplicate_keys(&bytes).map_err(|error| error.to_string()))
+    {
         Ok(value) => value,
         Err(error) => {
             issues.push(format!("{DIRECTORY}/{KEYSET}: {error}"));
@@ -358,12 +401,24 @@ pub(crate) fn check_key_directory(directory: &Path, schemas: &Path) -> CheckResu
         if !names.insert(name) || !ids.insert(text(key, "key_id")) {
             issues.push(format!("{at}: duplicate name or key_id"));
         }
-        let derived =
-            decode_base64(text(key, "pubkey_b64")).map(|pubkey| key_id(text(key, "alg"), &pubkey));
-        if derived.as_deref() != Some(text(key, "key_id")) {
-            issues.push(format!(
+        let alg = text(key, "alg");
+        match decode_base64(text(key, "pubkey_b64")) {
+            Some(pubkey) => {
+                if expected_pubkey_len(alg).is_some_and(|expected| pubkey.len() != expected) {
+                    issues.push(format!(
+                        "{at}: pubkey_b64 decoded length {} does not match algorithm `{alg}`",
+                        pubkey.len()
+                    ));
+                }
+                if key_id(alg, &pubkey) != text(key, "key_id") {
+                    issues.push(format!(
+                        "{at}: key_id is not SHA-256(alg || \":\" || public key bytes)"
+                    ));
+                }
+            }
+            None => issues.push(format!(
                 "{at}: key_id is not SHA-256(alg || \":\" || public key bytes)"
-            ));
+            )),
         }
         let introduced_by = text(key, "introduced_by");
         if introduced_by == "genesis" {
@@ -401,18 +456,91 @@ pub(crate) fn check_key_directory(directory: &Path, schemas: &Path) -> CheckResu
     Ok(issues)
 }
 
-/// The lines of one top-level job in a workflow, without its `  name:` header line.
+/// The lines of one top-level job in a workflow, without its `name:` header line.
 fn job_body<'a>(workflow: &'a str, job: &str) -> Option<Vec<&'a str>> {
-    let header = format!("  {job}:");
-    let mut lines = workflow.lines().skip_while(|line| *line != header);
-    lines.next()?;
+    let mut lines = workflow.lines();
+    let mut job_indent: Option<usize> = None;
+    for line in &mut lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if indent > 0 {
+            let without_comment = trimmed.split('#').next().unwrap_or("").trim();
+            if without_comment == format!("{job}:") {
+                job_indent = Some(indent);
+                break;
+            }
+        }
+    }
+    let header_indent = job_indent?;
     Some(
         lines
             .take_while(|line| {
-                line.is_empty() || line.starts_with("    ") || line.trim_start().starts_with('#')
+                let trimmed = line.trim();
+                trimmed.is_empty()
+                    || trimmed.starts_with('#')
+                    || line.len() - line.trim_start_matches([' ', '\t']).len() > header_indent
             })
             .collect(),
     )
+}
+
+fn strip_inline_comment(raw: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (index, ch) in raw.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '#' if !in_single
+                && !in_double
+                && (index == 0 || raw[..index].ends_with(char::is_whitespace)) =>
+            {
+                return raw[..index].trim_end();
+            }
+            _ => {}
+        }
+    }
+    raw
+}
+
+fn uncommented_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for line in lines {
+        let active = strip_inline_comment(line);
+        if active.trim().is_empty() {
+            continue;
+        }
+        out.push_str(active);
+        out.push('\n');
+    }
+    out
+}
+
+fn job_is_conditional(lines: &[&str]) -> bool {
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let code = trimmed.split('#').next().unwrap_or("").trim();
+        if code == "steps:" || code.starts_with("steps:") {
+            // Once inside `steps:`, per-step `if:` conditions are allowed.
+            return false;
+        }
+        if code.starts_with("if:") || code.starts_with("\"if\":") || code.starts_with("'if':") {
+            return true;
+        }
+    }
+    false
 }
 
 /// Check that the workflows keep the release seal verification and never hold a signing key.
@@ -424,20 +552,20 @@ pub(crate) fn check_seal_workflows(root: &Path) -> CheckResult<Vec<String>> {
             "{PUBLISHED_WORKFLOW}: missing the `{SEAL_JOB}` job that verifies release manifest seals"
         )),
         Some(lines) => {
-            let body = lines.join("\n");
+            let active_body = uncommented_lines(lines.iter().copied());
             for needle in SEAL_JOB_NEEDLES {
-                if !body.contains(needle) {
+                if !active_body.contains(needle) {
                     issues.push(format!(
                         "{PUBLISHED_WORKFLOW}: the `{SEAL_JOB}` job must contain `{needle}`"
                     ));
                 }
             }
-            if lines.iter().any(|line| line.starts_with("    if:")) {
+            if job_is_conditional(&lines) {
                 issues.push(format!(
                     "{PUBLISHED_WORKFLOW}: the `{SEAL_JOB}` job must not be conditional"
                 ));
             }
-            if body.contains("continue-on-error") || body.contains("|| true") {
+            if active_body.contains("continue-on-error") || active_body.contains("|| true") {
                 issues.push(format!(
                     "{PUBLISHED_WORKFLOW}: the `{SEAL_JOB}` job must not ignore a failed step"
                 ));
@@ -458,7 +586,11 @@ pub(crate) fn check_seal_workflows(root: &Path) -> CheckResult<Vec<String>> {
         }
     }
     let ci = fs::read_to_string(root.join(CI_WORKFLOW))?;
-    if !ci.contains(CI_NEEDLE) {
+    let active_ci = uncommented_lines(ci.lines());
+    if !active_ci
+        .lines()
+        .any(|line| line.contains(CI_NEEDLE) && !line.contains("|| true"))
+    {
         issues.push(format!(
             "{CI_WORKFLOW}: must run `{CI_NEEDLE}` so statement seals in {DIRECTORY} are verified cryptographically"
         ));
@@ -900,5 +1032,67 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         assert!(check_seal_workflows(dir.path()).is_err());
+    }
+
+    #[test]
+    fn commented_seal_commands_indented_job_if_stray_seals_wrong_key_len_and_dup_keys_are_refused()
+    {
+        let release = format!("notes: see {RUNBOOK}\n");
+        let good = good_published();
+        let commented_ci = format!("      # - run: {CI_NEEDLE}\n");
+        let found = workflows(&good, &release, &commented_ci);
+        assert_eq!(found.len(), 1, "{found:?}");
+
+        let commented_published = good.replace("verify-release-keys", "# verify-release-keys");
+        let found = workflows(
+            &commented_published,
+            &release,
+            &format!("run: {CI_NEEDLE}\n"),
+        );
+        assert!(
+            found.iter().any(|i| i.contains("verify-release-keys")),
+            "{found:?}"
+        );
+
+        let indented_if = good.replace("    steps:", "      if: false\n    steps:");
+        let found = workflows(&indented_if, &release, &format!("run: {CI_NEEDLE}\n"));
+        assert!(
+            found.iter().any(|i| i.contains("must not be conditional")),
+            "{found:?}"
+        );
+
+        // Stray forged seal file sharing statement stem is rejected when statement succeeds.
+        let (dir, _) = fixture("ed25519-genesis-adds-second");
+        write(
+            dir.path(),
+            "transitions/0001-add-second-test-key.forged.seal.json",
+            "{}",
+        );
+        one_issue(dir.path(), "not named by the key set");
+
+        // Wrong decoded pubkey length (33 bytes instead of 32 for ed25519) passes schema length
+        // and matches key_id, so the decoded byte length check must catch it.
+        let (dir, _) = fixture("ed25519-genesis-adds-second");
+        let wrong_len_b64 = "A".repeat(44);
+        let wrong_len_id = key_id("ed25519", &[0u8; 33]);
+        edit(dir.path(), KEYSET, |set| {
+            set["keys"][0]["pubkey_b64"] = Value::from(wrong_len_b64);
+            set["keys"][0]["key_id"] = Value::from(wrong_len_id);
+        });
+        let found = issues(dir.path());
+        assert!(
+            found.iter().any(|i| i.contains("decoded length")),
+            "{found:?}"
+        );
+
+        // Duplicate JSON keys in keyset.json are refused.
+        let (dir, _) = fixture("ed25519-genesis-adds-second");
+        let dup = r#"{"keyset_version":"agentciv-release-keys/0.1-draft","state":"no_release_key","state":"active","keys":[]}"#;
+        write(dir.path(), KEYSET, dup);
+        let found = issues(dir.path());
+        assert!(
+            found.iter().any(|i| i.contains("duplicate JSON key")),
+            "{found:?}"
+        );
     }
 }

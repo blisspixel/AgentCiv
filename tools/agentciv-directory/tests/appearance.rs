@@ -87,7 +87,7 @@ fn generated_pages_and_marks_follow_system_appearance_without_scripts() {
         include_str!("../../../website/connect.html"),
         include_str!("../../../website/worlds.template.html"),
         include_str!("../../../website/resources.template.html"),
-        include_str!("../../../website/research.html"),
+        include_str!("../../../website/research.template.html"),
         include_str!("../../../website/terms.html"),
         include_str!("../../../website/privacy.html"),
         include_str!("../../../website/404.html"),

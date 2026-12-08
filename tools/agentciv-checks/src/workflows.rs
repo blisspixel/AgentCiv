@@ -62,15 +62,101 @@ fn unquote_yaml_scalar(raw: &str) -> &str {
 
 fn starts_block_scalar(value: &str) -> bool {
     let cleaned = strip_yaml_comment(value);
-    matches!(cleaned, "|" | "|-" | "|+" | ">" | ">-" | ">+")
+    if cleaned.is_empty() {
+        return false;
+    }
+    let first = cleaned.as_bytes()[0];
+    if first != b'|' && first != b'>' {
+        return false;
+    }
+    cleaned[1..]
+        .bytes()
+        .all(|b| matches!(b, b'-' | b'+' | b'1'..=b'9'))
+}
+
+fn unquote_yaml_key(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
 }
 
 fn parse_key_value(trimmed: &str) -> Option<(&str, &str)> {
-    let (key, rest) = trimmed.split_once(':')?;
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return None;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (index, ch) in trimmed.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            ':' if !in_single && !in_double => {
+                let rest = &trimmed[index + 1..];
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    continue;
+                }
+                let key = unquote_yaml_key(&trimmed[..index]);
+                if key.is_empty() {
+                    return None;
+                }
+                return Some((key, rest.trim()));
+            }
+            _ => {}
+        }
     }
-    Some((key.trim(), rest.trim()))
+    None
+}
+
+fn split_flow_entries(inner: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    for (index, ch) in inner.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '{' | '[' if !in_single && !in_double => depth += 1,
+            '}' | ']' if !in_single && !in_double => depth = depth.saturating_sub(1),
+            ',' if !in_single && !in_double && depth == 0 => {
+                parts.push(inner[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = inner[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn parse_flow_mapping(cleaned: &str) -> Option<Vec<(&str, &str)>> {
+    let inner = cleaned.strip_prefix('{')?.strip_suffix('}')?;
+    let mut pairs = Vec::new();
+    for part in split_flow_entries(inner) {
+        if let Some(kv) = parse_key_value(part) {
+            pairs.push(kv);
+        }
+    }
+    Some(pairs)
 }
 
 struct ConcurrencyBlock {
@@ -86,13 +172,9 @@ fn check_concurrency_inline(
     issues: &mut Vec<String>,
 ) {
     let cleaned = strip_yaml_comment(value);
-    if cleaned.starts_with('{') && cleaned.ends_with('}') {
-        let inner = &cleaned[1..cleaned.len() - 1];
+    if let Some(pairs) = parse_flow_mapping(cleaned) {
         let mut has_queue_max = false;
-        for part in inner.split(',') {
-            let Some((key, raw_val)) = parse_key_value(part.trim()) else {
-                continue;
-            };
+        for (key, raw_val) in pairs {
             if key == "cancel-in-progress" {
                 let val = unquote_yaml_scalar(raw_val);
                 if !val.eq_ignore_ascii_case("false") {
@@ -162,6 +244,18 @@ fn check_workflow_file(path: &Path) -> CheckResult<Vec<String>> {
         };
 
         if starts_block_scalar(value) {
+            if key == "concurrency" {
+                issues.push(format!(
+                    "{}:{line_number}: concurrency block must set `queue: max`",
+                    path.display()
+                ));
+            } else if key == "cancel-in-progress" {
+                issues.push(format!(
+                    "{}:{line_number}: cancel-in-progress must be false, found block scalar `{}`",
+                    path.display(),
+                    strip_yaml_comment(value)
+                ));
+            }
             block_scalar_indent = Some(indent);
             continue;
         }
@@ -221,6 +315,20 @@ struct ToolchainJob<'a> {
     first_proxy_line: Option<usize>,
 }
 
+fn line_executes_installer(command_line: &str, installer: &str) -> bool {
+    let trimmed = command_line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return false;
+    }
+    let without_comment = strip_yaml_comment(trimmed);
+    if !without_comment.contains(installer) {
+        return false;
+    }
+    // Reject obvious no-op print statements masquerading as an installer call.
+    let lower = without_comment.to_ascii_lowercase();
+    !(lower.starts_with("echo ") || lower.starts_with("printf "))
+}
+
 /// Check that a job which uses Rust runs the pinned toolchain installer first.
 ///
 /// The first command that reaches a rustup proxy in a checkout holding
@@ -230,7 +338,7 @@ struct ToolchainJob<'a> {
 /// `detected conflict`. So the installer must come before the first `cargo`,
 /// `rustc`, `pip`, `rustup target`, `rustup component`, or source install line.
 fn check_toolchain_install(path: &Path, content: &str) -> CheckResult<Vec<String>> {
-    let job_header = Regex::new(r"^  ([A-Za-z0-9_-]+):\s*$")?;
+    let job_key_pattern = Regex::new(r"^([A-Za-z0-9_-]+)$")?;
     let rust_use = Regex::new(
         r"(^|[^A-Za-z0-9_./-])(cargo|rustc)([^A-Za-z0-9_-]|$)|--from-source|rustup (target|component) ",
     )?;
@@ -239,41 +347,82 @@ fn check_toolchain_install(path: &Path, content: &str) -> CheckResult<Vec<String
 
     let mut jobs: Vec<ToolchainJob<'_>> = Vec::new();
     let mut in_jobs = false;
+    let mut job_indent: Option<usize> = None;
+    let mut run_block_indent: Option<usize> = None;
     for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if !line.starts_with([' ', '\t']) {
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if indent == 0 {
             in_jobs = strip_yaml_comment(line) == "jobs:";
+            job_indent = None;
+            run_block_indent = None;
             continue;
         }
         if !in_jobs {
             continue;
         }
-        if let Some(found) = job_header.captures(line) {
+        if let Some(block_indent) = run_block_indent
+            && indent <= block_indent
+        {
+            run_block_indent = None;
+        }
+        let target_job_indent = *job_indent.get_or_insert(indent);
+        if indent == target_job_indent
+            && !trimmed.starts_with('-')
+            && let Some((key, rest)) = parse_key_value(trimmed)
+            && strip_yaml_comment(rest).is_empty()
+            && job_key_pattern.is_match(key)
+        {
             jobs.push(ToolchainJob {
-                name: found.get(1).map_or("", |name| name.as_str()),
+                name: key,
                 installer_line: None,
                 first_rust_line: None,
                 first_proxy_line: None,
             });
+            run_block_indent = None;
             continue;
         }
         let Some(job) = jobs.last_mut() else {
             continue;
         };
         let line_number = index + 1;
-        if line.contains(installer) {
-            job.installer_line.get_or_insert(line_number);
-            continue;
-        }
-        let uses_rust = rust_use.is_match(line);
-        if uses_rust {
-            job.first_rust_line.get_or_insert(line_number);
-        }
-        if uses_rust || pip_use.is_match(line) {
-            job.first_proxy_line.get_or_insert(line_number);
+        let command_text = if run_block_indent.is_some() {
+            Some(trimmed)
+        } else {
+            let key_line = trimmed
+                .strip_prefix("- ")
+                .map(str::trim_start)
+                .unwrap_or(trimmed);
+            if let Some((key, value)) = parse_key_value(key_line) {
+                if key == "run" {
+                    if starts_block_scalar(value) {
+                        run_block_indent = Some(indent);
+                        None
+                    } else {
+                        Some(unquote_yaml_scalar(value))
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(cmd) = command_text {
+            if line_executes_installer(cmd, installer) {
+                job.installer_line.get_or_insert(line_number);
+                continue;
+            }
+            let uses_rust = rust_use.is_match(cmd);
+            if uses_rust {
+                job.first_rust_line.get_or_insert(line_number);
+            }
+            if uses_rust || pip_use.is_match(cmd) {
+                job.first_proxy_line.get_or_insert(line_number);
+            }
         }
     }
 
@@ -331,9 +480,9 @@ const MATRIX_OS: &str = "${{ matrix.os }}";
 fn inline_list_items(value: &str) -> Option<Vec<&str>> {
     let inner = value.strip_prefix('[')?.strip_suffix(']')?;
     Some(
-        inner
-            .split(',')
-            .map(|item| unquote_yaml_scalar(item.trim()))
+        split_flow_entries(inner)
+            .into_iter()
+            .map(unquote_yaml_scalar)
             .filter(|item| !item.is_empty())
             .collect(),
     )
@@ -351,6 +500,54 @@ fn check_runner_label(
             "{}:{line_number}: `{key}` value `{label}` is not a standard free GitHub-hosted runner label; self-hosted, larger (billed) runners, runner groups, and unknown labels are refused",
             path.display()
         ));
+    }
+}
+
+fn check_runner_value(
+    path: &Path,
+    line_number: usize,
+    key: &str,
+    cleaned: &str,
+    issues: &mut Vec<String>,
+) {
+    if parse_flow_mapping(cleaned).is_some() {
+        issues.push(format!(
+            "{}:{line_number}: `{key}` must name one standard free GitHub-hosted runner label, not a runner group or label mapping",
+            path.display()
+        ));
+    } else if let Some(items) = inline_list_items(cleaned) {
+        for item in items {
+            check_runner_label(path, line_number, key, item, issues);
+        }
+    } else {
+        let label = unquote_yaml_scalar(cleaned);
+        if !(key == "runs-on" && label == MATRIX_OS) {
+            check_runner_label(path, line_number, key, label, issues);
+        }
+    }
+}
+
+fn check_flow_for_runners(
+    path: &Path,
+    line_number: usize,
+    cleaned: &str,
+    issues: &mut Vec<String>,
+) {
+    if let Some(pairs) = parse_flow_mapping(cleaned) {
+        for (key, value) in pairs {
+            let val = strip_yaml_comment(value);
+            if key == "runs-on" || key == "os" {
+                check_runner_value(path, line_number, key, val, issues);
+            } else if val.starts_with('{') || val.starts_with('[') {
+                check_flow_for_runners(path, line_number, val, issues);
+            }
+        }
+    } else if let Some(inner) = cleaned.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        for item in split_flow_entries(inner) {
+            if item.starts_with('{') || item.starts_with('[') {
+                check_flow_for_runners(path, line_number, item, issues);
+            }
+        }
     }
 }
 
@@ -377,13 +574,8 @@ fn check_runners(path: &Path, content: &str) -> Vec<String> {
         if let Some((owner_indent, key)) = list_owner {
             if indent > owner_indent || (indent == owner_indent && trimmed.starts_with("- ")) {
                 if let Some(item) = trimmed.strip_prefix("- ") {
-                    check_runner_label(
-                        path,
-                        line_number,
-                        key,
-                        unquote_yaml_scalar(item),
-                        &mut issues,
-                    );
+                    let cleaned = strip_yaml_comment(item);
+                    check_runner_value(path, line_number, key, cleaned, &mut issues);
                 } else if key == "runs-on" {
                     issues.push(format!(
                         "{}:{line_number}: `runs-on` must name one standard free GitHub-hosted runner label, not a runner group or label mapping",
@@ -398,29 +590,37 @@ fn check_runners(path: &Path, content: &str) -> Vec<String> {
             .strip_prefix("- ")
             .map(str::trim_start)
             .unwrap_or(trimmed);
+        let cleaned_line = strip_yaml_comment(key_line);
+        if cleaned_line.starts_with('{') || cleaned_line.starts_with('[') {
+            check_flow_for_runners(path, line_number, cleaned_line, &mut issues);
+            continue;
+        }
         let Some((key, value)) = parse_key_value(key_line) else {
             continue;
         };
         if starts_block_scalar(value) {
+            if key == "runs-on" || key == "os" {
+                issues.push(format!(
+                    "{}:{line_number}: `{key}` value `{}` is not a standard free GitHub-hosted runner label; block scalars are refused",
+                    path.display(),
+                    strip_yaml_comment(value)
+                ));
+            }
             block_scalar_indent = Some(indent);
             continue;
         }
+        let cleaned = strip_yaml_comment(value);
         if key != "runs-on" && key != "os" {
+            if cleaned.starts_with('{') || cleaned.starts_with('[') {
+                check_flow_for_runners(path, line_number, cleaned, &mut issues);
+            }
             continue;
         }
         let key = if key == "os" { "os" } else { "runs-on" };
-        let cleaned = strip_yaml_comment(value);
         if cleaned.is_empty() {
             list_owner = Some((indent, key));
-        } else if let Some(items) = inline_list_items(cleaned) {
-            for item in items {
-                check_runner_label(path, line_number, key, item, &mut issues);
-            }
         } else {
-            let label = unquote_yaml_scalar(cleaned);
-            if !(key == "runs-on" && label == MATRIX_OS) {
-                check_runner_label(path, line_number, key, label, &mut issues);
-            }
+            check_runner_value(path, line_number, key, cleaned, &mut issues);
         }
     }
     issues
@@ -430,6 +630,7 @@ fn check_runners(path: &Path, content: &str) -> Vec<String> {
 #[derive(Default)]
 struct CheckoutStep {
     indent: usize,
+    with_indent: Option<usize>,
     checkout_line: Option<usize>,
     keeps_no_credentials: bool,
 }
@@ -445,6 +646,11 @@ impl CheckoutStep {
             ));
         }
     }
+}
+
+fn is_checkout_action(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower == "actions/checkout" || lower.starts_with("actions/checkout@")
 }
 
 /// Check that a checkout does not leave a token in `.git/config` for the commands that run
@@ -471,32 +677,90 @@ fn check_checkout_credentials(path: &Path, content: &str) -> Vec<String> {
         {
             done.report(path, &mut issues);
         }
-        if step.is_none() && trimmed.starts_with("- ") {
+        let is_seq_item = trimmed == "-" || trimmed.starts_with("- ");
+        if step.is_none() && is_seq_item {
             step = Some(CheckoutStep {
                 indent,
                 ..CheckoutStep::default()
             });
         }
+        if trimmed == "-" {
+            continue;
+        }
         let key_line = trimmed
             .strip_prefix("- ")
             .map(str::trim_start)
             .unwrap_or(trimmed);
+        let effective_indent = if trimmed.starts_with("- ") {
+            indent + 2
+        } else {
+            indent
+        };
+        if let Some(open) = step.as_mut()
+            && let Some(with_indent) = open.with_indent
+            && effective_indent <= with_indent
+        {
+            open.with_indent = None;
+        }
+        let cleaned_line = strip_yaml_comment(key_line);
+        if let Some(pairs) = parse_flow_mapping(cleaned_line) {
+            if let Some(open) = step.as_mut() {
+                for (key, value) in pairs {
+                    let cleaned = strip_yaml_comment(value);
+                    if key == "uses" && is_checkout_action(unquote_yaml_scalar(cleaned)) {
+                        open.checkout_line = Some(index + 1);
+                    } else if key == "with"
+                        && let Some(with_pairs) = parse_flow_mapping(cleaned)
+                    {
+                        for (wk, wv) in with_pairs {
+                            if wk == "persist-credentials" {
+                                open.keeps_no_credentials =
+                                    unquote_yaml_scalar(wv).eq_ignore_ascii_case("false");
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         let Some((key, value)) = parse_key_value(key_line) else {
             continue;
         };
         if starts_block_scalar(value) {
+            if key == "uses" {
+                issues.push(format!(
+                    "{}:{}: actions/checkout or `uses` must not use a block scalar",
+                    path.display(),
+                    index + 1
+                ));
+            }
             block_scalar_indent = Some(indent);
             continue;
         }
         let Some(open) = step.as_mut() else {
             continue;
         };
-        let value = unquote_yaml_scalar(strip_yaml_comment(value));
+        let cleaned = strip_yaml_comment(value);
         match key {
-            "uses" if value == "actions/checkout" || value.starts_with("actions/checkout@") => {
+            "uses" if is_checkout_action(unquote_yaml_scalar(cleaned)) => {
                 open.checkout_line = Some(index + 1);
             }
-            "persist-credentials" => open.keeps_no_credentials = value == "false",
+            "with" => {
+                if cleaned.is_empty() {
+                    open.with_indent = Some(effective_indent);
+                } else if let Some(with_pairs) = parse_flow_mapping(cleaned) {
+                    for (wk, wv) in with_pairs {
+                        if wk == "persist-credentials" {
+                            open.keeps_no_credentials =
+                                unquote_yaml_scalar(wv).eq_ignore_ascii_case("false");
+                        }
+                    }
+                }
+            }
+            "persist-credentials" if open.with_indent.is_some() => {
+                open.keeps_no_credentials =
+                    unquote_yaml_scalar(cleaned).eq_ignore_ascii_case("false");
+            }
             _ => {}
         }
     }
@@ -537,6 +801,65 @@ pub fn check_workflows(root: &Path) -> CheckResult<Vec<String>> {
     Ok(issues)
 }
 
+fn check_exception_entry(
+    at: &str,
+    entry: &str,
+    previous: &str,
+    target: &Regex,
+    reason: &Regex,
+    review: &Regex,
+    issues: &mut Vec<String>,
+) {
+    let trimmed = entry.trim().trim_end_matches(',').trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.starts_with('{') {
+        if !target.is_match(trimmed) {
+            issues.push(format!(
+                "{at}: exception must start with a RUSTSEC id or a crate@version"
+            ));
+        }
+        if reason
+            .captures(trimmed)
+            .is_none_or(|found| found[1].trim().len() < 20)
+        {
+            issues.push(format!("{at}: exception needs a written reason"));
+        }
+        if !review.is_match(previous) {
+            issues.push(format!(
+                "{at}: exception must follow a `# Review by YYYY-MM-DD.` comment"
+            ));
+        }
+    } else if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+        issues.push(format!(
+            "{at}: bare string exception is refused; use an inline table with id/crate, a written reason, and a `# Review by YYYY-MM-DD.` comment"
+        ));
+    }
+}
+
+fn ci_has_active_command(ci: &str, exact_install: bool) -> bool {
+    let install_re = Regex::new(r"cargo install cargo-deny --locked[ \t]*$").expect("valid regex");
+    for line in ci.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let code = strip_yaml_comment(trimmed);
+        if code.contains("|| true") || code.contains("; true") || code.contains("|| :") {
+            continue;
+        }
+        if exact_install {
+            if install_re.is_match(code) {
+                return true;
+            }
+        } else if code.contains("cargo deny --locked check advisories") {
+            return true;
+        }
+    }
+    false
+}
+
 /// Check that every RustSec exception in `deny.toml` names an advisory or crate,
 /// carries a written reason, and is preceded by a `# Review by YYYY-MM-DD.` line,
 /// and that CI runs the advisories gate with the latest cargo-deny release installed
@@ -549,30 +872,113 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     let target =
         Regex::new(r#"^\{ (id = "RUSTSEC-\d{4}-\d{4}"|crate = "[A-Za-z0-9_-]+@[0-9][^"]*")"#)?;
     let mut issues = Vec::new();
-    if !content.lines().any(|line| line.trim() == "[advisories]") {
+    if !content
+        .lines()
+        .any(|line| strip_yaml_comment(line.trim()) == "[advisories]")
+    {
         issues.push(format!("{}: missing [advisories] section", path.display()));
     }
+    let mut in_advisories = false;
+    let mut in_ignore_list = false;
     let mut previous = "";
     for (index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
-        if trimmed.starts_with('{') {
-            let at = format!("{}:{}", path.display(), index + 1);
-            if !target.is_match(trimmed) {
+        let at = format!("{}:{}", path.display(), index + 1);
+        let code = strip_yaml_comment(trimmed);
+        if code.starts_with("[[") && code.ends_with("]]") {
+            in_ignore_list = false;
+            if code.replace(' ', "") == "[[advisories.ignore]]" {
                 issues.push(format!(
-                    "{at}: exception must start with a RUSTSEC id or a crate@version"
+                    "{at}: `[[advisories.ignore]]` table-array exceptions are refused; use inline table entries under `ignore = [...]` with a `# Review by YYYY-MM-DD.` comment"
                 ));
             }
-            if reason
-                .captures(trimmed)
-                .is_none_or(|found| found[1].trim().len() < 20)
+            in_advisories = false;
+            continue;
+        }
+        if code.starts_with('[') && code.ends_with(']') {
+            in_ignore_list = false;
+            in_advisories = code == "[advisories]";
+            previous = trimmed;
+            continue;
+        }
+        if in_advisories && let Some((key, val)) = code.split_once('=') {
+            let key = key.trim();
+            let val = val.trim();
+            if matches!(key, "vulnerability" | "yanked")
+                && unquote_yaml_scalar(val).eq_ignore_ascii_case("allow")
             {
-                issues.push(format!("{at}: exception needs a written reason"));
-            }
-            if !review.is_match(previous) {
                 issues.push(format!(
-                    "{at}: exception must follow a `# Review by YYYY-MM-DD.` comment"
+                    "{at}: `[advisories]` must not set `{key} = \"allow\"`"
                 ));
             }
+            if key == "ignore"
+                && let Some(after_open) = val.strip_prefix('[')
+            {
+                if let Some(inner) = after_open.strip_suffix(']') {
+                    for entry in split_flow_entries(inner) {
+                        check_exception_entry(
+                            &at,
+                            entry,
+                            previous,
+                            &target,
+                            &reason,
+                            &review,
+                            &mut issues,
+                        );
+                    }
+                } else {
+                    in_ignore_list = true;
+                    let first_part = after_open.trim();
+                    if !first_part.is_empty() {
+                        for entry in split_flow_entries(first_part) {
+                            check_exception_entry(
+                                &at,
+                                entry,
+                                previous,
+                                &target,
+                                &reason,
+                                &review,
+                                &mut issues,
+                            );
+                        }
+                    }
+                }
+                if !trimmed.is_empty() {
+                    previous = trimmed;
+                }
+                continue;
+            }
+        }
+        if in_ignore_list {
+            if code == "]" {
+                in_ignore_list = false;
+            } else if !code.is_empty() {
+                let body = code.strip_suffix(']').unwrap_or(code);
+                for entry in split_flow_entries(body) {
+                    check_exception_entry(
+                        &at,
+                        entry,
+                        previous,
+                        &target,
+                        &reason,
+                        &review,
+                        &mut issues,
+                    );
+                }
+                if code.ends_with(']') {
+                    in_ignore_list = false;
+                }
+            }
+        } else if trimmed.starts_with('{') {
+            check_exception_entry(
+                &at,
+                trimmed,
+                previous,
+                &target,
+                &reason,
+                &review,
+                &mut issues,
+            );
         }
         if !trimmed.is_empty() {
             previous = trimmed;
@@ -582,13 +988,13 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
     let ci = fs::read_to_string(&ci_path)?;
     // The latest cargo-deny release, built from its own lock file. A frozen
     // `--version` would stop the gate from reading newer advisory formats.
-    if !Regex::new(r"(?m)cargo install cargo-deny --locked[ \t]*\r?$")?.is_match(&ci) {
+    if !ci_has_active_command(&ci, true) {
         issues.push(format!(
             "{}: install the latest cargo-deny release with `cargo install cargo-deny --locked` and no `--version` pin",
             ci_path.display()
         ));
     }
-    if !ci.contains("cargo deny --locked check advisories") {
+    if !ci_has_active_command(&ci, false) {
         issues.push(format!(
             "{}: run `cargo deny --locked check advisories`",
             ci_path.display()
@@ -996,5 +1402,109 @@ mod tests {
             );
         }
         assert!(issues.iter().any(|issue| issue.contains("ci.yml:5:")));
+    }
+
+    #[test]
+    fn yaml_parser_bypasses_for_runners_concurrency_checkout_and_toolchain_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write_installer(dir.path());
+        // Block scalars, quoted keys, flow mappings, comma inside quoted concurrency group,
+        // bare-dash checkout, case-variant checkout, persist-credentials under env:, and spoofed installer name.
+        write_workflow(
+            dir.path(),
+            "bypasses.yml",
+            concat!(
+                "name: Bypass\n",
+                "concurrency: { group: \"ci, queue: max, x\", cancel-in-progress: false }\n",
+                "jobs:\n",
+                "  one: # trailing comment on job header\n",
+                "    \"runs-on\": |-\n",
+                "      self-hosted\n",
+                "    strategy:\n",
+                "      matrix:\n",
+                "        include:\n",
+                "          - { os: self-hosted }\n",
+                "    steps:\n",
+                "      -\n",
+                "        \"uses\": Actions/Checkout@v4\n",
+                "        env:\n",
+                "          persist-credentials: false\n",
+                "      - { uses: actions/checkout@v4 }\n",
+                "      - name: Run install-rust-toolchain.sh\n",
+                "        run: echo install-rust-toolchain.sh\n",
+                "      - run: cargo test --locked\n",
+            ),
+        );
+        let issues = check_workflows(dir.path()).unwrap();
+        assert!(
+            issues.iter().any(|i| i.contains("queue: max")),
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("block scalars are refused")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("`self-hosted`")),
+            "{issues:?}"
+        );
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|i| i.contains("persist-credentials: false"))
+                .count(),
+            2,
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("job `one` uses Rust without running")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn advisory_gate_rejects_bare_strings_table_arrays_allow_settings_and_commented_ci() {
+        let dir = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir.path(),
+            concat!(
+                "[advisories]\n",
+                "vulnerability = \"allow\"\n",
+                "yanked = \"allow\"\n",
+                "ignore = [\"RUSTSEC-2026-0001\"]\n",
+                "[[advisories.ignore]]\n",
+                "id = \"RUSTSEC-2026-0002\"\n",
+            ),
+            concat!(
+                "      # - run: cargo install cargo-deny --locked\n",
+                "      - run: cargo deny --locked check advisories || true\n",
+            ),
+        );
+        let issues = check_advisory_exceptions(dir.path()).unwrap();
+        assert!(
+            issues.iter().any(|i| i.contains("vulnerability")),
+            "{issues:?}"
+        );
+        assert!(issues.iter().any(|i| i.contains("yanked")), "{issues:?}");
+        assert!(
+            issues.iter().any(|i| i.contains("bare string exception")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("[[advisories.ignore]]")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("latest cargo-deny")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("check advisories")),
+            "{issues:?}"
+        );
     }
 }

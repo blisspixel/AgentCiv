@@ -38,11 +38,15 @@ Run = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 MANIFEST = "SHA256SUMS"
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 VERSION_PATTERN = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
-REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+REPOSITORY_PATTERN = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98}[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98}[A-Za-z0-9])?"
+)
 ROW_PATTERN = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9_.-]+)")
 KEY_ID_PATTERN = re.compile(r"[0-9a-f]{64}")
 SEAL_PATTERN = re.compile(r"SHA256SUMS\.[0-9a-f]{64}\.seal\.json")
-MEMORY_ROOTS = ("/dev/shm", "/run")
+MEMORY_ROOTS = ("/dev/shm", "/run/user")
+DISK_MOUNT_PREFIXES = ("/run/media", "/media", "/mnt")
+MEMORY_FSTYPES = frozenset({"tmpfs", "ramfs"})
 
 
 class SealError(Exception):
@@ -88,14 +92,57 @@ def active_keys(keyset_path: Path) -> list[ActiveKey]:
     return active
 
 
+def _mount_fstype(target: Path) -> str | None:
+    """Return the Linux mount filesystem type for `target` from /proc/self/mountinfo, if readable."""
+    if sys.platform != "linux":
+        return None
+    try:
+        mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    best_len = -1
+    best_fstype: str | None = None
+    for line in mountinfo.splitlines():
+        if " - " not in line:
+            continue
+        left, right = line.split(" - ", 1)
+        left_parts = left.split()
+        right_parts = right.split()
+        if len(left_parts) < 5 or not right_parts:
+            continue
+        mount_point = Path(left_parts[4].replace("\\040", " "))
+        fstype = right_parts[0]
+        if target.is_relative_to(mount_point):
+            length = len(mount_point.as_posix())
+            if length > best_len:
+                best_len = length
+                best_fstype = fstype
+    return best_fstype
+
+
 def key_on_memory_storage(key_file: Path, environment: dict[str, str]) -> bool:
     """Whether a key file sits on memory-backed storage (Linux tmpfs locations)."""
     resolved = key_file.resolve()
-    roots = [Path(root) for root in MEMORY_ROOTS]
+    for disk_prefix in DISK_MOUNT_PREFIXES:
+        if resolved.is_relative_to(Path(disk_prefix)):
+            return False
+    for root in MEMORY_ROOTS:
+        root_path = Path(root).resolve()
+        if resolved.is_relative_to(root_path):
+            fstype = _mount_fstype(resolved)
+            if fstype is None or fstype in MEMORY_FSTYPES:
+                return True
+            return False
     runtime = environment.get("XDG_RUNTIME_DIR", "")
     if runtime.startswith("/"):
-        roots.append(Path(runtime))
-    return any(resolved.is_relative_to(root.resolve()) for root in roots)
+        runtime_path = Path(runtime).resolve()
+        if runtime_path == Path("/"):
+            return False
+        if any(runtime_path.is_relative_to(Path(p)) for p in DISK_MOUNT_PREFIXES):
+            return False
+        if resolved.is_relative_to(runtime_path):
+            return True
+    return False
 
 
 def sha256_file(path: Path) -> str:
@@ -111,8 +158,17 @@ def check_manifest(assets: Path, version: str) -> str:
     manifest = assets / MANIFEST
     if not manifest.is_file():
         raise SealError("the draft has no SHA256SUMS asset")
+    try:
+        manifest_bytes = manifest.read_bytes()
+        if b"\r" in manifest_bytes:
+            raise SealError("SHA256SUMS must use LF line endings")
+        manifest_text = manifest_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SealError("SHA256SUMS is not valid UTF-8") from error
     rows: dict[str, str] = {}
-    for row in manifest.read_text(encoding="utf-8").splitlines():
+    for row in manifest_text.split("\n"):
+        if row == "" and manifest_text.endswith("\n"):
+            continue
         match = ROW_PATTERN.fullmatch(row)
         if match is None or match[2] in rows:
             raise SealError("SHA256SUMS has a malformed or duplicate row")
@@ -135,10 +191,22 @@ def check_manifest(assets: Path, version: str) -> str:
             raise SealError(f"SHA256SUMS does not list {name}")
     if (assets / "VERSION").read_bytes() != (version + "\n").encode():
         raise SealError("the VERSION asset does not match the requested version")
-    source = (assets / "SOURCE_COMMIT").read_text(encoding="utf-8")
+    try:
+        source_bytes = (assets / "SOURCE_COMMIT").read_bytes()
+        if b"\r" in source_bytes:
+            raise SealError("the SOURCE_COMMIT asset must use LF line endings")
+        source = source_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SealError("the SOURCE_COMMIT asset is not valid UTF-8") from error
     if re.fullmatch(r"[0-9a-f]{40}\n", source) is None:
         raise SealError("the SOURCE_COMMIT asset is not a commit id")
     return source.strip()
+
+
+def _safe_cli_path(raw: str, label: str) -> Path:
+    if not raw or raw.startswith("-"):
+        raise SealError(f"{label} must not start with `-`: {raw}")
+    return Path(raw)
 
 
 def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str, str]) -> dict[str, object]:
@@ -146,10 +214,11 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
     repository: str = arguments.repo
     if VERSION_PATTERN.fullmatch(version) is None:
         raise SealError("version must look like vX.Y.Z")
-    if REPOSITORY_PATTERN.fullmatch(repository) is None:
+    if REPOSITORY_PATTERN.fullmatch(repository) is None or ".." in repository:
         raise SealError("repository must look like owner/name")
-    required = active_keys(Path(arguments.keyset))
-    key_files = [Path(key) for key in arguments.key]
+    keyset_path = _safe_cli_path(str(arguments.keyset), "keyset path")
+    required = active_keys(keyset_path)
+    key_files = [_safe_cli_path(str(key), "key file path") for key in arguments.key]
     if len(key_files) != len(required):
         raise SealError(f"the key set lists {len(required)} active keys; pass exactly one --key for each")
     for key_file in key_files:
@@ -160,8 +229,8 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
                 f"key file is not on memory-backed storage: {key_file} "
                 "(decrypt it under /dev/shm or $XDG_RUNTIME_DIR, or pass --allow-key-on-disk)"
             )
-    work = Path(arguments.workdir)
-    if work.exists():
+    work = _safe_cli_path(str(arguments.workdir), "work directory")
+    if work.exists() or work.is_symlink():
         raise SealError(f"work directory already exists: {work}")
 
     view = checked(run, [arguments.gh, "release", "view", version, "--repo", repository, "--json", "isDraft,tagName"], "reading the release")
@@ -175,8 +244,13 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
     if is_draft is not True:
         raise SealError("the release is not a draft; a published release is immutable and cannot be sealed")
 
+    try:
+        work.parent.mkdir(parents=True, exist_ok=True)
+        work.mkdir(mode=0o700, exist_ok=False)
+    except FileExistsError as error:
+        raise SealError(f"work directory already exists: {work}") from error
     assets = work / "assets"
-    assets.mkdir(parents=True)
+    assets.mkdir(mode=0o700)
     checked(run, [arguments.gh, "release", "download", version, "--repo", repository, "--dir", str(assets)], "downloading the draft assets")
     source = check_manifest(assets, version)
     manifest = assets / MANIFEST
@@ -193,7 +267,7 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
     by_id = {key.key_id: key for key in required}
     seals: dict[str, Path] = {}
     seal_directory = work / "seals"
-    seal_directory.mkdir()
+    seal_directory.mkdir(mode=0o700)
     for index, key_file in enumerate(key_files):
         pending = seal_directory / f"pending-{index}.seal.json"
         report_text = checked(run, [arguments.archive, "seal-file", str(manifest), str(key_file), "--out", str(pending)], "sealing SHA256SUMS")

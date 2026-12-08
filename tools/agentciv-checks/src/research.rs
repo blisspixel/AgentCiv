@@ -4,7 +4,7 @@
 //! call a model, open a room, or treat a fixture as a grant.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -125,15 +125,23 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn relative_file(root: &Path, value: &Value) -> Option<PathBuf> {
     let text = value.as_str()?;
-    if text.is_empty()
-        || text.starts_with('/')
-        || text.starts_with('\\')
-        || text.contains("..")
-        || text.contains('\\')
+    if text.is_empty() || text.contains('\\') || text.chars().any(char::is_control) {
+        return None;
+    }
+    let rel = Path::new(text);
+    if !rel
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
     {
         return None;
     }
-    Some(root.join(text))
+    let candidate = root.join(rel);
+    let canonical_root = root.canonicalize().ok()?;
+    let canonical_target = candidate.canonicalize().ok()?;
+    if !canonical_target.starts_with(&canonical_root) {
+        return None;
+    }
+    Some(candidate)
 }
 
 fn string_field<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

@@ -1260,7 +1260,8 @@ async fn appearance_response(
                 "/problems",
             ]
             .contains(&path)
-                || (path.starts_with("/problems/") && !path.ends_with(".md")))
+                || (path.starts_with("/problems/") && !path.ends_with(".md"))
+                || (path.starts_with("/research/") && !path.ends_with(".md")))
         {
             headers.set("Link", &format!("<{path}.md>; rel=\"alternate\"; type=\"text/markdown\", </llms.txt>; rel=\"describedby\""))?;
         }
@@ -3003,6 +3004,7 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
     ]
     .contains(&path.as_str())
         || (path.starts_with("/problems/") && !path.ends_with(".md"))
+        || (path.starts_with("/research/") && !path.ends_with(".md"))
         || path.ends_with(".html");
     let asset_request = if html_route {
         Request::new_with_init(url.as_str(), &init)?

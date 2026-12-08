@@ -2,10 +2,11 @@
 //! material out of the library.
 //!
 //! `docs/research-library/README.md` is the library index. Each dossier beside
-//! it has one index row naming its file and one status. Only a `published`
-//! dossier may be referenced from the website sources. A working note or a
-//! source without copying permission carries [`WITHHELD_MARKER`] on a line of
-//! its own file; that marker must never appear in the library.
+//! it has one index row naming its file and one status in its Status column.
+//! Only a `published` dossier may appear in `website/research-library.json` or
+//! be referenced from the website or Worker sources. A working note or a source
+//! without copying permission carries [`WITHHELD_MARKER`] on a line of its own
+//! file; that marker must never appear anywhere in `docs/research-library/`.
 //!
 //! This is a mechanical floor. It cannot tell whether prose was copied without
 //! its marker, so the review checklist in the index still applies.
@@ -18,30 +19,77 @@ use crate::{CheckResult, is_external, link_pattern};
 
 const LIBRARY: &str = "docs/research-library";
 const INDEX: &str = "README.md";
+const ALLOWLIST: &str = "website/research-library.json";
 /// Marker line for material that must stay out of the public library.
 pub const WITHHELD_MARKER: &str = "agentciv-withheld:";
 const STATUSES: [&str; 3] = ["`draft-unreviewed`", "`reviewed`", "`published`"];
 const PUBLISHED: &str = "`published`";
-/// Source trees the static site is built from.
-const SITE_SOURCES: [&str; 2] = ["website", "tools/agentciv-directory/src"];
-const SKIPPED_DIRECTORIES: [&str; 3] = ["dist", ".wrangler", "node_modules"];
+/// Source trees the static site and Worker are built from.
+const SITE_SOURCES: [&str; 3] = [
+    "website",
+    "tools/agentciv-directory/src",
+    "services/bulletin/src",
+];
+const SKIPPED_DIRECTORIES: [&str; 4] = ["dist", ".wrangler", "node_modules", "build"];
 
-/// Map each dossier file linked from an index table row to that row's status.
+fn table_cells(line: &str) -> Vec<&str> {
+    let trimmed = line.trim();
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    inner.split('|').map(str::trim).collect()
+}
+
+fn is_separator_row(cells: &[&str]) -> bool {
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            !cell.is_empty()
+                && cell.bytes().all(|b| matches!(b, b'-' | b':' | b' '))
+                && cell.contains('-')
+        })
+}
+
+/// Map each dossier file linked from an index table row to the status tokens in
+/// that row's Status column (or column 1 for headerless 2-column tables).
 fn index_rows(index: &str) -> BTreeMap<String, Vec<&'static str>> {
     let mut rows: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
-    for line in index.lines().filter(|line| line.starts_with('|')) {
+    let mut status_column: Option<usize> = None;
+    for line in index.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            status_column = None;
+            continue;
+        }
+        let cells = table_cells(trimmed);
+        if is_separator_row(&cells) {
+            continue;
+        }
+        if let Some(pos) = cells
+            .iter()
+            .position(|cell| cell.eq_ignore_ascii_case("status"))
+        {
+            status_column = Some(pos);
+            continue;
+        }
+        let status_cell = status_column
+            .and_then(|col| cells.get(col).copied())
+            .or_else(|| cells.get(1).copied())
+            .unwrap_or("");
         let statuses: Vec<&'static str> = STATUSES
             .into_iter()
-            .filter(|status| line.contains(status))
+            .filter(|status| status_cell.contains(status))
             .collect();
-        for capture in link_pattern().captures_iter(line) {
+        let link_cell = cells.first().copied().unwrap_or("");
+        for capture in link_pattern().captures_iter(link_cell) {
             let target = capture
                 .get(1)
                 .expect("capture group exists")
                 .as_str()
                 .trim();
             let name = target.split(['#', '?']).next().unwrap_or("");
-            if !is_external(target) && !name.contains('/') && name.ends_with(".md") {
+            if !is_external(target)
+                && !name.contains('/')
+                && name.to_ascii_lowercase().ends_with(".md")
+            {
                 rows.entry(name.to_owned())
                     .or_default()
                     .extend(statuses.iter().copied());
@@ -51,26 +99,28 @@ fn index_rows(index: &str) -> BTreeMap<String, Vec<&'static str>> {
     rows
 }
 
-fn site_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
-    let mut pending: Vec<PathBuf> = SITE_SOURCES
-        .iter()
-        .map(|source| root.join(source))
-        .filter(|path| path.is_dir())
-        .collect();
+fn collect_library_files(library: &Path, issues: &mut Vec<String>) -> CheckResult<Vec<PathBuf>> {
+    let mut pending = vec![library.to_path_buf()];
     let mut files = Vec::new();
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(directory)? {
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_dir() {
-                let skipped = entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name));
-                if !skipped {
-                    pending.push(path);
-                }
-            } else {
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                let rel = path
+                    .strip_prefix(library)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                issues.push(format!(
+                    "{LIBRARY}/{rel}: symlinks are not allowed in the research library"
+                ));
+                continue;
+            }
+            if file_type.is_dir() {
+                pending.push(path);
+            } else if file_type.is_file() {
                 files.push(path);
             }
         }
@@ -79,19 +129,107 @@ fn site_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Check the research library index, its withheld-material marker, and that
-/// no unpublished dossier is referenced from the website sources.
+fn site_files(root: &Path, issues: &mut Vec<String>) -> CheckResult<Vec<PathBuf>> {
+    let mut pending = Vec::new();
+    for source in SITE_SOURCES {
+        let path = root.join(source);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {
+                pending.push(path);
+            }
+            Ok(_) => {
+                issues.push(format!(
+                    "{source}: expected a real site source directory (symlinks and non-directories are refused)"
+                ));
+            }
+            Err(_) => {
+                issues.push(format!("{source}: missing expected site source directory"));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if file_type.is_dir() {
+                let skipped = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name));
+                if !skipped {
+                    pending.push(path);
+                }
+            } else if file_type.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn normalize_for_reference_scan(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let decoded = lower
+        .replace("%2f", "/")
+        .replace("%2e", ".")
+        .replace('\\', "/");
+    let mut collapsed = String::with_capacity(decoded.len());
+    let mut prev_slash = false;
+    for ch in decoded.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                collapsed.push('/');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+    collapsed
+}
+
+/// Check the research library index, its withheld-material marker, the website
+/// research library allowlist, and that no unpublished dossier is referenced
+/// from the website or Worker sources.
 pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
     let library = root.join(LIBRARY);
     let index_path = library.join(INDEX);
     if !index_path.is_file() {
         return Ok(vec![format!("{LIBRARY}/{INDEX}: missing library index")]);
     }
+    let mut issues = Vec::new();
+    let all_library_files = collect_library_files(&library, &mut issues)?;
+
+    // Check every file in docs/research-library/ (any extension, any depth) for the withheld marker.
+    for path in &all_library_files {
+        let bytes = fs::read(path)?;
+        let text = String::from_utf8_lossy(&bytes);
+        if text.to_ascii_lowercase().contains(WITHHELD_MARKER) {
+            let rel = path
+                .strip_prefix(&library)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            issues.push(format!(
+                "{LIBRARY}/{rel}: contains the withheld-material marker"
+            ));
+        }
+    }
+
     let mut names = Vec::new();
-    for entry in fs::read_dir(&library)? {
-        let path = entry?.path();
-        if path.is_file()
-            && path.extension().is_some_and(|extension| extension == "md")
+    for path in &all_library_files {
+        if path.parent() == Some(library.as_path())
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
             && let Some(name) = path.file_name().and_then(|name| name.to_str())
         {
             names.push(name.to_owned());
@@ -99,26 +237,22 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
     }
     names.sort();
 
-    let mut issues = Vec::new();
-    for name in &names {
-        let text = fs::read_to_string(library.join(name))?;
-        if text.to_ascii_lowercase().contains(WITHHELD_MARKER) {
-            issues.push(format!(
-                "{LIBRARY}/{name}: contains the withheld-material marker"
-            ));
-        }
-    }
-
     let rows = index_rows(&fs::read_to_string(&index_path)?);
     let mut unpublished = Vec::new();
-    for name in names.iter().filter(|name| name.as_str() != INDEX) {
+    let mut published = Vec::new();
+    for name in names
+        .iter()
+        .filter(|name| !name.eq_ignore_ascii_case(INDEX))
+    {
         match rows.get(name).map(Vec::as_slice) {
             None => issues.push(format!(
                 "{LIBRARY}/{name}: not listed in a {LIBRARY}/{INDEX} table row"
             )),
             Some([status]) => {
-                if *status != PUBLISHED {
-                    unpublished.push(name);
+                if *status == PUBLISHED {
+                    published.push(name.as_str());
+                } else {
+                    unpublished.push(name.as_str());
                 }
             }
             Some(_) => issues.push(format!(
@@ -128,10 +262,33 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
         }
     }
 
-    for path in site_files(root)? {
-        let text = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
+    // Validate website/research-library.json allowlist when present.
+    let allowlist_path = root.join(ALLOWLIST);
+    if allowlist_path.is_file() {
+        match agentciv_directory::parse_research_library(&fs::read(&allowlist_path)?) {
+            Ok(catalog) => {
+                for entry in &catalog.entries {
+                    if !published.contains(&entry.source.as_str()) {
+                        issues.push(format!(
+                            "{ALLOWLIST}: allowlists `{}` which is not marked `published` in {LIBRARY}/{INDEX}",
+                            entry.source
+                        ));
+                    }
+                }
+            }
+            Err(error) => issues.push(format!("{ALLOWLIST}: {error}")),
+        }
+    }
+
+    for path in site_files(root, &mut issues)? {
+        let raw = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
+        let normalized = normalize_for_reference_scan(&raw);
         for name in &unpublished {
-            if text.contains(&format!("research-library/{name}")) {
+            let lower_name = name.to_ascii_lowercase();
+            let stem = lower_name.strip_suffix(".md").unwrap_or(&lower_name);
+            let path_needle = format!("research-library/{lower_name}");
+            let route_needle = format!("/research/{stem}");
+            if normalized.contains(&path_needle) || normalized.contains(&route_needle) {
                 issues.push(format!(
                     "{}: references unpublished {LIBRARY}/{name}",
                     path.strip_prefix(root)
@@ -157,6 +314,8 @@ mod tests {
         fs::create_dir_all(&library).unwrap();
         fs::create_dir_all(directory.path().join("website/dist")).unwrap();
         fs::create_dir_all(directory.path().join("website/pages")).unwrap();
+        fs::create_dir_all(directory.path().join("tools/agentciv-directory/src")).unwrap();
+        fs::create_dir_all(directory.path().join("services/bulletin/src")).unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
         if let Some(index) = index {
             fs::write(library.join(INDEX), index).unwrap();
@@ -180,7 +339,6 @@ mod tests {
     #[test]
     fn draft_listed_once_and_absent_from_the_site_passes() {
         let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
-        // Generated output and binary files are not site sources to inspect.
         fs::write(
             directory.path().join("website/dist/out.html"),
             "research-library/leaving.md",
@@ -208,54 +366,113 @@ mod tests {
             "| [Leaving](leaving.md) | pending |\n",
             "| [Leaving](leaving.md) | `draft-unreviewed` `published` |\n",
             "| [Leaving](leaving.md) | `reviewed` |\n| [Again](leaving.md#x) | `reviewed` |\n",
+            "| Dossier | Question | Status | Notes |\n| --- | --- | --- | --- |\n| [Leaving](leaving.md) | What? | pending | not `published` |\n",
         ] {
             let found = issues(&tree(Some(row), Some("# Leaving\n")));
-            assert_eq!(found.len(), 1, "{row}");
-            assert!(found[0].contains("exactly one status"), "{row}");
+            assert_eq!(found.len(), 1, "{row}: {found:?}");
+            assert!(found[0].contains("exactly one status"), "{row}: {found:?}");
         }
     }
 
     #[test]
-    fn withheld_marker_is_refused_in_dossier_and_index() {
+    fn status_column_ignores_status_tokens_in_other_columns() {
+        let table = "| Dossier | Question | Status | Notes |\n\
+                     | --- | --- | --- | --- |\n\
+                     | [Leaving](leaving.md) | Is it `published`? | `reviewed` | not `published` yet |\n";
+        let directory = tree(Some(table), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join("website/pages/research.html"),
+            "<a href=\"/research/leaving\">draft</a>",
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("references unpublished"));
+    }
+
+    #[test]
+    fn withheld_marker_is_refused_in_all_files_and_subdirectories() {
         let marked = format!("# Leaving\n{} note\n", WITHHELD_MARKER.to_uppercase());
         let found = issues(&tree(Some(DRAFT_ROW), Some(&marked)));
         assert_eq!(found.len(), 1);
         assert!(found[0].contains("leaving.md: contains the withheld-material marker"));
 
-        let index = format!("{DRAFT_ROW}{WITHHELD_MARKER} source\n");
-        let found = issues(&tree(Some(&index), Some("# Leaving\n")));
-        assert_eq!(found.len(), 1);
-        assert!(found[0].contains("README.md: contains the withheld-material marker"));
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(LIBRARY).join("notes.txt"),
+            format!("{WITHHELD_MARKER} private\n"),
+        )
+        .unwrap();
+        let sub = directory.path().join(LIBRARY).join("nested");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("RAW.MD"), format!("{WITHHELD_MARKER} hidden\n")).unwrap();
+        let found = issues(&directory);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|i| i.contains("notes.txt")));
+        assert!(found.iter().any(|i| i.contains("nested/RAW.MD")));
     }
 
     #[test]
-    fn only_a_published_dossier_may_be_referenced_from_the_site() {
-        for (row, expected) in [
-            (DRAFT_ROW, 1),
-            ("| [Leaving](leaving.md) | `reviewed` |\n", 1),
-            ("| [Leaving](leaving.md) | `published` |\n", 0),
+    fn only_a_published_dossier_may_be_referenced_or_allowlisted_including_bypass_variants() {
+        for (file, payload) in [
             (
-                "| [Web](https://example.org/a.md) [Up](../x.md) [Leaving](leaving.md) | `published` |\n",
-                0,
+                "website/pages/research.html",
+                "docs/research-library/leaving.md",
+            ),
+            (
+                "website/pages/research.html",
+                "docs/research-library//leaving.md",
+            ),
+            (
+                "website/pages/research.html",
+                "docs/research-library\\leaving.md",
+            ),
+            (
+                "website/pages/research.html",
+                "docs/research-library%2Fleaving.md",
+            ),
+            (
+                "website/pages/research.html",
+                "docs/research-library/LEAVING.MD",
+            ),
+            (
+                "website/pages/research.html",
+                "<a href=\"/research/leaving\">x</a>",
+            ),
+            (
+                "services/bulletin/src/lib.rs",
+                "const X: &str = \"/research/leaving\";",
             ),
         ] {
-            let directory = tree(Some(row), Some("# Leaving\n"));
-            fs::write(
-                directory.path().join("website/pages/research.html"),
-                "<a href=\"docs/research-library/leaving.md\">draft</a>",
-            )
-            .unwrap();
+            let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+            fs::write(directory.path().join(file), payload).unwrap();
             let found = issues(&directory);
-            assert_eq!(found.len(), expected, "{row}");
-            if expected == 1 {
-                assert_eq!(
-                    found[0],
-                    format!(
-                        "website/pages/research.html: references unpublished \
-                         {LIBRARY}/leaving.md"
-                    )
-                );
-            }
+            assert_eq!(found.len(), 1, "{file} {payload}: {found:?}");
+            assert!(found[0].contains("references unpublished"), "{found:?}");
         }
+
+        let directory = tree(
+            Some("| [Leaving](leaving.md) | `reviewed` |\n"),
+            Some("# Leaving\n"),
+        );
+        fs::write(
+            directory.path().join(ALLOWLIST),
+            r#"{"schema_version":1,"updated":"2026-12-08","purpose":"Test.","entries":[{"slug":"leaving","source":"leaving.md","title":"Leaving","question":"Q?","summary":"S.","evidence_state":"E.","written":"2026-12-05","reviewed":"2026-12-06"}]}"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(
+            found.iter().any(|i| i.contains("not marked `published`")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn missing_site_source_directory_fails_closed() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::remove_dir_all(directory.path().join("services/bulletin/src")).unwrap();
+        let found = issues(&directory);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("missing expected site source directory"));
     }
 }

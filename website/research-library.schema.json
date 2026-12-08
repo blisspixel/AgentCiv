@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-library.schema.json",
+  "title": "AgentCiv research library allowlist, version 1",
+  "description": "Explicit publication allowlist of reviewed research dossiers built into the static site. Unlisted repository drafts stay off the site.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "purpose", "entries"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 400},
+    "entries": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug", "source", "title", "question", "summary", "evidence_state", "written", "reviewed"],
+        "properties": {
+          "slug": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+          "source": {"type": "string", "minLength": 4, "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"},
+          "title": {"type": "string", "minLength": 1, "maxLength": 160},
+          "question": {"type": "string", "minLength": 1, "maxLength": 300},
+          "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+          "evidence_state": {"type": "string", "minLength": 1, "maxLength": 300},
+          "written": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "reviewed": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+        }
+      }
+    }
+  }
+}

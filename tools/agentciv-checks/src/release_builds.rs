@@ -26,57 +26,184 @@ const SHIPPED: [(&str, &str); 2] = [
 const STALE_NOTES: &str = "Enable immutable releases";
 const RECORD_PATH: &str = "docs/NATIVE_RELEASE_V";
 
-struct CargoCommand<'a> {
+struct CargoCommand {
     line: usize,
-    subcommand: &'a str,
-    tokens: Vec<&'a str>,
+    subcommand: String,
+    tokens: Vec<String>,
 }
 
-impl CargoCommand<'_> {
+impl CargoCommand {
     fn packages(&self) -> Vec<&str> {
-        self.tokens
-            .windows(2)
-            .filter(|pair| pair[0] == "-p" || pair[0] == "--package")
-            .map(|pair| pair[1])
-            .collect()
+        let mut pkgs = Vec::new();
+        let mut i = 0;
+        while i < self.tokens.len() {
+            let token = self.tokens[i].as_str();
+            if (token == "-p" || token == "--package") && i + 1 < self.tokens.len() {
+                pkgs.push(self.tokens[i + 1].as_str());
+                i += 2;
+                continue;
+            }
+            if let Some(val) = token
+                .strip_prefix("-p=")
+                .or_else(|| token.strip_prefix("--package="))
+            {
+                pkgs.push(val);
+            }
+            i += 1;
+        }
+        pkgs
+    }
+
+    fn is_workspace(&self) -> bool {
+        self.tokens.iter().any(|token| token == "--workspace")
     }
 
     fn enables_feature(&self) -> bool {
         self.tokens
             .windows(2)
-            .any(|pair| pair[0] == "--features" && pair[1] == FEATURE)
+            .any(|pair| matches!(pair[0].as_str(), "--features" | "-F") && pair[1] == FEATURE)
+            || self.tokens.iter().any(|token| {
+                token == &format!("--features={FEATURE}") || token == &format!("-F={FEATURE}")
+            })
     }
 
     fn requests_features(&self) -> bool {
         self.tokens.iter().any(|token| {
-            token.starts_with("--features") || *token == "--all-features" || token.contains(FEATURE)
+            token == "-F"
+                || token.starts_with("-F=")
+                || token.starts_with("--features")
+                || token == "--all-features"
+                || token.contains(FEATURE)
         })
     }
 
     fn is_native_release_build(&self) -> bool {
         self.subcommand == "build"
-            && self
+            && (self
                 .tokens
                 .windows(2)
                 .any(|pair| pair[0] == "--profile" && pair[1] == "native-release")
+                || self
+                    .tokens
+                    .iter()
+                    .any(|token| token == "--profile=native-release"))
     }
 }
 
-fn cargo_commands(text: &str) -> Vec<CargoCommand<'_>> {
-    text.lines()
-        .enumerate()
-        .filter_map(|(index, raw)| {
-            let tokens: Vec<&str> = raw.split_whitespace().collect();
-            match tokens.as_slice() {
-                ["cargo", subcommand @ ("build" | "test"), ..] => Some(CargoCommand {
-                    line: index + 1,
-                    subcommand,
-                    tokens,
-                }),
-                _ => None,
+fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _)) = token.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !name.as_bytes()[0].is_ascii_digit()
+}
+
+fn split_shell_segments(line: &str) -> Vec<&str> {
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b';' if !in_single && !in_double => {
+                segments.push(&line[start..i]);
+                start = i + 1;
             }
-        })
-        .collect()
+            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
+                segments.push(&line[start..i]);
+                i += 1;
+                start = i + 1;
+            }
+            b'|' if !in_single && !in_double => {
+                segments.push(&line[start..i]);
+                if bytes.get(i + 1) == Some(&b'|') {
+                    i += 1;
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    segments.push(&line[start..]);
+    segments
+}
+
+fn cargo_commands(text: &str) -> Vec<CargoCommand> {
+    let mut logical_lines: Vec<(usize, String)> = Vec::new();
+    let mut current: Option<(usize, String)> = None;
+    for (index, raw) in text.lines().enumerate() {
+        let line_number = index + 1;
+        let trimmed_end = raw.trim_end();
+        if let Some(continued) = trimmed_end.strip_suffix('\\') {
+            match current.as_mut() {
+                Some((_, buf)) => {
+                    buf.push(' ');
+                    buf.push_str(continued.trim());
+                }
+                None => current = Some((line_number, continued.to_owned())),
+            }
+        } else if let Some((start_line, mut buf)) = current.take() {
+            buf.push(' ');
+            buf.push_str(raw.trim());
+            logical_lines.push((start_line, buf));
+        } else {
+            logical_lines.push((line_number, raw.to_owned()));
+        }
+    }
+    if let Some(dangling) = current {
+        logical_lines.push(dangling);
+    }
+
+    let mut commands = Vec::new();
+    for (line_number, logical) in logical_lines {
+        let trimmed = logical.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        for segment in split_shell_segments(trimmed) {
+            let mut raw_tokens = segment.split_whitespace().peekable();
+            // Skip leading env assignments (`RUSTFLAGS=...`), `env`, or `run:` prefix.
+            if raw_tokens.peek().is_some_and(|t| *t == "-" || *t == "run:") {
+                while raw_tokens.peek().is_some_and(|t| *t == "-" || *t == "run:") {
+                    raw_tokens.next();
+                }
+            }
+            while raw_tokens
+                .peek()
+                .is_some_and(|t| *t == "env" || is_env_assignment(t))
+            {
+                raw_tokens.next();
+            }
+            if raw_tokens.next() != Some("cargo") {
+                continue;
+            }
+            while raw_tokens.peek().is_some_and(|t| t.starts_with('+')) {
+                raw_tokens.next();
+            }
+            let Some(subcommand) = raw_tokens.next() else {
+                continue;
+            };
+            if !matches!(subcommand, "build" | "test") {
+                continue;
+            }
+            let mut tokens = vec!["cargo".to_owned(), subcommand.to_owned()];
+            tokens.extend(raw_tokens.map(str::to_owned));
+            commands.push(CargoCommand {
+                line: line_number,
+                subcommand: subcommand.to_owned(),
+                tokens,
+            });
+        }
+    }
+    commands
 }
 
 fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
@@ -85,9 +212,10 @@ fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
     let mut tested = [false; SHIPPED.len()];
     for command in cargo_commands(text) {
         let packages = command.packages();
+        let workspace = command.is_workspace();
         let mut shipped_here = false;
         for (index, (package, _)) in SHIPPED.iter().enumerate() {
-            if !packages.contains(package) {
+            if !packages.contains(package) && !workspace {
                 continue;
             }
             shipped_here = true;
@@ -97,13 +225,13 @@ fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
                     command.line, command.subcommand
                 ));
             }
-            if packages.len() != 1 {
+            if workspace || packages.len() != 1 {
                 issues.push(format!(
                     "{name}:{}: cargo {} of {package} must be its own invocation so other packages keep the default archive library features",
                     command.line, command.subcommand
                 ));
             }
-            if command.enables_feature() && packages.len() == 1 {
+            if command.enables_feature() && !workspace && packages.len() == 1 {
                 release_build[index] |= command.is_native_release_build();
                 tested[index] |= command.subcommand == "test";
             }
@@ -115,6 +243,10 @@ fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
             ));
         }
     }
+    let active_lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect();
     for (index, (package, assertion)) in SHIPPED.iter().enumerate() {
         if !release_build[index] {
             issues.push(format!(
@@ -126,7 +258,7 @@ fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
                 "{name}: missing a cargo test of {package} alone with `--features {FEATURE}`"
             ));
         }
-        if !text.contains(assertion) {
+        if !active_lines.iter().any(|line| line.contains(assertion)) {
             issues.push(format!(
                 "{name}: must assert that the built {package} reports {assertion}"
             ));
@@ -338,5 +470,38 @@ mod tests {
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].line, 3);
         assert_eq!(commands[0].packages(), vec!["y"]);
+    }
+
+    #[test]
+    fn env_prefixed_chained_continued_equals_flags_workspace_and_commented_assertions_are_caught() {
+        let tricky = "\
+          RUSTFLAGS=-Dwarnings cargo +stable build --profile=native-release --locked -p=agentciv-host -F pq-seal
+          echo ok && cargo build --locked --workspace --features=pq-seal
+          cargo build --locked \\
+            --package=agentciv-archive
+          # grep -q '\"pq_seal_feature_enabled\": true' seal.json
+          # grep -q '\"pq_seal_feature_enabled\":true' peers.json
+";
+        let issues = issues_for(&format!("{GOOD_BUILD}{GOOD_NOTES}"), tricky);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("may request cargo features")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("its own invocation")),
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("must pass `--features pq-seal`")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("must assert")),
+            "{issues:?}"
+        );
     }
 }

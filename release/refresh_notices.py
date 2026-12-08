@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import glob
 import hashlib
 import io
 import json
@@ -42,11 +41,15 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+MAX_MEMBER_BYTES = 16 * 1024 * 1024
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 INVENTORY = "release/NOTICE_INVENTORY.json"
@@ -159,12 +162,21 @@ class Changes:
 def archive_members(name: str, version: str, raw: bytes) -> dict[str, bytes]:
     prefix = f"{name}-{version}/"
     members: dict[str, bytes] = {}
+    total_bytes = 0
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
         for member in tar.getmembers():
             if member.isfile() and member.name.startswith(prefix):
+                if member.size > MAX_MEMBER_BYTES:
+                    raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
                 extracted = tar.extractfile(member)
                 if extracted is not None:
-                    members[member.name[len(prefix):]] = extracted.read()
+                    data = extracted.read(MAX_MEMBER_BYTES + 1)
+                    if len(data) > MAX_MEMBER_BYTES:
+                        raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
+                    total_bytes += len(data)
+                    if total_bytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                        raise RefreshError(f"{name} {version}: uncompressed archive exceeds size limit")
+                    members[member.name[len(prefix):]] = data
     if "Cargo.toml" not in members:
         raise RefreshError(f"{name} {version}: archive has no Cargo.toml")
     return members
@@ -237,8 +249,16 @@ def vcs_commit(members: dict[str, bytes]) -> tuple[str, str] | None:
     raw = members.get(".cargo_vcs_info.json")
     if raw is None:
         return None
-    info = json.loads(raw)
-    commit = info.get("git", {}).get("sha1")
+    try:
+        info = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    git = info.get("git")
+    if not isinstance(git, dict):
+        return None
+    commit = git.get("sha1")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         return None
     return commit, sha256(raw)
@@ -247,7 +267,7 @@ def vcs_commit(members: dict[str, bytes]) -> tuple[str, str] | None:
 def supplement_from_sibling(
     entry: Json,
     raw: bytes,
-    lock: set[Package],
+    lock: dict[Package, str],
     read_archive: Callable[[str, str], bytes],
     aggregate: Aggregate,
 ) -> None:
@@ -259,6 +279,9 @@ def supplement_from_sibling(
     its license files are the repository's files at that commit, so they are
     appended for this package and recorded as a supplement.
     """
+    entry_license = entry.get("license")
+    if not isinstance(entry_license, str) or not entry_license.strip():
+        return
     name, version = entry["name"], entry["version"]
     found = vcs_commit(archive_members(name, version, raw))
     if found is None:
@@ -268,9 +291,15 @@ def supplement_from_sibling(
     for sibling, sibling_version in sorted(lock):
         if sibling == name or sibling.split("-")[0].split("_")[0] != family:
             continue
-        members = archive_members(sibling, sibling_version, read_archive(sibling, sibling_version))
+        sibling_raw = read_archive(sibling, sibling_version)
+        expected_checksum = lock[(sibling, sibling_version)]
+        if sha256(sibling_raw) != expected_checksum:
+            raise RefreshError(
+                f"{sibling} {sibling_version}: sibling archive SHA-256 does not match Cargo.lock"
+            )
+        members = archive_members(sibling, sibling_version, sibling_raw)
         sibling_package = tomllib.loads(members["Cargo.toml"].decode()).get("package", {})
-        if sibling_package.get("license") != entry["license"] or vcs_commit(members) is None:
+        if sibling_package.get("license") != entry_license:
             continue
         sibling_commit = vcs_commit(members)
         if sibling_commit is None or sibling_commit[0] != commit:
@@ -319,10 +348,10 @@ def refresh_compiler(inventory: Json, aggregate: Aggregate, rustc: Json, sysroot
     previous = metadata.get("version_line")
     recorded = {notice["filename"]: notice for notice in compiler["source_notices"]}
     found = sorted({
-        Path(path).relative_to(sysroot).as_posix()
+        path.relative_to(sysroot).as_posix()
         for pattern in COMPILER_NOTICE_GLOBS
-        for path in glob.glob(str(sysroot / pattern))
-        if Path(path).is_file()
+        for path in sysroot.glob(pattern)
+        if path.is_file()
     })
     kept: list[Json] = [notice for name, notice in recorded.items() if not name.startswith("share/doc/")]
     missing = sorted(name for name in recorded if name.startswith("share/doc/") and name not in found)
@@ -395,11 +424,15 @@ def refresh(
     original = (root / NOTICES).read_bytes()
     if sha256(original) != inventory["notices_sha256"]:
         raise RefreshError(f"{NOTICES} does not match notices_sha256; refresh from a consistent state")
-    lock_text = (root / "Cargo.lock").read_text(encoding="utf-8")
+    lock_bytes = (root / "Cargo.lock").read_bytes()
+    lock_text = lock_bytes.decode("utf-8")
     lock = lock_packages(lock_text)
     toolchain_sha = sha256((root / "rust-toolchain.toml").read_bytes())
     aggregate = Aggregate(bytearray(original))
     changes = Changes()
+    compiler_files_before = sum(
+        1 for notice in inventory["compiler"]["source_notices"] if notice["filename"].startswith("share/doc/")
+    )
 
     entries: list[Json] = inventory["entries"]
     current = {(entry["name"], entry["version"]) for entry in entries}
@@ -428,12 +461,13 @@ def refresh(
                 "sha256": notice["sha256"],
             })
     for name, version in sorted(set(lock) - current):
-        entry = new_entry(name, version, read_archive(name, version), lock[(name, version)], aggregate,
+        raw_archive = read_archive(name, version)
+        entry = new_entry(name, version, raw_archive, lock[(name, version)], aggregate,
                           (name, version) in windows_packages)
         kept.append(entry)
         changes.added.append(f"{name}:{version}")
         if entry["notice_status"] != "source_notice_files_found_review_required":
-            supplement_from_sibling(entry, read_archive(name, version), set(lock), read_archive, aggregate)
+            supplement_from_sibling(entry, raw_archive, lock, read_archive, aggregate)
         if entry["notice_status"] != "source_notice_files_found_review_required":
             changes.without_notices.append(f"{name}:{version}")
     kept.sort(key=lambda entry: (entry["name"], entry["version"]))
@@ -445,7 +479,7 @@ def refresh(
     cbom_text = (root / CBOM).read_text(encoding="utf-8")
     new_cbom, changes.cbom = refresh_cbom(cbom_text, set(lock))
 
-    lock_sha = sha256(lock_text.encode())
+    lock_sha = sha256(lock_bytes)
     files: dict[str, bytes] = {}
     if not changes.any() and inventory["source_lock_sha256"] == lock_sha and inventory["toolchain_file_sha256"] == toolchain_sha:
         return changes, files
@@ -459,15 +493,17 @@ def refresh(
         1 for entry in kept if f"{entry['name']}:{entry['version']}" in changes.added
         for notice in entry["source_notices"] if notice["kind"] == "original_source_header"
     )
+    compiler_files_after = sum(
+        1 for notice in inventory["compiler"]["source_notices"] if notice["filename"].startswith("share/doc/")
+    )
+    compiler_delta = compiler_files_after - compiler_files_before
     counts["locked_registry_packages"] = len(kept)
     counts["available_crate_sources"] = len(kept)
     counts["crate_source_notice_files"] += files_added - files_removed
     counts["additional_original_source_headers"] += headers_added - headers_removed
     counts["source_notice_sections_including_headers"] += files_added + headers_added - len(changes.retained)
-    counts["total_embedded_source_sections"] += files_added + headers_added - len(changes.retained)
-    counts["compiler_notice_files"] = sum(
-        1 for notice in inventory["compiler"]["source_notices"] if notice["filename"].startswith("share/doc/")
-    )
+    counts["total_embedded_source_sections"] += files_added + headers_added - len(changes.retained) + compiler_delta
+    counts["compiler_notice_files"] = compiler_files_after
     inventory["scope"] = re.sub(r"All \d+ exact-lock", f"All {len(kept)} exact-lock", inventory["scope"])
     blockers: list[Json] = inventory.setdefault("release_blockers", [])
     for missing in changes.without_notices:
@@ -588,8 +624,19 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(report, indent=2))
     if args.check:
         return 1 if files else 0
-    for relative, data in files.items():
-        (root / relative).write_bytes(data)
+    # Write the aggregate notices file atomically before the inventory that indexes into it.
+    write_order = [path for path in (NOTICES, CBOM, INVENTORY) if path in files]
+    write_order.extend(path for path in files if path not in write_order)
+    for relative in write_order:
+        target = root / relative
+        fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(files[relative])
+            os.replace(temp_name, target)
+        except BaseException:
+            Path(temp_name).unlink(missing_ok=True)
+            raise
     return 0
 
 
