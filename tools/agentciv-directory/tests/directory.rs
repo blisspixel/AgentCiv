@@ -609,6 +609,15 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         if id == "bulletin" {
             assert_eq!(markdown_url, "https://agentciv.io/llms.txt");
             assert!(!resources_md.contains("blob/main/website/llms.txt"));
+        } else if id == "nemalo-content-access" {
+            assert_eq!(
+                human_url,
+                "https://github.com/blisspixel/nemalo/blob/main/docs/CONTENT-ACCESS.md"
+            );
+            assert_eq!(
+                markdown_url,
+                "https://raw.githubusercontent.com/blisspixel/nemalo/main/docs/CONTENT-ACCESS.md"
+            );
         } else {
             assert!(
                 human_url.starts_with("https://github.com/blisspixel/AgentCiv/blob/main/"),
