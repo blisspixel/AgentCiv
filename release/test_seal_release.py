@@ -223,6 +223,41 @@ class SealReleaseWithStandIns(unittest.TestCase):
         self.assertTrue(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": str(self.ws.root)}))
         self.assertTrue(seal_release.key_on_memory_storage(Path("/dev/shm/agentciv/key.json"), {}))
         self.assertFalse(seal_release.key_on_memory_storage(Path("/dev/shm/../home/key.json"), {}))
+        self.assertFalse(seal_release.key_on_memory_storage(Path("/run/media/alice/usb/key.json"), {}))
+        self.assertFalse(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": "/"}))
+        self.assertFalse(seal_release.key_on_memory_storage(Path("/run/media/alice/usb/key.json"), {"XDG_RUNTIME_DIR": "/run/media/alice/usb"}))
+
+    def test_repo_traversal_flag_injection_and_crlf_or_non_utf8_assets_are_refused(self) -> None:
+        for bad_repo in ["../other", "-a/b", "a/-b", "a/b..c"]:
+            code, _, err = run_main([*self.ws.arguments(self.keys), f"--repo={bad_repo}"], self.tools)
+            self.assertEqual(code, 1, bad_repo)
+            self.assertIn("owner/name", err)
+
+        for flag, bad_val in [("--workdir", "-evil"), ("--keyset", "-evil")]:
+            code, _, err = run_main([*self.ws.arguments(self.keys), f"{flag}={bad_val}"], self.tools)
+            self.assertEqual(code, 1, flag)
+            self.assertIn("must not start with `-`", err)
+
+        # CRLF or invalid UTF-8 in SHA256SUMS / SOURCE_COMMIT must refuse cleanly as SealError.
+        crlf_manifest = draft_assets()[seal_release.MANIFEST].replace(b"\n", b"\r\n")
+        for bad_manifest, needle in [
+            (crlf_manifest, "LF line endings"),
+            (b"\xff\xfe", "not valid UTF-8"),
+        ]:
+            assets = draft_assets()
+            assets[seal_release.MANIFEST] = bad_manifest
+            with tempfile.TemporaryDirectory(prefix="agentciv-seal-test-") as directory:
+                self.ws.work = Path(directory) / "work"
+                self.tools = FakeTools(assets)
+                self.refused(needle)
+        assets = draft_assets()
+        assets["SOURCE_COMMIT"] = (SOURCE + "\r\n").encode()
+        del assets[seal_release.MANIFEST]
+        assets[seal_release.MANIFEST] = manifest_for(assets)
+        with tempfile.TemporaryDirectory(prefix="agentciv-seal-test-") as directory:
+            self.ws.work = Path(directory) / "work"
+            self.tools = FakeTools(assets)
+            self.refused("LF line endings")
 
     def test_only_an_existing_draft_of_the_requested_version_is_sealed(self) -> None:
         self.tools.draft = False

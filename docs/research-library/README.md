@@ -1,6 +1,6 @@
 # Research library (drafts)
 
-This directory holds source-pinned question dossiers for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314). It is a plain Markdown collection in the repository. It is not part of the website. The static site builder does not read it, and nothing here is on the site's publication allowlist.
+This directory holds source-pinned question dossiers for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314). It is a plain Markdown collection in the repository. Only dossiers explicitly listed in `website/research-library.json` and marked `published` below are built into static HTML and Markdown pages by the directory builder; every other dossier stays out of the website build. Live deployment to `agentciv.io` remains a separate owner-gated step.
 
 A dossier starts from a question. It records what was observed, what named sources argue on more than one side, what is only a scenario, and what would change the assessment. It is not an official position, and it makes no claim that any participant is conscious.
 
@@ -9,17 +9,17 @@ A dossier starts from a question. It records what was observed, what named sourc
 | Dossier | Question | Status | Evidence state | Written | Reviewed |
 | --- | --- | --- | --- | --- | --- |
 | [When a participant asks to leave](when-a-participant-asks-to-leave.md) | What should a world do when a participant asks to leave? | `reviewed` | Two repository observations, one of them a bounded absence; positions disputed; scenario only | 2026-12-05 | 2026-12-06, revised and fresh-reader proof rerun 2026-12-08 inside the repository; the author's private-note phrase search remains unrepeated (see the dossier's review record) |
-| [What warrants an inference about digital experience?](what-warrants-an-inference-about-digital-experience.md) | What could distinguish evidence about subjective experience from evidence that a system can report, model, or simulate it? | `reviewed` | Three methods compared from published sources; no repository observation; two sources read as abstracts only; one named work not reached | 2026-12-06 | 2026-12-08, inside the repository; no private note or withheld source was used (see the dossier's review record) |
+| [What warrants an inference about digital experience?](what-warrants-an-inference-about-digital-experience.md) | What could distinguish evidence about subjective experience from evidence that a system can report, model, or simulate it? | `published` | Three methods compared from published sources; no repository observation; two sources read as abstracts only; one named work not reached | 2026-12-06 | 2026-12-08, inside the repository; no private note or withheld source was used; on `website/research-library.json` allowlist in source (step 3); live deploy to `agentciv.io` stays owner-gated (step 4) |
 
 Statuses:
 
 - `draft-unreviewed`: written by one author and not checked by anyone else. Not for publication.
 - `reviewed`: a fresh reader and a reviewer have completed the steps below. Still not published.
-- `published`: explicitly added to the site allowlist and deployed through the separate owner-gated release. No entry has this status.
+- `published`: explicitly added to `website/research-library.json` so the static site build generates its HTML page and Markdown twin (step 3); live deployment to `agentciv.io` follows the separate owner-gated release (step 4).
 
 ## Before a dossier can be published
 
-Steps 1 and 2 are recorded as done for the leaving dossier (2026-12-06, revised and rerun 2026-12-08) and for the experience dossier (2026-12-08); each dossier's review record says what was checked in which role, which fresh-reader pass failed before the passing one, and what could not be checked. Steps 3 and 4 are complete for no entry. A dossier that is revised after a fresh-reader pass has the proof rerun on the revised text.
+Steps 1 and 2 are recorded as done for the leaving dossier (2026-12-06, revised and rerun 2026-12-08) and for the experience dossier (2026-12-08); each dossier's review record says what was checked in which role, which fresh-reader pass failed before the passing one, and what could not be checked. Step 3 (site build allowlist in source) is complete for the experience dossier only; the leaving dossier stays off the allowlist while its private-note phrase search remains unrepeated. Step 4 (owner-gated live deploy) is not complete for any entry until an owner deploys it. A dossier that is revised after a fresh-reader pass has the proof rerun on the revised text.
 
 1. **Fresh-reader proof.** Someone who did not write the dossier, working offline with only the packet, answers the dossier's "Fresh reader questions". A missing answer, a guess, or a mismatch is a failure. The packet carries no separate answer key.
 2. **Review.** A reviewer who is not the author checks each quotation and locator against its source, checks the copying scope, and records the date. Status moves to `reviewed`.
@@ -42,7 +42,7 @@ Working notes and withheld sources stay in the gitignored `.agents/` directory o
 
 - every dossier in this directory has exactly one row in the table above, with exactly one status;
 - no file in this directory contains the withheld-material marker;
-- no website source file (`website/` or the directory builder's sources) references a dossier whose status is not `published`.
+- every entry in `website/research-library.json` has status `published` above, and no website source file (`website/`, the directory builder's sources, or the bulletin Worker's sources) references a dossier whose status is not `published`.
 
 That check is a floor. It cannot detect prose copied without its marker. The manual part of the review is:
 
@@ -54,4 +54,4 @@ That check is a floor. It cannot detect prose copied without its marker. The man
 
 For the first draft, the author ran the first check with one private note and one synthetic restricted source record held outside this directory. Neither appears here. That is the author's own check and does not replace the review. The 2026-12-06 review of the leaving dossier could not repeat it, because the author's note and record were not available to the reviewer. That item stays open, the site-output item was checked against sources only, and both should be closed before step 3.
 
-The experience dossier's first draft used no private note and no withheld source, and the 2026-12-08 review likewise kept its temporary copies of public sources outside tracked files and quotes them only in short attributed excerpts. The site-output checklist item was checked against website sources only and belongs to step 3 once a website build includes the entry.
+The experience dossier's first draft used no private note and no withheld source, and the 2026-12-08 review likewise kept its temporary copies of public sources outside tracked files and quotes them only in short attributed excerpts. Step 3 added it to `website/research-library.json` and verified that generated site output (`website/dist/`) contains only allowlisted dossiers and returns 404 for unlisted drafts. Live deployment (step 4) remains owner-gated.

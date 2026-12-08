@@ -329,6 +329,63 @@ class Refresh(unittest.TestCase):
         inventory: dict[str, Any] = {"automated_refresh_2026_12_05": {}, "automated_refresh_2026_12_05_2": {}}
         self.assertEqual(rn.step_key(inventory, "2026-12-05"), "automated_refresh_2026_12_05_3")
 
+    def test_sibling_supplement_verifies_checksum_and_refuses_missing_license(self) -> None:
+        # Tampered sibling archive must be rejected against its Cargo.lock checksum.
+        sibling = crate("fam-core", "3.0.0", {"LICENSE": b"fam license\n"}, commit=COMMIT)
+        target = crate("fam-sub", "3.0.0", {"src/lib.rs": b"fn f() {}\n"}, commit=COMMIT)
+        self.repo.add_archive("fam-core", "3.0.0", sibling)
+        self.repo.add_archive("fam-sub", "3.0.0", target)
+        self.repo.inventory["entries"].append({
+            "name": "fam-core",
+            "version": "3.0.0",
+            "source_notices": [],
+            "included_in_native_windows_metadata": False,
+        })
+        self.repo.write()
+        # Corrupt the cached sibling bytes without changing Cargo.lock checksum.
+        self.repo.archives[("fam-core", "3.0.0")] = crate("fam-core", "3.0.0", {"LICENSE": b"tampered\n"}, commit=COMMIT)
+        with self.assertRaisesRegex(rn.RefreshError, "sibling archive SHA-256"):
+            self.repo.run()
+
+    def test_sibling_supplement_never_matches_none_license_and_handles_corrupt_vcs(self) -> None:
+        def crate_no_license(name: str, files: dict[str, bytes]) -> bytes:
+            members = dict(files)
+            members["Cargo.toml"] = f'[package]\nname = "{name}"\nversion = "1.0.0"\n'.encode()
+            members[".cargo_vcs_info.json"] = json.dumps({"git": {"sha1": COMMIT}}).encode()
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+                for relative, data in members.items():
+                    info = tarfile.TarInfo(f"{name}-1.0.0/{relative}")
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            return buffer.getvalue()
+
+        self.repo.add_archive("nol-a", "1.0.0", crate_no_license("nol-a", {"LICENSE": b"custom\n"}))
+        self.repo.add_archive("nol-b", "1.0.0", crate_no_license("nol-b", {"src/lib.rs": b"fn f() {}\n"}))
+        self.repo.write()
+        changes, _ = self.repo.run()
+        self.assertIn("nol-b:1.0.0", changes.without_notices)
+        self.assertIsNone(rn.vcs_commit({".cargo_vcs_info.json": b"not-json"}))
+        self.assertIsNone(rn.vcs_commit({".cargo_vcs_info.json": b'{"git": "not-a-dict"}'}))
+
+    def test_crlf_lock_raw_hash_metachar_sysroot_and_compiler_section_count(self) -> None:
+        # Raw bytes hash must preserve CRLF rather than normalizing.
+        lock_path = self.repo.root / "Cargo.lock"
+        crlf_bytes = lock_path.read_bytes().replace(b"\n", b"\r\n")
+        lock_path.write_bytes(crlf_bytes)
+        sysroot = self.repo.root / "sys[root]"
+        docs = sysroot / "share/doc/rust"
+        (docs / "licenses").mkdir(parents=True)
+        (docs / "COPYRIGHT.html").write_bytes(b"rust license\n")
+        (docs / "licenses/MIT.txt").write_bytes(b"mit\n")
+        rustc = {"version_line": "rustc 1.2.0 (z 2026-03-01)", "release": "1.2.0", "cargo_version": "cargo 1.2.0"}
+        _, files = self.repo.run(rustc=rustc, sysroot=sysroot)
+        inventory = json.loads(files[rn.INVENTORY])
+        self.assertEqual(inventory["source_lock_sha256"], sha(crlf_bytes))
+        self.assertEqual(inventory["counts"]["compiler_notice_files"], 2)
+        # Started at 3 embedded sections (1 crate file + 1 header + 1 compiler); old removed (-2), compiler +1 -> 2.
+        self.assertEqual(inventory["counts"]["total_embedded_source_sections"], 2)
+
 
 class CommandLine(unittest.TestCase):
     def test_main_checks_then_writes(self) -> None:

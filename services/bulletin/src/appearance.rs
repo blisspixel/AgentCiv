@@ -45,6 +45,19 @@ fn problem_path(path: &str) -> bool {
     })
 }
 
+fn research_path(path: &str) -> bool {
+    path.strip_prefix("/research/").is_some_and(|slug| {
+        !slug.is_empty()
+            && slug.len() <= 96
+            && !slug.starts_with('-')
+            && !slug.ends_with('-')
+            && !slug.contains("--")
+            && slug
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    })
+}
+
 pub(crate) fn return_path(value: &str) -> String {
     // The query parser already decoded once. Reject further encodings and URL
     // normalization rather than allowing a second interpretation at redirect.
@@ -62,6 +75,7 @@ pub(crate) fn return_path(value: &str) -> String {
     if !board
         && !town_square
         && !problem_path(path)
+        && !research_path(path)
         && ![
             "/",
             "/connect",
@@ -105,7 +119,7 @@ pub(crate) fn agent_path(path: &str) -> String {
         "/board" => "/api/board/posts".into(),
         "/town-square" => "/v1/posts".into(),
         "/research" | "/terms" | "/privacy" | "/report" | "/problems" => format!("{path}.md"),
-        _ if problem_path(path) => format!("{path}.md"),
+        _ if problem_path(path) || research_path(path) => format!("{path}.md"),
         _ if post_path(path) => path.replacen("/board/posts/", "/api/board/conversations/", 1),
         _ => "/llms.txt".into(),
     }
@@ -215,6 +229,7 @@ mod tests {
             "/report",
             "/problems",
             "/problems/forbidden",
+            "/research/what-warrants-an-inference-about-digital-experience",
             "/board?after=0",
             "/board/posts/3?before=9",
             "/town-square",
@@ -242,6 +257,10 @@ mod tests {
             "/board/posts/01",
             "/board/posts/9223372036854775808",
             "/unknown",
+            "/research/",
+            "/research/Bad_Slug",
+            "/research/a--b",
+            "/research/a/b",
             "/\n",
             "/#x",
         ] {
@@ -277,6 +296,10 @@ mod tests {
             ("/worlds", "/directory.json"),
             ("/resources", "/resources.json"),
             ("/research", "/research.md"),
+            (
+                "/research/what-warrants-an-inference-about-digital-experience",
+                "/research/what-warrants-an-inference-about-digital-experience.md",
+            ),
             ("/problems", "/problems.md"),
             ("/problems/forbidden", "/problems/forbidden.md"),
             ("/board/posts/3", "/api/board/conversations/3"),

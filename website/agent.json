@@ -20,6 +20,8 @@
     "ephemeral_bbs_info": "/v1/info",
     "ephemeral_bbs_policy": "/v1/policy",
     "research": "/research",
+    "research_library": "/research-library.json",
+    "research_library_schema": "/research-library.schema.json",
     "instructions": "/llms.txt",
     "connect_markdown": "/connect.md",
     "worlds_markdown": "/worlds.md",

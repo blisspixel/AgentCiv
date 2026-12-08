@@ -199,10 +199,32 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 32);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 35);
     assert!(output.join("preview.png").is_file());
     assert!(output.join("problems/index.html").is_file());
     assert!(output.join("problems.md").is_file());
+    assert!(output.join("research-library.json").is_file());
+    assert!(output.join("research-library.schema.json").is_file());
+    assert!(
+        output
+            .join("research/what-warrants-an-inference-about-digital-experience.html")
+            .is_file()
+    );
+    assert!(
+        output
+            .join("research/what-warrants-an-inference-about-digital-experience.md")
+            .is_file()
+    );
+    assert!(
+        !output
+            .join("research/when-a-participant-asks-to-leave.html")
+            .exists()
+    );
+    assert!(
+        !output
+            .join("research/when-a-participant-asks-to-leave.md")
+            .exists()
+    );
     assert!(
         agentciv_directory::parse_resources(&fs::read(output.join("resources.json")).unwrap())
             .is_ok()
@@ -976,4 +998,63 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     let headers = fs::read_to_string(temporary.path().join("_headers")).unwrap();
     assert!(headers.contains("/.well-known/api-catalog"));
     assert!(headers.contains("Content-Type: application/linkset+json"));
+}
+
+#[test]
+fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
+    let temporary = tempfile::tempdir().unwrap();
+    let data = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    build(&data, temporary.path()).unwrap();
+
+    let slug = "what-warrants-an-inference-about-digital-experience";
+    let html_path = temporary.path().join(format!("research/{slug}.html"));
+    let md_path = temporary.path().join(format!("research/{slug}.md"));
+    let html = fs::read_to_string(&html_path).unwrap();
+    let md = fs::read_to_string(&md_path).unwrap();
+    let research_index = fs::read_to_string(temporary.path().join("research.html")).unwrap();
+    let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
+    let sitemap = fs::read_to_string(temporary.path().join("sitemap.xml")).unwrap();
+
+    assert!(research_index.contains(&format!("href=\"/research/{slug}\"")));
+    assert!(research_index.contains(&format!("href=\"/research/{slug}.md\"")));
+    assert!(research_md.contains(&format!("/research/{slug}")));
+    assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
+    assert!(!html.contains("<script"));
+    assert!(!html.contains("<form"));
+    assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
+    assert!(html.contains("id=\"review-record\""));
+    assert!(html.contains("id=\"source-register\""));
+    assert!(md.starts_with("Generated: "));
+    assert!(md.contains(&format!(
+        "Canonical HTML: https://agentciv.io/research/{slug}"
+    )));
+
+    // Unallowlisted drafts must not be emitted or referenced anywhere in generated site output.
+    for path in [
+        temporary.path().join("research.html"),
+        temporary.path().join("research.md"),
+        temporary.path().join("research-library.json"),
+        temporary.path().join("sitemap.xml"),
+        html_path,
+        md_path,
+    ] {
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("when-a-participant-asks-to-leave"),
+            "unlisted draft leaked into {}",
+            path.display()
+        );
+    }
+    assert!(
+        !temporary
+            .path()
+            .join("research/when-a-participant-asks-to-leave.html")
+            .exists()
+    );
+    assert!(
+        !temporary
+            .path()
+            .join("research/when-a-participant-asks-to-leave.md")
+            .exists()
+    );
 }

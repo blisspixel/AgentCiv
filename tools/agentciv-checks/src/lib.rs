@@ -55,8 +55,12 @@ fn markdown_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
+            if file_type.is_dir() {
                 // .agents holds disposable notes and is gitignored.
                 if !matches!(
                     entry.file_name().to_str(),
@@ -64,7 +68,9 @@ fn markdown_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
                 ) {
                     pending.push(path);
                 }
-            } else if path.extension().is_some_and(|extension| extension == "md") {
+            } else if file_type.is_file()
+                && path.extension().is_some_and(|extension| extension == "md")
+            {
                 files.push(path);
             }
         }
@@ -80,7 +86,7 @@ pub(crate) fn is_external(target: &str) -> bool {
         || target.starts_with("mailto:")
 }
 
-fn check_markdown_file(path: &Path) -> CheckResult<Vec<String>> {
+fn check_markdown_file(canonical_root: &Path, path: &Path) -> CheckResult<Vec<String>> {
     let content = fs::read_to_string(path)?;
     let mut issues = Vec::new();
     for (index, line) in content.lines().enumerate() {
@@ -105,14 +111,25 @@ fn check_markdown_file(path: &Path) -> CheckResult<Vec<String>> {
             }
             let raw_path = target.split(['#', '?']).next().unwrap_or("");
             let decoded = percent_encoding::percent_decode_str(raw_path).decode_utf8()?;
-            if decoded.is_empty()
-                || !path
-                    .parent()
-                    .expect("file has parent")
-                    .join(decoded.as_ref())
-                    .exists()
-            {
+            if decoded.is_empty() || decoded.starts_with('/') || decoded.starts_with('\\') {
+                issues.push(format!(
+                    "{location}: local link escapes repository: {target}"
+                ));
+                continue;
+            }
+            let resolved = path
+                .parent()
+                .expect("file has parent")
+                .join(decoded.as_ref());
+            if !resolved.exists() {
                 issues.push(format!("{location}: missing local link: {target}"));
+            } else if !resolved
+                .canonicalize()
+                .is_ok_and(|canon| canon.starts_with(canonical_root))
+            {
+                issues.push(format!(
+                    "{location}: local link escapes repository: {target}"
+                ));
             }
         }
     }
@@ -124,13 +141,14 @@ fn check_markdown_file(path: &Path) -> CheckResult<Vec<String>> {
 
 /// Check Markdown links and basic repository style in `root`.
 pub fn check_docs(root: &Path) -> CheckResult<Vec<String>> {
+    let canonical_root = root.canonicalize()?;
     let files = markdown_files(root)?;
     if files.is_empty() {
         return Ok(vec![format!("{}: no Markdown files found", root.display())]);
     }
     let mut issues = Vec::new();
     for path in files {
-        issues.extend(check_markdown_file(&path)?);
+        issues.extend(check_markdown_file(&canonical_root, &path)?);
     }
     Ok(issues)
 }
@@ -351,7 +369,7 @@ impl<'de> Deserialize<'de> for UniqueJsonValue {
     }
 }
 
-fn parse_json_no_duplicate_keys(bytes: &[u8]) -> CheckResult<Value> {
+pub(crate) fn parse_json_no_duplicate_keys(bytes: &[u8]) -> CheckResult<Value> {
     let parsed: UniqueJsonValue = serde_json::from_slice(bytes)?;
     Ok(parsed.0)
 }
@@ -520,6 +538,37 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("index.md"), "one\u{2013}two\n").unwrap();
         assert!(check_docs(directory.path()).unwrap()[0].contains("en dash"));
+    }
+
+    #[test]
+    fn absolute_and_escaping_markdown_links_are_rejected() {
+        let outer = tempfile::tempdir().unwrap();
+        let repo = outer.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        fs::write(outer.path().join("outside.md"), "# Outside\n").unwrap();
+        fs::write(
+            repo.join("index.md"),
+            "[outside](../outside.md) [abs](/etc/hosts)\n",
+        )
+        .unwrap();
+        let issues = check_docs(&repo).unwrap();
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.contains("escapes repository")),
+            "{issues:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_directory_loops_are_skipped_without_hanging() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("index.md"), "# Ok\n").unwrap();
+        symlink(directory.path(), directory.path().join("loop")).unwrap();
+        assert!(check_docs(directory.path()).unwrap().is_empty());
     }
 
     #[test]

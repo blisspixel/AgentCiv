@@ -6,16 +6,18 @@
 //! local checker instead of failing only when a release is attempted. It checks
 //! recorded digests and byte slices; it is not a license review.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::CheckResult;
+use crate::{CheckResult, parse_json_no_duplicate_keys};
 
 const INVENTORY: &str = "release/NOTICE_INVENTORY.json";
 const NOTICES: &str = "release/THIRD_PARTY_NOTICES.txt";
+const REGISTRY_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
 const REFRESH_HINT: &str = "refresh release/NOTICE_INVENTORY.json and release/THIRD_PARTY_NOTICES.txt for the exact lock: add or remove entries[] and their notice byte slices for changed registry packages, recompute byte offsets and slice sha256 values, then update counts, scope, source_lock_sha256, toolchain_file_sha256, notices_sha256, and a maintenance delta block, following the existing maintenance_v0_1_* records";
 
@@ -42,8 +44,96 @@ fn check_digest(
     }
 }
 
+fn safe_repo_file(root: &Path, canonical_root: &Path, relative: &str) -> Result<Vec<u8>, String> {
+    if relative.is_empty() || relative.contains('\\') || relative.chars().any(char::is_control) {
+        return Err("filename must be a safe repository-relative path".into());
+    }
+    let path = Path::new(relative);
+    if !path
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err("filename must not be absolute or contain `..` traversal".into());
+    }
+    let full = root.join(path);
+    let meta = fs::symlink_metadata(&full).map_err(|error| error.to_string())?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(
+            "original provider document must be a regular file, not a symlink or special device"
+                .into(),
+        );
+    }
+    let canonical = full.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(canonical_root) {
+        return Err("original provider document escapes repository root".into());
+    }
+    fs::read(&canonical).map_err(|error| error.to_string())
+}
+
+fn parse_lock_registry_packages(lock_text: &str) -> BTreeMap<(String, String), String> {
+    let mut result = BTreeMap::new();
+    let mut name: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut source: Option<String> = None;
+    let mut checksum: Option<String> = None;
+
+    let flush = |result: &mut BTreeMap<(String, String), String>,
+                 name: &mut Option<String>,
+                 version: &mut Option<String>,
+                 source: &mut Option<String>,
+                 checksum: &mut Option<String>| {
+        if source.as_deref() == Some(REGISTRY_SOURCE)
+            && let (Some(n), Some(v)) = (name.take(), version.take())
+        {
+            result.insert((n, v), checksum.take().unwrap_or_default());
+        } else {
+            *name = None;
+            *version = None;
+            *checksum = None;
+        }
+        *source = None;
+    };
+
+    for raw_line in lock_text.lines() {
+        let line = raw_line.trim();
+        if line == "[[package]]" {
+            flush(
+                &mut result,
+                &mut name,
+                &mut version,
+                &mut source,
+                &mut checksum,
+            );
+            continue;
+        }
+        if let Some((key, val)) = line.split_once('=') {
+            let key = key.trim();
+            let val = val.trim();
+            if val.starts_with('"') && val.ends_with('"') && val.len() >= 2 {
+                let unquoted = val[1..val.len() - 1].to_owned();
+                match key {
+                    "name" => name = Some(unquoted),
+                    "version" => version = Some(unquoted),
+                    "source" => source = Some(unquoted),
+                    "checksum" => checksum = Some(unquoted),
+                    _ => {}
+                }
+            }
+        }
+    }
+    flush(
+        &mut result,
+        &mut name,
+        &mut version,
+        &mut source,
+        &mut checksum,
+    );
+    result
+}
+
 fn check_slice(
     root: &Path,
+    canonical_root: &Path,
     aggregate: &[u8],
     label: &str,
     notice: &Value,
@@ -93,7 +183,7 @@ fn check_slice(
             ));
             return;
         };
-        match fs::read(root.join(filename)) {
+        match safe_repo_file(root, canonical_root, filename) {
             Ok(bytes) if sha256_hex(&bytes) == original => {}
             Ok(_) => issues.push(format!(
                 "{INVENTORY}: {label}: original provider document hash mismatch for {filename}"
@@ -108,7 +198,8 @@ fn check_slice(
 /// Check the release notice inventory against the exact lock, toolchain file,
 /// and aggregate notice bytes, with the same rules as the release preflight.
 pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
-    let inventory: Value = serde_json::from_slice(&fs::read(root.join(INVENTORY))?)?;
+    let canonical_root = root.canonicalize()?;
+    let inventory: Value = parse_json_no_duplicate_keys(&fs::read(root.join(INVENTORY))?)?;
     let aggregate = fs::read(root.join(NOTICES))?;
     let lock = fs::read(root.join("Cargo.lock"))?;
     let toolchain = fs::read(root.join("rust-toolchain.toml"))?;
@@ -149,18 +240,56 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
         &sha256_hex(&aggregate),
     );
 
+    let lock_packages = parse_lock_registry_packages(&String::from_utf8_lossy(&lock));
     let mut groups = Vec::new();
     match inventory.get("entries").and_then(Value::as_array) {
         Some(entries) => {
+            let mut seen_packages = BTreeMap::new();
             for (index, entry) in entries.iter().enumerate() {
                 let name = entry.get("name").and_then(Value::as_str).unwrap_or("?");
-                groups.push((format!("entries[{index}] ({name})"), entry));
+                let label = format!("entries[{index}] ({name})");
+                if let Some(version) = entry.get("version").and_then(Value::as_str) {
+                    let key = (name.to_owned(), version.to_owned());
+                    if seen_packages.insert(key.clone(), index).is_some() {
+                        issues.push(format!(
+                            "{INVENTORY}: {label}: duplicate registry package entry {name} {version}"
+                        ));
+                    }
+                    if !lock_packages.is_empty() {
+                        match lock_packages.get(&key) {
+                            None => issues.push(format!(
+                                "{INVENTORY}: {label}: package {name} {version} is not in Cargo.lock"
+                            )),
+                            Some(expected_checksum) => {
+                                let recorded = entry
+                                    .get("registry_archive_sha256")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                if !expected_checksum.is_empty() && recorded != expected_checksum {
+                                    issues.push(format!(
+                                        "{INVENTORY}: {label}: registry_archive_sha256 does not match Cargo.lock checksum for {name} {version}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                } else if !lock_packages.is_empty() {
+                    issues.push(format!("{INVENTORY}: {label}: version must be a string"));
+                }
+                groups.push((label, entry, true));
+            }
+            for (pkg_name, pkg_version) in lock_packages.keys() {
+                if !seen_packages.contains_key(&(pkg_name.clone(), pkg_version.clone())) {
+                    issues.push(format!(
+                        "{INVENTORY}: Cargo.lock registry package {pkg_name} {pkg_version} is missing from entries[]"
+                    ));
+                }
             }
         }
         None => issues.push(format!("{INVENTORY}: entries must be an array")),
     }
     match inventory.get("compiler") {
-        Some(compiler) => groups.push(("compiler".to_owned(), compiler)),
+        Some(compiler) => groups.push(("compiler".to_owned(), compiler, false)),
         None => issues.push(format!("{INVENTORY}: compiler must be present")),
     }
     // Optional notices for material that is not a registry crate or the
@@ -170,7 +299,7 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
         Some(Value::Array(sources)) => {
             for (index, source) in sources.iter().enumerate() {
                 let name = source.get("name").and_then(Value::as_str).unwrap_or("?");
-                groups.push((format!("non_crate_sources[{index}] ({name})"), source));
+                groups.push((format!("non_crate_sources[{index}] ({name})"), source, true));
             }
         }
         Some(_) => issues.push(format!(
@@ -178,16 +307,22 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
         )),
     }
     let mut count = 0usize;
-    for (label, group) in groups {
+    for (label, group, require_non_empty) in groups {
         let Some(notices) = group.get("source_notices").and_then(Value::as_array) else {
             issues.push(format!(
                 "{INVENTORY}: {label}: source_notices must be an array"
             ));
             continue;
         };
+        if require_non_empty && notices.is_empty() {
+            issues.push(format!(
+                "{INVENTORY}: {label}: source_notices must not be empty"
+            ));
+        }
         for (index, notice) in notices.iter().enumerate() {
             check_slice(
                 root,
+                &canonical_root,
                 &aggregate,
                 &format!("{label}.source_notices[{index}]"),
                 notice,
@@ -514,5 +649,67 @@ mod tests {
                 .any(|i| i.contains("compiler must be present"))
         );
         assert!(issues.iter().any(|i| i.contains("notice inventory empty")));
+    }
+
+    #[test]
+    fn provider_path_traversal_lock_drift_empty_notices_and_duplicate_keys_are_refused() {
+        for bad_path in [
+            "/etc/passwd",
+            "../outside.txt",
+            "release\\sources\\original.docx",
+        ] {
+            let issues = issues_with(|_, inventory| {
+                inventory["compiler"]["source_notices"][0]["filename"] = json!(bad_path);
+            });
+            assert!(
+                issues
+                    .iter()
+                    .any(|i| i.contains("cannot read original provider document")),
+                "{bad_path}: {issues:?}"
+            );
+        }
+
+        // Empty source_notices on an entry is refused.
+        let issues = issues_with(|_, inventory| {
+            inventory["entries"][0]["source_notices"] = json!([]);
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("source_notices must not be empty")),
+            "{issues:?}"
+        );
+
+        // Cargo.lock 1-to-1 registry package & checksum enforcement.
+        let lock_body = format!(
+            "[[package]]\nname = \"example\"\nversion = \"1.0.0\"\nsource = \"{REGISTRY_SOURCE}\"\nchecksum = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[[package]]\nname = \"missing-crate\"\nversion = \"2.0.0\"\nsource = \"{REGISTRY_SOURCE}\"\nchecksum = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n"
+        );
+        let issues = issues_with(|root, inventory| {
+            fs::write(root.join("Cargo.lock"), lock_body.as_bytes()).unwrap();
+            inventory["source_lock_sha256"] = json!(sha256_hex(lock_body.as_bytes()));
+            inventory["entries"][0]["version"] = json!("1.0.0");
+            inventory["entries"][0]["registry_archive_sha256"] = json!("wrong");
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("registry_archive_sha256 does not match")),
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("missing-crate 2.0.0 is missing")),
+            "{issues:?}"
+        );
+
+        // Duplicate JSON keys in NOTICE_INVENTORY.json fail parsing.
+        let (temp, _) = fixture();
+        fs::write(
+            temp.path().join(INVENTORY),
+            r#"{"status":"reviewed_complete","status":"draft"}"#,
+        )
+        .unwrap();
+        assert!(check_notices(temp.path()).is_err());
     }
 }

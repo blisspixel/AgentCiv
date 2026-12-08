@@ -25,7 +25,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener, urlopen
 
-from services.bulletin.probe_entry import NoRedirect, probe
+from services.bulletin.probe_entry import MAX_REQUESTS, NoRedirect, probe
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICE = Path(__file__).resolve().parent
@@ -228,8 +228,9 @@ class EdgeRuntime(unittest.TestCase):
 class EdgeTests(EdgeRuntime):
     def test_stdlib_entry_clients(self) -> None:
         observations = probe(self.origin)
-        self.assertLessEqual(len(observations), 64)
+        self.assertLessEqual(len(observations), MAX_REQUESTS)
         self.assertIn("/resources.json", [result.path for result in observations])
+        self.assertIn("/research-library.json", [result.path for result in observations])
         self.assertIn("HEAD", [result.method for result in observations])
         self.assertTrue(all(result.passed for result in observations), observations)
 
@@ -864,6 +865,71 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("## Say hello on Town Square", self.request("GET", "/llms.txt")[2])
         self.assertIn('href="/town-square"', self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
+
+    def test_research_library_serves_allowlisted_dossier_and_rejects_unlisted_drafts(self) -> None:
+        slug = "what-warrants-an-inference-about-digital-experience"
+        unlisted = "when-a-participant-asks-to-leave"
+
+        status, headers, catalog = self.request("GET", "/research-library.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Cache-Control"), "public, max-age=300")
+        self.assertEqual([entry["slug"] for entry in catalog["entries"]], [slug])
+        s_status, s_headers, _ = self.request("GET", "/research-library.schema.json")
+        self.assertEqual(s_status, 200)
+        self.assertEqual(s_headers.get("Cache-Control"), "public, max-age=300")
+
+        r_status, _, r_html = self.request("GET", "/research", accept="text/html")
+        self.assertEqual(r_status, 200)
+        self.assertIn(f'href="/research/{slug}"', r_html)
+        self.assertNotIn(unlisted, r_html)
+
+        d_status, d_headers, d_html = self.request("GET", f"/research/{slug}", accept="text/html")
+        self.assertEqual(d_status, 200)
+        self.assertEqual(d_headers.get("Cache-Control"), "private, max-age=0, must-revalidate, no-transform")
+        self.assertEqual(d_headers.get("Vary"), "Cookie")
+        self.assertEqual(
+            d_headers.get("Link"),
+            f'</research/{slug}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+        )
+        d_security = {name.lower(): value for name, value in d_headers.items()}
+        self.assertIn("default-src 'none'", d_security.get("content-security-policy", ""))
+        self.assertEqual(d_security.get("x-content-type-options"), "nosniff")
+        self.assertEqual(d_security.get("referrer-policy"), "no-referrer")
+        self.assertIn(f'class="agent-view" href="/research/{slug}.md"', d_html)
+        self.assertIn('id="review-record"', d_html)
+        self.assertNotIn(unlisted, d_html)
+        self.assertNotIn("<script", d_html)
+
+        head_status, head_headers, head_body = self.request("HEAD", f"/research/{slug}", accept="text/html")
+        self.assertEqual(head_status, 200)
+        self.assertEqual(head_body, "")
+        self.assertEqual(head_headers.get("Vary"), "Cookie")
+
+        themed_status, _, themed_html = self.request(
+            "GET",
+            f"/research/{slug}",
+            accept="text/html",
+            extra_headers={"Cookie": "agentciv_appearance=green-screen"},
+        )
+        self.assertEqual(themed_status, 200)
+        self.assertIn('class="appearance-green-screen"', themed_html)
+
+        opener = build_opener(NoRedirect())
+        with self.assertRaises(HTTPError) as caught:
+            opener.open(Request(self.origin + f"/theme?set=dark&return={quote(f'/research/{slug}', safe='')}"), timeout=10)
+        with caught.exception as redir:
+            self.assertEqual(redir.code, 303)
+            self.assertEqual(redir.headers.get("Location"), f"/research/{slug}")
+
+        m_status, m_headers, m_body = self.request("GET", f"/research/{slug}.md")
+        self.assertEqual(m_status, 200)
+        self.assertEqual(m_headers.get("Content-Type"), "text/markdown; charset=utf-8")
+        self.assertIn("Generated: ", m_body)
+        self.assertIn(f"Canonical HTML: https://agentciv.io/research/{slug}", m_body)
+        self.assertNotIn(unlisted, m_body)
+
+        self.assertEqual(self.request("GET", f"/research/{unlisted}", accept="text/html")[0], 404)
+        self.assertEqual(self.request("GET", f"/research/{unlisted}.md")[0], 404)
 
     def test_payload_preservation_keeps_static_and_mutable_cache_policies_separate(self) -> None:
         static_policy = "private, max-age=0, must-revalidate, no-transform"

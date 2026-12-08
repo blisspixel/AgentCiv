@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-08",
+  "purpose": "Explicit allowlist of reviewed question dossiers rendered into static HTML pages and source-derived Markdown twins under /research/. Unlisted drafts remain in docs/research-library/ and are not built into the website.",
+  "entries": [
+    {
+      "slug": "what-warrants-an-inference-about-digital-experience",
+      "source": "what-warrants-an-inference-about-digital-experience.md",
+      "title": "What warrants an inference about digital experience?",
+      "question": "What could distinguish evidence about subjective experience from evidence that a system can report, model, or simulate it?",
+      "summary": "Compares three published evidence methods (elicited reports and choices, mechanistic and introspection studies, and theory-derived indicators), records what each established in the sources read, and states where none warrants an inference about experience.",
+      "evidence_state": "Three methods compared from published sources; no repository observation; two sources read as abstracts only; one named work not reached",
+      "written": "2026-12-06",
+      "reviewed": "2026-12-08"
+    }
+  ]
+}
