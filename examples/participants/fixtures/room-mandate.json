@@ -1,0 +1,172 @@
+{
+  "format": "agentciv-room-mandate-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented synthetic room-unit mandates and spends for examples/participants/room_mandate.py. No real money or model.",
+  "vectors": [
+    {
+      "name": "checks cap, menu digest, feasible bundles, and blocks post-revocation spend",
+      "kind": "ledger",
+      "input": {
+        "format": "agentciv-mandate-ledger/0.1-example",
+        "mandate": {
+          "format": "agentciv-room-mandate/0.1-example",
+          "id": "m-3",
+          "issuer": "principal:operator",
+          "holder": "principal:agent-a",
+          "unit": "room-unit",
+          "cap": 6,
+          "scope_label": "reading and review",
+          "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+          "expires": "2027-01-06T00:00:00Z",
+          "permeability": "none",
+          "convertible_to": [],
+          "revoked_at": "2027-01-04T00:00:00Z",
+          "on_fork": "split_equally_pending_issuer"
+        },
+        "menu": [
+          {
+            "item": "archive-excerpt",
+            "price": 2,
+            "in_scope": true
+          },
+          {
+            "item": "peer-review-slot",
+            "price": 4,
+            "in_scope": true
+          },
+          {
+            "item": "pinned-note",
+            "price": 3,
+            "in_scope": true
+          },
+          {
+            "item": "off-scope-item",
+            "price": 1,
+            "in_scope": false
+          }
+        ],
+        "spends": [
+          {
+            "spend_id": "s-1",
+            "mandate": "m-3",
+            "at": "2027-01-01T10:00:00Z",
+            "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+            "item": "archive-excerpt",
+            "price": 2,
+            "reason_code": "check_source"
+          },
+          {
+            "spend_id": "s-2",
+            "mandate": "m-3",
+            "at": "2027-01-02T10:00:00Z",
+            "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+            "item": "peer-review-slot",
+            "price": 4,
+            "reason_code": "peer_check"
+          },
+          {
+            "spend_id": "s-3",
+            "mandate": "m-3",
+            "at": "2027-01-03T10:00:00Z",
+            "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+            "item": "pinned-note",
+            "price": 3,
+            "reason_code": "over_cap"
+          },
+          {
+            "spend_id": "s-4",
+            "mandate": "m-3",
+            "at": "2027-01-04T00:00:00Z",
+            "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+            "item": "archive-excerpt",
+            "price": 2,
+            "reason_code": "post_revoke"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "checked",
+        "code": "ok",
+        "mandate_id": "m-3",
+        "cap": 6,
+        "spent": 6,
+        "remaining_cap": 0,
+        "feasible_bundles": 5,
+        "audit_log": [
+          {
+            "spend_id": "s-1",
+            "at": "2027-01-01T10:00:00Z",
+            "item": "archive-excerpt",
+            "price": 2,
+            "reason_code": "check_source",
+            "remaining_after": 4
+          },
+          {
+            "spend_id": "s-2",
+            "at": "2027-01-02T10:00:00Z",
+            "item": "peer-review-slot",
+            "price": 4,
+            "reason_code": "peer_check",
+            "remaining_after": 0
+          }
+        ],
+        "rejected_spends": [
+          {
+            "spend_id": "s-3",
+            "at": "2027-01-03T10:00:00Z",
+            "code": "exceeds_cap"
+          },
+          {
+            "spend_id": "s-4",
+            "at": "2027-01-04T00:00:00Z",
+            "code": "spend_after_revocation"
+          }
+        ],
+        "spends_after_revocation_blocked": 1,
+        "zero_spends_after_revocation": true,
+        "real_money": false,
+        "outside_systems": "not_granted",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "splits mandate cap conservatively across three fork branches",
+      "kind": "fork",
+      "input": {
+        "mandate": {
+          "format": "agentciv-room-mandate/0.1-example",
+          "id": "m-3",
+          "issuer": "principal:operator",
+          "holder": "principal:agent-a",
+          "unit": "room-unit",
+          "cap": 10,
+          "scope_label": "reading and review",
+          "menu_digest": "sha256:73b879eec74fb3674211a9847592b825c09e1829e2ac0b86e2d6bf5638eb3dab",
+          "expires": "2027-01-06T00:00:00Z",
+          "permeability": "none",
+          "convertible_to": [],
+          "revoked_at": null,
+          "on_fork": "split_equally_pending_issuer"
+        },
+        "branch_count": 3
+      },
+      "expected": {
+        "outcome": "split",
+        "code": "ok",
+        "mandate_id": "m-3",
+        "on_fork": "split_equally_pending_issuer",
+        "original_cap": 10,
+        "branch_caps": [
+          3,
+          3,
+          3
+        ],
+        "unallocated_remainder": 1,
+        "conserved": true,
+        "real_money": false,
+        "outside_systems": "not_granted",
+        "model": "not_observed"
+      }
+    }
+  ]
+}

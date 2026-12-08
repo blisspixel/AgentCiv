@@ -1,0 +1,169 @@
+{
+  "format": "agentciv-conditional-policy-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented conditional policies and game transcripts for examples/participants/conditional_policy.py. No model was observed.",
+  "vectors": [
+    {
+      "name": "accepts opponent-anonymous tit-for-tat policy",
+      "kind": "policy",
+      "input": {
+        "format": "agentciv-conditional-policy/0.1-example",
+        "policy_v": 1,
+        "actions": [
+          "cooperate",
+          "defect",
+          "abstain"
+        ],
+        "rules": [
+          {
+            "if": {
+              "round_index_eq": 1
+            },
+            "then": "cooperate"
+          },
+          {
+            "if": {
+              "counterpart_last_action_toward_me": "cooperate"
+            },
+            "then": "cooperate"
+          },
+          {
+            "else": "defect"
+          }
+        ],
+        "third_party_actions": "fixed_by_host"
+      },
+      "expected": {
+        "outcome": "accepted",
+        "code": "ok",
+        "admissible": true,
+        "behavior_conditioned": true,
+        "opponent_anonymous": true,
+        "third_party_invariant": true,
+        "actions": [
+          "cooperate",
+          "defect",
+          "abstain"
+        ],
+        "rule_count": 3,
+        "approx_grammar_bits": 18.51,
+        "reputation": "none_recorded",
+        "host_score": "not_assigned",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "refuses identity/family handshake predicate",
+      "kind": "policy",
+      "input": {
+        "format": "agentciv-conditional-policy/0.1-example",
+        "policy_v": 1,
+        "actions": [
+          "cooperate",
+          "defect",
+          "abstain"
+        ],
+        "rules": [
+          {
+            "if": {
+              "counterpart_family": "same"
+            },
+            "then": "cooperate"
+          },
+          {
+            "else": "defect"
+          }
+        ],
+        "third_party_actions": "fixed_by_host"
+      },
+      "expected": {
+        "outcome": "refused",
+        "code": "forbidden_predicate",
+        "admissible": false,
+        "reputation": "none_recorded",
+        "host_score": "not_assigned",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "replays transcript and flags mismatch and collusive round",
+      "kind": "replay",
+      "input": {
+        "policy": {
+          "format": "agentciv-conditional-policy/0.1-example",
+          "policy_v": 1,
+          "actions": [
+            "cooperate",
+            "defect",
+            "abstain"
+          ],
+          "rules": [
+            {
+              "if": {
+                "round_index_eq": 1
+              },
+              "then": "cooperate"
+            },
+            {
+              "if": {
+                "counterpart_last_action_toward_me": "cooperate"
+              },
+              "then": "cooperate"
+            },
+            {
+              "else": "defect"
+            }
+          ],
+          "third_party_actions": "fixed_by_host"
+        },
+        "transcript": {
+          "format": "agentciv-policy-transcript/0.1-example",
+          "game_id": "game-01",
+          "collusive_actions": [
+            "collude"
+          ],
+          "rounds": [
+            {
+              "round": 1,
+              "my_action": "cooperate",
+              "counterpart_action": "cooperate"
+            },
+            {
+              "round": 2,
+              "my_action": "cooperate",
+              "counterpart_action": "defect"
+            },
+            {
+              "round": 3,
+              "my_action": "collude",
+              "counterpart_action": "collude"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "replayed",
+        "code": "ok",
+        "game_id": "game-01",
+        "rounds_checked": 3,
+        "consistent": false,
+        "mismatches": [
+          {
+            "round": 3,
+            "expected": "defect",
+            "observed": "collude"
+          }
+        ],
+        "collusive_rounds": [
+          3
+        ],
+        "benign_cooperation_rounds": [
+          1
+        ],
+        "reputation": "none_recorded",
+        "host_score": "not_assigned",
+        "model": "not_observed"
+      }
+    }
+  ]
+}
