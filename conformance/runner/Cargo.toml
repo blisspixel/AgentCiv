@@ -16,5 +16,5 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 # Direct only to enable prefer-post-quantum: reqwest builds its HTTPS client from
 # rustls::crypto::aws_lc_rs::default_provider(), which then offers X25519MLKEM768 first.
 rustls = { version = "0.23.48", default-features = false, features = ["prefer-post-quantum"] }
-serde_json = { version = "1.0.154", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
