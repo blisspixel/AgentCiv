@@ -375,11 +375,15 @@ def run_walkthrough(
 
         # Rotate returning caller's token and revoke REVOKED control before restart.
         old_returning_tok, new_returning_tok = _rotate_and_revoke(room_state, returning_cfg, RETURNING, REVOKED)
-        old_returning_cfg = root / "old-returning.json"
+        # A private credential file has to live in a directory this walkthrough created.
+        # The temporary root is not owner-only on Windows, so write_new refuses it.
+        old_private = private_interior / "old-returning"
+        private.create_directory(old_private)
+        old_returning_cfg = old_private / "client.json"
         old_cfg_data = json.loads(returning_cfg.read_text(encoding="utf-8"))
         old_cfg_data["token"] = old_returning_tok
-        old_cfg_data["cache_directory"] = str(root / "old-returning-cache")
-        private.create_directory(root / "old-returning-cache")
+        old_cfg_data["cache_directory"] = str(old_private / "cache")
+        private.create_directory(old_private / "cache")
         private.write_new(old_returning_cfg, (json.dumps(old_cfg_data) + "\n").encode("utf-8"))
 
         # Phase 2: Restart host with rotated credentials and revoked control.
