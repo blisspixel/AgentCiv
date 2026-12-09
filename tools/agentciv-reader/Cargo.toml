@@ -26,7 +26,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 # rustls::crypto::aws_lc_rs::default_provider(), which then offers X25519MLKEM768 first. The
 # tests also use it to run a local TLS server with a test certificate authority.
 rustls = { version = "0.23.48", default-features = false, features = ["prefer-post-quantum"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 

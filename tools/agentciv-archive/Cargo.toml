@@ -20,7 +20,7 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zero
 fips205 = { version = "0.5.0", default-features = false, features = ["slh-dsa-sha2-128s"], optional = true }
 jsonschema = { version = "0.64.1", default-features = false }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "rand_core", "zeroize"], optional = true }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 # SHA3-256 for room key pre-rotation commitments (docs/PEER_LIST.md section 16).
