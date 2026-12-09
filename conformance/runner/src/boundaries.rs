@@ -207,7 +207,12 @@ fn precedence(
             "malformed_json",
         ),
     ] {
-        expect_problem(post(client, endpoint, token, media, body)?, status, code)?;
+        let response = post(client, endpoint, token, media, body)?;
+        if status == StatusCode::UNAUTHORIZED {
+            check_auth_response(response)?;
+        } else {
+            expect_problem(response, status, code)?;
+        }
     }
     let mutations: [(&str, Value, StatusCode, &str); 6] = [
         (

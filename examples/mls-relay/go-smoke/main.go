@@ -1,7 +1,8 @@
 // Command go-smoke exercises Tier 3 (mls-relay/0.1-draft) with Go's standard library.
-// It validates the target origin, refuses HTTP redirects, bounds response reads,
-// exercises the full PQ-MLS relay lifecycle, and verifies RFC 9162 Merkle roots
-// and consistency proofs.
+// It validates the target origin, refuses HTTP redirects and ambient proxies,
+// bounds response reads, exercises the full PQ-MLS relay lifecycle, verifies
+// every returned blob digest and security header, and verifies RFC 9162 Merkle
+// roots and consistency proofs.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -29,6 +32,7 @@ const (
 	pqCiphersuite    = "MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65"
 	maxResponseBytes = 1024 * 1024 // 1 MiB
 	defaultTimeout   = 15 * time.Second
+	maxSnippetBytes  = 256
 	userAgent        = "AgentCivMlsRelayGoSmoke/0.1 (+https://github.com/blisspixel/AgentCiv)"
 )
 
@@ -66,6 +70,8 @@ type keyPackageResponse struct {
 	KpID        string `json:"kp_id"`
 	PrincipalID string `json:"principal_id"`
 	Ciphersuite string `json:"ciphersuite"`
+	BlobB64     string `json:"blob_b64"`
+	BlobSHA256  string `json:"blob_sha256"`
 	Consumed    bool   `json:"consumed"`
 }
 
@@ -135,28 +141,136 @@ func encodeNoEscapeHTML(v any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+func checkStrictJSONValue(dec *json.Decoder, depth int) error {
+	if depth > 64 {
+		return fmt.Errorf("JSON nesting exceeded limit")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return fmt.Errorf("expected string key")
+			}
+			if _, exists := seen[key]; exists {
+				return fmt.Errorf("duplicate JSON key %q", key)
+			}
+			seen[key] = struct{}{}
+			if err := checkStrictJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	case '[':
+		for dec.More() {
+			if err := checkStrictJSONValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	}
+	return nil
+}
+
+func decodeStrictJSONObject(raw []byte, dst any) error {
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("response is not valid UTF-8")
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("expected JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := checkStrictJSONValue(dec, 0); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("trailing JSON tokens")
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &top); err != nil {
+		return err
+	}
+	for k := range top {
+		if k != strings.ToLower(k) {
+			return fmt.Errorf("non-lowercase JSON member %q", k)
+		}
+	}
+	return json.Unmarshal(trimmed, dst)
+}
+
+func safeBodySnippet(body []byte) string {
+	text := string(body)
+	if len(text) > maxSnippetBytes {
+		cut := maxSnippetBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "...(truncated)"
+	}
+	return fmt.Sprintf("%q", text)
+}
+
 func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }
 
-func canonicalOrigin(u *url.URL) (string, error) {
+func hasEmptyPortSuffix(u *url.URL) bool {
+	h := u.Host
+	if strings.HasPrefix(h, "[") {
+		idx := strings.LastIndex(h, "]")
+		return idx >= 0 && idx+1 < len(h) && h[idx+1:] == ":"
+	}
+	return strings.HasSuffix(h, ":")
+}
+
+func canonicalOrigin(u *url.URL) (string, string, error) {
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+		return "", "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+	}
+	if hasEmptyPortSuffix(u) {
+		return "", "", fmt.Errorf("dangling empty port in host %q", u.Host)
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return "", fmt.Errorf("missing host")
+		return "", "", fmt.Errorf("missing host")
 	}
 	port := u.Port()
-	if port == "" {
+	canonPort := port
+	if canonPort == "" {
 		if scheme == "https" {
-			port = "443"
+			canonPort = "443"
 		} else {
-			port = "80"
+			canonPort = "80"
 		}
 	}
-	return scheme + "://" + net.JoinHostPort(host, port), nil
+	canon := scheme + "://" + net.JoinHostPort(host, canonPort)
+	var normalizedHost string
+	if port != "" {
+		normalizedHost = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		normalizedHost = "[" + host + "]"
+	} else {
+		normalizedHost = host
+	}
+	return scheme + "://" + normalizedHost, canon, nil
 }
 
 func validateOrigin(rawOrigin string) (string, string, error) {
@@ -185,23 +299,36 @@ func validateOrigin(rawOrigin string) (string, string, error) {
 	if u.Path != "" && u.Path != "/" {
 		return "", "", fmt.Errorf("origin must not contain a path: %q", u.Path)
 	}
-	canon, err := canonicalOrigin(u)
+	normalized, canon, err := canonicalOrigin(u)
 	if err != nil {
 		return "", "", fmt.Errorf("invalid origin %q: %w", rawOrigin, err)
 	}
 	if strings.EqualFold(u.Scheme, "http") && !isLoopbackHost(u.Hostname()) {
 		return "", "", fmt.Errorf("non-loopback http origin is not allowed: %q", rawOrigin)
 	}
-	return strings.TrimRight(rawOrigin, "/"), canon, nil
+	return normalized, canon, nil
 }
 
 func newNoRedirectClient(base *http.Client) *http.Client {
 	var cloned http.Client
 	if base != nil {
 		cloned = *base
-	} else {
+	}
+	if cloned.Timeout <= 0 {
 		cloned.Timeout = defaultTimeout
 	}
+	if cloned.Transport == nil {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := dt.Clone()
+			tr.Proxy = nil
+			cloned.Transport = tr
+		}
+	} else if tr, ok := cloned.Transport.(*http.Transport); ok {
+		trClone := tr.Clone()
+		trClone.Proxy = nil
+		cloned.Transport = trClone
+	}
+	cloned.Jar = nil
 	cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -250,13 +377,37 @@ func doJSONRequest(client *http.Client, method, targetURL string, payload any) (
 }
 
 func assertSecurityHeaders(headers http.Header, label string) error {
-	if got := headers.Get("Cache-Control"); got != "no-store" {
-		return fmt.Errorf("%s: expected Cache-Control no-store, got %q", label, got)
+	hasNoStore := false
+	for _, val := range headers.Values("Cache-Control") {
+		for _, part := range strings.Split(val, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "no-store") {
+				hasNoStore = true
+			}
+		}
 	}
-	if got := headers.Get("X-Content-Type-Options"); got != "nosniff" {
+	if !hasNoStore {
+		return fmt.Errorf("%s: expected Cache-Control no-store, got %q", label, headers.Get("Cache-Control"))
+	}
+	if got := headers.Get("X-Content-Type-Options"); !strings.EqualFold(strings.TrimSpace(got), "nosniff") {
 		return fmt.Errorf("%s: expected X-Content-Type-Options nosniff, got %q", label, got)
 	}
 	return nil
+}
+
+func assertContentType(headers http.Header, want, label string) error {
+	raw := headers.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil || !strings.EqualFold(mediaType, want) {
+		return fmt.Errorf("%s: expected Content-Type %s, got %q", label, want, raw)
+	}
+	return nil
+}
+
+func assertResponseHeaders(headers http.Header, wantMediaType, label string) error {
+	if err := assertSecurityHeaders(headers, label); err != nil {
+		return err
+	}
+	return assertContentType(headers, wantMediaType, label)
 }
 
 func ciphertextLeafHash(blobSHA256 []byte) ([]byte, error) {
@@ -298,6 +449,14 @@ func merkleRootHash(leaves [][]byte) []byte {
 }
 
 func verifyConsistencyProof(firstSize, secondSize uint64, firstRoot, secondRoot []byte, proof [][]byte) bool {
+	if len(firstRoot) != 32 || len(secondRoot) != 32 {
+		return false
+	}
+	for _, node := range proof {
+		if len(node) != 32 {
+			return false
+		}
+	}
 	if firstSize > secondSize {
 		return false
 	}
@@ -366,6 +525,30 @@ func b64(s string) string {
 	return base64.StdEncoding.EncodeToString([]byte(s))
 }
 
+func sha256Hex(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func verifyEnvelopeBlob(env envelopeRecord, expectedB64, expectedSHA256Hex, label string) ([]byte, error) {
+	if env.BlobB64 != expectedB64 {
+		return nil, fmt.Errorf("%s: returned blob_b64 does not match submitted payload", label)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(env.BlobB64)
+	if err != nil {
+		return nil, fmt.Errorf("%s: decode blob_b64: %w", label, err)
+	}
+	computedHex := sha256Hex(decoded)
+	if computedHex != expectedSHA256Hex || env.BlobSHA256 != expectedSHA256Hex {
+		return nil, fmt.Errorf("%s: blob_sha256 mismatch (got %q, computed %q, expected %q)", label, env.BlobSHA256, computedHex, expectedSHA256Hex)
+	}
+	digestBytes, err := hex.DecodeString(computedHex)
+	if err != nil {
+		return nil, err
+	}
+	return ciphertextLeafHash(digestBytes)
+}
+
 func containsString(items []string, target string) bool {
 	return slices.Contains(items, target)
 }
@@ -390,19 +573,31 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	escapedGroup := url.PathEscape(groupID)
 	escapedRecipient := url.PathEscape(recipientID)
 
+	kpPayload := []byte("pq-keypackage-" + runID)
+	kpBlobB64 := base64.StdEncoding.EncodeToString(kpPayload)
+	commitPayload := []byte("commit-0-to-1-" + runID)
+	commitBlobB64 := base64.StdEncoding.EncodeToString(commitPayload)
+	commitSHA256 := sha256Hex(commitPayload)
+	welcomePayload := []byte("welcome-bob-" + runID)
+	welcomeBlobB64 := base64.StdEncoding.EncodeToString(welcomePayload)
+	welcomeSHA256 := sha256Hex(welcomePayload)
+	msgPayload := []byte("private-message-1-" + runID)
+	msgBlobB64 := base64.StdEncoding.EncodeToString(msgPayload)
+	msgSHA256 := sha256Hex(msgPayload)
+
 	// 1. GET /mls/v1/info
 	status, headers, body, err := doJSONRequest(client, http.MethodGet, origin+"/mls/v1/info", nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET /mls/v1/info: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("GET /mls/v1/info returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("GET /mls/v1/info returned HTTP %d: %s", status, safeBodySnippet(body))
 	}
-	if err := assertSecurityHeaders(headers, "GET /mls/v1/info"); err != nil {
+	if err := assertResponseHeaders(headers, "application/json", "GET /mls/v1/info"); err != nil {
 		return nil, err
 	}
 	var info infoResponse
-	if err := json.Unmarshal(body, &info); err != nil {
+	if err := decodeStrictJSONObject(body, &info); err != nil {
 		return nil, fmt.Errorf("decode /mls/v1/info: %w", err)
 	}
 	if info.Profile != profileID {
@@ -419,55 +614,67 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	}
 
 	// 2. POST /mls/v1/key-packages
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages", map[string]any{
 		"kp_id":        kpID,
 		"principal_id": recipientID,
 		"ciphersuite":  pqCiphersuite,
-		"blob_b64":     b64("pq-keypackage-" + runID),
+		"blob_b64":     kpBlobB64,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("POST /mls/v1/key-packages: %w", err)
 	}
 	if status != http.StatusCreated {
-		return nil, fmt.Errorf("POST /mls/v1/key-packages returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("POST /mls/v1/key-packages returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "POST /mls/v1/key-packages"); err != nil {
+		return nil, err
 	}
 	var kp keyPackageResponse
-	if err := json.Unmarshal(body, &kp); err != nil {
+	if err := decodeStrictJSONObject(body, &kp); err != nil {
 		return nil, fmt.Errorf("decode key-package response: %w", err)
 	}
-	if kp.KpID != kpID || kp.Consumed {
+	if kp.KpID != kpID || kp.PrincipalID != recipientID || kp.Ciphersuite != pqCiphersuite || kp.Consumed {
 		return nil, fmt.Errorf("unexpected key-package publish response: %+v", kp)
 	}
 
 	// 3. POST /mls/v1/key-packages/consume (200 then 404 single-use)
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages/consume", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages/consume", map[string]any{
 		"principal_id": recipientID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("first POST /mls/v1/key-packages/consume: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("first consume returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("first consume returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "POST /mls/v1/key-packages/consume"); err != nil {
+		return nil, err
 	}
 	var consumed keyPackageResponse
-	if err := json.Unmarshal(body, &consumed); err != nil {
+	if err := decodeStrictJSONObject(body, &consumed); err != nil {
 		return nil, fmt.Errorf("decode consume response: %w", err)
 	}
-	if consumed.KpID != kpID || !consumed.Consumed {
+	if consumed.KpID != kpID || consumed.PrincipalID != recipientID || consumed.Ciphersuite != pqCiphersuite || !consumed.Consumed {
 		return nil, fmt.Errorf("unexpected first consume response: %+v", consumed)
 	}
+	if consumed.BlobB64 != "" && consumed.BlobB64 != kpBlobB64 {
+		return nil, fmt.Errorf("consumed key-package blob_b64 mismatch")
+	}
 
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages/consume", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages/consume", map[string]any{
 		"principal_id": recipientID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("second POST /mls/v1/key-packages/consume: %w", err)
 	}
 	if status != http.StatusNotFound {
-		return nil, fmt.Errorf("second consume returned HTTP %d, want 404: %s", status, string(body))
+		return nil, fmt.Errorf("second consume returned HTTP %d, want 404: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/problem+json", "second consume"); err != nil {
+		return nil, err
 	}
 	var notFoundProb problemResponse
-	if err := json.Unmarshal(body, &notFoundProb); err != nil {
+	if err := decodeStrictJSONObject(body, &notFoundProb); err != nil {
 		return nil, fmt.Errorf("decode second consume problem: %w", err)
 	}
 	if notFoundProb.Code != "not_found" {
@@ -475,7 +682,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	}
 
 	// 4. POST /mls/v1/groups
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups", map[string]any{
 		"group_id":    groupID,
 		"ciphersuite": pqCiphersuite,
 	})
@@ -483,24 +690,27 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 		return nil, fmt.Errorf("POST /mls/v1/groups: %w", err)
 	}
 	if status != http.StatusCreated {
-		return nil, fmt.Errorf("POST /mls/v1/groups returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("POST /mls/v1/groups returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "POST /mls/v1/groups"); err != nil {
+		return nil, err
 	}
 	var grp groupResponse
-	if err := json.Unmarshal(body, &grp); err != nil {
+	if err := decodeStrictJSONObject(body, &grp); err != nil {
 		return nil, fmt.Errorf("decode create group response: %w", err)
 	}
-	if grp.GroupID != groupID || grp.CurrentEpoch != 0 {
+	if grp.GroupID != groupID || grp.Ciphersuite != pqCiphersuite || grp.CurrentEpoch != 0 {
 		return nil, fmt.Errorf("unexpected create group response: %+v", grp)
 	}
 
 	// 5. POST /mls/v1/groups/{id}/commits (epoch 0 -> 1 with Welcome)
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/commits", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/commits", map[string]any{
 		"expected_epoch":  0,
-		"commit_blob_b64": b64("commit-0-to-1-" + runID),
+		"commit_blob_b64": commitBlobB64,
 		"welcomes": []map[string]any{
 			{
 				"recipient_id": recipientID,
-				"blob_b64":     b64("welcome-bob-" + runID),
+				"blob_b64":     welcomeBlobB64,
 			},
 		},
 	})
@@ -508,29 +718,35 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 		return nil, fmt.Errorf("POST commit 1: %w", err)
 	}
 	if status != http.StatusCreated {
-		return nil, fmt.Errorf("commit 1 returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("commit 1 returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "POST commit 1"); err != nil {
+		return nil, err
 	}
 	var commit1 commitReceipt
-	if err := json.Unmarshal(body, &commit1); err != nil {
+	if err := decodeStrictJSONObject(body, &commit1); err != nil {
 		return nil, fmt.Errorf("decode commit 1 receipt: %w", err)
 	}
-	if commit1.PreviousEpoch != 0 || commit1.NewEpoch != 1 || len(commit1.WelcomeSeqs) != 1 {
+	if commit1.GroupID != groupID || commit1.PreviousEpoch != 0 || commit1.NewEpoch != 1 || len(commit1.WelcomeSeqs) != 1 {
 		return nil, fmt.Errorf("unexpected commit 1 receipt: %+v", commit1)
 	}
 
 	// Capture checkpoint at tree_size == 1 for consistency verification.
-	status, _, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/checkpoint", nil)
+	status, headers, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/checkpoint", nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET checkpoint 1: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("checkpoint 1 returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("checkpoint 1 returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "GET checkpoint 1"); err != nil {
+		return nil, err
 	}
 	var cp1 checkpointResponse
-	if err := json.Unmarshal(body, &cp1); err != nil {
+	if err := decodeStrictJSONObject(body, &cp1); err != nil {
 		return nil, fmt.Errorf("decode checkpoint 1: %w", err)
 	}
-	if cp1.TreeSize != 1 || cp1.RootHashHex == "" {
+	if cp1.GroupID != groupID || cp1.TreeSize != 1 || cp1.RootHashHex == "" {
 		return nil, fmt.Errorf("unexpected checkpoint 1: %+v", cp1)
 	}
 	root1Bytes, err := hex.DecodeString(cp1.RootHashHex)
@@ -539,7 +755,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	}
 
 	// 6. Competing Commit at stale epoch 0 -> 409 epoch_conflict (current_epoch == 1)
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/commits", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/commits", map[string]any{
 		"expected_epoch":  0,
 		"commit_blob_b64": b64("competing-commit-" + runID),
 	})
@@ -547,10 +763,13 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 		return nil, fmt.Errorf("POST competing commit: %w", err)
 	}
 	if status != http.StatusConflict {
-		return nil, fmt.Errorf("competing commit returned HTTP %d, want 409: %s", status, string(body))
+		return nil, fmt.Errorf("competing commit returned HTTP %d, want 409: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/problem+json", "POST competing commit"); err != nil {
+		return nil, err
 	}
 	var conflictProb problemResponse
-	if err := json.Unmarshal(body, &conflictProb); err != nil {
+	if err := decodeStrictJSONObject(body, &conflictProb); err != nil {
 		return nil, fmt.Errorf("decode competing commit problem: %w", err)
 	}
 	if conflictProb.Code != "epoch_conflict" || conflictProb.CurrentEpoch == nil || *conflictProb.CurrentEpoch != 1 {
@@ -558,82 +777,110 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	}
 
 	// 7. POST /mls/v1/groups/{id}/messages (epoch 1)
-	status, _, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/messages", map[string]any{
+	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/groups/"+escapedGroup+"/messages", map[string]any{
 		"epoch":    1,
-		"blob_b64": b64("private-message-1-" + runID),
+		"blob_b64": msgBlobB64,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("POST message: %w", err)
 	}
 	if status != http.StatusCreated {
-		return nil, fmt.Errorf("POST message returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("POST message returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "POST message"); err != nil {
+		return nil, err
 	}
 	var msgEnv envelopeRecord
-	if err := json.Unmarshal(body, &msgEnv); err != nil {
+	if err := decodeStrictJSONObject(body, &msgEnv); err != nil {
 		return nil, fmt.Errorf("decode message response: %w", err)
 	}
-	if msgEnv.Kind != "private_message" || msgEnv.Epoch != 1 {
+	if msgEnv.GroupID != groupID || msgEnv.Kind != "private_message" || msgEnv.Epoch != 1 {
 		return nil, fmt.Errorf("unexpected message response: %+v", msgEnv)
 	}
+	if _, err := verifyEnvelopeBlob(msgEnv, msgBlobB64, msgSHA256, "POST message"); err != nil {
+		return nil, err
+	}
 
-	// 8. GET /mls/v1/groups/{id}/envelopes
-	status, _, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/envelopes?after_seq=0&limit=50", nil)
+	// 8. GET /mls/v1/groups/{id}/envelopes: verify returned blobs, hashes, metadata, and Merkle roots.
+	status, headers, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/envelopes?after_seq=0&limit=50", nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET envelopes: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("GET envelopes returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("GET envelopes returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "GET envelopes"); err != nil {
+		return nil, err
 	}
 	var envs envelopesResponse
-	if err := json.Unmarshal(body, &envs); err != nil {
+	if err := decodeStrictJSONObject(body, &envs); err != nil {
 		return nil, fmt.Errorf("decode envelopes response: %w", err)
 	}
-	if len(envs.Envelopes) != 2 {
-		return nil, fmt.Errorf("expected 2 envelopes, got %d", len(envs.Envelopes))
+	if envs.GroupID != groupID || len(envs.Envelopes) != 2 {
+		return nil, fmt.Errorf("expected 2 envelopes for %q, got %d", groupID, len(envs.Envelopes))
 	}
-	leaves := make([][]byte, 0, len(envs.Envelopes))
-	for i, env := range envs.Envelopes {
-		blobHash, err := hex.DecodeString(env.BlobSHA256)
-		if err != nil {
-			return nil, fmt.Errorf("decode envelope %d blob_sha256: %w", i, err)
-		}
-		leaf, err := ciphertextLeafHash(blobHash)
-		if err != nil {
-			return nil, fmt.Errorf("hash envelope %d leaf: %w", i, err)
-		}
-		leaves = append(leaves, leaf)
+	e0, e1 := envs.Envelopes[0], envs.Envelopes[1]
+	if e0.Seq != commit1.CommitSeq || e0.GroupID != groupID || e0.Kind != "commit" || e0.Epoch != 1 {
+		return nil, fmt.Errorf("envelope 0 metadata mismatch: %+v", e0)
 	}
-	recomputedRoot2 := merkleRootHash(leaves)
+	if e1.Seq != msgEnv.Seq || e1.Seq <= e0.Seq || e1.GroupID != groupID || e1.Kind != "private_message" || e1.Epoch != 1 {
+		return nil, fmt.Errorf("envelope 1 metadata mismatch: %+v", e1)
+	}
+	leaf0, err := verifyEnvelopeBlob(e0, commitBlobB64, commitSHA256, "envelope 0 (commit)")
+	if err != nil {
+		return nil, err
+	}
+	leaf1, err := verifyEnvelopeBlob(e1, msgBlobB64, msgSHA256, "envelope 1 (private_message)")
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(root1Bytes, leaf0) {
+		return nil, fmt.Errorf("checkpoint 1 root_hash_hex %s does not match commit leaf hash %s", cp1.RootHashHex, hex.EncodeToString(leaf0))
+	}
+	recomputedRoot2 := merkleRootHash([][]byte{leaf0, leaf1})
 
 	// 9. GET /mls/v1/welcomes/{recipient}
-	status, _, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/welcomes/"+escapedRecipient+"?after_seq=0&limit=50", nil)
+	status, headers, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/welcomes/"+escapedRecipient+"?after_seq=0&limit=50", nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET welcomes: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("GET welcomes returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("GET welcomes returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "GET welcomes"); err != nil {
+		return nil, err
 	}
 	var welcomes welcomesResponse
-	if err := json.Unmarshal(body, &welcomes); err != nil {
+	if err := decodeStrictJSONObject(body, &welcomes); err != nil {
 		return nil, fmt.Errorf("decode welcomes response: %w", err)
 	}
-	if len(welcomes.Welcomes) != 1 || welcomes.Welcomes[0].RecipientID != recipientID {
+	if welcomes.RecipientID != recipientID || len(welcomes.Welcomes) != 1 {
 		return nil, fmt.Errorf("expected 1 welcome for %q, got %+v", recipientID, welcomes.Welcomes)
+	}
+	wel := welcomes.Welcomes[0]
+	if wel.Seq != commit1.WelcomeSeqs[0] || wel.GroupID != groupID || wel.Kind != "welcome" || wel.Epoch != 1 || wel.RecipientID != recipientID {
+		return nil, fmt.Errorf("welcome metadata mismatch: %+v", wel)
+	}
+	if _, err := verifyEnvelopeBlob(wel, welcomeBlobB64, welcomeSHA256, "welcome 0"); err != nil {
+		return nil, err
 	}
 
 	// 10. GET /mls/v1/groups/{id}/checkpoint?old_size=1 (tree_size == 2 and consistency proof)
-	status, _, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/checkpoint?old_size=1", nil)
+	status, headers, body, err = doJSONRequest(client, http.MethodGet, origin+"/mls/v1/groups/"+escapedGroup+"/checkpoint?old_size=1", nil)
 	if err != nil {
 		return nil, fmt.Errorf("GET checkpoint 2: %w", err)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("checkpoint 2 returned HTTP %d: %s", status, string(body))
+		return nil, fmt.Errorf("checkpoint 2 returned HTTP %d: %s", status, safeBodySnippet(body))
+	}
+	if err := assertResponseHeaders(headers, "application/json", "GET checkpoint 2"); err != nil {
+		return nil, err
 	}
 	var cp2 checkpointResponse
-	if err := json.Unmarshal(body, &cp2); err != nil {
+	if err := decodeStrictJSONObject(body, &cp2); err != nil {
 		return nil, fmt.Errorf("decode checkpoint 2: %w", err)
 	}
-	if cp2.TreeSize != 2 || cp2.ConsistencyFromSize == nil || *cp2.ConsistencyFromSize != 1 {
+	if cp2.GroupID != groupID || cp2.TreeSize != 2 || cp2.ConsistencyFromSize == nil || *cp2.ConsistencyFromSize != 1 {
 		return nil, fmt.Errorf("unexpected checkpoint 2 metadata: %+v", cp2)
 	}
 	root2Bytes, err := hex.DecodeString(cp2.RootHashHex)
@@ -681,13 +928,12 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: go-smoke --origin URL [--prefix PREFIX] [--timeout DURATION]")
 		return 2
 	}
-
-	client := &http.Client{
-		Timeout: *timeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	if *timeout <= 0 {
+		fmt.Fprintln(stderr, "timeout must be positive")
+		return 2
 	}
+
+	client := newNoRedirectClient(&http.Client{Timeout: *timeout})
 	summary, err := runSmoke(smokeConfig{
 		Origin: *origin,
 		Prefix: *prefix,

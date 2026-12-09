@@ -63,8 +63,10 @@ fn page(
         return Err("prefix page exceeded bound".into());
     }
     let raw = std::str::from_utf8(&bytes).map_err(|_| "prefix page invalid UTF-8")?;
-    let value: Value = serde_json::from_str(raw).map_err(|_| "prefix page invalid JSON")?;
-    if raw.contains(ctx.writer.token) || value.to_string().contains(ctx.writer.token) {
+    let value = agentciv_archive::parse_unique(raw).map_err(|_| "prefix page invalid JSON")?;
+    if contains_secret(raw, &[ctx.writer.token])
+        || contains_secret(&value.to_string(), &[ctx.writer.token])
+    {
         return Err("prefix page reflected credential".into());
     }
     validate(EVENT_PAGE_SCHEMA, &value)?;

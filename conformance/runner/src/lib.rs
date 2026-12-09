@@ -230,6 +230,113 @@ fn parse_allowed_url(raw: &str) -> Result<Url, String> {
     }
 }
 
+fn parse_json_unique_bytes(bytes: &[u8]) -> Result<Value, String> {
+    let raw =
+        std::str::from_utf8(bytes).map_err(|error| format!("invalid UTF-8 response: {error}"))?;
+    agentciv_archive::parse_unique(raw).map_err(|code| format!("invalid JSON response: {code}"))
+}
+
+fn contains_secret(text: &str, secrets: &[&str]) -> bool {
+    secrets
+        .iter()
+        .filter(|secret| !secret.is_empty())
+        .any(|secret| {
+            if text.contains(secret) {
+                return true;
+            }
+            serde_json::to_string(secret).ok().is_some_and(|encoded| {
+                let escaped = &encoded[1..encoded.len() - 1];
+                !escaped.is_empty() && text.contains(escaped)
+            })
+        })
+}
+
+fn write_private_checkpoint(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("checkpoint create failed: {error}"))?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("checkpoint write failed: {error}"));
+    }
+    Ok(())
+}
+
+fn read_bounded_checkpoint(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let symlink_meta = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("checkpoint open failed: {error}"))?;
+    if !symlink_meta.file_type().is_file() {
+        return Err("checkpoint path must be a regular file".to_owned());
+    }
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("checkpoint open failed: {error}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("checkpoint open failed: {error}"))?;
+    if !meta.file_type().is_file() {
+        return Err("checkpoint path must be a regular file".to_owned());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RESPONSE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("checkpoint read failed: {error}"))?;
+    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err("checkpoint exceeds the size limit".to_owned());
+    }
+    Ok(bytes)
+}
+
+/// Scheme names from every `WWW-Authenticate` header, lowercased.
+fn challenge_schemes(response: &Response) -> Vec<String> {
+    let mut schemes = Vec::new();
+    for value in response.headers().get_all(WWW_AUTHENTICATE) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        let mut quoted = false;
+        let mut escaped = false;
+        let mut start = 0;
+        let mut pieces = Vec::new();
+        for (index, character) in text.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match character {
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                ',' if !quoted => {
+                    pieces.push(&text[start..index]);
+                    start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        pieces.push(&text[start..]);
+        for piece in pieces {
+            let token = piece
+                .trim()
+                .split(|ch: char| ch.is_ascii_whitespace())
+                .next()
+                .unwrap_or_default();
+            if !token.is_empty() && !token.contains('=') {
+                schemes.push(token.to_ascii_lowercase());
+            }
+        }
+    }
+    schemes
+}
+
 fn read_json(response: Response, expected_type: &str) -> Result<Value, String> {
     let media_type = response
         .headers()
@@ -237,7 +344,7 @@ fn read_json(response: Response, expected_type: &str) -> Result<Value, String> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .map(str::trim);
-    if media_type != Some(expected_type) {
+    if !media_type.is_some_and(|media| media.eq_ignore_ascii_case(expected_type)) {
         return Err(format!("expected Content-Type: {expected_type}"));
     }
     let mut body = Vec::new();
@@ -248,7 +355,7 @@ fn read_json(response: Response, expected_type: &str) -> Result<Value, String> {
     if body.len() as u64 > MAX_RESPONSE_BYTES {
         return Err("response exceeds 1 MiB runner limit".to_owned());
     }
-    serde_json::from_slice(&body).map_err(|error| format!("invalid JSON response: {error}"))
+    parse_json_unique_bytes(&body)
 }
 
 fn validate(schema: &str, record: &Value) -> Result<(), String> {
@@ -307,15 +414,8 @@ fn check_auth_response(response: Response) -> Result<(), String> {
     if !has_no_store(&response) {
         return Err("unauthorized response is missing Cache-Control: no-store".to_owned());
     }
-    let challenge = response
-        .headers()
-        .get(WWW_AUTHENTICATE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let scheme = challenge
-        .split_once(' ')
-        .map_or(challenge, |(scheme, _)| scheme);
-    if !scheme.eq_ignore_ascii_case("bearer") {
+    let schemes = challenge_schemes(&response);
+    if !schemes.iter().any(|scheme| scheme == "bearer") {
         return Err("missing bearer challenge".to_owned());
     }
     let problem = read_json(response, "application/problem+json")?;

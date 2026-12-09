@@ -1,5 +1,3 @@
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::Path;
 
 use super::*;
@@ -43,6 +41,14 @@ fn observe(
         || reader.1.is_empty()
         || writer.0 == reader.0
         || writer.1 == reader.1
+        || peer.is_some_and(|(principal, token)| {
+            principal.is_empty()
+                || token.is_empty()
+                || principal == writer.0
+                || principal == reader.0
+                || token == writer.1
+                || token == reader.1
+        })
     {
         return Err("race recovery requires distinct nonempty credentials".to_owned());
     }
@@ -81,32 +87,16 @@ fn observe(
         let bytes = serde_json::to_vec_pretty(&saved)
             .map_err(|_| "race checkpoint serialization failed")?;
         if bytes.len() as u64 > MAX_RESPONSE_BYTES
-            || secret_tokens(writer.1, reader.1, peer)
-                .iter()
-                .any(|token| saved.to_string().contains(token))
+            || contains_secret(&saved.to_string(), &secret_tokens(writer.1, reader.1, peer))
         {
             return Err("race checkpoint exceeded bounds or reflected a credential".to_owned());
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|_| "race checkpoint create failed")?;
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|_| "race checkpoint write failed")?;
+        write_private_checkpoint(path, &bytes)?;
         cases.push(Case::passed("race_recovery.checkpoint"));
     } else {
-        let file = std::fs::File::open(path).map_err(|_| "race checkpoint open failed")?;
-        let mut bytes = Vec::new();
-        file.take(MAX_RESPONSE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "race checkpoint read failed")?;
-        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-            return Err("race checkpoint exceeded bounds".to_owned());
-        }
-        let saved: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "race checkpoint JSON invalid")?;
+        let bytes = read_bounded_checkpoint(path)?;
+        let saved = parse_json_unique_bytes(&bytes)
+            .map_err(|_| "race checkpoint JSON invalid".to_owned())?;
         if saved["version"] != "same-id-recovery/0.1"
             || saved["world"] != world["id"]
             || saved["visibility"] != world["history"]["visibility"]

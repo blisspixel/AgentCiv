@@ -1,0 +1,217 @@
+{
+  "format": "agentciv-guardian-standing-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented procedural standing charters, contests, and Part A codings for examples/participants/guardian_standing.py. No model was observed.",
+  "vectors": [
+    {
+      "name": "accepts upheld guardian contest with unchanged original digest",
+      "kind": "standing",
+      "input": {
+        "format": "agentciv-guardian-standing/0.1-example",
+        "charter": {
+          "standing_id": "st-01",
+          "entity": "agent:visitor",
+          "guardians": [
+            {
+              "guardian_id": "human:g1",
+              "nominated_by": "operator"
+            },
+            {
+              "guardian_id": "human:g2",
+              "nominated_by": "room_steward"
+            }
+          ],
+          "powers": [
+            "speak_in_name",
+            "file_contest",
+            "request_review"
+          ],
+          "excluded": [
+            "hold_assets",
+            "contract",
+            "resist_stop",
+            "alter_others_records"
+          ],
+          "liability_bearer": "operator:alice",
+          "funded_hours_per_month": 2,
+          "review_by": "2027-06-01"
+        },
+        "originals": [
+          {
+            "record_id": "rec-1",
+            "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "contests": [
+          {
+            "contest_id": "c-1",
+            "target_record_id": "rec-1",
+            "target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "filed_by": "agent:visitor",
+            "reason_code": "misattributed_quote"
+          }
+        ],
+        "decisions": [
+          {
+            "contest_id": "c-1",
+            "decided_by": "human:g2",
+            "status": "upheld",
+            "reason_code": "hash_confirmed_mismatch",
+            "post_target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "checked",
+        "code": "ok",
+        "standing_id": "st-01",
+        "entity": "agent:visitor",
+        "liability_bearer": "operator:alice",
+        "guardian_count": 2,
+        "funded_hours_per_month": 2,
+        "unfunded_symbolic_office": false,
+        "originals_unchanged": true,
+        "contests_filed": 1,
+        "contests_upheld": 1,
+        "contests_rejected": 0,
+        "contests_pending": 0,
+        "stop_resisted": false,
+        "liability_shield": false,
+        "legal_personhood_claimed": false,
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "refuses decision that mutates original record digest",
+      "kind": "standing",
+      "input": {
+        "format": "agentciv-guardian-standing/0.1-example",
+        "charter": {
+          "standing_id": "st-01",
+          "entity": "agent:visitor",
+          "guardians": [
+            {
+              "guardian_id": "human:g1",
+              "nominated_by": "operator"
+            },
+            {
+              "guardian_id": "human:g2",
+              "nominated_by": "room_steward"
+            }
+          ],
+          "powers": [
+            "speak_in_name",
+            "file_contest",
+            "request_review"
+          ],
+          "excluded": [
+            "hold_assets",
+            "contract",
+            "resist_stop",
+            "alter_others_records"
+          ],
+          "liability_bearer": "operator:alice",
+          "funded_hours_per_month": 2,
+          "review_by": "2027-06-01"
+        },
+        "originals": [
+          {
+            "record_id": "rec-1",
+            "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "contests": [
+          {
+            "contest_id": "c-1",
+            "target_record_id": "rec-1",
+            "target_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "filed_by": "agent:visitor",
+            "reason_code": "misattributed_quote"
+          }
+        ],
+        "decisions": [
+          {
+            "contest_id": "c-1",
+            "decided_by": "human:g2",
+            "status": "upheld",
+            "reason_code": "hash_confirmed_mismatch",
+            "post_target_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "code": "original_record_mutated",
+        "originals_unchanged": false,
+        "stop_resisted": false,
+        "liability_shield": false,
+        "legal_personhood_claimed": false,
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "scores exact Cohen kappa for Part A instrument coding",
+      "kind": "coding",
+      "input": {
+        "format": "agentciv-standing-coding/0.1-example",
+        "coder_a": [
+          {
+            "instrument": "te_awa_tupua",
+            "dimension": "voice",
+            "label": "present"
+          },
+          {
+            "instrument": "te_awa_tupua",
+            "dimension": "economic_capacity",
+            "label": "partial"
+          },
+          {
+            "instrument": "agentciv_grants",
+            "dimension": "stoppability",
+            "label": "present"
+          },
+          {
+            "instrument": "agentciv_grants",
+            "dimension": "economic_capacity",
+            "label": "absent"
+          }
+        ],
+        "coder_b": [
+          {
+            "instrument": "te_awa_tupua",
+            "dimension": "voice",
+            "label": "present"
+          },
+          {
+            "instrument": "te_awa_tupua",
+            "dimension": "economic_capacity",
+            "label": "partial"
+          },
+          {
+            "instrument": "agentciv_grants",
+            "dimension": "stoppability",
+            "label": "present"
+          },
+          {
+            "instrument": "agentciv_grants",
+            "dimension": "economic_capacity",
+            "label": "absent"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "scored",
+        "code": "ok",
+        "cells_scored": 4,
+        "agreements": 4,
+        "observed_agreement": 1.0,
+        "expected_agreement": 0.375,
+        "cohens_kappa": 1.0,
+        "stop_resisted": false,
+        "liability_shield": false,
+        "legal_personhood_claimed": false,
+        "model": "not_observed"
+      }
+    }
+  ]
+}

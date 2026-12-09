@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "62908362339ad39b2a1c0fd6b26cebbbc01fd00716eb5248797e96ffe8ebd761",
+  "source_lock_sha256": "9b59ac512efb87d5cbd1046b0755d8a946a5e87b72b86227685e601a951244e8",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "29005d46acd9e35a5f5ba889f15e62e2dd7fa02206af1874a2f58e33f8be0f1b",
+  "notices_sha256": "1d55b854c3fb6c57882d3d41da69a4dccbe612d33957f6f2d8c7aa8ea4eab6f5",
   "scope": "All 451 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -14679,28 +14679,28 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
+      "registry_archive_sha256": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "6883caefd46e86eb15d22d3a6d274ad304c5e7934ab70eb58d81b7c4a29ef9db"
+        "sha256": "e9bd81091f24a6854c6bc8660e4dd93c3162606334e70020898b2bca981744fe"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 1771060,
+          "byte_offset": 21927662,
           "byte_length": 9723,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-          "byte_offset": 1780825,
+          "byte_offset": 21937427,
           "byte_length": 1023,
           "kind": "license_text"
         }
@@ -14708,7 +14708,7 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "serde-wasm-bindgen",
@@ -14770,28 +14770,28 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48",
+      "registry_archive_sha256": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "c6049e170e4f7c2b48749fefab59db583bfac4e466cde6d0c53e4f49bc5044f7"
+        "sha256": "20b20dba96c5a7df893c0e0c7c636dafe8188dd762c08b4312044d83b98eee3a"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 1783041,
+          "byte_offset": 21938500,
           "byte_length": 9723,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-          "byte_offset": 1792811,
+          "byte_offset": 21948270,
           "byte_length": 1023,
           "kind": "license_text"
         }
@@ -14799,32 +14799,32 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348",
+      "registry_archive_sha256": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e",
       "source_available": true,
       "license": "MIT OR Apache-2.0",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "d2581160ffa61baa386f882e08b0db20051dc3c782a82268d6473998b61c926e"
+        "sha256": "32c9c216ca8c09939914a32e058fef2e127e43999be768e0e71132da024ca621"
       },
       "source_notices": [
         {
           "filename": "LICENSE-APACHE",
           "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
-          "byte_offset": 1793886,
+          "byte_offset": 21949345,
           "byte_length": 9723,
           "kind": "license_text"
         },
         {
           "filename": "LICENSE-MIT",
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-          "byte_offset": 1803658,
+          "byte_offset": 21959117,
           "byte_length": 1023,
           "kind": "license_text"
         }
@@ -14832,7 +14832,7 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "serde_json",
@@ -24153,6 +24153,75 @@
       "mls-rs-crypto-traits:0.22.0",
       "mls-rs-identity-x509:0.23.0"
     ],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_08_3": {
+    "refreshed": "2026-12-08",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "62908362339ad39b2a1c0fd6b26cebbbc01fd00716eb5248797e96ffe8ebd761",
+    "current_lock_sha256": "9b59ac512efb87d5cbd1046b0755d8a946a5e87b72b86227685e601a951244e8",
+    "previous_notices_sha256": "29005d46acd9e35a5f5ba889f15e62e2dd7fa02206af1874a2f58e33f8be0f1b",
+    "previous_notices_bytes": 21927618,
+    "current_notices_bytes": 21960141,
+    "new_or_updated_packages": [
+      "serde:1.0.230",
+      "serde_core:1.0.230",
+      "serde_derive:1.0.230"
+    ],
+    "removed_or_superseded_packages": [
+      "serde:1.0.229",
+      "serde_core:1.0.229",
+      "serde_derive:1.0.229"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "serde:1.0.229",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 1771060,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "serde:1.0.229",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 1780825,
+        "byte_length": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      {
+        "package": "serde_core:1.0.229",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 1783041,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "serde_core:1.0.229",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 1792811,
+        "byte_length": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      {
+        "package": "serde_derive:1.0.229",
+        "filename": "LICENSE-APACHE",
+        "byte_offset": 1793886,
+        "byte_length": 9723,
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      {
+        "package": "serde_derive:1.0.229",
+        "filename": "LICENSE-MIT",
+        "byte_offset": 1803658,
+        "byte_length": 1023,
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
     "native_windows_membership_changed": [],
     "compiler_change": null,
     "cbom_library_moves": [],

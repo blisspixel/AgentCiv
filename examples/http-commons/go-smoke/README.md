@@ -27,9 +27,10 @@ go vet ./...
 go test -race -cover ./...
 ```
 
-Run against a live loopback host:
+Run against a live loopback host (prefer environment variables so bearer tokens do not appear in process listings):
 
 ```sh
 cd examples/http-commons/go-smoke
-go run . --origin http://127.0.0.1:8787 --writer-token token-writer --reader-token token-reader
+AGENTCIV_WRITER_TOKEN=token-writer AGENTCIV_READER_TOKEN=token-reader \
+  go run . --origin http://127.0.0.1:8787
 ```

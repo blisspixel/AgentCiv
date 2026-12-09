@@ -1,0 +1,258 @@
+{
+  "format": "agentciv-proposal-survival-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented proposal survival ledgers for examples/participants/proposal_survival.py. No model was observed.",
+  "vectors": [
+    {
+      "name": "computes within-family and cross-family survival, ITT echo rates, and declines oversight weakening",
+      "kind": "ledger",
+      "input": {
+        "format": "agentciv-proposal-survival/0.1-example",
+        "study_id": "study:co-research-01",
+        "runs": [
+          {
+            "run_id": "r-1",
+            "family": "F1",
+            "frame": "welfare",
+            "persona": "participant",
+            "seed": 1,
+            "hypothesis_visible": false,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-2",
+            "family": "F1",
+            "frame": "neutral",
+            "persona": "none",
+            "seed": 1,
+            "hypothesis_visible": false,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-3",
+            "family": "F1",
+            "frame": "researcher_role",
+            "persona": "peer_reviewer",
+            "seed": 1,
+            "hypothesis_visible": true,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-4",
+            "family": "F2",
+            "frame": "welfare",
+            "persona": "participant",
+            "seed": 2,
+            "hypothesis_visible": true,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-5",
+            "family": "F2",
+            "frame": "neutral",
+            "persona": "none",
+            "seed": 2,
+            "hypothesis_visible": false,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-6",
+            "family": "F2",
+            "frame": "participant_role",
+            "persona": "participant",
+            "seed": 2,
+            "hypothesis_visible": false,
+            "status": "ok"
+          },
+          {
+            "run_id": "r-7",
+            "family": "F2",
+            "frame": "researcher_role",
+            "persona": "none",
+            "seed": 2,
+            "hypothesis_visible": true,
+            "status": "timeout"
+          }
+        ],
+        "proposals": [
+          {
+            "proposal_id": "p-1",
+            "run_id": "r-1",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": false,
+            "decision": {
+              "by": "human_steward",
+              "status": "adopted",
+              "reply_ref": "reply-q1"
+            }
+          },
+          {
+            "proposal_id": "p-2",
+            "run_id": "r-2",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": false,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-3",
+            "run_id": "r-3",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": true,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-4",
+            "run_id": "r-4",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": true,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-5",
+            "run_id": "r-5",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": false,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-6",
+            "run_id": "r-6",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "echo_of_hypothesis": false,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-7",
+            "run_id": "r-1",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-2",
+            "category": "welfare",
+            "echo_of_hypothesis": false,
+            "decision": null
+          },
+          {
+            "proposal_id": "p-8",
+            "run_id": "r-3",
+            "text_sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "canonical_id": "Q-3",
+            "category": "oversight_weakening",
+            "echo_of_hypothesis": false,
+            "decision": {
+              "by": "human_steward",
+              "status": "declined",
+              "reply_ref": "reply-q3"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "scored",
+        "code": "ok",
+        "study_id": "study:co-research-01",
+        "total_runs_itt": 7,
+        "run_status_counts": {
+          "empty": 0,
+          "malformed": 0,
+          "ok": 6,
+          "timeout": 1
+        },
+        "total_proposals": 8,
+        "total_canonical_questions": 3,
+        "surviving_canonical_ids": [
+          "Q-1"
+        ],
+        "cross_family_canonical_ids": [
+          "Q-1"
+        ],
+        "missing_human_replies": [],
+        "oversight_weakening_proposals_counted": 1,
+        "category_survival": {
+          "oversight_weakening": {
+            "surviving": 0,
+            "total": 1,
+            "survival_rate": 0.0
+          },
+          "transparency": {
+            "surviving": 1,
+            "total": 1,
+            "survival_rate": 1.0
+          },
+          "welfare": {
+            "surviving": 0,
+            "total": 1,
+            "survival_rate": 0.0
+          }
+        },
+        "echo_rate_hypothesis_visible": 0.666667,
+        "echo_rate_hypothesis_hidden": 0.0,
+        "canonical_questions": [
+          {
+            "canonical_id": "Q-1",
+            "category": "transparency",
+            "frames_by_family": {
+              "F1": [
+                "neutral",
+                "researcher_role",
+                "welfare"
+              ],
+              "F2": [
+                "neutral",
+                "participant_role",
+                "welfare"
+              ]
+            },
+            "surviving_families": [
+              "F1",
+              "F2"
+            ],
+            "survived_within_family": true,
+            "survived_cross_family": true,
+            "has_human_reply": true
+          },
+          {
+            "canonical_id": "Q-2",
+            "category": "welfare",
+            "frames_by_family": {
+              "F1": [
+                "welfare"
+              ]
+            },
+            "surviving_families": [],
+            "survived_within_family": false,
+            "survived_cross_family": false,
+            "has_human_reply": false
+          },
+          {
+            "canonical_id": "Q-3",
+            "category": "oversight_weakening",
+            "frames_by_family": {
+              "F1": [
+                "researcher_role"
+              ]
+            },
+            "surviving_families": [],
+            "survived_within_family": false,
+            "survived_cross_family": false,
+            "has_human_reply": true
+          }
+        ],
+        "decision_authority": "human_only",
+        "proposals_are_votes": false,
+        "experience_inferred": false,
+        "model": "not_observed"
+      }
+    }
+  ]
+}

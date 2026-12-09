@@ -163,6 +163,23 @@ fn check(world: &Value, discovery: &Url, ctx: &CollaborationRun<'_>) -> Result<V
     if !record["rotation"].is_null() && advertises(world, ROTATIONS_CAPABILITY) {
         let url = endpoint_url(discovery, world, "room_key_rotations")?;
         let fetched = send_capped(ctx.client.get(url), MAX_ROTATIONS_BYTES)?;
+        if fetched.status != StatusCode::OK {
+            return Err(format!(
+                "the rotation document returned HTTP {}",
+                fetched.status
+            ));
+        }
+        if fetched.body.len() > MAX_ROTATIONS_BYTES {
+            return Err("the rotation document exceeds 262144 bytes".to_owned());
+        }
+        let media = fetched
+            .media
+            .as_deref()
+            .and_then(|value| value.split(';').next())
+            .map(str::trim);
+        if !media.is_some_and(|value| value.eq_ignore_ascii_case("application/json")) {
+            return Err("the rotation document Content-Type is not application/json".to_owned());
+        }
         let text = std::str::from_utf8(&fetched.body)
             .map_err(|_| "the rotation document is not UTF-8".to_owned())?;
         evidence = check_cited(record, text)?;

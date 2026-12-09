@@ -1,4 +1,3 @@
-use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::TcpStream;
 use std::path::Path;
@@ -101,37 +100,19 @@ fn observe(
         cases.push(Case::passed("crash.acknowledged"));
         let saved = json!({"version":"crash-recovery/0.1","world":world_id,"visibility":world["history"]["visibility"],"principal":writer.0,"acknowledged":acknowledged,"receipts":receipts,"uncertain":uncertain});
         let serialized = saved.to_string();
-        for token in [writer.1, reader.1] {
-            let encoded = serde_json::to_string(token).map_err(|_| "credential encoding failed")?;
-            if serialized.contains(token) || serialized.contains(&encoded[1..encoded.len() - 1]) {
-                return Err("crash checkpoint would reflect a credential".to_owned());
-            }
+        if contains_secret(&serialized, &[writer.1, reader.1]) {
+            return Err("crash checkpoint would reflect a credential".to_owned());
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|_| "crash checkpoint create failed")?;
-        file.write_all(serialized.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|_| "crash checkpoint write failed")?;
+        write_private_checkpoint(path, serialized.as_bytes())?;
         cases.push(Case::passed("crash.checkpoint"));
         for (endpoint, body) in endpoints.iter().zip(&uncertain) {
             send_without_observing_response(endpoint, writer.1, body)?;
         }
         cases.push(Case::passed("crash.uncertain_dispatched"));
     } else {
-        let mut bytes = Vec::new();
-        File::open(path)
-            .map_err(|_| "crash checkpoint open failed")?
-            .take(MAX_RESPONSE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "crash checkpoint read failed")?;
-        if bytes.len() as u64 > MAX_RESPONSE_BYTES {
-            return Err("crash checkpoint exceeded its byte budget".to_owned());
-        }
-        let saved: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "crash checkpoint JSON invalid")?;
+        let bytes = read_bounded_checkpoint(path)?;
+        let saved = parse_json_unique_bytes(&bytes)
+            .map_err(|_| "crash checkpoint JSON invalid".to_owned())?;
         if saved["version"] != "crash-recovery/0.1"
             || saved["world"] != world_id
             || saved["visibility"] != world["history"]["visibility"]

@@ -43,9 +43,12 @@ fn fetch(ctx: &CollaborationRun<'_>, url: Url) -> Result<Fetched, String> {
     let media = header(CONTENT_TYPE);
     let mut bytes = Vec::new();
     response
-        .take(MAX_RESPONSE_BYTES)
+        .take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "charter body could not be read".to_owned())?;
+    if bytes.len() as u64 > MAX_RESPONSE_BYTES {
+        return Err("charter response exceeds 1 MiB runner limit".to_owned());
+    }
     Ok((status, etag, media, bytes))
 }
 
@@ -105,10 +108,11 @@ fn descriptor(
             let declared = pointer["media_type"]
                 .as_str()
                 .ok_or("descriptor charter omits its media type")?;
-            if media
+            let parsed_media = media
                 .as_deref()
-                .is_none_or(|value| !value.starts_with(declared))
-            {
+                .and_then(|value| value.split(';').next())
+                .map(str::trim);
+            if !parsed_media.is_some_and(|value| value.eq_ignore_ascii_case(declared)) {
                 return Err(
                     "charter Content-Type does not match the descriptor media type".to_owned(),
                 );
@@ -127,13 +131,24 @@ fn by_digest(url: &Url, sha: &str) -> Result<Url, String> {
 }
 
 fn addressed(ctx: &CollaborationRun<'_>, url: &Url, pointer: &Value) -> Result<(), String> {
-    for digest in [
+    if !pointer.is_object()
+        || pointer["version"]
+            .as_u64()
+            .is_none_or(|version| version == 0)
+    {
+        return Err("descriptor charter is missing or has no usable version".to_owned());
+    }
+    let digests: Vec<&str> = [
         pointer["sha256"].as_str(),
         pointer["previous_sha256"].as_str(),
     ]
     .into_iter()
     .flatten()
-    {
+    .collect();
+    if digests.is_empty() && !pointer["sha256"].is_null() {
+        return Err("descriptor charter omits a verifiable digest".to_owned());
+    }
+    for digest in digests {
         let (status, _, _, bytes) = fetch(ctx, by_digest(url, digest)?)?;
         if status != StatusCode::OK || hex(&bytes) != digest {
             return Err("a recorded charter version is not fetchable by its digest".to_owned());

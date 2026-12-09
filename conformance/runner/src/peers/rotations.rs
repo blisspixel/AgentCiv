@@ -132,7 +132,7 @@ pub(crate) fn run(input: &PeersInput<'_>, cases: &mut Vec<Case>) {
             ),
         },
     );
-    let access = credential_independent(input, &url, &fetched)
+    let access = credential_independent(input, &url, &fetched, MAX_ROTATIONS_BYTES)
         .and_then(|evidence| methods(input.client, &url).map(|()| evidence));
     cases.push(match access {
         Ok(evidence) => {

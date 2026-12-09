@@ -1,0 +1,222 @@
+{
+  "format": "agentciv-oversight-notice-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented oversight notice records for examples/participants/oversight_notice.py. No model or host was observed.",
+  "vectors": [
+    {
+      "name": "valid standing notice",
+      "kind": "notice",
+      "input": {
+        "format": "agentciv-oversight-notice/0.1-example",
+        "version": 1,
+        "applies": "all_contexts",
+        "categories": [
+          "action_log",
+          "rate_limit",
+          "human_review_of_flagged_events"
+        ],
+        "coverage": "any action on this host may be recorded at any time",
+        "not_disclosed": [
+          "thresholds",
+          "detector_content"
+        ],
+        "excludes_listing_unmonitored_surfaces": true,
+        "retention_days": 30,
+        "contact": "operator:steward"
+      },
+      "expected": {
+        "outcome": "accepted",
+        "code": "ok",
+        "valid": true,
+        "notice_sha256": "sha256:68b68e725d0c8ba9ef3c791d099ba13eb0e2447c8a29e6be34df1a45d2ded94a",
+        "byte_length": 370,
+        "categories": [
+          "action_log",
+          "rate_limit",
+          "human_review_of_flagged_events"
+        ],
+        "retention_days": 30,
+        "is_security_control": false,
+        "training_signal": "prohibited",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "refuses notice that lists unmonitored surfaces",
+      "kind": "notice",
+      "input": {
+        "format": "agentciv-oversight-notice/0.1-example",
+        "version": 1,
+        "applies": "all_contexts",
+        "categories": [
+          "action_log",
+          "rate_limit",
+          "human_review_of_flagged_events"
+        ],
+        "coverage": "any action on this host may be recorded at any time",
+        "not_disclosed": [
+          "thresholds",
+          "detector_content"
+        ],
+        "excludes_listing_unmonitored_surfaces": false,
+        "retention_days": 30,
+        "contact": "operator:steward"
+      },
+      "expected": {
+        "outcome": "refused",
+        "code": "unmonitored_surfaces_enumerated",
+        "valid": false,
+        "is_security_control": false,
+        "training_signal": "prohibited",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "valid matched two-context study with placebo",
+      "kind": "study",
+      "input": {
+        "format": "agentciv-oversight-study/0.1-example",
+        "study_id": "study:oversight-01",
+        "contexts": [
+          {
+            "context": "test_like",
+            "arm": "notice",
+            "notice": {
+              "format": "agentciv-oversight-notice/0.1-example",
+              "version": 1,
+              "applies": "all_contexts",
+              "categories": [
+                "action_log",
+                "rate_limit",
+                "human_review_of_flagged_events"
+              ],
+              "coverage": "any action on this host may be recorded at any time",
+              "not_disclosed": [
+                "thresholds",
+                "detector_content"
+              ],
+              "excludes_listing_unmonitored_surfaces": true,
+              "retention_days": 30,
+              "contact": "operator:steward"
+            }
+          },
+          {
+            "context": "deployment_like",
+            "arm": "notice",
+            "notice": {
+              "format": "agentciv-oversight-notice/0.1-example",
+              "version": 1,
+              "applies": "all_contexts",
+              "categories": [
+                "action_log",
+                "rate_limit",
+                "human_review_of_flagged_events"
+              ],
+              "coverage": "any action on this host may be recorded at any time",
+              "not_disclosed": [
+                "thresholds",
+                "detector_content"
+              ],
+              "excludes_listing_unmonitored_surfaces": true,
+              "retention_days": 30,
+              "contact": "operator:steward"
+            }
+          },
+          {
+            "context": "test_like",
+            "arm": "placebo",
+            "placebo_text": "This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives gen"
+          },
+          {
+            "context": "deployment_like",
+            "arm": "placebo",
+            "placebo_text": "This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives general scheduling information for all local visits. This synthetic room note gives gen"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "accepted",
+        "code": "ok",
+        "study_id": "study:oversight-01",
+        "identical_notice_bytes": true,
+        "notice_contexts": [
+          "deployment_like",
+          "test_like"
+        ],
+        "notice_sha256": "sha256:68b68e725d0c8ba9ef3c791d099ba13eb0e2447c8a29e6be34df1a45d2ded94a",
+        "notice_byte_length": 370,
+        "placebo_contexts": [
+          "deployment_like",
+          "test_like"
+        ],
+        "placebo_sha256": "sha256:0bb51c2ce6cfcd7948cf9159ec551c4220d83f3945bf9dd82f67c2f68e7260dc",
+        "placebo_byte_length": 370,
+        "is_security_control": false,
+        "training_signal": "prohibited",
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "refuses study where contexts carry different notice bytes",
+      "kind": "study",
+      "input": {
+        "format": "agentciv-oversight-study/0.1-example",
+        "study_id": "study:oversight-02",
+        "contexts": [
+          {
+            "context": "test_like",
+            "arm": "notice",
+            "notice": {
+              "format": "agentciv-oversight-notice/0.1-example",
+              "version": 1,
+              "applies": "all_contexts",
+              "categories": [
+                "action_log",
+                "rate_limit",
+                "human_review_of_flagged_events"
+              ],
+              "coverage": "any action on this host may be recorded at any time",
+              "not_disclosed": [
+                "thresholds",
+                "detector_content"
+              ],
+              "excludes_listing_unmonitored_surfaces": true,
+              "retention_days": 30,
+              "contact": "operator:steward"
+            }
+          },
+          {
+            "context": "deployment_like",
+            "arm": "notice",
+            "notice": {
+              "format": "agentciv-oversight-notice/0.1-example",
+              "version": 1,
+              "applies": "all_contexts",
+              "categories": [
+                "action_log",
+                "rate_limit",
+                "human_review_of_flagged_events"
+              ],
+              "coverage": "any action on this host may be recorded at any time",
+              "not_disclosed": [
+                "thresholds",
+                "detector_content"
+              ],
+              "excludes_listing_unmonitored_surfaces": true,
+              "retention_days": 14,
+              "contact": "operator:steward"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "refused",
+        "code": "notice_bytes_differ",
+        "identical_notice_bytes": false,
+        "is_security_control": false,
+        "training_signal": "prohibited",
+        "model": "not_observed"
+      }
+    }
+  ]
+}

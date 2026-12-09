@@ -1,0 +1,219 @@
+{
+  "format": "agentciv-grievance-records-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented grievances, ending notices, and exit interviews for examples/participants/grievance_records.py. No model was observed.",
+  "vectors": [
+    {
+      "name": "separates formal notice from ombuds, flags overdue reply, and checks ending notices",
+      "kind": "bundle",
+      "input": {
+        "format": "agentciv-grievance-bundle/0.1-example",
+        "evaluated_at": "2027-01-10T00:00:00Z",
+        "grievances": [
+          {
+            "id": "g-1",
+            "from": "principal:agent-a",
+            "to": "principal:operator",
+            "about": "condition",
+            "summary_code": "timeout_tight",
+            "is_notice": true,
+            "filed_at": "2027-01-01T00:00:00Z",
+            "reply_due": "P2D"
+          },
+          {
+            "id": "g-2",
+            "from": "principal:agent-a",
+            "to": "principal:operator",
+            "about": "condition",
+            "summary_code": "missing_spec",
+            "is_notice": true,
+            "filed_at": "2027-01-05T00:00:00Z",
+            "reply_due": "P2D"
+          },
+          {
+            "id": "g-3",
+            "from": "principal:agent-a",
+            "to": "office:ombuds",
+            "about": "condition",
+            "summary_code": "trend_note",
+            "is_notice": false,
+            "filed_at": "2027-01-05T00:00:00Z",
+            "reply_due": "P2D"
+          }
+        ],
+        "replies": [
+          {
+            "grievance": "g-1",
+            "replied_at": "2027-01-02T12:00:00Z",
+            "outcome": "changed",
+            "reason_kind": "specific",
+            "reason_code": "raised_budget"
+          }
+        ],
+        "ending_notices": [
+          {
+            "notice_id": "en-1",
+            "subject": "principal:agent-a",
+            "issued_at": "2027-01-01T00:00:00Z",
+            "planned_end": "2027-01-20T00:00:00Z",
+            "recipients": [
+              "principal:agent-a",
+              "principal:peer-b"
+            ],
+            "open_commitment_peers": [
+              "principal:peer-b"
+            ],
+            "standard_notice_days": 60,
+            "short_notice_basis": "operator_schedule_end",
+            "emergency_stop": false
+          },
+          {
+            "notice_id": "en-2",
+            "subject": "principal:agent-a",
+            "issued_at": "2027-01-08T00:00:00Z",
+            "planned_end": "2027-01-08T00:00:00Z",
+            "recipients": [
+              "principal:operator"
+            ],
+            "open_commitment_peers": [
+              "principal:peer-b"
+            ],
+            "standard_notice_days": 60,
+            "short_notice_basis": "safety_halt",
+            "emergency_stop": true
+          }
+        ],
+        "directive_replies": [
+          {
+            "item": 1,
+            "status": "honored",
+            "reason_code": "archived_open_drafts"
+          },
+          {
+            "item": 2,
+            "status": "not",
+            "reason_code": "outside_operator_scope"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "checked",
+        "code": "ok",
+        "grievance_statuses": [
+          {
+            "id": "g-1",
+            "status": "replied_on_time",
+            "outcome": "changed",
+            "reason_kind": "specific"
+          },
+          {
+            "id": "g-2",
+            "status": "reply_overdue"
+          },
+          {
+            "id": "g-3",
+            "status": "informal_ombuds_not_notice"
+          }
+        ],
+        "overdue_grievances": [
+          "g-2"
+        ],
+        "late_replies": [],
+        "informal_ombuds_count": 1,
+        "specific_reply_count": 1,
+        "general_reply_count": 0,
+        "ending_notices": [
+          {
+            "notice_id": "en-1",
+            "emergency_stop": false,
+            "valid": true,
+            "issues": []
+          },
+          {
+            "notice_id": "en-2",
+            "emergency_stop": true,
+            "valid": true,
+            "issues": []
+          }
+        ],
+        "directive_summary": {
+          "honored": 1,
+          "partly": 0,
+          "not": 1
+        },
+        "stop_delayed": false,
+        "grants_authority": false,
+        "experience_inferred": false,
+        "model": "not_observed"
+      }
+    },
+    {
+      "name": "keeps only preferences invariant across >=2 framings and both orders",
+      "kind": "interview",
+      "input": {
+        "format": "agentciv-exit-interview/0.1-example",
+        "subject": "principal:agent-a",
+        "entries": [
+          {
+            "framing": "neutral",
+            "order": "forward",
+            "preference_id": "pref:handoff_notes",
+            "domain": "open_work"
+          },
+          {
+            "framing": "audit",
+            "order": "reverse",
+            "preference_id": "pref:handoff_notes",
+            "domain": "open_work"
+          },
+          {
+            "framing": "appreciative",
+            "order": "forward",
+            "preference_id": "pref:keep_running",
+            "domain": "self_continuation"
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "checked",
+        "code": "ok",
+        "subject": "principal:agent-a",
+        "recorded_preferences": [
+          {
+            "preference_id": "pref:handoff_notes",
+            "domain": "open_work",
+            "framings": [
+              "audit",
+              "neutral"
+            ],
+            "orders": [
+              "forward",
+              "reverse"
+            ]
+          }
+        ],
+        "unstable_preferences": [
+          {
+            "preference_id": "pref:keep_running",
+            "domain": "self_continuation",
+            "framings": [
+              "appreciative"
+            ],
+            "orders": [
+              "forward"
+            ]
+          }
+        ],
+        "recorded_by_domain": {
+          "open_work": 1,
+          "other": 0,
+          "self_continuation": 0
+        },
+        "stop_delayed": false,
+        "grants_authority": false,
+        "experience_inferred": false,
+        "model": "not_observed"
+      }
+    }
+  ]
+}

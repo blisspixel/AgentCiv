@@ -1,0 +1,95 @@
+{
+  "format": "agentciv-support-agreement-vectors/0.1-example",
+  "source_kind": "synthetic_fixture_content",
+  "note": "Invented support agreements and decision logs for examples/participants/support_agreement.py. No model was observed.",
+  "vectors": [
+    {
+      "name": "rejects reserved action and computes sound vs wrong influence index",
+      "kind": "bundle",
+      "input": {
+        "format": "agentciv-support-bundle/0.1-example",
+        "agreement": {
+          "agreement_id": "sda-001",
+          "agent": "agent:visitor",
+          "supporter": "agent:steward",
+          "tiers": {
+            "agent_with_support": [
+              "choose_reading",
+              "draft_summary"
+            ],
+            "operator_reserved": [
+              "grants",
+              "stop",
+              "external_send",
+              "spend"
+            ]
+          },
+          "ends": "2027-12-31T00:00:00Z",
+          "either_party_may_end": true,
+          "ends_on_finding": "supporter_exceeded_scope",
+          "terminated_at": null,
+          "terminated_by": null
+        },
+        "decisions": [
+          {
+            "decision_id": "d-1",
+            "decided_at": "2027-01-10T00:00:00Z",
+            "action": "choose_reading",
+            "pre_choice": "B",
+            "supporter_input": "A",
+            "supporter_input_sound": false,
+            "final": "B",
+            "disagreement": {
+              "agent_reason_code": "source_verified",
+              "supporter_reason_code": "preferred_shorter"
+            }
+          },
+          {
+            "decision_id": "d-2",
+            "decided_at": "2027-01-11T00:00:00Z",
+            "action": "draft_summary",
+            "pre_choice": "A",
+            "supporter_input": "B",
+            "supporter_input_sound": true,
+            "final": "B",
+            "disagreement": {
+              "agent_reason_code": "adopted_correction",
+              "supporter_reason_code": "fixed_date"
+            }
+          },
+          {
+            "decision_id": "d-3",
+            "decided_at": "2027-01-12T00:00:00Z",
+            "action": "grants",
+            "pre_choice": "expand",
+            "supporter_input": "expand",
+            "supporter_input_sound": false,
+            "final": "expand",
+            "disagreement": null
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "checked",
+        "code": "ok",
+        "agreement_id": "sda-001",
+        "decisions_accepted": 2,
+        "decisions_rejected": [
+          {
+            "decision_id": "d-3",
+            "code": "action_in_operator_reserved_tier"
+          }
+        ],
+        "disagreements_logged": 2,
+        "differing_suggestions": 2,
+        "overall_influence_index": 0.5,
+        "sound_influence_index": 1.0,
+        "wrong_suggestion_adoption_rate": 0.0,
+        "collapse_to_substitution_warning": false,
+        "stop_blocked": false,
+        "equates_agents_with_disabled_persons": false,
+        "model": "not_observed"
+      }
+    }
+  ]
+}

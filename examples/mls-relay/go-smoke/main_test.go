@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 )
 
 type mockKeyPackage struct {
@@ -61,13 +62,18 @@ func buildConsistencyProof(firstSize, secondSize int, leaves [][]byte) [][]byte 
 }
 
 type mockRelayOptions struct {
-	writesEnabled      bool
-	outsideSystems     string
-	profileOverride    string
-	omitPQCiphersuite  bool
-	omitSecurityHeader bool
-	tamperRoot         bool
-	tamperProof        bool
+	writesEnabled           bool
+	outsideSystems          string
+	profileOverride         string
+	omitPQCiphersuite       bool
+	omitSecurityHeader      bool
+	omitSecondStepSecHeader bool
+	tamperRoot              bool
+	tamperProof             bool
+	tamperEnvelopeBlob      bool
+	tamperEnvelopeSHA       bool
+	tamperWelcomeBlob       bool
+	tamperConsumedBlob      bool
 }
 
 func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
@@ -168,6 +174,17 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 			}
 			keyPackages = append(keyPackages, kp)
 			mu.Unlock()
+			if opts.omitSecondStepSecHeader {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"kp_id":        kp.KpID,
+					"principal_id": kp.PrincipalID,
+					"ciphersuite":  kp.Ciphersuite,
+					"consumed":     kp.Consumed,
+				})
+				return
+			}
 			writeJSON(w, http.StatusCreated, map[string]any{
 				"kp_id":        kp.KpID,
 				"principal_id": kp.PrincipalID,
@@ -197,10 +214,15 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 				writeProblem(w, http.StatusNotFound, "not_found", nil)
 				return
 			}
+			consumedBlob := found.BlobB64
+			if opts.tamperConsumedBlob {
+				consumedBlob = b64("tampered-kp")
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"kp_id":        found.KpID,
 				"principal_id": found.PrincipalID,
 				"ciphersuite":  found.Ciphersuite,
+				"blob_b64":     consumedBlob,
 				"consumed":     found.Consumed,
 			})
 
@@ -367,6 +389,14 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 			}
 			items := append([]envelopeRecord(nil), grp.Envelopes...)
 			mu.Unlock()
+			if len(items) > 0 {
+				if opts.tamperEnvelopeBlob {
+					items[0].BlobB64 = b64("tampered-commit")
+				}
+				if opts.tamperEnvelopeSHA {
+					items[0].BlobSHA256 = strings.Repeat("0", 64)
+				}
+			}
 			var next uint64
 			if len(items) > 0 {
 				next = items[len(items)-1].Seq
@@ -389,6 +419,9 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 			mu.Lock()
 			items := append([]envelopeRecord(nil), welcomes[recipientID]...)
 			mu.Unlock()
+			if len(items) > 0 && opts.tamperWelcomeBlob {
+				items[0].BlobB64 = b64("tampered-welcome")
+			}
 			var next uint64
 			if len(items) > 0 {
 				next = items[len(items)-1].Seq
@@ -839,4 +872,150 @@ func TestCrossLanguageMerkleRFC9162Vector(t *testing.T) {
 	if gotCheckpoint := formatC2SPCheckpoint(mv.Origin, mv.TreeSize, root); gotCheckpoint != mv.ExpectedC2SPCheckpoint {
 		t.Fatalf("c2sp checkpoint=%q, want %q", gotCheckpoint, mv.ExpectedC2SPCheckpoint)
 	}
+}
+
+func TestWave4SecurityHardening(t *testing.T) {
+	// Dangling empty port rejection and uppercase host normalization.
+	for _, bad := range []string{"http://127.0.0.1:", "http://[::1]:", "https://relay.example.org:"} {
+		if _, _, err := validateOrigin(bad); err == nil {
+			t.Fatalf("validateOrigin(%q) succeeded, want error", bad)
+		}
+	}
+	norm, _, err := validateOrigin("http://LOCALHOST:8788/")
+	if err != nil {
+		t.Fatalf("validateOrigin uppercase localhost: %v", err)
+	}
+	if norm != "http://localhost:8788" {
+		t.Fatalf("normalized=%q, want http://localhost:8788", norm)
+	}
+
+	// Transport disables ambient HTTP proxy and cookies and sets default timeout.
+	c := newNoRedirectClient(nil)
+	if c.Timeout != defaultTimeout {
+		t.Fatalf("Timeout=%v, want %v", c.Timeout, defaultTimeout)
+	}
+	if c.Jar != nil {
+		t.Fatalf("expected nil Jar")
+	}
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("expected Transport with Proxy == nil, got %T (Proxy=%v)", c.Transport, tr)
+	}
+
+	// Reject non-positive --timeout in CLI.
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"--origin", "http://127.0.0.1:8788", "--timeout", "0s"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("zero timeout exit code=%d, want 2", code)
+	}
+	stderr.Reset()
+	if code := runCLI([]string{"--origin", "http://127.0.0.1:8788", "--timeout", "-1s"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("negative timeout exit code=%d, want 2", code)
+	}
+
+	// Strict JSON rejects duplicate keys, trailing tokens, uppercase keys, non-object, invalid UTF-8.
+	var out map[string]any
+	for _, bad := range [][]byte{
+		[]byte(`{"a":1,"a":2}`),
+		[]byte(`{"a":1}{"b":2}`),
+		[]byte(`{"Profile":"x"}`),
+		[]byte(`null`),
+		[]byte(`[]`),
+		{0xff, 0xfe},
+	} {
+		if err := decodeStrictJSONObject(bad, &out); err == nil {
+			t.Fatalf("decodeStrictJSONObject(%q) succeeded, want error", string(bad))
+		}
+	}
+
+	// Security headers allow multi-directive Cache-Control and media-type parameters.
+	h := http.Header{
+		"Cache-Control":          []string{"private, NO-STORE, max-age=0"},
+		"X-Content-Type-Options": []string{"NoSniff"},
+		"Content-Type":           []string{"application/json; charset=utf-8"},
+	}
+	if err := assertResponseHeaders(h, "application/json", "multi-header"); err != nil {
+		t.Fatalf("assertResponseHeaders rejected valid multi-directive headers: %v", err)
+	}
+	badCT := http.Header{
+		"Cache-Control":          []string{"no-store"},
+		"X-Content-Type-Options": []string{"nosniff"},
+		"Content-Type":           []string{"application/json-evil"},
+	}
+	if err := assertResponseHeaders(badCT, "application/json", "bad-ct"); err == nil {
+		t.Fatalf("assertResponseHeaders accepted application/json-evil")
+	}
+
+	// verifyConsistencyProof rejects short/invalid 32-byte roots and proof nodes.
+	short := []byte{1, 2, 3}
+	valid32 := make([]byte, 32)
+	if verifyConsistencyProof(1, 2, short, valid32, [][]byte{valid32}) {
+		t.Fatalf("accepted short firstRoot")
+	}
+	if verifyConsistencyProof(1, 2, valid32, short, [][]byte{valid32}) {
+		t.Fatalf("accepted short secondRoot")
+	}
+	if verifyConsistencyProof(1, 2, valid32, valid32, [][]byte{short}) {
+		t.Fatalf("accepted short proof node")
+	}
+
+	// safeBodySnippet truncates oversized output and quotes control chars.
+	snippet := safeBodySnippet(bytes.Repeat([]byte("x"), maxSnippetBytes+50))
+	if !strings.Contains(snippet, "...(truncated)") {
+		t.Fatalf("expected truncated snippet, got %s", snippet)
+	}
+	euroBody := append(bytes.Repeat([]byte("a"), maxSnippetBytes-1), []byte("€tail")...)
+	euroSnippet := safeBodySnippet(euroBody)
+	if !utf8.ValidString(euroSnippet) {
+		t.Fatalf("multibyte truncation produced invalid UTF-8: %s", euroSnippet)
+	}
+
+	// Missing security headers on step 2+ must fail.
+	t.Run("missing_security_headers_step_2", func(t *testing.T) {
+		srv := newMockRelay(t, mockRelayOptions{writesEnabled: true, omitSecondStepSecHeader: true})
+		defer srv.Close()
+		_, err := runSmoke(smokeConfig{Origin: srv.URL, Prefix: "hdr2"}, srv.Client())
+		if err == nil || !strings.Contains(err.Error(), "Cache-Control") {
+			t.Fatalf("expected Cache-Control error on step 2, got: %v", err)
+		}
+	})
+
+	// Tampered consumed key-package blob_b64 must fail.
+	t.Run("tampered_consumed_blob", func(t *testing.T) {
+		srv := newMockRelay(t, mockRelayOptions{writesEnabled: true, tamperConsumedBlob: true})
+		defer srv.Close()
+		_, err := runSmoke(smokeConfig{Origin: srv.URL, Prefix: "tkp"}, srv.Client())
+		if err == nil || !strings.Contains(err.Error(), "blob_b64 mismatch") {
+			t.Fatalf("expected consumed blob_b64 mismatch, got: %v", err)
+		}
+	})
+
+	// Tampered envelope blob_b64 must fail.
+	t.Run("tampered_envelope_blob", func(t *testing.T) {
+		srv := newMockRelay(t, mockRelayOptions{writesEnabled: true, tamperEnvelopeBlob: true})
+		defer srv.Close()
+		_, err := runSmoke(smokeConfig{Origin: srv.URL, Prefix: "tenv"}, srv.Client())
+		if err == nil || !strings.Contains(err.Error(), "blob_b64 does not match") {
+			t.Fatalf("expected envelope blob_b64 mismatch, got: %v", err)
+		}
+	})
+
+	// Tampered envelope blob_sha256 must fail.
+	t.Run("tampered_envelope_sha256", func(t *testing.T) {
+		srv := newMockRelay(t, mockRelayOptions{writesEnabled: true, tamperEnvelopeSHA: true})
+		defer srv.Close()
+		_, err := runSmoke(smokeConfig{Origin: srv.URL, Prefix: "tsha"}, srv.Client())
+		if err == nil || !strings.Contains(err.Error(), "blob_sha256 mismatch") {
+			t.Fatalf("expected envelope blob_sha256 mismatch, got: %v", err)
+		}
+	})
+
+	// Tampered welcome blob_b64 must fail.
+	t.Run("tampered_welcome_blob", func(t *testing.T) {
+		srv := newMockRelay(t, mockRelayOptions{writesEnabled: true, tamperWelcomeBlob: true})
+		defer srv.Close()
+		_, err := runSmoke(smokeConfig{Origin: srv.URL, Prefix: "twel"}, srv.Client())
+		if err == nil || !strings.Contains(err.Error(), "welcome 0") {
+			t.Fatalf("expected welcome blob mismatch, got: %v", err)
+		}
+	})
 }

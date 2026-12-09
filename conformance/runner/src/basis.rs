@@ -12,6 +12,24 @@ pub(super) const IDS: [&str; 5] = [
 ];
 const CAPABILITY: &str = "collaboration.basis";
 const NO_CHECKPOINTS: &str = "world publishes no checkpoints, so a basis is stored as a claim";
+const MAX_SAFE_TREE_SIZE: u64 = 9_007_199_254_740_991;
+
+fn is_lower_hex_64(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn distinct_root_hex(root: &str) -> String {
+    if let Some(rest) = root.strip_prefix('0') {
+        format!("1{rest}")
+    } else if let Some(rest) = root.get(1..) {
+        format!("0{rest}")
+    } else {
+        "0".repeat(64)
+    }
+}
 
 fn advertised(world: &Value) -> bool {
     world["capabilities"]
@@ -81,10 +99,12 @@ fn checkpoint(
         return Err(format!("checkpoint returned {}", response.status()));
     }
     let value = read_json(response, "application/json")?;
-    if value["root_hash_sha256"]
+    if !value["root_hash_sha256"]
         .as_str()
-        .is_none_or(|root| root.len() != 64)
-        || value["tree_size"].as_u64().is_none_or(|size| size == 0)
+        .is_some_and(is_lower_hex_64)
+        || !value["tree_size"]
+            .as_u64()
+            .is_some_and(|size| (1..=MAX_SAFE_TREE_SIZE).contains(&size))
     {
         return Err("checkpoint omits a usable root or tree size".to_owned());
     }
@@ -146,8 +166,9 @@ pub(super) fn run(
             cases.push(Case::skipped_optional(IDS[3], NO_CHECKPOINTS));
         }
         Some(value) => {
+            let root = value["root_hash_sha256"].as_str().unwrap_or_default();
             let mut wrong = basis.clone();
-            wrong["checkpoint_root_sha256"] = json!("0".repeat(64));
+            wrong["checkpoint_root_sha256"] = json!(distinct_root_hex(root));
             cases.push(result_case(
                 IDS[2],
                 reject(
@@ -161,21 +182,28 @@ pub(super) fn run(
                     "unknown_basis",
                 ),
             ));
-            let mut future = basis.clone();
-            future["max_sequence"] = json!(value["tree_size"].as_u64().unwrap_or(1) + 100_000);
-            cases.push(result_case(
-                IDS[3],
-                reject(
-                    ctx,
-                    &digest(
+            let future_result = match value["tree_size"]
+                .as_u64()
+                .and_then(|size| size.checked_add(100_000))
+                .filter(|&size| size <= MAX_SAFE_TREE_SIZE)
+            {
+                Some(future_size) => {
+                    let mut future = basis.clone();
+                    future["max_sequence"] = json!(future_size);
+                    reject(
                         ctx,
-                        ctx.writer,
-                        "submission:conformance-basis-future",
-                        &future,
-                    ),
-                    "unknown_basis",
-                ),
-            ));
+                        &digest(
+                            ctx,
+                            ctx.writer,
+                            "submission:conformance-basis-future",
+                            &future,
+                        ),
+                        "unknown_basis",
+                    )
+                }
+                None => Err("checkpoint tree_size is too large to form a future basis".to_owned()),
+            };
+            cases.push(result_case(IDS[3], future_result));
         }
     }
     cases.push(result_case(IDS[4], malformed(ctx)));

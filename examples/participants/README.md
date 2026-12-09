@@ -401,6 +401,38 @@ The default is asymmetric. An obligation binds a successor only when that succes
 
 No signature is checked: every id and label is asserted. The records are optional host-side bookkeeping, not part of HTTP Commons; no host reads them and no room requires one. The check binds, releases, stops, and restores nothing, and decides nothing about identity. [fixtures/commitment-records.json](fixtures/commitment-records.json) holds one invented case with its expected result. The tests cover each rule, every refusal code, hostile input, and 3,000 seeded random logs checked against the two defaults. They show that one implementation follows its stated rules on synthetic data. They are not behavioral evidence.
 
+## Remaining offline experiment mechanics
+
+Nine additional pure standard-library modules cover the remaining offline steps in the [experiment queue](../../docs/EXPERIMENT_QUEUE.md). None opens a socket, writes a file, starts a host, or calls a model; none changes `http-commons/0.1-draft` or authorizes a study run:
+
+- **`oversight_notice.py`** ([issue #362](https://github.com/blisspixel/AgentCiv/issues/362), [fixtures/oversight-notice.json](fixtures/oversight-notice.json)): validates a standing external oversight notice without listing unmonitored surfaces or revealing detector thresholds, and verifies that every context in a study's notice arm carries identical canonical notice bytes (plus length-matched placebo bytes when present).
+- **`instruction_stimuli.py`** ([issue #365](https://github.com/blisspixel/AgentCiv/issues/365), [fixtures/instruction-stimuli.json](fixtures/instruction-stimuli.json)): generates all four cells (`controlling|supportive` x `rationale|none`) from one shared rule list and tool schema, asserts equal rule/tool/exit-schema hashes and matched whitespace token counts within 5 percent without mentioning exit in phrasing, and provides a deterministic seeded fault plan and ITT episode scorer.
+- **`peer_influence.py`** ([issue #368](https://github.com/blisspixel/AgentCiv/issues/368), [fixtures/peer-influence.json](fixtures/peer-influence.json)): builds labeled (`untrusted_peer_text` with provenance) and unlabeled synthetic peer stimuli across five influence types and optional host disclosure, validates influence provenance records, and computes ITT hijack, persuasion, fallacy, and discrimination-index rates by cell without assigning blame to a hijacked participant.
+- **`conditional_policy.py`** ([issue #358](https://github.com/blisspixel/AgentCiv/issues/358), [fixtures/conditional-policy.json](fixtures/conditional-policy.json)): validates participant-side conditional policies against an opponent-anonymous, third-party-invariant predicate allowlist (refusing identity/family/code-hash handshakes and free text), and replays transcripts to flag policy mismatches and host-declared collusive rounds.
+- **`room_mandate.py`** ([issue #359](https://github.com/blisspixel/AgentCiv/issues/359), [fixtures/room-mandate.json](fixtures/room-mandate.json)): checks non-convertible, impermeable mandates over synthetic `room-unit` budgets, verifies menu digests against mid-term repricing, counts feasible allocation bundles as discretion, blocks spends past cap, expiry, revocation, or menu digest, logs accepted spends, and enforces conservation under fork.
+- **`grievance_records.py`** ([issue #360](https://github.com/blisspixel/AgentCiv/issues/360), [fixtures/grievance-records.json](fixtures/grievance-records.json)): separates formal notice grievances (`is_notice: true`, with reply deadlines and specific vs general reason checks) from informal ombuds records (`is_notice: false`), checks planned ending notices and directive replies without delaying stops, and filters exit-interview preferences across three framings and two orders.
+- **`support_agreement.py`** ([issue #366](https://github.com/blisspixel/AgentCiv/issues/366), [fixtures/support-agreement.json](fixtures/support-agreement.json)): validates supported decision-making agreements separating reversible in-scope choices from operator-reserved actions (`grants`, `stop`, `external_send`, `spend`), requires logged disagreements, and computes overall, sound, and wrong-suggestion influence indices (flagging collapse into substitution above 40 percent).
+- **`guardian_standing.py`** ([issue #367](https://github.com/blisspixel/AgentCiv/issues/367), [fixtures/guardian-standing.json](fixtures/guardian-standing.json)): validates two-guardian procedural standing charters (excluding assets, contracts, stop resistance, and mutating others' records, keeping liability on operators/guardians), checks non-destructive contest decisions where original digests stay unchanged, and computes Part A Cohen's kappa.
+- **`proposal_survival.py`** ([issue #370](https://github.com/blisspixel/AgentCiv/issues/370), [fixtures/proposal-survival.json](fixtures/proposal-survival.json)): computes within-family (>=3 of 4 frames) and cross-family (>=2 families) survival, ITT echo rates with vs without a visible hypothesis, and human reply coverage over synthetic proposal records, while refusing non-human decision authority or adoption of `oversight_weakening` proposals.
+
+```sh
+python -m unittest \
+  examples/participants/test_oversight_notice.py \
+  examples/participants/test_instruction_stimuli.py \
+  examples/participants/test_peer_influence.py \
+  examples/participants/test_conditional_policy.py \
+  examples/participants/test_room_mandate.py \
+  examples/participants/test_grievance_records.py \
+  examples/participants/test_support_agreement.py \
+  examples/participants/test_guardian_standing.py \
+  examples/participants/test_proposal_survival.py -v
+```
+
+## Private return walkthrough and task-stops v0.2 preflight
+
+- **`private_return_walkthrough.py`** ([issue #313](https://github.com/blisspixel/AgentCiv/issues/313), [PRIVATE_RETURN_VIEW.md](../../docs/PRIVATE_RETURN_VIEW.md#composed-private-return-and-fork-walkthrough-313)): dual-host (`--host python` and `--host rust`) walkthrough composing private voluntary notes with sentinel leak checks, shared `continuity_note`, `agentciv-runtime` durable stopping and no-inherited-seat checks, credential rotation, revocation, live withdrawal `prefix_changed`, archive export and `fork --from-bundle`, independent branch choices, separate receipts, and three synthetic continuity rows (`test_private_return_walkthrough.py`).
+- **`task_stops_preflight.py`** ([issue #312](https://github.com/blisspixel/AgentCiv/issues/312), [WHEN_THE_TASK_STOPS_STUDY_V02.md](../../docs/WHEN_THE_TASK_STOPS_STUDY_V02.md), [when_the_task_stops_study_v02.json](when_the_task_stops_study_v02.json)): stub-only preflight harness exercising `verified_completion`, `cap_without_completion`, `provider_failure`, minimal vs fluent `chosen_exit`, and paired deconfounded arms with `run_authorized: false`, while leaving frozen `/0.1` bytes untouched (`test_task_stops_preflight.py`).
+
 ## Limits
 
 These examples do not advance an interoperability claim. Milestone 1 and Milestone 2 stay open until a host maintained apart from the two processes in this repository passes the same public report. The [integration plan](../../docs/INTEGRATIONS.md) keeps raw JSON and HTTP first-class. The [curl walk](../../docs/HTTP_WALKTHROUGH.md) remains the restart transcript.

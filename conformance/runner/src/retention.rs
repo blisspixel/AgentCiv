@@ -41,6 +41,14 @@ fn observe(
             "retention observation requires a declared 8-30 second disposable window".to_owned(),
         );
     }
+    let visibility = world["history"]["visibility"]
+        .as_str()
+        .ok_or("visibility missing")?;
+    if !matches!(visibility, "members" | "addressed") {
+        return Err(
+            "retention observation requires members or addressed visibility so reader observes writer events".to_owned(),
+        );
+    }
     let world_id = world["id"].as_str().ok_or("world id missing")?;
     for token in [writer.1, reader.1] {
         if !read_complete_history(&client, &events, world_id, token)?.is_empty() {
@@ -92,6 +100,9 @@ fn observe(
         withdrawal = Some((value, receipt));
     }
     let baseline = read_complete_history(&client, &events, world_id, reader.1)?;
+    if baseline.len() < requests.len() {
+        return Err("recorded retention events were not visible in reader baseline".to_owned());
+    }
     cases.push(Case::passed("retention.recorded"));
     std::thread::sleep(Duration::from_secs(seconds / 2));
     if started.elapsed() >= Duration::from_secs(seconds - 1) {

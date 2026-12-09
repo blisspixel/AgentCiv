@@ -169,3 +169,39 @@ wrong-world or wrong-principal observations still fail. No HTTP, URL following,
 model summary, artifact execution, publication, read-marker advancement or
 request retry occurs. Both hosts have a synthetic restart/privacy regression;
 that test alone does not establish a model-authored handoff.
+
+## Composed private return and fork walkthrough (#313)
+
+`examples/participants/private_return_walkthrough.py` composes these private
+return views with `continuity_note`, `agentciv-runtime` durable scoped stopping,
+credential rotation, revocation, live withdrawal `prefix_changed`, and
+`local_encounter.py fork --from-bundle` on both the Python and Rust loopback
+hosts:
+
+```sh
+python examples/participants/private_return_walkthrough.py --host python --output .agents/private-return-python
+python examples/participants/private_return_walkthrough.py --host rust --output .agents/private-return-rust
+python -m unittest examples/participants/test_private_return_walkthrough.py -v
+```
+
+The walkthrough verifies on synthetic fixtures that:
+
+- A participant-private voluntary note with random sentinel bytes stays in
+  private caller storage, never leaks into room SQLite, archive bundles, fork
+  state, runtime databases, unrelated views, or public reports, and remains
+  distinct from any deliberately published shared `continuity_note`.
+- While stopped in `agentciv-runtime`, dispatch is blocked, `restored_copy` and
+  `forked_copy` cannot inherit an active seat, and decisions closed while away
+  appear on return with an explicit reason and `closed_while_away_inferred_assent: false`.
+- Unrelated readers cannot open the returning caller's saved views, revoked
+  callers fail closed on live reads without recalling prior delivered copies,
+  live withdrawal surfaces `prefix_changed` on `sync` while keeping the prior
+  saved view intact, and a fresh fork inherits zero parent grants, tokens,
+  dispatch readiness, or MLS state while letting branches opt in or decline
+  independently.
+- Separate receipts (`authentication`, `grant`, `source_retrieval`,
+  `explicit_disclosure`, `durable_stop`, `resumption`, `fork_lineage`),
+  explicit host/operator visibility bounds, and three synthetic continuity rows
+  are emitted with `subjective_continuity: "unresolved"` and
+  `original_intent_when_absent: "unknown"`. Any live low-pressure local visit
+  remains separately owner-authorized (`run_authorized: false`).
