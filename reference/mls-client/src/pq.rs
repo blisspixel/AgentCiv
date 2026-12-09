@@ -164,6 +164,11 @@ impl PqKey {
     pub fn key_id(&self) -> &str {
         self.key.key_id()
     }
+
+    /// Underlying archive signing key for offline Tier 2 archive sealing.
+    pub fn seal_key(&self) -> &SealKey {
+        &self.key
+    }
 }
 
 /// Everything an attestation signs, in the order [`attestation_preimage`] writes it.
@@ -210,8 +215,16 @@ struct AttestationBody {
     signature_b64: String,
 }
 
+fn binding_valid(binding: &Binding<'_>) -> bool {
+    crate::engine::is_valid_group_id(binding.group_id)
+        && crate::engine::validate_principal(binding.principal).is_ok()
+}
+
 /// Build the application bytes of this participant's attestation for `binding`.
 pub fn attest(key: &PqKey, binding: &Binding<'_>) -> Result<Vec<u8>, PqError> {
+    if !binding_valid(binding) {
+        return Err(PqError::AttestationInvalid);
+    }
     let preimage = attestation_preimage(binding, key.alg(), key.key_id());
     let signature =
         key.key
@@ -249,14 +262,17 @@ pub struct Verified {
 /// Check an attestation received from the MLS sender named in `binding`. The binding comes
 /// from this member's own view of the group, never from the message.
 pub fn verify(plaintext: &[u8], binding: &Binding<'_>) -> Result<Verified, PqError> {
-    if plaintext.len() > MAX_ATTESTATION_BYTES {
+    if !binding_valid(binding) || plaintext.len() > MAX_ATTESTATION_BYTES {
         return Err(PqError::AttestationInvalid);
     }
     let body = plaintext
         .strip_prefix(ATTESTATION_MAGIC)
         .ok_or(PqError::AttestationInvalid)?;
+    let body_text = std::str::from_utf8(body).map_err(|_| PqError::AttestationInvalid)?;
+    let value =
+        agentciv_archive::parse_unique(body_text).map_err(|_| PqError::AttestationInvalid)?;
     let body: AttestationBody =
-        serde_json::from_slice(body).map_err(|_| PqError::AttestationInvalid)?;
+        serde_json::from_value(value).map_err(|_| PqError::AttestationInvalid)?;
     if !post_quantum(body.alg) {
         return Err(PqError::KeyClassical);
     }

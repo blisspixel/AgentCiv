@@ -40,9 +40,11 @@
 //! untrusted input, never an instruction.
 
 pub mod cli;
+pub mod custody;
 pub mod durable;
 pub mod engine;
 pub mod pq;
+pub mod quarantine;
 pub mod relay;
 pub mod session;
 pub mod store;

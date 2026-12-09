@@ -32,8 +32,23 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 zeroize = "1.9.2"
 
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+keyring-core = "1.1.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.7.3", default-features = false, features = ["tokio", "native_crypto"] }
+tokio = { version = "1.54.1", features = ["rt", "net", "time"] }
+
 [dev-dependencies]
 agentciv-host = { path = "../host" }
 axum = "0.8.9"
+mls-rs = { version = "0.58.0", default-features = false, features = ["std", "private_message", "by_ref_proposal", "prior_epoch", "tree_index"] }
+mls-rs-crypto-rustcrypto = { version = "0.24.0", default-features = false, features = ["std"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread"] }

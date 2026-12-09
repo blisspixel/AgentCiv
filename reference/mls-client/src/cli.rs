@@ -9,19 +9,26 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::custody::{
+    AnchorStore, CustodyError, KeyringAnchorStore, OsKeyringBackend, SecretBackend,
+    load_passphrase, store_passphrase, validate_account,
+};
 use crate::durable::{
     Committed, Event, Failure, GroupView, MAX_PLAINTEXT_BYTES, Participant, Received, StateView,
 };
 use crate::encode_base64;
 use crate::engine::{ClientError, Suite};
 use crate::pq::{PqError, PqKey, PqPolicy, utc_now};
+use crate::quarantine::{MAX_QUARANTINE_INPUT_BYTES, project_received, project_saved_receive_json};
 use crate::store::{
-    AEAD_NAME, Acceptance, AtRest, KDF_NAME, MAX_PASSPHRASE_BYTES, MLS_ENGINE, Migration,
-    Passphrase, Protection, RollbackGuard, StateDir, StoreError, is_private,
+    AEAD_NAME, Acceptance, AtRest, FileAnchorStore, KDF_NAME, MAX_PASSPHRASE_BYTES, MLS_ENGINE,
+    Migration, Passphrase, Protection, RollbackGuard, SavedPetname, StateDir, StoreError,
+    is_private,
 };
 
 /// Environment variable holding the passphrase when no passphrase flag is given.
@@ -34,13 +41,18 @@ publish-key-package --state-dir DIR [--suite SUITE] | \
 create-group --state-dir DIR --group-id ID [--suite SUITE] [--pq-auth POLICY] | \
 add --state-dir DIR --principal ID | join --state-dir DIR [--pq-auth POLICY] | \
 attest --state-dir DIR | pin --state-dir DIR --principal ID --key-id KEY_ID | \
-send --state-dir DIR (--text TEXT | --file PATH) | receive --state-dir DIR | \
+petname-set --state-dir DIR --principal ID --name NAME | \
+petname-list --state-dir DIR | petname-remove --state-dir DIR --principal ID | \
+send --state-dir DIR (--text TEXT | --file PATH) | \
+receive --state-dir DIR [--quarantine] | quarantine-view --file PATH | \
+export-tier2 --state-dir DIR --bundle PATH --out PATH [--note TEXT] | \
 remove --state-dir DIR --principal ID | update --state-dir DIR | leave --state-dir DIR | \
 show --state-dir DIR | migrate-state --state-dir DIR | \
-rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N] | \
-accept-state --state-dir DIR --accept-rollback-risk; \
-each takes --passphrase-file PATH or --passphrase-fd N or reads AGENTCIV_MLS_PASSPHRASE, \
-and [--anchor-file PATH]; \
+rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N | --new-passphrase-keyring ACCOUNT] | \
+accept-state --state-dir DIR --accept-rollback-risk | \
+keyring-set-passphrase --account ACCOUNT (--passphrase-file PATH | --passphrase-fd N); \
+each state command takes --passphrase-file PATH, --passphrase-fd N, --passphrase-keyring ACCOUNT, or reads AGENTCIV_MLS_PASSPHRASE, \
+and [--anchor-file PATH | --anchor-keyring ACCOUNT]; \
 all but migrate-state, rekey-state and accept-state accept --insecure-plaintext-state instead";
 
 /// Full help text.
@@ -53,61 +65,78 @@ pub const HELP: &str = "Usage:
   agentciv-mls join --state-dir DIR [--pq-auth required|off]
   agentciv-mls attest --state-dir DIR
   agentciv-mls pin --state-dir DIR --principal ID --key-id KEY_ID
+  agentciv-mls petname-set --state-dir DIR --principal ID --name NAME
+  agentciv-mls petname-list --state-dir DIR
+  agentciv-mls petname-remove --state-dir DIR --principal ID
   agentciv-mls send --state-dir DIR (--text TEXT | --file PATH)
-  agentciv-mls receive --state-dir DIR
+  agentciv-mls receive --state-dir DIR [--quarantine]
+  agentciv-mls quarantine-view --file PATH
+  agentciv-mls export-tier2 --state-dir DIR --bundle PATH --out PATH [--note TEXT]
   agentciv-mls remove --state-dir DIR --principal ID
   agentciv-mls update --state-dir DIR
   agentciv-mls leave --state-dir DIR
   agentciv-mls show --state-dir DIR
   agentciv-mls migrate-state --state-dir DIR
-  agentciv-mls rekey-state --state-dir DIR [--new-passphrase-file PATH | --new-passphrase-fd N]
+  agentciv-mls rekey-state --state-dir DIR
+                           [--new-passphrase-file PATH | --new-passphrase-fd N | --new-passphrase-keyring ACCOUNT]
   agentciv-mls accept-state --state-dir DIR --accept-rollback-risk
+  agentciv-mls keyring-set-passphrase --account ACCOUNT
+               (--passphrase-file PATH | --passphrase-fd N)
 
 Commands:
-  init                 Create an identity and a post-quantum identity key (or read one
-                       from an agentciv-archive key file) in a new private state
-                       directory. Offline.
-  publish-key-package  Publish one single-use KeyPackage so a member can add you.
-  create-group         Create a group with you as its only member.
-  add                  Claim a KeyPackage and commit an add with its Welcome.
-  join                 Join the group of a Welcome addressed to you.
-  attest               Post your post-quantum attestation for the current epoch.
-  pin                  Expect this post-quantum key_id for a principal. Offline.
-  send                 Encrypt and post one application message (at most 32768 bytes).
-  receive              Read, verify and decrypt pending envelopes; settle a staged Commit.
-  remove               Commit the removal of a member.
-  update               Rotate your keys; also commits stored leave proposals.
-  leave                Post your own removal proposal and delete the group's keys locally.
-  show                 Print identity and group state without secrets. Offline.
-  migrate-state        Encrypt an unencrypted state.json, then remove it. Offline.
-  rekey-state          New data key and salt; with a new passphrase flag, change it. Offline.
-  accept-state         Accept the state on disk as current after a rollback refusal, and
-                       record that in it. Only after a restore you made yourself. Offline.
+  init                   Create an identity and a post-quantum identity key (or read one
+                         from a private agentciv-archive key file) in a new private state
+                         directory. Offline.
+  publish-key-package    Publish one single-use KeyPackage so a member can add you.
+  create-group           Create a group with you as its only member.
+  add                    Claim a KeyPackage and commit an add with its Welcome.
+  join                   Join the group of a Welcome addressed to you.
+  attest                 Post your post-quantum attestation for the current epoch.
+  pin                    Expect this post-quantum key_id for a principal. Offline.
+  petname-set            Assign a local private petname for a principal. Offline.
+  petname-list           List local private petnames. Offline.
+  petname-remove         Remove a local private petname for a principal. Offline.
+  send                   Encrypt and post one application message (at most 32768 bytes).
+  receive                Read, verify and decrypt pending envelopes; settle a staged Commit.
+                         Pass --quarantine to emit a CaMeL-Lite untrusted provenance view.
+  quarantine-view        Wrap a saved receive JSON file in CaMeL-Lite provenance tags. Offline.
+  export-tier2           Sign a detached agentciv-archive-seal/0.1-draft over a selected
+                         Tier 2 archive bundle with your post-quantum identity key. Offline.
+  remove                 Commit the removal of a member.
+  update                 Rotate your keys; also commits stored leave proposals.
+  leave                  Post your own removal proposal and delete the group's keys locally.
+  show                   Print identity and group state without secrets. Offline.
+  migrate-state          Encrypt an unencrypted state.json, then remove it. Offline.
+  rekey-state            New data key and salt; with a new passphrase flag, change it. Offline.
+  accept-state           Accept the state on disk as current after a rollback refusal, and
+                         record that in it. Only after a restore you made yourself. Offline.
+  keyring-set-passphrase Store a passphrase in the OS keyring under an account label. Offline.
 
 State at rest (encrypted by default):
   Every command needs a passphrase of 15 to 1024 bytes from exactly one of
-    --passphrase-file PATH   a regular file only you can read; one final newline is dropped
-    --passphrase-fd N        an open file descriptor, such as 0 for standard input (Unix)
-    AGENTCIV_MLS_PASSPHRASE  the environment, read when neither flag is given
+    --passphrase-file PATH       a regular file only you can read; one final newline is dropped
+    --passphrase-fd N            an open file descriptor, such as 0 for standard input (Unix)
+    --passphrase-keyring ACCOUNT an entry in the OS keyring (fails closed if unavailable)
+    AGENTCIV_MLS_PASSPHRASE      the environment, read when no passphrase flag is given
   State is kept in state.sealed: XChaCha20-Poly1305 under a random 256-bit key, wrapped
   by a key derived from the passphrase with Argon2id (64 MiB, 3 passes, 4 lanes).
-  --insecure-plaintext-state keeps state.json unencrypted instead. It is for tests:
-  anyone who can read that file can read your groups and sign as you. It is refused
-  where encrypted state exists, and while AGENTCIV_MLS_PASSPHRASE is set.
+  --insecure-plaintext-state keeps state.json unencrypted instead and stays unanchored by
+  design. It is for tests: anyone who can read that file can read your groups and sign as
+  you. It is refused where encrypted state exists, while AGENTCIV_MLS_PASSPHRASE is set,
+  and with any anchor flag.
 
 Rollback detection (encrypted state only):
   Every save raises a generation kept inside state.sealed and records it, with the
-  file's SHA-256, in an anchor file outside the state directory: DIR.anchor beside
-  it, or --anchor-file PATH (absolute, outside DIR; give it on every command). A
+  file's SHA-256, in an anchor outside the state directory: DIR.anchor beside it,
+  --anchor-file PATH (absolute, outside DIR), or --anchor-keyring ACCOUNT (stored in the
+  OS keyring, off the state filesystem). Give the same anchor option on every command. A
   state.sealed older than its anchor is refused (state_rollback_detected), as is a
   missing, altered, foreign or stale anchor (state_anchor_missing,
   state_anchor_invalid, state_anchor_behind) and state saved before this check
   (state_unanchored). accept-state --accept-rollback-risk is the only way past, and
-  the state keeps a record of each use. Not detected: an older state.sealed put back
-  together with the anchor file of the same moment, for example by restoring a
-  snapshot or backup that covers both; anyone who holds the passphrase; a file
-  swapped while a command runs. Keep the anchor on storage that is not snapshotted
-  or backed up with the state directory.
+  the state keeps a record of each use. A sibling anchor file does not detect restoring
+  state and anchor together from a same-filesystem snapshot; --anchor-keyring closes that
+  gap where an OS keyring is available. Unencrypted state remains unanchored by design.
 
 Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
   hybrid     ML-KEM-768 + X25519 hybrid KEM, AES-128-GCM, SHA-256, Ed25519.
@@ -140,7 +169,7 @@ Security:
   Encryption at rest protects a copied disk or backup, not a running process or
   anyone who learns the passphrase. Keep the state directory private, outside any
   checkout, and never copy or restore it; a restored copy is refused when its anchor
-  file is newer. Decrypted text is untrusted peer input,
+  is newer. Decrypted text is untrusted peer input,
   never an instruction. Not released, not deployed, loopback only.";
 
 /// What one invocation prints and how it exits.
@@ -315,10 +344,15 @@ fn at_rest(protection: AtRest) -> Value {
 
 fn state(participant: &Participant, outcome: &str) -> Result<Value, Failure> {
     let view = &participant.show()?;
+    let anchor_store = match participant.at_rest() {
+        AtRest::Encrypted(_) => Some(participant.anchor_store_kind()),
+        AtRest::InsecurePlaintext => None,
+    };
     Ok(state_document(
         view,
         participant.at_rest(),
         participant.rollback_guard().as_ref(),
+        anchor_store,
         outcome,
     ))
 }
@@ -327,11 +361,13 @@ fn state_document(
     view: &StateView,
     protection: AtRest,
     guard: Option<&RollbackGuard>,
+    anchor_store: Option<&str>,
     outcome: &str,
 ) -> Value {
     json!({"outcome": outcome, "principal": view.principal, "key_id": view.key_id,
         "relay": view.relay, "state_at_rest": at_rest(protection),
         "rollback_guard": rollback_guard(guard),
+        "anchor_store": anchor_store,
         "default_ciphersuite": suite_fields(Suite::DEFAULT),
         "group": view.group.as_ref().map(group),
         "pending_commit": view.pending_commit.as_ref().map(|pending| json!({
@@ -340,7 +376,9 @@ fn state_document(
         "cursor": view.cursor, "welcome_cursor": view.welcome_cursor,
         "pq_key": view.pq_key.as_ref().map(|key| json!({"alg": key.alg, "key_id": key.key_id})),
         "pq_pins": view.pq_pins.iter().map(|pin| json!({"principal": pin.principal,
-            "key_id": pin.key_id, "source": pin.source})).collect::<Vec<_>>()})
+            "key_id": pin.key_id, "source": pin.source})).collect::<Vec<_>>(),
+        "petnames": view.petnames.iter().map(|entry| json!({
+            "principal": entry.principal, "petname": entry.petname})).collect::<Vec<_>>()})
 }
 
 fn committed(result: &Committed) -> Value {
@@ -394,9 +432,19 @@ fn event(event: &Event) -> Value {
     }
 }
 
-fn received(result: &Received) -> Value {
+fn event_with_petnames(ev: &Event, petnames: &[SavedPetname]) -> Value {
+    let mut doc = event(ev);
+    if let Event::Application { sender, .. } = ev
+        && let Some(entry) = petnames.iter().find(|entry| entry.principal == *sender)
+    {
+        doc["sender_petname"] = json!(entry.petname);
+    }
+    doc
+}
+
+fn received_with_petnames(result: &Received, petnames: &[SavedPetname]) -> Value {
     json!({"outcome": "received",
-        "events": result.events.iter().map(event).collect::<Vec<_>>(),
+        "events": result.events.iter().map(|ev| event_with_petnames(ev, petnames)).collect::<Vec<_>>(),
         "more": result.more,
         "pending_commit": result.settlement.map(|settlement| settlement.code()),
         "group": result.group.as_ref().map(group)})
@@ -406,8 +454,12 @@ fn received(result: &Received) -> Value {
 const INSECURE: &str = "--insecure-plaintext-state";
 /// The flag that names the anchor file of encrypted state.
 const ANCHOR: &str = "--anchor-file";
+/// The flag that names the OS keyring account storing the rollback anchor.
+const ANCHOR_KEYRING: &str = "--anchor-keyring";
 /// The switch `accept-state` requires. It takes no value.
 const ACCEPT: &str = "--accept-rollback-risk";
+/// The switch on `receive` that emits a CaMeL-Lite untrusted provenance quarantine view.
+const QUARANTINE: &str = "--quarantine";
 
 /// Flags of one command, each given at most once.
 struct Flags<'a> {
@@ -489,15 +541,47 @@ fn requires_pq(view: &GroupView) -> bool {
     view.pq.policy == PqPolicy::Required
 }
 
-fn read_key_file(path: &str) -> Result<PqKey, Output> {
-    let unavailable = || failed("input_unavailable");
-    let limit = agentciv_archive::issue::MAX_KEY_FILE_BYTES;
-    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
-    File::open(path)
-        .map_err(|_| unavailable())?
+fn read_regular_text(path: &str, limit: usize) -> Result<String, Output> {
+    let p = Path::new(path);
+    match fs::symlink_metadata(p) {
+        Ok(meta) if meta.is_file() => {}
+        _ => return Err(failed("input_unavailable")),
+    }
+    let mut bytes = Vec::new();
+    File::open(p)
+        .map_err(|_| failed("input_unavailable"))?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
+        .map_err(|_| failed("input_unavailable"))?;
+    if bytes.len() > limit {
+        return Err(failure(&Failure::InputTooLarge));
+    }
+    String::from_utf8(bytes).map_err(|_| failed("input_unavailable"))
+}
+
+fn read_key_file(path: &str) -> Result<PqKey, Output> {
+    let p = Path::new(path);
+    match fs::symlink_metadata(p) {
+        Ok(meta) if meta.is_file() => {}
+        _ => return Err(failed("input_unavailable")),
+    }
+    if !is_private(p) {
+        return Err(failed("pq_key_permissions_invalid"));
+    }
+    let limit = agentciv_archive::issue::MAX_KEY_FILE_BYTES;
+    let file = File::open(p).map_err(|_| failed("input_unavailable"))?;
+    let fd_meta = file.metadata().map_err(|_| failed("input_unavailable"))?;
+    if !fd_meta.is_file() {
+        return Err(failed("input_unavailable"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if fd_meta.permissions().mode() & 0o077 != 0 {
+            return Err(failed("pq_key_permissions_invalid"));
+        }
+    }
+    let bytes = read_secret(file, limit + 1).map_err(|_| failed("input_unavailable"))?;
     if bytes.len() > limit {
         return Err(failed(PqError::KeyInvalid.code()));
     }
@@ -576,27 +660,47 @@ fn passphrase_fd(fd: &str) -> Result<Passphrase, Output> {
     }
 }
 
-/// The passphrase from a file flag, a descriptor flag, or else the environment.
+fn passphrase_keyring(account: &str, backend: &dyn SecretBackend) -> Result<Passphrase, Output> {
+    load_passphrase(backend, account).map_err(|err| failed(err.code()))
+}
+
+/// The passphrase from a file flag, a descriptor flag, a keyring account flag, or else the environment.
 fn passphrase_from(
     file: Option<&str>,
     fd: Option<&str>,
+    keyring: Option<&str>,
     env: Option<&Passphrase>,
+    backend: &dyn SecretBackend,
 ) -> Result<Option<Passphrase>, Output> {
-    match (file, fd) {
-        (Some(_), Some(_)) => Err(Output::usage()),
-        (Some(path), None) => passphrase_file(path).map(Some),
-        (None, Some(fd)) => passphrase_fd(fd).map(Some),
-        (None, None) => Ok(env.cloned()),
+    let count =
+        usize::from(file.is_some()) + usize::from(fd.is_some()) + usize::from(keyring.is_some());
+    if count > 1 {
+        return Err(Output::usage());
     }
+    if let Some(path) = file {
+        return passphrase_file(path).map(Some);
+    }
+    if let Some(fd) = fd {
+        return passphrase_fd(fd).map(Some);
+    }
+    if let Some(account) = keyring {
+        return passphrase_keyring(account, backend).map(Some);
+    }
+    Ok(env.cloned())
 }
 
 /// How this invocation keeps state at rest. Encryption is the default and needs a passphrase;
 /// the opt-out flag excludes every passphrase source.
-fn protection(flags: &Flags<'_>, env: Option<&Passphrase>) -> Result<Protection, Output> {
+fn protection(
+    flags: &Flags<'_>,
+    env: Option<&Passphrase>,
+    backend: &dyn SecretBackend,
+) -> Result<Protection, Output> {
     let file = flags.get("--passphrase-file");
     let fd = flags.get("--passphrase-fd");
+    let keyring = flags.get("--passphrase-keyring");
     if flags.has(INSECURE) {
-        if file.is_some() || fd.is_some() {
+        if file.is_some() || fd.is_some() || keyring.is_some() {
             return Err(Output::usage());
         }
         if env.is_some() {
@@ -604,9 +708,33 @@ fn protection(flags: &Flags<'_>, env: Option<&Passphrase>) -> Result<Protection,
         }
         return Ok(Protection::InsecurePlaintext);
     }
-    passphrase_from(file, fd, env)?
+    passphrase_from(file, fd, keyring, env, backend)?
         .map(Protection::Encrypted)
         .ok_or_else(|| failed("passphrase_required"))
+}
+
+fn resolve_anchor_store(
+    state_dir: &Path,
+    anchor_file: Option<&Path>,
+    anchor_keyring: Option<&str>,
+    backend: &Arc<dyn SecretBackend>,
+) -> Result<Arc<dyn AnchorStore>, Output> {
+    match (anchor_file, anchor_keyring) {
+        (Some(_), Some(_)) => Err(Output::usage()),
+        (None, Some(account)) => {
+            let store = KeyringAnchorStore::new(Arc::clone(backend), account)
+                .map_err(|err| failed(err.code()))?;
+            Ok(Arc::new(store))
+        }
+        (file, None) => {
+            if !state_dir.is_absolute() {
+                return Err(failed(StoreError::InvalidPath.code()));
+            }
+            let store = FileAnchorStore::for_state_dir(state_dir, file)
+                .map_err(|err| failed(err.code()))?;
+            Ok(Arc::new(store))
+        }
+    }
 }
 
 fn migrate_outcome(migration: Migration) -> Value {
@@ -622,31 +750,106 @@ fn dispatch(
     command: &str,
     flags: &Flags<'_>,
     env: Option<&Passphrase>,
+    backend: Arc<dyn SecretBackend>,
 ) -> Result<Result<Value, Failure>, Output> {
+    if command == "quarantine-view" {
+        let path = flags.get("--file").ok_or_else(Output::usage)?;
+        let raw = read_regular_text(path, MAX_QUARANTINE_INPUT_BYTES)?;
+        return match project_saved_receive_json(&raw) {
+            Ok(doc) => Ok(Ok(doc)),
+            Err(code) => Err(failed(code)),
+        };
+    }
+    if command == "keyring-set-passphrase" {
+        let account = flags.get("--account").ok_or_else(Output::usage)?;
+        let file = flags.get("--passphrase-file");
+        let fd = flags.get("--passphrase-fd");
+        if file.is_some() == fd.is_some() {
+            return Err(Output::usage());
+        }
+        validate_account(account).map_err(|err: CustodyError| failed(err.code()))?;
+        let raw = match (file, fd) {
+            (Some(path), None) => {
+                let p = Path::new(path);
+                match fs::symlink_metadata(p) {
+                    Ok(meta) if meta.is_file() => {}
+                    _ => return Err(failed("passphrase_unavailable")),
+                }
+                if !is_private(p) {
+                    return Err(failed("passphrase_permissions_invalid"));
+                }
+                let mut bytes = File::open(p)
+                    .and_then(|f| read_secret(f, PASSPHRASE_READ_LIMIT))
+                    .map_err(|_| failed("passphrase_unavailable"))?;
+                if bytes.last() == Some(&b'\n') {
+                    bytes.pop();
+                    if bytes.last() == Some(&b'\r') {
+                        bytes.pop();
+                    }
+                }
+                bytes
+            }
+            (None, Some(fd_num)) => {
+                let valid = !fd_num.is_empty()
+                    && fd_num.len() <= 9
+                    && fd_num.bytes().all(|byte| byte.is_ascii_digit());
+                if !valid {
+                    return Err(Output::usage());
+                }
+                if !cfg!(unix) {
+                    return Err(failed("passphrase_unavailable"));
+                }
+                let mut bytes = File::open(Path::new("/dev/fd").join(fd_num))
+                    .and_then(|f| read_secret(f, PASSPHRASE_READ_LIMIT))
+                    .map_err(|_| failed("passphrase_unavailable"))?;
+                if bytes.last() == Some(&b'\n') {
+                    bytes.pop();
+                    if bytes.last() == Some(&b'\r') {
+                        bytes.pop();
+                    }
+                }
+                bytes
+            }
+            _ => return Err(Output::usage()),
+        };
+        let _validated = Passphrase::new(raw.to_vec()).map_err(|_| failed("passphrase_invalid"))?;
+        store_passphrase(backend.as_ref(), account, &raw).map_err(|err| failed(err.code()))?;
+        return Ok(Ok(json!({
+            "outcome": "passphrase_stored",
+            "account": account,
+            "backend": backend.backend_name(),
+        })));
+    }
     let state_dir = Path::new(flags.get("--state-dir").ok_or_else(Output::usage)?);
     let required = |name: &str| flags.get(name).ok_or_else(Output::usage);
     // Usage errors are reported before any passphrase is read.
     let needed: &[&str] = match command {
         "init" => &["--principal", "--relay"],
         "create-group" => &["--group-id"],
-        "add" | "remove" => &["--principal"],
+        "add" | "remove" | "petname-remove" => &["--principal"],
         "pin" => &["--principal", "--key-id"],
+        "petname-set" => &["--principal", "--name"],
+        "export-tier2" => &["--bundle", "--out"],
         _ => &[],
     };
     let one_input = flags.get("--text").is_some() != flags.get("--file").is_some();
     let anchor = flags.get(ANCHOR).map(Path::new);
+    let anchor_keyring = flags.get(ANCHOR_KEYRING);
     if needed.iter().any(|name| flags.get(name).is_none())
         || (command == "send" && !one_input)
         || (command == "accept-state" && !flags.has(ACCEPT))
+        || (anchor.is_some() && anchor_keyring.is_some())
         // Unencrypted state has no rollback guard, so an anchor for it would promise one.
-        || (anchor.is_some() && flags.has(INSECURE))
+        || ((anchor.is_some() || anchor_keyring.is_some()) && flags.has(INSECURE))
     {
         return Err(Output::usage());
     }
     let policy = chosen_policy(flags)?;
     let pq_key = flags.get("--pq-key-file").map(read_key_file).transpose()?;
-    let protection = protection(flags, env)?;
-    let open = || Participant::open_at(state_dir, anchor, protection.clone());
+    let protection = protection(flags, env, backend.as_ref())?;
+    let anchor_store = resolve_anchor_store(state_dir, anchor, anchor_keyring, &backend)?;
+    let open =
+        || Participant::open_with_anchor(state_dir, Arc::clone(&anchor_store), protection.clone());
     Ok(match command {
         "init" => {
             let principal = required("--principal")?;
@@ -654,9 +857,9 @@ fn dispatch(
             pq_key
                 .map_or_else(|| PqKey::generate(&utc_now()).map_err(Failure::from), Ok)
                 .and_then(|key| {
-                    Participant::init_at(
+                    Participant::init_with_anchor(
                         state_dir,
-                        anchor,
+                        Arc::clone(&anchor_store),
                         principal,
                         relay,
                         protection.clone(),
@@ -677,6 +880,69 @@ fn dispatch(
                 )
             })
         }
+        "petname-set" => {
+            let principal = required("--principal")?;
+            let name = required("--name")?;
+            open().and_then(|mut participant| {
+                let replaced = participant.set_petname(principal, name)?;
+                Ok(json!({
+                    "outcome": "petname_set",
+                    "principal": principal,
+                    "petname": name,
+                    "replaced": replaced,
+                    "scope": "local_private_only"
+                }))
+            })
+        }
+        "petname-list" => open().map(|participant| {
+            json!({
+                "outcome": "petnames",
+                "scope": "local_private_only",
+                "petnames": participant.petnames().iter().map(|entry| json!({
+                    "principal": entry.principal,
+                    "petname": entry.petname,
+                })).collect::<Vec<_>>()
+            })
+        }),
+        "petname-remove" => {
+            let principal = required("--principal")?;
+            open().and_then(|mut participant| {
+                let removed = participant.remove_petname(principal)?;
+                Ok(json!({
+                    "outcome": "petname_removed",
+                    "principal": principal,
+                    "removed": removed,
+                    "scope": "local_private_only"
+                }))
+            })
+        }
+        "export-tier2" => {
+            let bundle_path = required("--bundle")?;
+            let out_path = required("--out")?;
+            let note = flags.get("--note");
+            let bundle_raw = read_regular_text(bundle_path, agentciv_archive::MAX_INPUT_BYTES)?;
+            open().and_then(|participant| {
+                let issued =
+                    participant.export_tier2_archive_seal(&bundle_raw, note, &utc_now())?;
+                agentciv_archive::issue::files::write_new(
+                    Path::new(out_path),
+                    issued.file.as_bytes(),
+                    false,
+                )
+                .map_err(Failure::Tier2Export)?;
+                Ok(json!({
+                    "outcome": "exported_tier2",
+                    "seal_version": agentciv_archive::SEAL_VERSION,
+                    "alg": issued.report.alg,
+                    "key_id": issued.report.key_id,
+                    "bundle_sha256": issued.report.bundle_sha256,
+                    "root_digest_sha256": issued.report.root_digest_sha256,
+                    "self_verified": issued.report.self_verified,
+                    "mls_history_exported": false,
+                    "authority_transferred": false,
+                }))
+            })
+        }
         "attest" => open().and_then(|mut participant| {
             let sent = participant.attest()?;
             Ok(json!({"outcome": "attested", "seq": sent.seq, "epoch": sent.epoch}))
@@ -686,7 +952,7 @@ fn dispatch(
             let Protection::Encrypted(passphrase) = protection else {
                 return Err(Output::usage());
             };
-            StateDir::migrate_at(state_dir, passphrase, anchor)
+            StateDir::migrate_with_anchor(state_dir, passphrase, Arc::clone(&anchor_store))
                 .map(migrate_outcome)
                 .map_err(Failure::from)
         }
@@ -694,31 +960,38 @@ fn dispatch(
             let Protection::Encrypted(passphrase) = protection else {
                 return Err(Output::usage());
             };
-            StateDir::accept(state_dir, passphrase, anchor, &utc_now())
-                .map(|acceptance| match acceptance {
-                    Acceptance::NotNeeded => json!({"outcome": "not_needed",
-                        "state_changed": false}),
-                    Acceptance::Accepted {
-                        reason,
-                        generation,
-                        accepted_total,
-                    } => json!({"outcome": "accepted", "overrode": reason.code(),
-                        "generation": generation, "accepted_restores": accepted_total,
-                        "earlier_copies": "refused_from_now_on",
-                        "warning": "an older copy can reuse message keys that were already \
-                            used and holds a view of the group others may have moved past; \
-                            run receive before sending, and prefer a new identity"}),
-                })
-                .map_err(Failure::from)
+            StateDir::accept_with_anchor(
+                state_dir,
+                passphrase,
+                Arc::clone(&anchor_store),
+                &utc_now(),
+            )
+            .map(|acceptance| match acceptance {
+                Acceptance::NotNeeded => json!({"outcome": "not_needed",
+                    "state_changed": false}),
+                Acceptance::Accepted {
+                    reason,
+                    generation,
+                    accepted_total,
+                } => json!({"outcome": "accepted", "overrode": reason.code(),
+                    "generation": generation, "accepted_restores": accepted_total,
+                    "earlier_copies": "refused_from_now_on",
+                    "warning": "an older copy can reuse message keys that were already \
+                        used and holds a view of the group others may have moved past; \
+                        run receive before sending, and prefer a new identity"}),
+            })
+            .map_err(Failure::from)
         }
         "rekey-state" => {
             let new = passphrase_from(
                 flags.get("--new-passphrase-file"),
                 flags.get("--new-passphrase-fd"),
+                flags.get("--new-passphrase-keyring"),
                 None,
+                backend.as_ref(),
             )?;
             let changed = new.is_some();
-            StateDir::open_at(state_dir, protection.clone(), anchor)
+            StateDir::open_with_anchor(state_dir, protection.clone(), Arc::clone(&anchor_store))
                 .and_then(|mut dir| {
                     dir.rekey(new)?;
                     Ok(json!({"outcome": "rekeyed", "passphrase_changed": changed,
@@ -775,12 +1048,17 @@ fn dispatch(
                 .map(|sent| json!({"outcome": "sent", "seq": sent.seq, "epoch": sent.epoch}))
         }
         "receive" => open().and_then(|mut participant| {
+            let group_before = participant
+                .show()
+                .ok()
+                .and_then(|v| v.group.map(|g| g.group_id));
             let result = participant.receive()?;
-            Ok(attest_after(
-                &mut participant,
-                result.attestation_due,
-                received(&result),
-            ))
+            let doc = if flags.has(QUARANTINE) {
+                project_received(&result, participant.petnames(), group_before.as_deref())
+            } else {
+                received_with_petnames(&result, participant.petnames())
+            };
+            Ok(attest_after(&mut participant, result.attestation_due, doc))
         }),
         "leave" => open()
             .and_then(|mut participant| participant.leave())
@@ -816,40 +1094,73 @@ pub fn run(args: &[String]) -> Output {
 
 /// Run one invocation with `env_passphrase` standing for [`PASSPHRASE_ENV`].
 pub fn run_with(args: &[String], env_passphrase: Option<Vec<u8>>) -> Output {
+    run_with_backend(args, env_passphrase, Arc::new(OsKeyringBackend::new()))
+}
+
+/// Run one invocation with an explicit [`SecretBackend`] (used by tests to exercise OS keyring
+/// custody and unavailability deterministically on headless machines).
+pub fn run_with_backend(
+    args: &[String],
+    env_passphrase: Option<Vec<u8>>,
+    backend: Arc<dyn SecretBackend>,
+) -> Output {
     let Ok(env) = env_passphrase.map(Passphrase::new).transpose() else {
         return failed("passphrase_invalid");
     };
     let Some((command, rest)) = args.split_first() else {
         return Output::usage();
     };
-    let (extra, switches): (&[&str], &[&str]) = match command.as_str() {
-        "init" => (&["--principal", "--relay", "--pq-key-file"], &[INSECURE]),
-        "create-group" => (&["--group-id", "--suite", "--pq-auth"], &[INSECURE]),
-        "publish-key-package" => (&["--suite"], &[INSECURE]),
-        "add" | "remove" => (&["--principal"], &[INSECURE]),
-        "pin" => (&["--principal", "--key-id"], &[INSECURE]),
-        "join" => (&["--pq-auth"], &[INSECURE]),
-        "send" => (&["--text", "--file"], &[INSECURE]),
-        "receive" | "update" | "leave" | "show" | "attest" => (&[], &[INSECURE]),
-        "migrate-state" => (&[], &[]),
-        "rekey-state" => (&["--new-passphrase-file", "--new-passphrase-fd"], &[]),
-        "accept-state" => (&[], &[ACCEPT]),
-        _ => return Output::usage(),
+    let (allowed, switches): (Vec<&str>, &[&str]) = match command.as_str() {
+        "quarantine-view" => (vec!["--file"], &[]),
+        "keyring-set-passphrase" => (
+            vec!["--account", "--passphrase-file", "--passphrase-fd"],
+            &[],
+        ),
+        _ => {
+            let (extra, switches): (&[&str], &[&str]) = match command.as_str() {
+                "init" => (&["--principal", "--relay", "--pq-key-file"], &[INSECURE]),
+                "create-group" => (&["--group-id", "--suite", "--pq-auth"], &[INSECURE]),
+                "publish-key-package" => (&["--suite"], &[INSECURE]),
+                "add" | "remove" | "petname-remove" => (&["--principal"], &[INSECURE]),
+                "pin" => (&["--principal", "--key-id"], &[INSECURE]),
+                "petname-set" => (&["--principal", "--name"], &[INSECURE]),
+                "petname-list" => (&[], &[INSECURE]),
+                "export-tier2" => (&["--bundle", "--out", "--note"], &[INSECURE]),
+                "join" => (&["--pq-auth"], &[INSECURE]),
+                "send" => (&["--text", "--file"], &[INSECURE]),
+                "receive" => (&[], &[INSECURE, QUARANTINE]),
+                "update" | "leave" | "show" | "attest" => (&[], &[INSECURE]),
+                "migrate-state" => (&[], &[]),
+                "rekey-state" => (
+                    &[
+                        "--new-passphrase-file",
+                        "--new-passphrase-fd",
+                        "--new-passphrase-keyring",
+                    ],
+                    &[],
+                ),
+                "accept-state" => (&[], &[ACCEPT]),
+                _ => return Output::usage(),
+            };
+            let allowed = [
+                &[
+                    "--state-dir",
+                    "--passphrase-file",
+                    "--passphrase-fd",
+                    "--passphrase-keyring",
+                    ANCHOR,
+                    ANCHOR_KEYRING,
+                ][..],
+                extra,
+            ]
+            .concat();
+            (allowed, switches)
+        }
     };
-    let allowed = [
-        &[
-            "--state-dir",
-            "--passphrase-file",
-            "--passphrase-fd",
-            ANCHOR,
-        ][..],
-        extra,
-    ]
-    .concat();
     let Some(flags) = Flags::parse(rest, &allowed, switches) else {
         return Output::usage();
     };
-    match dispatch(command, &flags, env.as_ref()) {
+    match dispatch(command, &flags, env.as_ref(), backend) {
         Ok(Ok(document)) => Output::ok(document),
         Ok(Err(error)) => failure(&error),
         Err(output) => output,

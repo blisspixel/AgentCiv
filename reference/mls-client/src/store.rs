@@ -66,17 +66,19 @@
 //! records the refusal it overrode inside the state, gives the state a new id and anchor key (so
 //! every copy from before stops matching), and writes a new anchor.
 //!
-//! This is a local check with local limits. It does not detect someone who puts back an older
-//! state file together with the anchor file of the same moment (a snapshot or backup that covers
-//! both paths), who holds the passphrase, or who swaps the file while a process runs. Unencrypted
-//! state has no guard. An anchor held by an OS keyring or hardware would close the first gap and
-//! is not implemented.
+//! This is a local check with local limits. A sibling anchor file does not detect someone who puts
+//! back an older state file together with the anchor file of the same moment (a snapshot or backup
+//! that covers both paths), who holds the passphrase, or who swaps the file while a process runs.
+//! Storing the anchor in an OS keyring ([`crate::custody::KeyringAnchorStore`]) keeps the anchor
+//! off the state filesystem and closes the same-filesystem snapshot gap. Unencrypted
+//! `--insecure-plaintext-state` has no rollback guard and remains unanchored by design.
 
 use std::cell::RefCell;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use chacha20poly1305::aead::{Aead as _, Payload};
@@ -88,6 +90,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::custody::{AnchorRaw, AnchorStore};
 use crate::{decode_base64, encode_base64};
 
 /// Format tag inside the state document.
@@ -167,8 +170,6 @@ const SEALED_TEMP: &str = "state.sealed.tmp";
 const LOCK_FILE: &str = "lock";
 /// Appended to the state directory's name for the default anchor file, beside the directory.
 const ANCHOR_SUFFIX: &str = ".anchor";
-/// Appended to the anchor file's name for its temporary file.
-const TEMP_SUFFIX: &str = ".tmp";
 
 /// First bytes of an encrypted state file.
 const MAGIC: [u8; 8] = *b"ACMLSST\0";
@@ -485,6 +486,14 @@ pub struct SavedPin {
     pub source: String,
 }
 
+/// A local private petname chosen by this participant for a principal. Never leaves the client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedPetname {
+    pub principal: String,
+    pub petname: String,
+}
+
 /// Everything one participant keeps between process runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -524,6 +533,9 @@ pub struct SavedState {
     /// Expected or first-seen post-quantum keys by principal.
     #[serde(default)]
     pub pq_pins: Vec<SavedPin>,
+    /// Participant-private local petnames keyed by principal. Never sent on the wire.
+    #[serde(default)]
+    pub petnames: Vec<SavedPetname>,
 }
 
 impl SavedState {
@@ -812,8 +824,8 @@ pub struct StateDir {
     path: PathBuf,
     lock: File,
     mode: Mode,
-    /// The anchor file of encrypted state, outside `path`.
-    anchor: PathBuf,
+    /// Rollback anchor persistence backend (file outside `path`, or OS keyring).
+    anchor_store: Arc<dyn AnchorStore>,
     /// The guard of the encrypted state on disk, once it was loaded or created.
     lineage: RefCell<Option<Lineage>>,
 }
@@ -1089,11 +1101,36 @@ impl Sealed {
     }
 }
 
+/// Open a regular (non-symlink) file and verify handle metadata to close symlink-swap TOCTOU.
+fn open_regular(path: &Path, require_private: bool) -> Result<File, StoreError> {
+    let link_meta = fs::symlink_metadata(path).map_err(|_| StoreError::Unreadable)?;
+    if !link_meta.is_file() {
+        return Err(StoreError::Unreadable);
+    }
+    let file = File::open(path).map_err(|_| StoreError::Unreadable)?;
+    let fd_meta = file.metadata().map_err(|_| StoreError::Unreadable)?;
+    if !fd_meta.is_file() {
+        return Err(StoreError::Unreadable);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if link_meta.dev() != fd_meta.dev() || link_meta.ino() != fd_meta.ino() {
+            return Err(StoreError::Unreadable);
+        }
+        if require_private && fd_meta.permissions().mode() & 0o077 != 0 {
+            return Err(StoreError::Permissions);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = require_private;
+    Ok(file)
+}
+
 fn read_bounded(path: &Path, limit: u64) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    let file = open_regular(path, true)?;
     let mut bytes = Zeroizing::new(Vec::new());
-    File::open(path)
-        .map_err(|_| StoreError::Unreadable)?
-        .take(limit + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| StoreError::Unreadable)?;
     if bytes.len() as u64 > limit {
@@ -1130,14 +1167,57 @@ struct Present {
     sealed: bool,
 }
 
+/// Lexically normalize `.` and `..` components on an absolute path, and resolve the nearest
+/// existing ancestor through `fs::canonicalize` so parent symlinks cannot hide containment.
+fn resolve_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = normalized.as_path();
+    loop {
+        if cursor.exists()
+            && let Ok(mut canonical) = fs::canonicalize(cursor)
+        {
+            for part in tail.into_iter().rev() {
+                canonical.push(part);
+            }
+            return canonical;
+        }
+        let Some(name) = cursor.file_name() else {
+            return normalized;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            return normalized;
+        };
+        cursor = parent;
+    }
+}
+
 /// The anchor file for a state directory: `custom`, or `<path>.anchor` beside the directory.
 fn anchor_path(path: &Path, custom: Option<&Path>) -> Result<PathBuf, StoreError> {
     match custom {
         // An anchor inside the state directory would be rolled back together with it.
-        Some(custom) if !custom.is_absolute() || custom.starts_with(path) => {
-            Err(StoreError::InvalidPath)
+        // Normalize and canonicalize existing ancestors so `..` or parent symlinks cannot bypass.
+        Some(custom) => {
+            if !custom.is_absolute() {
+                return Err(StoreError::InvalidPath);
+            }
+            let resolved_state = resolve_path(path);
+            let resolved_anchor = resolve_path(custom);
+            if resolved_anchor.starts_with(&resolved_state) || custom.starts_with(path) {
+                return Err(StoreError::InvalidPath);
+            }
+            Ok(custom.to_path_buf())
         }
-        Some(custom) => Ok(custom.to_path_buf()),
         None => {
             let mut name = path.file_name().ok_or(StoreError::InvalidPath)?.to_owned();
             name.push(ANCHOR_SUFFIX);
@@ -1146,43 +1226,88 @@ fn anchor_path(path: &Path, custom: Option<&Path>) -> Result<PathBuf, StoreError
     }
 }
 
-fn read_anchor(path: &Path) -> AnchorRead {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return AnchorRead::Missing,
-        Ok(metadata) if metadata.is_file() && is_private(path) => {}
-        _ => return AnchorRead::Invalid,
-    }
-    read_bounded(path, MAX_ANCHOR_BYTES)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .map_or(AnchorRead::Invalid, AnchorRead::Found)
+/// Rollback anchor stored in a private regular file outside the state directory.
+pub struct FileAnchorStore {
+    path: PathBuf,
 }
 
-/// Refuse to start a new encrypted state where an anchor file records saved state. An anchor of
+impl FileAnchorStore {
+    /// Construct a file-backed anchor store at `custom`, or `<state_dir>.anchor` beside it.
+    pub fn for_state_dir(state_dir: &Path, custom: Option<&Path>) -> Result<Self, StoreError> {
+        Ok(Self {
+            path: anchor_path(state_dir, custom)?,
+        })
+    }
+}
+
+impl AnchorStore for FileAnchorStore {
+    fn read_raw(&self) -> AnchorRaw {
+        match fs::symlink_metadata(&self.path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return AnchorRaw::Missing;
+            }
+            Ok(metadata) if metadata.is_file() && is_private(&self.path) => {}
+            _ => return AnchorRaw::Invalid,
+        }
+        match read_bounded(&self.path, MAX_ANCHOR_BYTES) {
+            Ok(bytes) => AnchorRaw::Found(bytes.to_vec()),
+            Err(_) => AnchorRaw::Invalid,
+        }
+    }
+
+    fn write_raw(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        replace_file_atomic(&self.path, bytes)
+    }
+
+    fn kind(&self) -> &'static str {
+        "file"
+    }
+}
+
+fn read_anchor_from(store: &dyn AnchorStore) -> AnchorRead {
+    match store.read_raw() {
+        AnchorRaw::Missing => AnchorRead::Missing,
+        AnchorRaw::Invalid => AnchorRead::Invalid,
+        AnchorRaw::Found(bytes) => serde_json::from_slice(&bytes)
+            .ok()
+            .map_or(AnchorRead::Invalid, AnchorRead::Found),
+    }
+}
+
+/// Refuse to start a new encrypted state where an anchor records saved state. An anchor of
 /// generation 0 was left by a process that died before its first save and is replaced.
-fn anchor_free(path: &Path) -> Result<(), StoreError> {
-    match read_anchor(path) {
+fn anchor_free(store: &dyn AnchorStore) -> Result<(), StoreError> {
+    match read_anchor_from(store) {
         AnchorRead::Missing => Ok(()),
         AnchorRead::Found(doc) if doc.generation == 0 => Ok(()),
         _ => Err(StoreError::AnchorExists),
     }
 }
 
-/// Replace `target` atomically with `bytes` through `temp`, which is in the same directory, and
-/// make the replacement durable.
-fn replace_file(target: &Path, temp: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+/// Replace `target` atomically with `bytes` through a fresh unpredictable sibling temporary file
+/// created exclusively (`create_new(true)`), and make the replacement durable.
+fn replace_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let parent = target.parent().ok_or(StoreError::WriteFailed)?;
+    let name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(StoreError::WriteFailed)?;
+    let suffix: [u8; 16] = random()?;
+    let temp = parent.join(format!(".{name}.{}.tmp", to_hex(&suffix)));
     let write = || -> std::io::Result<()> {
-        match fs::remove_file(temp) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
         let mut file =
-            private_options(OpenOptions::new().write(true).create_new(true)).open(temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+            private_options(OpenOptions::new().write(true).create_new(true)).open(&temp)?;
+        if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
         drop(file);
-        fs::rename(temp, target)?;
-        target.parent().map_or(Ok(()), sync_dir)
+        if let Err(err) = fs::rename(&temp, target) {
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
+        sync_dir(parent)
     };
     write().map_err(|_| StoreError::WriteFailed)
 }
@@ -1196,23 +1321,57 @@ fn regular(path: &Path) -> Result<bool, StoreError> {
 }
 
 impl StateDir {
-    fn lock(path: &Path, mode: Mode, anchor: Option<&Path>) -> Result<Self, StoreError> {
-        let anchor = anchor_path(path, anchor)?;
+    fn lock_with_store(
+        path: &Path,
+        mode: Mode,
+        anchor_store: Arc<dyn AnchorStore>,
+    ) -> Result<Self, StoreError> {
+        let lock_path = path.join(LOCK_FILE);
+        let pre_meta = match fs::symlink_metadata(&lock_path) {
+            Ok(meta) => {
+                if !meta.is_file() {
+                    return Err(StoreError::InvalidPath);
+                }
+                Some(meta)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(StoreError::WriteFailed),
+        };
         let lock = private_options(OpenOptions::new().read(true).write(true).create(true))
             .truncate(false)
-            .open(path.join(LOCK_FILE))
+            .open(&lock_path)
             .map_err(|_| StoreError::WriteFailed)?;
+        let fd_meta = lock.metadata().map_err(|_| StoreError::WriteFailed)?;
+        if !fd_meta.is_file() {
+            return Err(StoreError::InvalidPath);
+        }
+        #[cfg(unix)]
+        if let Some(pre) = pre_meta {
+            use std::os::unix::fs::MetadataExt as _;
+            if pre.dev() != fd_meta.dev() || pre.ino() != fd_meta.ino() {
+                return Err(StoreError::InvalidPath);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = pre_meta;
         match lock.try_lock() {
             Ok(()) => Ok(Self {
                 path: path.to_path_buf(),
                 lock,
                 mode,
-                anchor,
+                anchor_store,
                 lineage: RefCell::new(None),
             }),
             Err(TryLockError::WouldBlock) => Err(StoreError::Locked),
             Err(TryLockError::Error(_)) => Err(StoreError::LockUnavailable),
         }
+    }
+
+    fn default_anchor_store(
+        path: &Path,
+        anchor: Option<&Path>,
+    ) -> Result<Arc<dyn AnchorStore>, StoreError> {
+        Ok(Arc::new(FileAnchorStore::for_state_dir(path, anchor)?))
     }
 
     fn check_path(path: &Path) -> Result<(), StoreError> {
@@ -1274,7 +1433,17 @@ impl StateDir {
         anchor: Option<&Path>,
     ) -> Result<Self, StoreError> {
         Self::check_path(path)?;
-        let anchor_file = anchor_path(path, anchor)?;
+        let anchor_store = Self::default_anchor_store(path, anchor)?;
+        Self::create_with_anchor(path, protection, anchor_store)
+    }
+
+    /// [`StateDir::create`] using an explicit [`AnchorStore`] (such as an OS keyring anchor).
+    pub fn create_with_anchor(
+        path: &Path,
+        protection: Protection,
+        anchor_store: Arc<dyn AnchorStore>,
+    ) -> Result<Self, StoreError> {
+        Self::check_path(path)?;
         let held = |path: &Path| {
             fs::symlink_metadata(path.join(PLAIN_FILE)).is_ok()
                 || fs::symlink_metadata(path.join(SEALED_FILE)).is_ok()
@@ -1299,13 +1468,13 @@ impl StateDir {
         }
         let mode = match protection {
             Protection::Encrypted(passphrase) => {
-                anchor_free(&anchor_file)?;
+                anchor_free(anchor_store.as_ref())?;
                 Mode::Sealed(Box::new(Sealed::generate(passphrase)?))
             }
             Protection::InsecurePlaintext => Mode::Plain,
         };
         private_dir(path).map_err(|_| StoreError::WriteFailed)?;
-        let dir = Self::lock(path, mode, anchor)?;
+        let dir = Self::lock_with_store(path, mode, anchor_store)?;
         // Another process may have won the lock first and written an identity.
         if held(path) {
             return Err(StoreError::Exists);
@@ -1316,23 +1485,26 @@ impl StateDir {
         Ok(dir)
     }
 
-    /// Start the guard of new encrypted state: a new state id and anchor key, and the anchor file
+    /// Start the guard of new encrypted state: a new state id and anchor key, and the anchor
     /// at generation 0.
     fn begin_lineage(&self) -> Result<(), StoreError> {
-        anchor_free(&self.anchor)?;
+        anchor_free(self.anchor_store.as_ref())?;
         let mut lineage = Lineage::fresh()?;
         self.write_anchor(&mut lineage)?;
         *self.lineage.borrow_mut() = Some(lineage);
         Ok(())
     }
 
-    /// Write the anchor file for the state on disk.
+    /// Write the anchor for the state on disk.
     fn write_anchor(&self, lineage: &mut Lineage) -> Result<(), StoreError> {
-        let mut temp = self.anchor.clone().into_os_string();
-        temp.push(TEMP_SUFFIX);
-        replace_file(&self.anchor, Path::new(&temp), &lineage.anchor()?)?;
+        self.anchor_store.write_raw(&lineage.anchor()?)?;
         lineage.anchored = true;
         Ok(())
+    }
+
+    /// Machine-readable kind of the anchor store (`"file"` or `"keyring"`).
+    pub fn anchor_store_kind(&self) -> &'static str {
+        self.anchor_store.kind()
     }
 
     /// Lock an existing private state directory.
@@ -1352,8 +1524,22 @@ impl StateDir {
         protection: Protection,
         anchor: Option<&Path>,
     ) -> Result<Self, StoreError> {
+        Self::check_path(path)?;
+        let anchor_store = Self::default_anchor_store(path, anchor)?;
+        Self::open_with_anchor(path, protection, anchor_store)
+    }
+
+    /// [`StateDir::open`] using an explicit [`AnchorStore`] (such as an OS keyring anchor).
+    pub fn open_with_anchor(
+        path: &Path,
+        protection: Protection,
+        anchor_store: Arc<dyn AnchorStore>,
+    ) -> Result<Self, StoreError> {
+        // Validate path and directory before taking the lock, then re-validate under the lock so
+        // concurrent migrations or permission changes cannot bypass checks.
+        let _ = Self::existing(path)?;
+        let dir = Self::lock_with_store(path, Mode::Plain, anchor_store)?;
         let present = Self::existing(path)?;
-        let dir = Self::lock(path, Mode::Plain, anchor)?;
         Self::unlock_keys(dir, &present, protection)
     }
 
@@ -1412,7 +1598,7 @@ impl StateDir {
             return Err(StoreError::Unanchored);
         }
         let (mut lineage, state) = Lineage::split(&plaintext, sha256(&file))?;
-        if lineage.check(read_anchor(&self.anchor))? {
+        if lineage.check(read_anchor_from(self.anchor_store.as_ref()))? {
             self.write_anchor(&mut lineage)?;
         }
         lineage.anchored = true;
@@ -1421,8 +1607,8 @@ impl StateDir {
     }
 
     /// Replace `name` atomically with `bytes` and make the replacement durable.
-    fn replace(&self, name: &str, temp: &str, bytes: &[u8]) -> Result<(), StoreError> {
-        replace_file(&self.path.join(name), &self.path.join(temp), bytes)
+    fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), StoreError> {
+        replace_file_atomic(&self.path.join(name), bytes)
     }
 
     /// Replace the state file atomically and make the replacement durable.
@@ -1432,7 +1618,7 @@ impl StateDir {
     /// previous state or the new state on disk. Encrypted state gets a fresh nonce on every save.
     ///
     /// Encrypted state is written one generation above the state on disk, and then the anchor
-    /// file is replaced the same way to record it. The save has succeeded only when both are
+    /// is replaced the same way to record it. The save has succeeded only when both are
     /// written. A directory that was opened and not yet loaded is checked against its anchor
     /// first, so a save never builds on state that [`StateDir::load`] would refuse.
     pub fn save(&self, state: &SavedState) -> Result<(), StoreError> {
@@ -1441,7 +1627,7 @@ impl StateDir {
             return Err(StoreError::TooLarge);
         }
         let sealed = match &self.mode {
-            Mode::Plain => return self.replace(PLAIN_FILE, PLAIN_TEMP, &bytes),
+            Mode::Plain => return self.replace(PLAIN_FILE, &bytes),
             Mode::Sealed(sealed) => sealed,
         };
         if self.lineage.borrow().is_none() {
@@ -1459,7 +1645,7 @@ impl StateDir {
             .checked_add(1)
             .ok_or(StoreError::WriteFailed)?;
         let file = sealed.seal(&lineage.frame(generation, &bytes)?)?;
-        self.replace(SEALED_FILE, SEALED_TEMP, &file)?;
+        self.replace(SEALED_FILE, &file)?;
         lineage.generation = generation;
         lineage.previous = lineage.digest;
         lineage.digest = sha256(&file);
@@ -1473,15 +1659,20 @@ impl StateDir {
     /// The state is decrypted and checked first, against its anchor too, then written in one
     /// atomic replace as the next generation. The state id and the anchor key stay, so the anchor
     /// keeps matching. Files already copied elsewhere keep the old key and the old passphrase.
+    /// If saving fails, the previous in-memory mode is restored.
     pub fn rekey(&mut self, new_passphrase: Option<Passphrase>) -> Result<(), StoreError> {
         let Mode::Sealed(sealed) = &self.mode else {
             return Err(StoreError::PlaintextRefused);
         };
         let mut state = self.load()?;
         let passphrase = new_passphrase.unwrap_or_else(|| sealed.passphrase.clone());
-        self.mode = Mode::Sealed(Box::new(Sealed::generate(passphrase)?));
+        let next_mode = Mode::Sealed(Box::new(Sealed::generate(passphrase)?));
+        let previous_mode = std::mem::replace(&mut self.mode, next_mode);
         let saved = self.save(&state);
         state.wipe();
+        if saved.is_err() {
+            self.mode = previous_mode;
+        }
         saved
     }
 
@@ -1500,8 +1691,20 @@ impl StateDir {
         passphrase: Passphrase,
         anchor: Option<&Path>,
     ) -> Result<Migration, StoreError> {
+        Self::check_path(path)?;
+        let anchor_store = Self::default_anchor_store(path, anchor)?;
+        Self::migrate_with_anchor(path, passphrase, anchor_store)
+    }
+
+    /// [`StateDir::migrate`] using an explicit [`AnchorStore`].
+    pub fn migrate_with_anchor(
+        path: &Path,
+        passphrase: Passphrase,
+        anchor_store: Arc<dyn AnchorStore>,
+    ) -> Result<Migration, StoreError> {
+        let _ = Self::existing(path)?;
+        let mut dir = Self::lock_with_store(path, Mode::Plain, anchor_store)?;
         let present = Self::existing(path)?;
-        let mut dir = Self::lock(path, Mode::Plain, anchor)?;
         let plain_path = path.join(PLAIN_FILE);
         let outcome = if present.sealed {
             let file = read_bounded(&path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
@@ -1521,7 +1724,7 @@ impl StateDir {
             Migration::Completed
         } else {
             let mut state = parse(&read_bounded(&plain_path, MAX_STATE_BYTES)?)?;
-            let started = anchor_free(&dir.anchor)
+            let started = anchor_free(dir.anchor_store.as_ref())
                 .and_then(|()| Sealed::generate(passphrase))
                 .and_then(|sealed| {
                     dir.mode = Mode::Sealed(Box::new(sealed));
@@ -1539,28 +1742,31 @@ impl StateDir {
 
     /// Accept the encrypted state on disk as current although its anchor does not vouch for it:
     /// the deliberate step after restoring a state directory from a backup, after losing the
-    /// anchor file, or for state saved before rollback detection. Never called implicitly.
-    ///
-    /// The state must still decrypt under `passphrase` and parse. If it already matches its
-    /// anchor, nothing is recorded ([`Acceptance::NotNeeded`]). Otherwise the state is written
-    /// again with the refusal that was overridden and `at` recorded in its guard, under a new
-    /// state id and anchor key, and then a new anchor is written. Every copy made before, newer
-    /// or older, then fails against the new anchor. A process that dies between the two writes
-    /// leaves state the next load refuses; running this again finishes.
-    ///
-    /// This cannot make an older copy safe to use: it may hold message keys that were already
-    /// used and a view of the group that others have moved past.
+    /// anchor, or for state saved before rollback detection. Never called implicitly.
     pub fn accept(
         path: &Path,
         passphrase: Passphrase,
         anchor: Option<&Path>,
         at: &str,
     ) -> Result<Acceptance, StoreError> {
+        Self::check_path(path)?;
+        let anchor_store = Self::default_anchor_store(path, anchor)?;
+        Self::accept_with_anchor(path, passphrase, anchor_store, at)
+    }
+
+    /// [`StateDir::accept`] using an explicit [`AnchorStore`].
+    pub fn accept_with_anchor(
+        path: &Path,
+        passphrase: Passphrase,
+        anchor_store: Arc<dyn AnchorStore>,
+        at: &str,
+    ) -> Result<Acceptance, StoreError> {
+        let _ = Self::existing(path)?;
+        let mut dir = Self::lock_with_store(path, Mode::Plain, anchor_store)?;
         let present = Self::existing(path)?;
         if present.plain {
             return Err(StoreError::PlaintextRefused);
         }
-        let mut dir = Self::lock(path, Mode::Plain, anchor)?;
         let file = read_bounded(&path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
         let sealed = Sealed::unwrap(passphrase.clone(), &file)?;
         let plaintext = sealed.open(&file)?;
@@ -1572,7 +1778,7 @@ impl StateDir {
             (StoreError::Unanchored, state)
         } else {
             let (mut found, state) = Lineage::split(&plaintext, sha256(&file))?;
-            let reason = match found.check(read_anchor(&dir.anchor)) {
+            let reason = match found.check(read_anchor_from(dir.anchor_store.as_ref())) {
                 Ok(due) => {
                     if due {
                         dir.write_anchor(&mut found)?;
@@ -1635,6 +1841,7 @@ mod tests {
             pq_policy: None,
             pq_verified: Vec::new(),
             pq_pins: Vec::new(),
+            petnames: Vec::new(),
         }
     }
 
@@ -1736,17 +1943,19 @@ mod tests {
             let reopened = StateDir::open(&path, protection.clone()).expect("open");
             let mut changed = sample();
             changed.cursor = 9;
-            // A stale temporary file from a dead process is replaced, not trusted.
+            // A stale temporary file from a dead process is ignored, not trusted, and our random
+            // per-save temp file leaves no leftover temp file behind after rename.
             for temp in [PLAIN_TEMP, SEALED_TEMP] {
                 fs::write(path.join(temp), b"partial").expect("stale temp");
             }
             reopened.save(&changed).expect("save again");
             assert_eq!(reopened.load().expect("load").cursor, 9);
-            let temp = match protection {
-                Protection::Encrypted(_) => SEALED_TEMP,
-                Protection::InsecurePlaintext => PLAIN_TEMP,
-            };
-            assert!(!path.join(temp).exists());
+            let random_temps: Vec<_> = fs::read_dir(&path)
+                .expect("read_dir")
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+                .collect();
+            assert!(random_temps.is_empty());
         }
     }
 
@@ -2625,18 +2834,19 @@ mod tests {
         assert_eq!(load(&path), Ok(sample()));
         assert_eq!(anchor_doc(&path)["generation"], 1);
 
-        // Died before the state was replaced, leaving both temporary files: nothing moved.
+        // Died before the state was replaced, leaving stale temporary files: nothing moved,
+        // and unpredictable per-save temp files never touch or collide with pre-existing `.tmp`
+        // entries in a shared parent directory.
         fs::write(path.join(SEALED_TEMP), b"partial").expect("stale temp");
         let mut anchor_temp = anchor.clone().into_os_string();
-        anchor_temp.push(TEMP_SUFFIX);
+        anchor_temp.push(".tmp");
         fs::write(&anchor_temp, b"partial").expect("stale temp");
         assert_eq!(load(&path), Ok(sample()));
 
-        // Died during a later save, after the state and before the anchor. The stale temporary
-        // files are replaced, not trusted.
+        // Died during a later save, after the state and before the anchor. The stale files are
+        // neither trusted nor blindly removed by a predictable temp path.
         save_cursor(&path, 2);
-        assert!(!path.join(SEALED_TEMP).exists());
-        assert!(!Path::new(&anchor_temp).exists());
+        assert!(Path::new(&anchor_temp).exists());
         let state_2 = fs::read(&file).expect("read");
         let anchor_2 = fs::read(&anchor).expect("anchor");
         save_cursor(&path, 3);
@@ -2681,43 +2891,139 @@ mod tests {
 
     #[test]
     fn a_save_whose_anchor_could_not_be_written_is_finished_before_the_next_one() {
+        use crate::custody::{
+            ANCHOR_SERVICE, KeyringAnchorStore, MemorySecretBackend, SecretBackend,
+        };
         let root = tempfile::tempdir().expect("tempdir");
-        let (path, file) = sealed_dir(root.path());
-        let anchor = anchor_of(&path);
-        let dir = StateDir::open(&path, encrypted()).expect("open");
+        let path = root.path().join("state");
+        let file = path.join(SEALED_FILE);
+        let backend = Arc::new(MemorySecretBackend::new());
+        let store: Arc<dyn AnchorStore> = Arc::new(
+            KeyringAnchorStore::new(
+                Arc::clone(&backend) as Arc<dyn SecretBackend>,
+                "alice-anchor",
+            )
+            .expect("store"),
+        );
+        let dir =
+            StateDir::create_with_anchor(&path, encrypted(), Arc::clone(&store)).expect("create");
+        dir.save(&sample()).expect("save");
+        drop(dir);
+
+        let anchor_gen = || -> u64 {
+            let bytes = backend
+                .get_secret(ANCHOR_SERVICE, "alice-anchor")
+                .expect("get")
+                .expect("present");
+            serde_json::from_slice::<serde_json::Value>(&bytes).expect("json")["generation"]
+                .as_u64()
+                .expect("u64")
+        };
+
+        let dir = StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store)).expect("open");
         let mut state = dir.load().expect("load");
-        // A directory with something in it where the anchor's temporary file goes.
-        let mut blocked = anchor.clone().into_os_string();
-        blocked.push(TEMP_SUFFIX);
-        let blocked = PathBuf::from(blocked);
-        fs::create_dir(&blocked).expect("mkdir");
-        fs::write(blocked.join("x"), b"x").expect("write");
+        // Make anchor persistence fail cleanly.
+        backend.set_unavailable(true);
         state.cursor = 2;
         assert_eq!(dir.save(&state).err(), Some(StoreError::WriteFailed));
         let written = fs::read(&file).expect("read");
-        assert_eq!(anchor_doc(&path)["generation"], 1);
+        backend.set_unavailable(false);
+        assert_eq!(anchor_gen(), 1);
         // The state moved and the anchor did not. Another save does not widen the gap: it
         // refuses before it writes any state.
+        backend.set_unavailable(true);
         state.cursor = 3;
         assert_eq!(dir.save(&state).err(), Some(StoreError::WriteFailed));
         assert_eq!(fs::read(&file).expect("read"), written);
         // Once the anchor can be written, the earlier save is finished first.
-        fs::remove_dir_all(&blocked).expect("unblock");
+        backend.set_unavailable(false);
         dir.save(&state).expect("save");
-        assert_eq!(anchor_doc(&path)["generation"], 3);
+        assert_eq!(anchor_gen(), 3);
         drop(dir);
-        assert_eq!(load(&path).expect("load").cursor, 3);
+        let reopened =
+            StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store)).expect("open");
+        assert_eq!(reopened.load().expect("load").cursor, 3);
+        drop(reopened);
 
         // The same failure on a load that has an interrupted save to finish.
-        let anchor_3 = fs::read(&anchor).expect("anchor");
-        save_cursor(&path, 4);
-        fs::write(&anchor, &anchor_3).expect("anchor not yet written");
-        fs::create_dir(&blocked).expect("mkdir");
-        fs::write(blocked.join("x"), b"x").expect("write");
-        assert_eq!(load(&path).err(), Some(StoreError::WriteFailed));
-        assert_eq!(accept(&path).err(), Some(StoreError::WriteFailed));
-        fs::remove_dir_all(&blocked).expect("unblock");
-        assert_eq!(load(&path).expect("load").cursor, 4);
+        let anchor_3 = backend
+            .get_secret(ANCHOR_SERVICE, "alice-anchor")
+            .expect("get")
+            .expect("present");
+        let dir = StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store)).expect("open");
+        let mut s4 = dir.load().expect("load");
+        s4.cursor = 4;
+        dir.save(&s4).expect("save 4");
+        drop(dir);
+        backend
+            .set_secret(ANCHOR_SERVICE, "alice-anchor", &anchor_3)
+            .expect("rewind anchor");
+        backend.set_unavailable(true);
+        assert_eq!(
+            StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store))
+                .and_then(|d| d.load())
+                .err(),
+            Some(StoreError::AnchorInvalid)
+        );
+        assert_eq!(
+            StateDir::accept_with_anchor(
+                &path,
+                passphrase(PASSPHRASE),
+                Arc::clone(&store),
+                "2026-12-06T00:00:00Z"
+            )
+            .err(),
+            Some(StoreError::WriteFailed)
+        );
+        backend.set_unavailable(false);
+        // The interrupted accept wrote a new state_id before failing to update the anchor,
+        // so load refuses until accept is run again to finish updating the anchor.
+        assert_eq!(
+            StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store))
+                .and_then(|d| d.load())
+                .err(),
+            Some(StoreError::AnchorInvalid)
+        );
+        StateDir::accept_with_anchor(
+            &path,
+            passphrase(PASSPHRASE),
+            Arc::clone(&store),
+            "2026-12-06T00:00:01Z",
+        )
+        .expect("finish interrupted accept");
+        let final_dir =
+            StateDir::open_with_anchor(&path, encrypted(), Arc::clone(&store)).expect("open");
+        assert_eq!(final_dir.load().expect("load").cursor, 4);
+    }
+
+    #[test]
+    fn anchor_path_traversal_and_failed_rekey_are_handled_safely() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let state = root.path().join("state");
+        // Relative traversal back inside state directory must be refused.
+        let tricky = state.join("..").join("state").join("inside.anchor");
+        assert_eq!(
+            StateDir::create_at(&state, encrypted(), Some(&tricky)).err(),
+            Some(StoreError::InvalidPath)
+        );
+
+        // A failed rekey restores the previous encryption mode in memory.
+        use crate::custody::{KeyringAnchorStore, MemorySecretBackend, SecretBackend};
+        let backend = Arc::new(MemorySecretBackend::new());
+        let store: Arc<dyn AnchorStore> = Arc::new(
+            KeyringAnchorStore::new(Arc::clone(&backend) as Arc<dyn SecretBackend>, "rekey-test")
+                .expect("store"),
+        );
+        let mut dir =
+            StateDir::create_with_anchor(&state, encrypted(), Arc::clone(&store)).expect("create");
+        dir.save(&sample()).expect("save");
+        backend.set_unavailable(true);
+        assert_eq!(dir.rekey(None).err(), Some(StoreError::AnchorInvalid));
+        backend.set_unavailable(false);
+        assert_eq!(
+            dir.load().expect("still opens with original mode"),
+            sample()
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::engine::{ClientError, Suite};
+use crate::engine::{ClientError, Suite, is_valid_group_id, validate_principal};
 use crate::{decode_base64, encode_base64};
 
 /// Largest relay response body this client reads. A full page of 200 envelopes at the relay's
@@ -120,10 +120,12 @@ pub fn loopback_origin(input: &str) -> Result<String, ClientError> {
     let url = reqwest::Url::parse(input).map_err(|_| invalid())?;
     if !url.username().is_empty()
         || url.password().is_some()
+        || input.contains('@')
         || !matches!(url.path(), "" | "/")
         || url.query().is_some()
         || url.fragment().is_some()
         || input.contains(['?', '#'])
+        || url.port() == Some(0)
     {
         return Err(invalid());
     }
@@ -208,15 +210,26 @@ impl RelayClient {
         let status = response.status();
         if status.is_success() {
             let text = Self::bounded_text(response)?;
-            return serde_json::from_str(&text).map_err(|_| ClientError::Relay {
+            let value = agentciv_archive::parse_unique(&text).map_err(|_| ClientError::Relay {
+                status: Some(status.as_u16()),
+                code: "invalid_relay_response".to_owned(),
+            })?;
+            return serde_json::from_value(value).map_err(|_| ClientError::Relay {
                 status: Some(status.as_u16()),
                 code: "invalid_relay_response".to_owned(),
             });
         }
         let code = Self::bounded_text(response)
             .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|text| agentciv_archive::parse_unique(&text).ok())
             .and_then(|body| body.get("code").and_then(Value::as_str).map(str::to_owned))
+            .map(|raw| {
+                if crate::is_plain_label(&raw) {
+                    raw
+                } else {
+                    "unrecognized".to_owned()
+                }
+            })
             .unwrap_or_else(|| "relay_error".to_owned());
         Err(ClientError::Relay {
             status: Some(status.as_u16()),
@@ -308,9 +321,25 @@ impl RelayClient {
         )
     }
 
+    fn group_segment(group_id: &str) -> Result<&str, ClientError> {
+        if is_valid_group_id(group_id) {
+            Ok(group_id)
+        } else {
+            Err(relay_code("invalid_group_id"))
+        }
+    }
+
+    fn principal_segment(principal: &str) -> Result<String, ClientError> {
+        validate_principal(principal)?;
+        // `#` is valid in principal ids (e.g. `alice#01`) and must be percent-encoded in URL
+        // path segments so HTTP parsers never treat it as a URI fragment delimiter.
+        Ok(principal.replace('#', "%23"))
+    }
+
     /// Read group metadata.
     pub fn group(&self, group_id: &str) -> Result<GroupRecord, ClientError> {
-        self.get(&format!("/mls/v1/groups/{group_id}"))
+        let segment = Self::group_segment(group_id)?;
+        self.get(&format!("/mls/v1/groups/{segment}"))
     }
 
     /// Submit a Commit built on `expected_epoch`, with an optional Welcome.
@@ -321,6 +350,7 @@ impl RelayClient {
         commit: &[u8],
         welcome: Option<(&str, &[u8])>,
     ) -> Result<CommitReceipt, ClientError> {
+        let segment = Self::group_segment(group_id)?;
         let welcomes: Vec<Value> = welcome
             .into_iter()
             .map(|(recipient, bytes)| {
@@ -328,7 +358,7 @@ impl RelayClient {
             })
             .collect();
         self.post(
-            &format!("/mls/v1/groups/{group_id}/commits"),
+            &format!("/mls/v1/groups/{segment}/commits"),
             &json!({"expected_epoch": expected_epoch, "commit_blob_b64": encode_base64(commit),
                 "welcomes": welcomes}),
         )
@@ -341,8 +371,9 @@ impl RelayClient {
         epoch: u64,
         message: &[u8],
     ) -> Result<Envelope, ClientError> {
+        let segment = Self::group_segment(group_id)?;
         self.post(
-            &format!("/mls/v1/groups/{group_id}/messages"),
+            &format!("/mls/v1/groups/{segment}/messages"),
             &json!({"epoch": epoch, "blob_b64": encode_base64(message)}),
         )
     }
@@ -354,17 +385,18 @@ impl RelayClient {
         after_seq: u64,
         limit: usize,
     ) -> Result<Vec<Envelope>, ClientError> {
+        let segment = Self::group_segment(group_id)?;
         let page: EnvelopePage = self.get(&format!(
-            "/mls/v1/groups/{group_id}/envelopes?after_seq={after_seq}&limit={limit}"
+            "/mls/v1/groups/{segment}/envelopes?after_seq={after_seq}&limit={limit}"
         ))?;
         Ok(page.envelopes)
     }
 
     /// Fetch Welcomes addressed to `principal` with `seq > after_seq`.
     pub fn welcomes(&self, principal: &str, after_seq: u64) -> Result<Vec<Envelope>, ClientError> {
-        let page: WelcomePage = self.get(&format!(
-            "/mls/v1/welcomes/{principal}?after_seq={after_seq}"
-        ))?;
+        let segment = Self::principal_segment(principal)?;
+        let page: WelcomePage =
+            self.get(&format!("/mls/v1/welcomes/{segment}?after_seq={after_seq}"))?;
         Ok(page.welcomes)
     }
 
@@ -375,8 +407,9 @@ impl RelayClient {
         after_seq: u64,
         limit: usize,
     ) -> Result<Vec<Envelope>, ClientError> {
+        let segment = Self::principal_segment(principal)?;
         let page: WelcomePage = self.get(&format!(
-            "/mls/v1/welcomes/{principal}?after_seq={after_seq}&limit={limit}"
+            "/mls/v1/welcomes/{segment}?after_seq={after_seq}&limit={limit}"
         ))?;
         Ok(page.welcomes)
     }

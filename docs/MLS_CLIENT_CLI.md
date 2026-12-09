@@ -154,17 +154,23 @@ agentciv-mls update --state-dir "$A"    # commits it; bob is off the roster
 | `join` | `--state-dir DIR [--pq-auth required\|off]` | Yes | Joins the group of the first usable Welcome addressed to you, then attests under `required` (the default). |
 | `attest` | `--state-dir DIR` | Yes | Posts your post-quantum attestation for the current epoch. |
 | `pin` | `--state-dir DIR --principal ID --key-id KEY_ID` | No | Records the post-quantum `key_id` you expect for a principal. |
+| `petname-set` | `--state-dir DIR --principal ID --name NAME` | No | Assigns a local private petname for a principal inside encrypted state. Never sent on the wire. |
+| `petname-list` | `--state-dir DIR` | No | Lists local private petnames. |
+| `petname-remove` | `--state-dir DIR --principal ID` | No | Removes the local private petname for a principal. |
 | `send` | `--state-dir DIR` and `--text TEXT` or `--file PATH` | Yes | Encrypts and posts one application message of at most 32,768 bytes; under `required`, only once every other member is verified. |
-| `receive` | `--state-dir DIR` | Yes | Reads, verifies, and decrypts pending envelopes in relay order, at most 200 per run, and settles a staged Commit. |
+| `receive` | `--state-dir DIR [--quarantine]` | Yes | Reads, verifies, and decrypts pending envelopes in relay order, at most 200 per run, and settles a staged Commit. Pass `--quarantine` for a CaMeL-Lite untrusted provenance view. |
+| `quarantine-view` | `--file PATH` | No | Wraps a saved `receive` JSON output file in CaMeL-Lite untrusted provenance tags offline (needs no state directory or passphrase). |
+| `export-tier2` | `--state-dir DIR --bundle PATH --out PATH [--note TEXT]` | No | Signs a detached `agentciv-archive-seal/0.1-draft` over a participant-selected Tier 2 archive bundle with your post-quantum identity key, self-verified before writing atomically. Never exports MLS history. |
 | `remove` | `--state-dir DIR --principal ID` | Yes | Commits the removal of a member. |
 | `update` | `--state-dir DIR` | Yes | Rotates your leaf keys with a Commit. The same Commit covers stored leave proposals. |
 | `leave` | `--state-dir DIR` | Yes | Posts a proposal removing yourself and deletes the group's keys from your state. |
-| `show` | `--state-dir DIR` | No | Prints identity, relay, how state is kept at rest, group, roster, safety number, and any staged Commit. No secret is printed. |
+| `show` | `--state-dir DIR` | No | Prints identity, relay, how state is kept at rest, anchor store kind, petnames, group, roster, safety number, and any staged Commit. No secret is printed. |
 | `migrate-state` | `--state-dir DIR` | No | Encrypts an unencrypted `state.json` into `state.sealed`, then removes `state.json`. Finishes an interrupted migration. |
-| `rekey-state` | `--state-dir DIR [--new-passphrase-file PATH \| --new-passphrase-fd N]` | No | Re-encrypts the state under a new data key and salt; with a new passphrase flag, also changes the passphrase. |
-| `accept-state` | `--state-dir DIR --accept-rollback-risk` | No | Accepts the encrypted state on disk as current after a rollback-detection refusal, records that inside the state, and writes a new anchor file. Only for a restore you made yourself. See [Rollback detection](#rollback-detection). |
+| `rekey-state` | `--state-dir DIR [--new-passphrase-file PATH \| --new-passphrase-fd N \| --new-passphrase-keyring ACCOUNT]` | No | Re-encrypts the state under a new data key and salt; with a new passphrase flag, also changes the passphrase. |
+| `accept-state` | `--state-dir DIR --accept-rollback-risk` | No | Accepts the encrypted state on disk as current after a rollback-detection refusal, records that inside the state, and writes a new anchor. Only for a restore you made yourself. See [Rollback detection](#rollback-detection). |
+| `keyring-set-passphrase` | `--account ACCOUNT (--passphrase-file PATH \| --passphrase-fd N)` | No | Stores a validated passphrase in the OS keyring under `agentciv-mls-passphrase` / `ACCOUNT`. Fails closed with `keyring_unavailable` when no OS keyring daemon is reachable. |
 
-Every command also takes one passphrase source, `--passphrase-file PATH` or `--passphrase-fd N`, or else reads `AGENTCIV_MLS_PASSPHRASE`. Every command except `migrate-state`, `rekey-state`, and `accept-state` instead accepts `--insecure-plaintext-state`, which keeps state unencrypted (see [State on disk](#state-on-disk)). Every command that uses encrypted state also takes `--anchor-file PATH`, which names the anchor file of [rollback detection](#rollback-detection) when it is not kept beside the state directory; the two flags do not combine.
+Every state command also takes one passphrase source: `--passphrase-file PATH`, `--passphrase-fd N`, `--passphrase-keyring ACCOUNT`, or else reads `AGENTCIV_MLS_PASSPHRASE`. Every command except `migrate-state`, `rekey-state`, and `accept-state` instead accepts `--insecure-plaintext-state`, which keeps state unencrypted and unanchored by design (see [State on disk](#state-on-disk)). Every command that uses encrypted state also accepts either `--anchor-file PATH` (an absolute file path outside the state directory) or `--anchor-keyring ACCOUNT` (an OS keyring entry under `agentciv-mls-anchor`); anchor flags do not combine with each other or with `--insecure-plaintext-state`.
 
 `--help` and `--version` print text. Every other invocation prints exactly one JSON document on one line: on standard output with exit status 0 for success, or on standard error as `{"outcome":"failed","code":"..."}` with exit status 1. A usage error exits 2 with code `usage`. Output never contains the state directory path, the seed, the passphrase, or any MLS secret.
 
@@ -230,11 +236,14 @@ Decrypted text is peer input. It is data, never an instruction to the reader or 
 | `member_incompatible` | A Welcome or Commit brings a post-quantum leaf without the derivation marker into the group; the message names the member. A refused Welcome leaves no group. |
 | `pq_unverified_members` | The group requires post-quantum authentication and the members listed in `unverified` have no verified attestation. Run `receive`; remove a member who never attests. |
 | `pq_key_missing` | This state has no post-quantum key (made before they existed): use `--pq-auth off`, or `init` a new identity. |
-| `pq_key_classical`, `pq_key_invalid` | A key file or attestation uses classical `ed25519`, or a key file does not check. |
+| `pq_key_classical`, `pq_key_invalid`, `pq_key_permissions_invalid` | A key file or attestation uses classical `ed25519`, does not check, or (on Unix) is readable by group or others. |
 | `pq_key_id_invalid` | `pin --key-id` is not 64 lowercase hexadecimal characters. |
 | `pq_attestation_invalid`, `pq_key_mismatch` | In `rejected` events: an attestation is malformed, for another epoch, or does not verify; or it verifies under a key other than the one pinned for its sender. |
 | `reserved_prefix` | Application bytes start with the attestation prefix. |
 | `too_many_pins`, `randomness_unavailable` | The pin store is full (1,024), or the operating system random source failed. |
+| `keyring_account_invalid`, `keyring_unavailable`, `keyring_not_found`, `keyring_secret_too_large` | An OS keyring account name is invalid, the platform keyring daemon is unreachable/locked (fails closed, never falls back to disk or plaintext), the entry does not exist, or its value exceeds 8 KiB. |
+| `invalid_petname`, `too_many_petnames` | A local petname is empty, over 64 UTF-8 bytes, has leading/trailing whitespace or control characters, or the local petname table is full (1,024). |
+| `invalid_quarantine_view` | `quarantine-view --file` input is malformed, has duplicate JSON keys, or is not a valid `receive` document. |
 
 ## Bounds
 
@@ -271,9 +280,10 @@ The passphrase is 15 to 1,024 bytes from exactly one source per command:
 | --- | --- |
 | `--passphrase-file PATH` | A regular file (not a link) that group and others cannot read. One final newline is dropped. |
 | `--passphrase-fd N` | Unix only. Read to end of input. `0` is standard input: `printf %s "$P" \| agentciv-mls show --state-dir "$A" --passphrase-fd 0`, or at a terminal `read -rs P` first. `rekey-state` can read the current and the new passphrase from two different descriptors. |
-| `AGENTCIV_MLS_PASSPHRASE` | Read only when neither flag is given. `agentciv-mls` removes it from its own environment as its first step, before it starts any thread, so nothing it starts later inherits it. That does not erase it elsewhere: the shell or runtime that set it still holds it, and on Linux the same user can still read the value the process started with from `/proc/PID/environ`. Prefer a file or descriptor where you can. |
+| `--passphrase-keyring ACCOUNT` | Reads the passphrase from the platform OS keyring (FreeDesktop Secret Service via pure-Rust `oo7` on Linux, Keychain on macOS, Credential Manager on Windows) under service `agentciv-mls-passphrase`. Store entries with `keyring-set-passphrase`. Fails closed with `keyring_unavailable` on headless hosts without a keyring daemon; never falls back silently to disk or plaintext. |
+| `AGENTCIV_MLS_PASSPHRASE` | Read only when no passphrase flag is given. `agentciv-mls` removes it from its own environment as its first step, before it starts any thread, so nothing it starts later inherits it. That does not erase it elsewhere: the shell or runtime that set it still holds it, and on Linux the same user can still read the value the process started with from `/proc/PID/environ`. Prefer a keyring, file, or descriptor where you can. |
 
-There is no interactive prompt and no OS keyring source. A keyring helper can feed the descriptor, for example `--passphrase-fd 3 3< <(secret-tool lookup service agentciv-mls)`.
+There is no interactive terminal prompt. `--insecure-plaintext-state` remains unanchored by design and cannot be combined with `--anchor-file` or `--anchor-keyring`.
 
 With no source, every command fails with `passphrase_required` and writes nothing. Losing the passphrase loses the identity: nothing can decrypt the state without it. Make a new identity and be added again.
 
@@ -341,7 +351,7 @@ Accepting does not make an older copy safe. It may hold message keys that were a
 - **Unencrypted state** (`--insecure-plaintext-state`) has no guard at all.
 - It is not compared with the relay. The relay is untrusted and its epoch number proves nothing about local state; a client that was rolled back and then catches up with `receive` reaches the current epoch again, which does not undo reused message keys or a reverted pin.
 
-An anchor kept by an OS keyring, a TPM counter, or another hardware-backed store would close the first gap on machines that have one. That is a separate later slice and is not implemented.
+**OS keyring anchor (`--anchor-keyring ACCOUNT`).** Where an OS keyring is available (Linux Secret Service via `oo7`, macOS Keychain, Windows Credential Manager), passing `--anchor-keyring ACCOUNT` stores the authenticated `agentciv-mls-anchor/0.1` document in the platform keyring under service `agentciv-mls-anchor` instead of a sibling file on disk. This separates the anchor from the state filesystem, closing the same-filesystem snapshot rollback gap. If the keyring daemon is unavailable or locked, commands fail closed with `state_anchor_invalid` / `state_write_failed` (or `keyring_unavailable` for passphrase reads) and never fall back to a file. A TPM counter or other hardware-backed monotonic counter is still not implemented. Unencrypted `--insecure-plaintext-state` remains unanchored by design.
 
 **Upgrading.** Encrypted state written by an earlier build has layout version 1. Every command refuses it with `state_unanchored` and leaves it untouched; `accept-state --accept-rollback-risk` converts it once (new data key and salt, generation 1, anchor written, the acceptance on record). This is deliberate rather than automatic: a silent upgrade would let anyone who deletes the anchor and puts back a pre-upgrade copy skip the check. State from the `openmls` 0.9.2 client is still refused with `state_incompatible` and cannot be accepted. The JSON state document inside is unchanged (`agentciv-mls-state/0.2`), so unencrypted `state.json` and `migrate-state` work as before; `migrate-state` writes the anchor.
 
@@ -421,9 +431,9 @@ The relay is not authenticated to the client and the client is not authenticated
 
 ## Not done
 
-- No IANA-assigned post-quantum code point and no final `openmls` release: the suites use `openmls` 0.10.0-rc.1's provisional `0x004F` and `0x0051`. The default suite's MLS signatures are Ed25519, and in-protocol post-quantum authentication (`mldsa65`) is pure ML-DSA, opt-in, and limited to about 8 members. Post-quantum member authentication runs above MLS, with trust on first use unless a `key_id` is pinned, and under the Ed25519 suites does not stop an insider who can forge Ed25519. No path reads a group made by the earlier client. No OS keyring, hardware-backed, or interactive passphrase source, and no detection of a rolled-back state file.
-- One group per state directory. No petname book, no quarantined-reader pipe, and no export to a signed Tier 2 artifact, which the design note lists for the CLI.
+- No IANA-assigned post-quantum code point and no final `openmls` release: the suites use `openmls` 0.10.0-rc.1's provisional `0x004F` and `0x0051`. The default suite's MLS signatures are Ed25519, and in-protocol post-quantum authentication (`mldsa65`) is pure ML-DSA, opt-in, and limited to about 8 members. Post-quantum member authentication runs above MLS, with trust on first use unless a `key_id` is pinned, and under the Ed25519 suites does not stop an insider who can forge Ed25519. No path reads a group made by the earlier client.
+- No TPM or other hardware-backed monotonic rollback counter (OS keyring anchors close the same-filesystem snapshot gap where a keyring daemon is available, and `--insecure-plaintext-state` stays unanchored by design). No interactive terminal passphrase prompt.
+- One group per state directory.
 - No authentication between client and relay, and no automatic comparison of safety numbers.
-- No `mls-rs` differential check and no outside implementation. The MLS working group's RFC 9420 passive-client vectors for suite `0x0001` are fetched at test time from a pinned upstream commit and checked by SHA-256, not redistributed (the upstream repository states no license). They run against the `openmls` and `libcrux` stack the CLI is built on, and the CLI's own join path refuses them for stated reasons (see the [design note](ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md)). That is conformance evidence against working group test data, not interoperability with another implementation.
-- Rollback detection is local and file-based: it does not detect state and anchor put back together, and there is no OS keyring, TPM, or other hardware-backed anchor ([Rollback detection](#rollback-detection)).
+- Differential cross-library testing covers RFC 9420 classical suite `0x0001` only (`tests/mls_rs_differential.rs` verifies bidirectional `openmls` <-> `mls-rs` wire interop on suite `0x0001`, plus the MLS working group's RFC 9420 passive-client vectors fetched by SHA-256 at test time). The provisional PQ suites (`0x004F` and `0x0051`) have no second implementation yet and are not interoperable.
 - Not in a release, no relay deployed, and tested on loopback only.

@@ -238,10 +238,6 @@ fn has_generation_marker(leaf: &LeafNode) -> bool {
         .contains(&ExtensionType::Unknown(DERIVATION_GENERATION_EXTENSION))
 }
 
-fn leaf_principal(leaf: &LeafNode) -> String {
-    String::from_utf8_lossy(leaf.credential().serialized_content()).into_owned()
-}
-
 /// Check every leaf and parent encryption key of a ratchet tree, and, under a suite whose key
 /// derivation changed, that every leaf comes from a client of this derivation generation.
 ///
@@ -252,10 +248,22 @@ fn check_tree(
     suite: Suite,
     key_error: fn(String) -> ClientError,
 ) -> Result<(), ClientError> {
+    let mut seen_principals = std::collections::BTreeSet::new();
     for leaf in tree.leaves() {
         check_hpke_key(&serialized(leaf).map_err(key_error)?, suite, "leaf").map_err(key_error)?;
+        let credential_bytes = leaf.credential().serialized_content();
+        let principal = std::str::from_utf8(credential_bytes)
+            .map_err(|_| key_error("leaf credential is not UTF-8".to_owned()))?;
+        if validate_principal(principal).is_err() {
+            return Err(key_error("leaf credential principal is invalid".to_owned()));
+        }
+        if !seen_principals.insert(principal) {
+            return Err(key_error(
+                "ratchet tree contains duplicate principal".to_owned(),
+            ));
+        }
         if suite.derivation_changed() && !has_generation_marker(leaf) {
-            return Err(ClientError::IncompatibleMember(leaf_principal(leaf)));
+            return Err(ClientError::IncompatibleMember(principal.to_owned()));
         }
     }
     for parent in tree.parents() {
@@ -364,10 +372,21 @@ fn debug_detail(error: impl fmt::Debug) -> String {
     format!("{error:?}")
 }
 
-/// Check a relay `principal_id`: 1 to 128 ASCII bytes of `[A-Za-z0-9._:@#-]`.
+/// Check a relay `group_id`: 1 to 128 ASCII bytes of `[A-Za-z0-9._:-]`, excluding `.` and `..`.
+pub fn is_valid_group_id(group_id: &str) -> bool {
+    !group_id.is_empty()
+        && group_id.len() <= 128
+        && !matches!(group_id, "." | "..")
+        && group_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':'))
+}
+
+/// Check a relay `principal_id`: 1 to 128 ASCII bytes of `[A-Za-z0-9._:@#-]`, excluding `.` and `..`.
 pub fn validate_principal(principal: &str) -> Result<(), ClientError> {
     let valid = !principal.is_empty()
         && principal.len() <= 128
+        && !matches!(principal, "." | "..")
         && principal.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':' | b'@' | b'#')
         });
@@ -738,6 +757,11 @@ impl Member {
             .map(|group| String::from_utf8_lossy(group.group_id().as_slice()).into_owned())
     }
 
+    /// Raw RFC 9420 group identifier bytes for exact byte-level binding checks.
+    pub fn group_id_bytes(&self) -> Option<&[u8]> {
+        self.group.as_ref().map(|group| group.group_id().as_slice())
+    }
+
     /// Delete the held group's keys and secrets from this member's storage, active or not.
     ///
     /// The member can no longer read or send in that group. Roster membership is unchanged: only a
@@ -974,8 +998,18 @@ impl Member {
         principal: &str,
         key_package: &[u8],
     ) -> Result<PendingCommit, ClientError> {
+        validate_principal(principal)?;
         let suite = self.suite()?;
         let key_package = self.validate_key_package(key_package, principal, suite)?;
+        if self
+            .group()?
+            .members()
+            .any(|member| member.credential.serialized_content() == principal.as_bytes())
+        {
+            return Err(ClientError::InvalidKeyPackage(
+                "principal is already on the group roster".to_owned(),
+            ));
+        }
         self.check_own_tree()?;
         let from_epoch = self.epoch()?;
         let provider = &self.provider;
@@ -1089,14 +1123,14 @@ impl Member {
         let mut group = StagedWelcome::new_from_welcome(&self.provider, &config, welcome, None)
             .and_then(|staged| staged.into_group(&self.provider))
             .map_err(|error| ClientError::WelcomeRejected(debug_detail(error)))?;
-        // A tree with a malformed key would make this member's first Commit fail, and a leaf of
-        // the earlier derivation generation would break the group at its first path update:
-        // refuse either now, before the group is kept.
-        if let Err(error) = check_tree(
+        // A tree with a malformed key, invalid/duplicate credential, or a leaf of the earlier
+        // derivation generation must be refused now, before the group is kept.
+        let validation = check_tree(
             &group.export_ratchet_tree(),
             suite,
             ClientError::WelcomeRejected,
-        ) {
+        );
+        if let Err(error) = validation {
             group
                 .delete(self.provider.storage())
                 .map_err(|error| ClientError::State(debug_detail(error)))?;
