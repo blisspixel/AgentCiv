@@ -217,7 +217,11 @@ func safeBodySnippet(body []byte, secrets ...string) string {
 		}
 	}
 	if len(text) > maxSnippetBytes {
-		text = text[:maxSnippetBytes] + "...(truncated)"
+		cut := maxSnippetBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "...(truncated)"
 	}
 	return fmt.Sprintf("%q", text)
 }

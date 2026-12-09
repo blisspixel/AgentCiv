@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 )
 
 type mockKeyPackage struct {
@@ -961,6 +962,11 @@ func TestWave4SecurityHardening(t *testing.T) {
 	snippet := safeBodySnippet(bytes.Repeat([]byte("x"), maxSnippetBytes+50))
 	if !strings.Contains(snippet, "...(truncated)") {
 		t.Fatalf("expected truncated snippet, got %s", snippet)
+	}
+	euroBody := append(bytes.Repeat([]byte("a"), maxSnippetBytes-1), []byte("€tail")...)
+	euroSnippet := safeBodySnippet(euroBody)
+	if !utf8.ValidString(euroSnippet) {
+		t.Fatalf("multibyte truncation produced invalid UTF-8: %s", euroSnippet)
 	}
 
 	// Missing security headers on step 2+ must fail.

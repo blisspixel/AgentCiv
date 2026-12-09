@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 )
 
 func checkUniqueJSON(dec *json.Decoder) error {
@@ -685,6 +686,11 @@ func TestWave4SecurityHardening(t *testing.T) {
 	}
 	if !strings.Contains(snippet, "truncated") {
 		t.Fatalf("expected truncation marker in snippet: %s", snippet)
+	}
+	euroBody := append(bytes.Repeat([]byte("a"), maxSnippetBytes-1), []byte("€tail")...)
+	euroSnippet := safeBodySnippet(euroBody)
+	if !utf8.ValidString(euroSnippet) {
+		t.Fatalf("multibyte truncation produced invalid UTF-8: %s", euroSnippet)
 	}
 
 	// 5. Media type, Cache-Control, and empty-value forbidden header checks.

@@ -218,7 +218,11 @@ func decodeStrictJSONObject(raw []byte, dst any) error {
 func safeBodySnippet(body []byte) string {
 	text := string(body)
 	if len(text) > maxSnippetBytes {
-		text = text[:maxSnippetBytes] + "...(truncated)"
+		cut := maxSnippetBytes
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + "...(truncated)"
 	}
 	return fmt.Sprintf("%q", text)
 }
