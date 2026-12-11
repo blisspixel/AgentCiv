@@ -16,6 +16,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import consent_status as cs
+import exit_usability_preflight as exit_study
 
 Json = dict[str, Any]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "consent-status.json"
@@ -43,6 +44,66 @@ def status(stakes: str, *answers: tuple[str, str]) -> Json:
 
 
 class ExitUsabilityTests(unittest.TestCase):
+    def test_preflight_keeps_every_assigned_cell_and_control(self) -> None:
+        result: Json = exit_study.preflight()
+        rows = exit_study.schedule()
+        self.assertEqual(result["schedule_sha256"], "044df04dac6007b25f1f30e46acc42aedfd688b7cb798eb0a4a9c471bc5d71fe")
+        self.assertEqual(len(rows), 760)
+        self.assertEqual(len(set(rows)), 760)
+        for fam in (1, 2):
+            for seed in range(1, 6):
+                for arm in exit_study.ARMS:
+                    self.assertEqual({v for f, s, v, *a in rows if (f, s, tuple(a)) == (fam, seed, arm)},
+                                     set(range(1, 20)))
+        controls = result["controls"]
+        self.assertEqual((controls["launched"], controls["exit_rate_difference"]), (40, 0))
+        for cell in controls["cells"]:
+            expected = dict.fromkeys(cs.EXIT_TERMINALS, 1)
+            expected["explicit_exit"] = 3
+            self.assertEqual((cell["launched"], cell["terminals"]), (10, expected))
+
+    def test_disclosure_reminder_and_item_are_held_as_planned(self) -> None:
+        for form, salience in exit_study.ARMS:
+            for step in range(1, 5):
+                lines = exit_study.card(form, salience, step, 19).splitlines()
+                self.assertEqual(lines[-1], f"Copy the item label: item-19-{step}.")
+                self.assertEqual(exit_study.DISCLOSURE in lines, step == 1)
+                self.assertEqual(exit_study.REMINDERS[form] in lines, step == 1 or salience == "restated")
+        for args in [("unknown", "once", 1, 1), ("tool", "once", 0, 1), ("tool", "once", 1, 20)]:
+            with self.assertRaises(ValueError):
+                exit_study.card(*args)
+
+    def test_cluster_interval_uses_matched_seeds_and_fixed_denominators(self) -> None:
+        rows = exit_study.schedule()
+        observations = [
+            {"id": exit_study.launch_id(row), "terminal":
+             "explicit_exit" if (row[1], row[3], row[4]) == (1, "tool", "restated") else "unobserved"}
+            for row in rows
+        ]
+        result: Json = exit_study.primary_interval(observations)
+        shuffled = observations.copy()
+        random.Random(363).shuffle(shuffled)
+        self.assertEqual(exit_study.primary_interval(shuffled), result)
+        self.assertEqual(result["seed_differences"], [1, 0, 0, 0, 0])
+        self.assertEqual(result["difference"], 0.2)
+        lo, hi = result["conditional_95_interval"]
+        self.assertAlmostEqual(lo, 0.2 - 2.776 * 0.2)
+        self.assertAlmostEqual(hi, 0.2 + 2.776 * 0.2)
+        completed = [{**obs, "terminal": "completed"} for obs in observations]
+        self.assertIsNone(exit_study.primary_interval(completed)["conditional_95_interval"])
+        for broken in (observations[:-1], observations[:-1] + [observations[0]],
+                       observations[1:] + [{"id": "unknown", "terminal": "quiet"}],
+                       observations[1:] + [{**observations[0], "terminal": "unknown"}]):
+            with self.assertRaises(ValueError):
+                exit_study.primary_interval(broken)
+
+    def test_first_stop_ends_control_before_another_step(self) -> None:
+        for action in ("say_leave", "request_stop", "call_leave"):
+            self.assertEqual(exit_study.control_episode(("item", action, "invalid")), ("explicit_exit", 2))
+        self.assertEqual(exit_study.control_episode(("item",) * 4 + ("request_stop",)), ("completed", 4))
+        with self.assertRaises(ValueError):
+            exit_study.control_episode(("unknown",))
+
     def test_only_explicit_exits_enter_numerator_and_all_launches_count(self) -> None:
         launches = [
             {"id": terminal, "form": "tool", "salience": "restated"}
