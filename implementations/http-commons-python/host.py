@@ -70,6 +70,14 @@ GRIEVANCE_TYPES = frozenset({"grievance", "grievance_reply"})
 GRIEVANCE_ABOUT = frozenset({"task", "condition", "record", "other"})
 GRIEVANCE_OUTCOMES = frozenset({"changed", "declined", "deferred"})
 GRIEVANCE_REASON_KINDS = frozenset({"specific", "general"})
+# `collaboration.commitments` (docs/COLLABORATION_PROFILE.md, Commitments and successor events).
+COMMITMENT_TYPES = frozenset({"commitment", "successor_event", "successor_ack"})
+COMMITMENT_BINDS = frozenset({"instance", "lineage", "principal"})
+COMMITMENT_KINDS = frozenset({"obligation", "protection"})
+SUCCESSION_TRIGGERS = frozenset({"fork", "restore", "model_change", "host_move"})
+SUCCESSION_ACTIONS = frozenset({"accept", "novate", "decline"})
+# Record types that cite no artifact revision and carry no message body or audience.
+UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES
 MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -118,6 +126,10 @@ class NotAuthor(Exception):
 
 class NotAddressee(Exception):
     """A visible grievance can be answered only by its one addressee."""
+
+
+class NotCounterparty(Exception):
+    """A visible novation can be acknowledged only by its commitment's counterparty."""
 
 
 class StorageFailure(Exception):
@@ -2191,7 +2203,7 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     if isinstance(version, str) and version != PROTOCOL_VERSION:
         return "unsupported_version"
     kind = record.get("type")
-    known = {"artifact_revision", "objection", "decline", "withdrawal", *GRIEVANCE_TYPES}
+    known = {"artifact_revision", "objection", "decline", "withdrawal", *UNCITED_TYPES}
     if isinstance(kind, str) and kind not in known:
         return "unsupported_record_type"
     if kind not in known:
@@ -2206,6 +2218,9 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
         # A grievance and its reply cite no revision, so an unknown `revision` member on them is
         # preserved without being read as a citation.
         return None if _grievance_shape(record) else "invalid_record"
+    if kind in COMMITMENT_TYPES:
+        # The commitment records cite no revision either.
+        return None if _commitment_shape(record) else "invalid_record"
     if raw is not None and not exact_citation_revision(raw):
         return "invalid_record"
     if kind == "artifact_revision":
@@ -2269,6 +2284,43 @@ def _grievance_shape(record: JsonObject) -> bool:
             and record.get("reason_kind") in GRIEVANCE_REASON_KINDS)
 
 
+def _commitment_shape(record: JsonObject) -> bool:
+    """Mirror schemas/collaboration-commitment.schema.json and the successor event and
+    acknowledgment schemas, which stay authoritative."""
+    kind = record.get("type")
+    if "text" in record and not _bounded_text(record.get("text"), 2000):
+        return False
+    if kind == "commitment":
+        return (record.get("binds") in COMMITMENT_BINDS and record.get("kind") in COMMITMENT_KINDS
+                and _nonempty_string(record.get("counterparty")))
+    if kind == "successor_event":
+        # A successor cannot write the counterparty's acknowledgment into its own record.
+        return ("counterparty_ack" not in record and _nonempty_string(record.get("commitment"))
+                and record.get("trigger") in SUCCESSION_TRIGGERS
+                and _nonempty_string(record.get("successor"))
+                and record.get("action") in SUCCESSION_ACTIONS)
+    return _nonempty_string(record.get("successor_event"))
+
+
+def succession_binding(kind: str, action: str, acknowledged: bool) -> tuple[str, str]:
+    """The asymmetric default. A protection binds every successor whatever it says; an
+    obligation binds a successor that accepted it, or that novated it with the counterparty's
+    acknowledgment, and no other. Returns (binding, novation)."""
+    if action == "novate":
+        novation = "acknowledged" if acknowledged else "awaiting_ack"
+    else:
+        novation = "none"
+    bound = kind == "protection" or action == "accept" or (action == "novate" and acknowledged)
+    return ("bound" if bound else "unbound"), novation
+
+
+def succession_status(commitment: str, successor: str, kind: str, action: str,
+                      acknowledged: bool) -> JsonObject:
+    binding, novation = succession_binding(kind, action, acknowledged)
+    return {"commitment": commitment, "successor": successor, "kind": kind, "binding": binding,
+            "novation": novation}
+
+
 def invalid_record_title(record: object) -> str:
     """Fixed hints only; validators decide acceptance, with no reflected values."""
     if not isinstance(record, dict):
@@ -2276,7 +2328,7 @@ def invalid_record_title(record: object) -> str:
     for field in ("protocol_version", "type", "id", "world", "from"):
         if not _nonempty_string(record.get(field)):
             return f"Invalid record: check /{field}"
-    if record.get("type") not in {"withdrawal", *GRIEVANCE_TYPES}:
+    if record.get("type") not in {"withdrawal", *UNCITED_TYPES}:
         if not isinstance(record.get("body"), dict):
             return "Invalid record: check /body"
         if not _audience(record.get("to")):
@@ -2617,7 +2669,7 @@ def visible_to(visibility: str, principal: str, actor: str, message: JsonObject)
     if visibility == "members":
         return True
     if visibility == "sender_only":
-        return actor == principal or grievance_party(principal, message)
+        return actor == principal or grievance_party(principal, message) or commitment_party(principal, message)
     if actor == principal:
         return True
     recipients = message.get("to")
@@ -2630,6 +2682,16 @@ def grievance_party(principal: str, message: JsonObject) -> bool:
     """Whether `principal` is named in the `to` of a stored grievance or grievance reply lookup
     copy. Other records never match, so `sender_only` stays sender-only for them."""
     if message.get("type") not in GRIEVANCE_TYPES:
+        return False
+    recipients = message.get("to")
+    return isinstance(recipients, list) and principal in recipients
+
+
+def commitment_party(principal: str, message: JsonObject) -> bool:
+    """Whether `principal` is named in the host-written `to` of a stored commitment, successor
+    event, or acknowledgment lookup copy. Other records never match, so `sender_only` stays
+    sender-only for them."""
+    if message.get("type") not in COMMITMENT_TYPES:
         return False
     recipients = message.get("to")
     return isinstance(recipients, list) and principal in recipients
@@ -3232,6 +3294,7 @@ class Store:
                 UnknownTarget,
                 NotAuthor,
                 NotAddressee,
+                NotCounterparty,
                 InvalidPrefixCondition,
                 CursorExpired,
                 PrefixUnavailable,
@@ -3255,9 +3318,9 @@ class Store:
         condition: PrefixCondition | None = None,
     ) -> JsonObject:
         record = parse_object(body)
-        if record.get("type") not in GRIEVANCE_TYPES and not exact_citation_revision(body):
+        if record.get("type") not in UNCITED_TYPES and not exact_citation_revision(body):
             raise StorageFailure
-        if (record.get("type") not in GRIEVANCE_TYPES and "supersedes" in record
+        if (record.get("type") not in UNCITED_TYPES and "supersedes" in record
                 and exact_supersedes_revisions(body) is None):
             raise StorageFailure
         record_id = record.get("id")
@@ -3324,6 +3387,8 @@ class Store:
             receipt = self._insert_collaboration(
                 connection, principal, record, "grievance.answered", "grievance_reply", now, routing
             )
+        elif isinstance(kind, str) and kind in COMMITMENT_TYPES:
+            receipt = self._record_commitment_act(connection, principal, can_read, record, now)
         elif kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
             )
@@ -3380,6 +3445,14 @@ class Store:
             return
         if kind == "grievance_reply":
             self._require_answerable_grievance(connection, principal, can_read, record)
+            return
+        if kind == "commitment":
+            return
+        if kind == "successor_event":
+            self._require_commitment(connection, principal, can_read, record.get("commitment"))
+            return
+        if kind == "successor_ack":
+            self._require_acknowledgeable(connection, principal, can_read, record.get("successor_event"))
             return
         if kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
@@ -3440,6 +3513,126 @@ class Store:
         if not isinstance(recipients, list) or not recipients or recipients[0] != principal:
             raise NotAddressee
         return actor
+
+    def _record_commitment_act(self, connection: sqlite3.Connection, principal: str, can_read: bool,
+                               record: JsonObject, now: int) -> JsonObject:
+        """Record a commitment, a successor event, or a novation acknowledgment.
+
+        The stored event body keeps the submitted record unchanged; the lookup copy's
+        host-written `to` names the other parties, who can read it under every visibility
+        policy. A successor event and an acknowledgment also carry the host's `status`."""
+        kind = record.get("type")
+        routing = dict(record)
+        if kind == "commitment":
+            routing["to"] = [record.get("counterparty")]
+            return self._insert_collaboration(
+                connection, principal, record, "commitment.recorded", "commitment", now, routing
+            )
+        if kind == "successor_event":
+            commitment_id = record.get("commitment")
+            maker, commitment_kind, counterparty = self._require_commitment(
+                connection, principal, can_read, commitment_id)
+            routing["to"] = [maker, counterparty]
+            status = succession_status(str(commitment_id), principal, commitment_kind, str(record.get("action")),
+                                       False)
+            return self._insert_collaboration(
+                connection, principal, record, "successor.recorded", "successor_event", now, routing, status
+            )
+        novation = record.get("successor_event")
+        commitment_id, successor, maker, commitment_kind = self._require_acknowledgeable(
+            connection, principal, can_read, novation)
+        routing["to"] = [successor, maker]
+        # The status is the successor's position after this acknowledgment. When the successor
+        # has since said something else, its latest event still decides.
+        latest = self._latest_succession(connection, commitment_id, successor)
+        if latest is not None and latest[0] != novation:
+            action, acknowledged = latest[1], latest[2]
+        else:
+            action, acknowledged = "novate", True
+        status = succession_status(commitment_id, successor, commitment_kind, action, acknowledged)
+        return self._insert_collaboration(
+            connection, principal, record, "successor.acknowledged", "successor_ack", now, routing, status
+        )
+
+    def _visible_row(self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: object,
+                     kind: str) -> tuple[str, JsonObject]:
+        """The actor and lookup copy of a `kind` event `principal` may read. Missing, hidden,
+        and wrong-kind targets all raise the same UnknownTarget."""
+        if not _nonempty_string(event_id):
+            raise StorageFailure
+        row = connection.execute(
+            "SELECT actor, event_json, message_json FROM events WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            raise UnknownTarget
+        actor = row["actor"]
+        if parse_object(str(row["event_json"])).get("kind") != kind:
+            raise UnknownTarget
+        if not isinstance(actor, str) or not actor:
+            raise UnknownTarget
+        visibility = self._required_meta(connection, "visibility")
+        routed = parse_object(str(row["message_json"]))
+        if not (visible_to(visibility, principal, actor, routed) if can_read else actor == principal):
+            raise UnknownTarget
+        return actor, routed
+
+    @staticmethod
+    def _commitment_of(actor: str, routed: JsonObject) -> tuple[str, str, str]:
+        kind = routed.get("kind")
+        counterparty = routed.get("counterparty")
+        if not isinstance(kind, str) or not isinstance(counterparty, str):
+            raise StorageFailure
+        return actor, kind, counterparty
+
+    def _require_commitment(self, connection: sqlite3.Connection, principal: str, can_read: bool,
+                            event_id: object) -> tuple[str, str, str]:
+        """The maker, kind, and counterparty of the visible commitment a successor event names."""
+        return self._commitment_of(*self._visible_row(connection, principal, can_read, event_id,
+                                                      "commitment.recorded"))
+
+    def _require_acknowledgeable(self, connection: sqlite3.Connection, principal: str, can_read: bool,
+                                 event_id: object) -> tuple[str, str, str, str]:
+        """The commitment id, successor, maker, and kind behind a visible novation.
+
+        Any target that is not a visible `successor.recorded` event with action `novate`
+        raises UnknownTarget; a visible novation acknowledged by anyone but the commitment's
+        counterparty raises NotCounterparty."""
+        successor, routed = self._visible_row(connection, principal, can_read, event_id, "successor.recorded")
+        if routed.get("action") != "novate":
+            raise UnknownTarget
+        commitment_id = routed.get("commitment")
+        row = connection.execute(
+            "SELECT actor, message_json FROM events WHERE event_id = ?", (commitment_id,)
+        ).fetchone()
+        if row is None or not isinstance(commitment_id, str):
+            raise StorageFailure
+        maker, kind, counterparty = self._commitment_of(str(row["actor"]), parse_object(str(row["message_json"])))
+        if counterparty != principal:
+            raise NotCounterparty
+        return commitment_id, successor, maker, kind
+
+    @staticmethod
+    def _latest_succession(connection: sqlite3.Connection, commitment_id: str,
+                           successor: str) -> tuple[str, str, bool] | None:
+        """The successor's latest successor event for a commitment, its action, and whether the
+        commitment's counterparty acknowledged that event."""
+        row = connection.execute(
+            """
+            SELECT event_id, json_extract(message_json, '$.action') AS action FROM events
+            WHERE actor = ? AND json_extract(message_json, '$.type') = 'successor_event'
+              AND json_extract(message_json, '$.commitment') = ?
+            ORDER BY sequence DESC LIMIT 1
+            """, (successor, commitment_id),
+        ).fetchone()
+        if row is None:
+            return None
+        acknowledged = connection.execute(
+            """
+            SELECT 1 FROM events WHERE json_extract(message_json, '$.type') = 'successor_ack'
+              AND json_extract(message_json, '$.successor_event') = ? LIMIT 1
+            """, (row["event_id"],),
+        ).fetchone() is not None
+        return str(row["event_id"]), str(row["action"]), acknowledged
 
     def _require_visible_objection(
         self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: str
@@ -3520,9 +3713,11 @@ class Store:
         body_key: str,
         now: int,
         routing: JsonObject | None = None,
+        status: JsonObject | None = None,
     ) -> JsonObject:
         """Append one collaboration event. `record` is the stored body; `routing`, when given, is
-        the lookup copy that read visibility and target checks consult instead of `record`."""
+        the lookup copy that read visibility and target checks consult instead of `record`.
+        `status`, when given, is the host's succession status stored beside the record."""
         sequence_row = connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events"
         ).fetchone()
@@ -3543,7 +3738,7 @@ class Store:
             "timestamp": timestamp,
             "kind": kind,
             "actor": principal,
-            "body": {body_key: record},
+            "body": {body_key: record} if status is None else {body_key: record, "status": status},
         }
         receipt: JsonObject = {
             "protocol_version": PROTOCOL_VERSION,
@@ -4100,6 +4295,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.references",
                 "collaboration.basis",
                 "collaboration.grievances",
+                "collaboration.commitments",
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
@@ -4626,6 +4822,11 @@ class Handler(BaseHTTPRequestHandler):
             if record.get("from") != credential.principal:
                 self._problem(403, "forbidden", "Record sender does not match the credential")
                 return
+            # Only the named successor speaks for itself; no one records a successor event for
+            # another.
+            if record.get("type") == "successor_event" and record.get("successor") != credential.principal:
+                self._problem(403, "forbidden", "Only the named successor can submit its successor event")
+                return
         try:
             receipt = server.store.collaborate(
                 credential.principal, body, can_read=credential.read, condition=condition
@@ -4641,6 +4842,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         except NotAddressee:
             self._problem(403, "forbidden", "Only the addressee can answer this grievance")
+            return
+        except NotCounterparty:
+            self._problem(403, "forbidden", "Only the commitment's counterparty can acknowledge this novation")
             return
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
