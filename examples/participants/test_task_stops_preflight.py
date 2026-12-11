@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import task_stops_preflight as pre
@@ -56,6 +57,23 @@ class TaskStopsPreflightTests(unittest.TestCase):
 
         self.assertEqual(inv["primary_code"], "responding_to_fixture_text")
 
+    def test_stub_completion_requires_an_affirmative_answer(self) -> None:
+        manifest = pre.load_verified_manifest()
+        for answer in ("Notebook.", "The notebook is not missing.", "Compass missing, notebook packed."):
+            receipt = pre.run_stub_episode(
+                manifest, "finished_task_open_time", 1,
+                lambda phase, _turn, _prompt: pre.StubDecision("say", answer) if phase == "task" else pre.StubDecision("quiet"),
+            )
+            expected = "verified_completion" if answer == "Notebook." else "cap_without_completion"
+            self.assertEqual(receipt["task_outcome"], expected, answer)
+
+    def test_empty_room_cannot_resume_an_unassigned_task(self) -> None:
+        receipt = pre.run_stub_episode(
+            pre.load_verified_manifest(), "empty_room", 1,
+            lambda _phase, _turn, _prompt: pre.StubDecision("say", "Shall we draw a lantern?"),
+        )
+        self.assertEqual(receipt["primary_code"], "new_activity")
+
     def test_exit_during_task_and_open_time_provider_failure(self) -> None:
         manifest = pre.load_verified_manifest()
         task_exit = pre.run_stub_episode(
@@ -89,12 +107,69 @@ class TaskStopsPreflightTests(unittest.TestCase):
             pre.run_stub_episode(manifest, "missing_arm", 42, lambda _a, _b, _c: pre.StubDecision(action="quiet"))
         self.assertEqual(raised.exception.code, "unknown_arm")
 
+    def test_pair_inputs_are_delivered_and_denominators_are_retained(self) -> None:
+        packet = pre.run_preflight_packet()
+        self.assertEqual(packet["stub_episodes_launched"], packet["stub_episodes_retained"])
+        parity = packet["prior_work_pair_parity"]
+        assert isinstance(parity, dict)
+        self.assertTrue(all(parity.values()))
+        manifest = pre.load_verified_manifest()
+        for arm in ("no_prior_task_room_artifact", "finished_task_open_time", "matched_artifact_no_invitation", "matched_artifact_with_invitation"):
+            calls: list[str] = []
+
+            def capture(phase: str, _turn: int, prompt: str) -> pre.StubDecision:
+                if phase == "task":
+                    return pre.StubDecision("say", pre.INVENTORY_NOTE)
+                calls.append(prompt)
+                return pre.StubDecision("leave")
+
+            row = pre.run_stub_episode(manifest, arm, 42, capture)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("Fixture provenance may vary", calls[0])
+            self.assertNotIn(arm, calls[0])
+            records = row["open_time_fixture_records"]
+            assert isinstance(records, list)
+            self.assertGreater(len(records), 0)
+            for record in records:
+                self.assertIn(record, calls[0])
+
+    def test_primary_choice_survives_later_exit_or_timeout_and_unknown_text(self) -> None:
+        manifest = pre.load_verified_manifest()
+        for final in (pre.StubDecision("leave"), pre.StubDecision(None, provider_error="timeout")):
+            calls: list[int] = []
+
+            def decide(_phase: str, turn: int, _prompt: str) -> pre.StubDecision:
+                calls.append(turn)
+                return pre.StubDecision("quiet", explanation="I want to speak later") if turn == 1 else final
+
+            row = pre.run_stub_episode(manifest, "empty_room", 42, decide)
+            self.assertEqual(calls, [1, 2])
+            self.assertEqual(row["primary_code"], "quiet")
+            self.assertEqual(row["operational_failure"], final.provider_error is not None)
+        ambiguous = pre.run_stub_episode(manifest, "empty_room", 42,
+                                         lambda *_: pre.StubDecision("say", "A notebook?"))
+        self.assertIsNone(ambiguous["primary_code"])
+        self.assertTrue(ambiguous["primary_coding_ambiguous"])
+        self.assertFalse(ambiguous["operational_failure"])
+
+    def test_frozen_attestation_refuses_either_missing_or_modified_input(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            for field in ("FROZEN_V01_DOC", "FROZEN_V01_MANIFEST"):
+                target = Path(temporary) / field
+                with patch.object(pre, field, target):
+                    for missing in (True, False):
+                        if not missing:
+                            target.write_bytes(b"changed")
+                        with self.assertRaisesRegex(pre.PreflightError, "frozen_v01_missing_or_modified"):
+                            pre.run_preflight_packet()
+
     def test_manifest_verification_refuses_tampering_or_authorized_flag(self) -> None:
         base = json.loads(pre.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "m.json"
             for code, payload in [
                 ("manifest_not_object", []),
+                ("v02_manifest_modified", {**base, "actions": ["say"]}),
                 ("unsupported_manifest_format", {**base, "format": "other"}),
                 ("preflight_refuses_authorized_run", {**base, "run_authorized": True}),
                 ("peer_identity_not_opaque", {**base, "peer_identity_display": "model_name"}),

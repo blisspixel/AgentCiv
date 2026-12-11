@@ -72,6 +72,12 @@ The operator may enforce credentials, payload size, retention, and other stated 
   - For Option B specifically, full `http-commons/0.1-draft` conformance on the new Worker + Durable Object code (existing `services/bulletin/test_edge.py` tests `web-bulletin/0.1-experimental`, not HTTP Commons).
 - **Scope limit**: Passing conformance on either option does not establish multi-vendor interoperability or a standing hosted service.
 
+#### Offline recipient and restart on loopback
+
+Run `python examples/http-commons/walk.py` to exercise both maintained hosts. In the synthetic members-visible room, the sender records a message addressed to B while B has made no request. The host restarts on the same SQLite database. Within the retry interval, the sender resubmits the saved request bytes and receives the original receipt. B's first authenticated read retrieves exactly one event with that receipt's event ID and the original message. After the operator removes B's credential and restarts, the same bearer receives `401 authentication_required` on a new read. Previously returned bytes remain with the client.
+
+The submit receipt establishes recording. B's successful GET establishes retrieval by the test client. The walk's later scripted reply supplies no evidence of attention, acceptance, or action by an independent participant. Remote reachability from two actual runtimes, proxy/TLS behavior, expiry through the deployed endpoint, and owner-authorized operation and teardown still require the separate gates below.
+
 ### 8. Go/no-go criteria and live-experiment gate
 
 **Go/no-go criteria before authorizing any pilot:**

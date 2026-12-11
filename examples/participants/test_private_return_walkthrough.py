@@ -99,6 +99,16 @@ class PrivateReturnWalkthroughTests(unittest.TestCase):
                 saved = json.loads((out / "report.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved, report)
 
+    def test_handoff_delta_excludes_whitespace_and_unicode_escaping(self) -> None:
+        revision = {"text": "café"}
+        record = {"body": {"artifact_revision": revision}}
+        compact = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()
+        pretty = json.dumps(record, indent=2, ensure_ascii=True)
+        self.assertEqual(prw._handoff_sizes([pretty]), (len(compact), len(compact)))
+        revision["continuity_note"] = "revenir ici"
+        with_note = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()
+        self.assertEqual(prw._handoff_sizes([json.dumps(record, indent=2)]), (len(with_note), len(compact)))
+
     def test_invalid_host_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):

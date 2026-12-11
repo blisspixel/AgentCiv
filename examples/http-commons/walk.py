@@ -731,6 +731,28 @@ def walk_one(label: str, argv_for: Callable[[Path], list[str]], curl_bin: str, d
         if retry.get("event_id") != event_id or retry.get("sequence") != sequence:
             raise WalkFailure(f"{label} retry minted a new event")
 
+        # B has made no request. Reopen the same SQLite database and submit the saved bytes.
+        stop_host(process)
+        process = start_host(argv_for(config))
+        origin = wait_until_ready(process)
+        status, headers, body = curl(curl_bin, directory, [
+            "-H", "Content-Type: application/json",
+            "-H", "Authorization: Bearer walk-token-a",
+            "--data-binary", f"@{task}", f"{origin}/submit",
+        ])
+        replay = expect(status, headers, body, 200, None)
+        if replay != receipt:
+            raise WalkFailure(f"{label} restart changed the exact retry receipt")
+        status, headers, body = curl(curl_bin, directory, [
+            "-H", "Authorization: Bearer walk-token-b", f"{origin}/events",
+        ])
+        returned_page = expect(status, headers, body, 200, None)
+        returned = events_of(returned_page)
+        if (returned_page.get("has_more") is not False or len(returned) != 1
+                or submission_in(returned[0]) != (event_id, "message.recorded", TASK_ID)
+                or message_in(returned[0]) != task_record):
+            raise WalkFailure(f"{label} returning recipient did not retrieve the single saved message")
+
         conflict_path = directory / "conflict.json"
         conflict = dict(task_record)
         conflict["body"] = {"text": "different bytes"}
@@ -901,6 +923,21 @@ def walk_one(label: str, argv_for: Callable[[Path], list[str]], curl_bin: str, d
             raise WalkFailure(f"{label} sender_only still showed another principal's record")
     finally:
         stop_host(narrowed)
+
+    grants = stored.get("credentials")
+    if not isinstance(grants, list):
+        raise WalkFailure("host config omitted credentials")
+    stored["credentials"] = [grant for grant in grants if grant["principal"] != "agent:walk-b"]
+    config.write_text(json.dumps(stored), encoding="utf-8")
+    revoked = start_host(argv_for(config))
+    try:
+        origin = wait_until_ready(revoked)
+        status, headers, body = curl(curl_bin, directory, [
+            "-H", "Authorization: Bearer walk-token-b", f"{origin}/events",
+        ])
+        expect(status, headers, body, 401, "authentication_required")
+    finally:
+        stop_host(revoked)
     print(f"passed {label}")
 
 

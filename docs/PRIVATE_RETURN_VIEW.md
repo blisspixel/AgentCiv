@@ -205,3 +205,5 @@ The walkthrough verifies on synthetic fixtures that:
   are emitted with `subjective_continuity: "unresolved"` and
   `original_intent_when_absent: "unknown"`. Any live low-pressure local visit
   remains separately owner-authorized (`run_authorized: false`).
+
+The byte comparison renders both versions of each synthetic event as compact UTF-8 JSON. The only removed field is the shared revision's `continuity_note`. Differences in whitespace or Unicode escaping therefore contribute zero to the reported delta. This measures a storage difference; a matched token-budget comparison of reader choices remains open.

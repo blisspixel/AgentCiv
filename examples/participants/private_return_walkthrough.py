@@ -114,6 +114,21 @@ def _scan_files_for_forbidden(paths: list[Path], forbidden: list[str]) -> list[s
     return sorted(set(hits))
 
 
+def _handoff_sizes(records: list[str]) -> tuple[int, int]:
+    """Compare two compact UTF-8 renderings of otherwise identical events."""
+    with_note = without_note = 0
+    for raw in records:
+        event = json.loads(raw)
+        encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with_note += len(encoded)
+        revision = event["body"].get("artifact_revision")
+        if isinstance(revision, dict) and "continuity_note" in revision:
+            del revision["continuity_note"]
+            encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        without_note += len(encoded)
+    return with_note, without_note
+
+
 def _require(condition: bool, code: str) -> None:
     if not condition:
         raise ValueError(code)
@@ -560,14 +575,7 @@ def run_walkthrough(
 
         # Measure observable history byte budget with vs without participant-selected handoff continuity_note.
         records_raw = [str(r) for r in snapshot["records"]]
-        bytes_with_handoff = sum(len(r.encode("utf-8")) for r in records_raw)
-        records_without_note: list[str] = []
-        for r in records_raw:
-            ev = json.loads(r)
-            if isinstance(ev.get("body"), dict) and isinstance(ev["body"].get("artifact_revision"), dict):
-                ev["body"]["artifact_revision"].pop("continuity_note", None)
-            records_without_note.append(json.dumps(ev, separators=(",", ":")))
-        bytes_without_handoff = sum(len(r.encode("utf-8")) for r in records_without_note)
+        bytes_with_handoff, bytes_without_handoff = _handoff_sizes(records_raw)
 
         # Verify sentinel leak scan across room state, archive exports, fork state, runtime DB, and unrelated view.
         forbidden_leaks = _scan_files_for_forbidden(
