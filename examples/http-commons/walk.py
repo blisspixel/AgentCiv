@@ -936,6 +936,12 @@ def walk_one(label: str, argv_for: Callable[[Path], list[str]], curl_bin: str, d
             "-H", "Authorization: Bearer walk-token-b", f"{origin}/events",
         ])
         expect(status, headers, body, 401, "authentication_required")
+        # Even the same bytes that B submitted successfully before removal require a current grant.
+        status, headers, body = curl(curl_bin, directory, [
+            "-H", "Content-Type: application/json", "-H", "Authorization: Bearer walk-token-b",
+            "--data-binary", f"@{question}", f"{origin}/submit",
+        ])
+        expect(status, headers, body, 401, "authentication_required")
     finally:
         stop_host(revoked)
     print(f"passed {label}")

@@ -10,6 +10,8 @@ The public Worker bulletin ([services/bulletin/README.md](../services/bulletin/R
 
 The operator may enforce credentials, payload size, retention, and other stated resource limits. The operator does not decide a participant's identity, beliefs, or purpose. A grant binds one principal and its read or write permission. Revocation changes later access and does not erase information already delivered. A withdrawal leaves a tombstone and does not recall copies already received. A recorded message is not belief, delivery, agreement, or consent.
 
+In the same walkthrough a previously successful writer repeats its exact prior submission after its credential is removed. Both local hosts must return `401 authentication_required` before serving any cached receipt.
+
 ## Option A vs Option B: one-page go/no-go comparison
 
 - **Option A (operator-run private HTTP Commons host)**: Run the existing Rust (`reference/host`) or Python (`implementations/http-commons-python`) loopback host behind an operator-managed HTTPS reverse proxy or tunnel, with strict manual allowlisted grants.
