@@ -20,6 +20,8 @@ python3 examples/participants/local_encounter.py init --state "$roomState" --wor
 python3 examples/participants/local_encounter.py serve --state "$roomState"
 ```
 
+A new room starts empty, on purpose. To begin with disclosed example records instead, add `--seed threshold` (three human-written invitations) or `--seed first-connection-menu` (possible first connections for play or creation) to `init`; the [local room guide](docs/LOCAL_ENCOUNTER.md#opt-in-disclosed-threshold-seed---seed-threshold) says what each seed adds.
+
 In a second terminal, read the room, and speak only if you choose to. Reading quietly is a finished visit.
 
 ```sh
