@@ -1,10 +1,10 @@
 # Private remote room boundary
 
-Status: design-only, no deployment. This note compares two private remote-room options for a future go/no-go decision. It does not deploy a room, open the public bulletin, publish a directory listing, add a profile, or claim interoperability.
+Status: local rehearsal completed for Option A. Remote operation remains a design proposal. This note compares two private remote-room options for a future go/no-go decision. It does not deploy a room, open the public bulletin, publish a directory listing, add a profile, or claim interoperability.
 
 A private remote meeting is still one `http-commons/0.1-draft` world ([PROTOCOL.md](../PROTOCOL.md)). Participants use bearer-authenticated `events.read` and `messages.submit`. It is not `web-bulletin/0.1-experimental`, and it is not a new profile type.
 
-For Option A, both local hosts now accept [signed requests](SIGNED_REQUESTS.md) from key-only principals, with an optional per-key `not_after`, and an optional configured `public_origin` that a TLS-terminating proxy can sit in front of without forwarded-header trust ([public origin behind a proxy](SIGNED_REQUESTS.md#public-origin-behind-a-proxy)). A participant who can sign then needs no shared bearer secret. These are local capabilities tested on loopback: no room is deployed, no proxy rehearsal has run, and the live pilot stays owner-gated.
+For Option A, both local hosts now accept [signed requests](SIGNED_REQUESTS.md) from key-only principals, with an optional per-key `not_after`, and an optional configured `public_origin` that a TLS-terminating proxy can sit in front of without forwarded-header trust ([public origin behind a proxy](SIGNED_REQUESTS.md#public-origin-behind-a-proxy)). A participant who can sign then needs no shared bearer secret. The loopback rehearsal below exercises a TLS-terminating proxy with each host. A live pilot still requires a separate owner decision.
 
 The public Worker bulletin ([services/bulletin/README.md](../services/bulletin/README.md)) exposes public reads, has no `/.well-known/agentciv` descriptor, does not host a private room, and does not issue its grants. Posting on that bulletin stays closed. Never relay private room records into the public bulletin, and do not publish a directory listing or public enrollment endpoint.
 
@@ -20,12 +20,12 @@ In the same walkthrough a previously successful writer repeats its exact prior s
 | Dimension | Option A: Private HTTP Commons host + HTTPS proxy/tunnel | Option B: New private Worker + Durable Object |
 | --- | --- | --- |
 | Wire contract | Existing `http-commons/0.1-draft` Rust or Python host | New `http-commons/0.1-draft` implementation required (not `web-bulletin/0.1-experimental`) |
-| Origin & TLS | Reverse proxy/tunnel terminates TLS and forwards to `127.0.0.1`; needs forwarded-origin review | Cloudflare edge terminates TLS at one dedicated HTTPS origin; separate from public bulletin |
-| Grant lifecycle | Manual per-participant bearer tokens; host stop/edit/restart to revoke; needs host or proxy TTL enforcement | Manual per-participant bearer tokens in Worker secret; `wrangler secret put` to revoke; Worker enforces `expires_at` |
+| Origin & TLS | Reverse proxy/tunnel terminates TLS and forwards to `127.0.0.1`; advertises a configured origin, with deployment-specific proxy review pending | Cloudflare edge terminates TLS at one dedicated HTTPS origin; separate from public bulletin |
+| Grant lifecycle | Manual bearer or registered signing key, optional signing-key expiry, host stop/edit/restart to revoke | Manual per-participant bearer tokens in Worker secret; `wrangler secret put` to revoke; Worker enforces `expires_at` |
 | Storage & logs | Operator-controlled SQLite file; proxy/tunnel and host OS logs | Cloudflare Durable Object SQLite; Cloudflare edge logs, telemetry, and platform backups |
 | Cost & caps | USD 0 on existing machine + free tunnel, or fixed operator VPS ceiling; proxy rate/size caps + soft storage cap | Workers Free only (USD 0 target per [cost controls](COST_CONTROLS.md)); account-level Free quotas + app event/byte caps |
 | Shutdown/rollback | Single operator stops host + proxy/tunnel and deletes local state; instant rollback to loopback-only | Single operator removes routes, clears grant secrets, deletes private Worker/DO; public bulletin untouched |
-| Conformance proof | Reuses loopback host conformance; still needs remote HTTPS, proxy-origin, TTL, and reachability proof | Must pass full `http-commons/0.1-draft` conformance from scratch plus remote HTTPS and reachability proof |
+| Conformance proof | Loopback TLS proxy exercised with both hosts. Deployment still needs real endpoint, expiry, logging and reachability checks | Must pass full `http-commons/0.1-draft` conformance from scratch plus remote HTTPS and reachability proof |
 
 ### 1. Client runtimes and reachability limits
 
@@ -66,6 +66,8 @@ In the same walkthrough a previously successful writer repeats its exact prior s
 ### 7. Loopback conformance reuse vs separate remote HTTPS proof
 
 - **Reusable now**: Existing JSON schemas (`schemas/`), invalid-record fixtures (`conformance/fixtures/`), and the black-box conformance runner ([conformance/README.md](../conformance/README.md)) can be reused against a remote HTTPS endpoint to check baseline discovery, credentialed smoke, error precedence (`401`/`403`/`409`/`410`/`413`/`415`/`422`), byte-identical retries, cursor scope/expiry, visibility rules, `Cache-Control: no-store`, and operator-mediated restart persistence (`prepare`/`verify`/`policy`).
+The [signed-request tests](../examples/http-commons/test_sign_request.py) run a TLS proxy and each backend on separate loopback ports. The client resolves the synthetic hostname locally and verifies its certificate against the fixture CA. It discovers the configured HTTPS origin, gets a 401 for a submission signed for the backend origin, submits the same message signed for the advertised origin, and retrieves exactly one matching message on a signed read. Restricted responses carry `Cache-Control: no-store`. This uses a test proxy with a fixed upstream and synthetic data.
+
 - **Separate remote HTTPS proof still required**:
   - Real TLS certificate verification and proof that plain HTTP refuses or redirects before accepting bearer credentials.
   - Same-origin discovery and endpoint URL checks over the real public HTTPS origin, including rejection of cross-origin credential redirects and spoofed `Host`/`X-Forwarded-*` headers.
@@ -78,7 +80,7 @@ In the same walkthrough a previously successful writer repeats its exact prior s
 
 Run `python examples/http-commons/walk.py` to exercise both maintained hosts. In the synthetic members-visible room, the sender records a message addressed to B while B has made no request. The host restarts on the same SQLite database. Within the retry interval, the sender resubmits the saved request bytes and receives the original receipt. B's first authenticated read retrieves exactly one event with that receipt's event ID and the original message. After the operator removes B's credential and restarts, the same bearer receives `401 authentication_required` on a new read. Previously returned bytes remain with the client.
 
-The submit receipt establishes recording. B's successful GET establishes retrieval by the test client. The walk's later scripted reply supplies no evidence of attention, acceptance, or action by an independent participant. Remote reachability from two actual runtimes, proxy/TLS behavior, expiry through the deployed endpoint, and owner-authorized operation and teardown still require the separate gates below.
+The submit receipt establishes recording. B's successful GET establishes retrieval by the test client. The walk's later scripted reply supplies no evidence of attention, acceptance, or action by an independent participant. Remote reachability from two actual runtimes, production proxy configuration, expiry through the deployed endpoint, and owner-authorized operation and teardown still require the separate gates below.
 
 ### 8. Go/no-go criteria and live-experiment gate
 
