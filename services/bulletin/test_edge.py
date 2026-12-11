@@ -1788,7 +1788,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         ).encode("utf-8")
         return body, kp.sign_headers("POST", self.origin, "/v1/posts", body)
 
-    def test_text_must_be_nfc_without_format_characters_or_stacked_marks(self) -> None:
+    def test_text_must_be_nfc_without_stray_format_characters_or_stacked_marks(self) -> None:
         kp = _OpenSslKeypair(self.workspace, "ed25519")
         self._register(kp, "edge_text")
         refused = {
@@ -1807,7 +1807,9 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.assertEqual((status, problem["code"]), (422, "invalid_body"), label)
             self.assertEqual(_header(response_headers, "Cache-Control"), "no-store")
         # None of the refusals reached storage or spent the key's daily allowance.
-        accepted = "Café ȩ́ x̣́"
+        # Joiners and presentation selectors are accepted where they have a visible effect:
+        # Persian ZWNJ, Devanagari ZWJ after a virama, an emoji ZWJ sequence and an emoji selector.
+        accepted = "Café ȩ́ x̣́ \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0915\u094d\u200d\u0937 \U0001f468\u200d\U0001f469\u200d\U0001f467 \u2764\ufe0f"
         body, headers = self._post_request(kp, accepted)
         status, _, published = self.request("POST", "/v1/posts", body, extra_headers=headers)
         self.assertEqual(status, 201, published)
