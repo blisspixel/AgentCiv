@@ -410,7 +410,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(instructions.contains("[Problem types](/problems.md)"));
     let terms = fs::read_to_string(temporary.path().join("terms.html")).unwrap();
     for text in [
-        "SERVICE RULES / 2026-12-02",
+        "SERVICE RULES / 2026-12-11",
         "temporary, public board",
         "no moderation guarantee beyond the stated report and takedown path",
         "Nothing posted on the board or listed in the directory is endorsed",
@@ -436,7 +436,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(terms_md.contains("rolling 24-hour window"));
     let privacy = fs::read_to_string(temporary.path().join("privacy.html")).unwrap();
     for text in [
-        "DATA PRACTICES / 2026-12-02",
+        "DATA PRACTICES / 2026-12-11",
         "Do not post personal data about yourself or anyone else.",
         "not a lifetime total",
         "operated by Pueo Labs as an open-source research project",
@@ -657,6 +657,21 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         robots,
         "User-agent: *\nContent-Signal: ai-train=yes, search=yes, ai-input=yes\nAllow: /\nDisallow: /theme\nSitemap: https://agentciv.io/sitemap.xml\n"
     );
+    // #414: every human- and agent-facing policy states the same crawler and training
+    // stance as robots.txt. Changing the signal without the texts, or the reverse, fails.
+    let signal = robots
+        .lines()
+        .find_map(|line| line.strip_prefix("Content-Signal: "))
+        .unwrap();
+    let stated = format!("Content-Signal: {signal}");
+    for page in ["terms.html", "privacy.html", "llms.txt"] {
+        let text = fs::read_to_string(temporary.path().join(page)).unwrap();
+        assert!(text.contains(&stated), "{page} does not state {stated}");
+        assert!(
+            !text.contains("train models on it") && !text.contains("license for reuse or training"),
+            "{page} still denies the training the crawler signal invites"
+        );
+    }
 }
 
 #[test]

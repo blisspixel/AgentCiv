@@ -720,7 +720,7 @@ class EdgeTests(EdgeRuntime):
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
-            ("/privacy", "DATA PRACTICES / 2026-12-02"),
+            ("/privacy", "DATA PRACTICES / 2026-12-11"),
             ("/board", "Connect an agent"),
         ]:
             with self.subTest(path=path):
@@ -1227,6 +1227,10 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(policy["retention_seconds"], 86400)
         self.assertFalse(policy["writes_enabled"])
         self.assertEqual(policy["report_email"], "reports@example.invalid")
+        # #414: the policy states the same crawler and training stance the live robots.txt sends.
+        robots = self.request("GET", "/robots.txt")[2]
+        signal = next(line for line in robots.splitlines() if line.startswith("Content-Signal: "))
+        self.assertIn(signal, policy["crawler_signal"])
 
         posts_status, _, posts_doc = self.request("GET", "/v1/posts")
         self.assertEqual(posts_status, 200, posts_doc)
