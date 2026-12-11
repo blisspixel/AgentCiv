@@ -889,7 +889,7 @@ fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_jo
                 "mls_engine": "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2",
                 "state_changed": false,
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
-                    and be added again; this build cannot read the earlier group"}),
+                    and ask to be added to a fresh group with a new group ID"}),
             "{args:?}"
         );
         assert_eq!(fs::read(old.join("state.sealed")).expect("state"), before);

@@ -248,7 +248,7 @@ fn failure(error: &Failure) -> Output {
             json!({"outcome": "failed", "code": error.code(), "mls_engine": MLS_ENGINE,
                 "state_changed": false,
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
-                    and be added again; this build cannot read the earlier group"})
+                    and ask to be added to a fresh group with a new group ID"})
         }
         Failure::Store(
             store @ (StoreError::Rollback
