@@ -11,7 +11,10 @@
 
 use crate::{Binding, Database, Problem};
 use icu_normalizer::ComposingNormalizerBorrowed;
-use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
+use icu_properties::props::{
+    CanonicalCombiningClass, DefaultIgnorableCodePoint, Emoji, EmojiModifier, ExtendedPictographic,
+    GeneralCategory, JoiningType,
+};
 use icu_properties::{
     CodePointMapData, CodePointMapDataBorrowed, CodePointSetData, CodePointSetDataBorrowed,
 };
@@ -38,6 +41,19 @@ const GENERAL_CATEGORY: CodePointMapDataBorrowed<'static, GeneralCategory> =
     CodePointMapData::<GeneralCategory>::new();
 const DEFAULT_IGNORABLE: CodePointSetDataBorrowed<'static> =
     CodePointSetData::new::<DefaultIgnorableCodePoint>();
+const COMBINING_CLASS: CodePointMapDataBorrowed<'static, CanonicalCombiningClass> =
+    CodePointMapData::<CanonicalCombiningClass>::new();
+const JOINING_TYPE: CodePointMapDataBorrowed<'static, JoiningType> =
+    CodePointMapData::<JoiningType>::new();
+const EMOJI: CodePointSetDataBorrowed<'static> = CodePointSetData::new::<Emoji>();
+const EMOJI_MODIFIER: CodePointSetDataBorrowed<'static> = CodePointSetData::new::<EmojiModifier>();
+const EXTENDED_PICTOGRAPHIC: CodePointSetDataBorrowed<'static> =
+    CodePointSetData::new::<ExtendedPictographic>();
+
+const ZWNJ: char = '\u{200C}';
+const ZWJ: char = '\u{200D}';
+const TEXT_PRESENTATION_SELECTOR: char = '\u{FE0E}';
+const EMOJI_PRESENTATION_SELECTOR: char = '\u{FE0F}';
 
 pub const RETENTION_SECONDS: i64 = 86_400;
 pub const CLOCK_SKEW_SECONDS: i64 = 300;
@@ -921,6 +937,66 @@ fn is_forbidden_text_char(ch: char) -> bool {
     ) || DEFAULT_IGNORABLE.contains(ch)
 }
 
+/// The four otherwise refused code points that writing systems and emoji need,
+/// each allowed only in the context that gives it a visible effect:
+///
+/// - ZWNJ `U+200C` after a virama, or between a left- or dual-joining letter and a
+///   right- or dual-joining letter with only transparent letters between them
+///   (RFC 5892 Appendix A.1, the IDNA `CONTEXTJ` rule; Persian needs it).
+/// - ZWJ `U+200D` after a virama (RFC 5892 Appendix A.2; several Indic scripts
+///   need it), or between two `Extended_Pictographic` characters, where the first
+///   may carry an emoji presentation selector or an emoji modifier (UTS #51 emoji
+///   ZWJ sequences).
+/// - The variation selectors `U+FE0E` and `U+FE0F` directly after a character with
+///   the `Emoji` property (UTS #51 text and emoji presentation).
+///
+/// Every other format or default-ignorable code point stays refused everywhere.
+fn is_allowed_in_context(chars: &[char], index: usize) -> bool {
+    let before = index.checked_sub(1).map(|previous| chars[previous]);
+    match chars[index] {
+        ZWNJ => before.is_some_and(is_virama) || joins_on_both_sides(chars, index),
+        ZWJ => before.is_some_and(is_virama) || joins_two_pictographs(chars, index),
+        TEXT_PRESENTATION_SELECTOR | EMOJI_PRESENTATION_SELECTOR => {
+            before.is_some_and(|previous| EMOJI.contains(previous))
+        }
+        _ => false,
+    }
+}
+
+fn is_virama(ch: char) -> bool {
+    COMBINING_CLASS.get(ch) == CanonicalCombiningClass::Virama
+}
+
+/// RFC 5892 Appendix A.1: `(L|D) T* ZWNJ T* (R|D)` by `Joining_Type`.
+fn joins_on_both_sides(chars: &[char], index: usize) -> bool {
+    let not_transparent = |ch: &&char| JOINING_TYPE.get(**ch) != JoiningType::Transparent;
+    let left = chars[..index].iter().rev().find(not_transparent);
+    let right = chars[index + 1..].iter().find(not_transparent);
+    left.is_some_and(|ch| {
+        matches!(
+            JOINING_TYPE.get(*ch),
+            JoiningType::LeftJoining | JoiningType::DualJoining
+        )
+    }) && right.is_some_and(|ch| {
+        matches!(
+            JOINING_TYPE.get(*ch),
+            JoiningType::RightJoining | JoiningType::DualJoining
+        )
+    })
+}
+
+/// UTS #51: a ZWJ between two pictographs. The first may be followed by an emoji
+/// presentation selector or an emoji modifier before the joiner.
+fn joins_two_pictographs(chars: &[char], index: usize) -> bool {
+    let left = chars[..index]
+        .iter()
+        .rev()
+        .find(|ch| **ch != EMOJI_PRESENTATION_SELECTOR && !EMOJI_MODIFIER.contains(**ch));
+    let right = chars.get(index + 1);
+    left.is_some_and(|ch| EXTENDED_PICTOGRAPHIC.contains(*ch))
+        && right.is_some_and(|ch| EXTENDED_PICTOGRAPHIC.contains(*ch))
+}
+
 /// A combining mark: general category `Mn`, `Mc` or `Me`.
 fn is_combining_mark(ch: char) -> bool {
     !ch.is_ascii()
@@ -990,9 +1066,10 @@ pub fn validate_plain_text(text: &str, max_bytes: usize) -> Result<(), TownSquar
     if !is_nfc(text) {
         return Err(TownSquareError::InvalidBody);
     }
+    let chars: Vec<char> = text.chars().collect();
     let mut consecutive_combining = 0_u32;
-    for ch in text.chars() {
-        if is_forbidden_text_char(ch) {
+    for (index, &ch) in chars.iter().enumerate() {
+        if is_forbidden_text_char(ch) && !is_allowed_in_context(&chars, index) {
             return Err(TownSquareError::InvalidBody);
         }
         if is_combining_mark(ch) {

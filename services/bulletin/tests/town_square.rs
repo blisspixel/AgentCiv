@@ -519,15 +519,59 @@ fn every_format_character_is_refused_including_the_joiners() {
         }
     }
     assert_eq!(checked, 170);
-    // The joiners are refused where a script or an emoji sequence would use them: the
-    // design refuses every Cf character and makes no exception.
-    let persian_with_zwnj = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
-    let family_emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
-    let emoji_presentation = "\u{2764}\u{FE0F}";
-    for sample in [persian_with_zwnj, family_emoji, emoji_presentation] {
+}
+
+#[test]
+fn joiners_and_presentation_selectors_are_allowed_only_where_they_have_a_visible_effect() {
+    let allowed = [
+        // Persian: ZWNJ between two dual-joining letters (RFC 5892 A.1).
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
+        // Arabic: a transparent mark between the letter and the ZWNJ is skipped.
+        "\u{0628}\u{064E}\u{200C}\u{0628}",
+        // Devanagari: ZWJ and ZWNJ after a virama (RFC 5892 A.1 and A.2).
+        "\u{0915}\u{094D}\u{200D}\u{0937}",
+        "\u{0915}\u{094D}\u{200C}\u{0937}",
+        // Malayalam chillu written with a virama and ZWJ.
+        "\u{0D23}\u{0D4D}\u{200D}",
+        // Emoji ZWJ sequences (UTS #51), with a presentation selector or modifier.
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+        "\u{2764}\u{FE0F}\u{200D}\u{1F525}",
+        "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}",
+        // Presentation selectors directly after an emoji character.
+        "\u{2764}\u{FE0F}",
+        "\u{2764}\u{FE0E}",
+        "1\u{FE0F}\u{20E3}",
+    ];
+    for sample in allowed {
+        assert!(is_nfc(sample), "{sample:?} is NFC");
+        assert_eq!(validate_post_body(sample), Ok(()), "{sample:?}");
+        assert_eq!(validate_report_note(sample), Ok(()), "{sample:?}");
+    }
+    let refused = [
+        "a\u{200D}b",                         // ZWJ between Latin letters
+        "a\u{200C}b",                         // ZWNJ between non-joining letters
+        "\u{200D}\u{1F469}",                  // ZWJ with nothing before it
+        "\u{1F468}\u{200D}",                  // ZWJ with nothing after it
+        "\u{1F468}\u{200D}a",                 // ZWJ before a letter
+        "\u{1F468}\u{200D}\u{200D}\u{1F469}", // two joiners in a row
+        "\u{0645}\u{200C}",                   // ZWNJ at the end of Arabic text
+        "\u{0627}\u{200C}\u{0628}",           // ALEF joins only to the right
+        "\u{200C}\u{0628}",                   // ZWNJ with nothing before it
+        "s\u{FE0F}",                          // a selector after a letter
+        "\u{2764}\u{FE0F}\u{FE0F}",           // a selector after a selector
+        "\u{FE0F}",                           // a selector alone
+        "\u{1F468}\u{FE00}",                  // another variation selector
+        "\u{1F468}\u{200B}\u{1F469}",         // a zero width space stays refused
+    ];
+    for sample in refused {
         assert_eq!(
             validate_post_body(sample),
             Err(TownSquareError::InvalidBody),
+            "{sample:?}"
+        );
+        assert_eq!(
+            validate_report_note(sample),
+            Err(TownSquareError::InvalidReportNote),
             "{sample:?}"
         );
     }
