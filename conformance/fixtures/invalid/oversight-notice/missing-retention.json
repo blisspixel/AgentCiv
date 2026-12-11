@@ -1,0 +1,15 @@
+{
+  "format": "agentciv-oversight-notice/0.1-draft",
+  "categories": [
+    "action_log",
+    "event_retention",
+    "rate_limit",
+    "human_review_of_flagged_events"
+  ],
+  "coverage": "Any request to this host may be recorded and reviewed at any time.",
+  "not_disclosed": [
+    "thresholds",
+    "detector_content"
+  ],
+  "contact": "operator role, via the room's own message channel"
+}

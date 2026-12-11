@@ -1,0 +1,21 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:earth-17",
+  "capabilities": ["events.read", "messages.submit", "world.oversight"],
+  "endpoints": {
+    "events": "https://some-civ.example/events",
+    "submit": "https://some-civ.example/submit",
+    "oversight": "https://some-civ.example/oversight"
+  },
+  "history": {"visibility": "addressed", "retention_seconds": 86400},
+  "authentication": {"events": "bearer", "submit": "bearer", "oversight": "none"},
+  "limits": {"max_payload_bytes": 65536},
+  "oversight": {
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "version": 2,
+    "previous_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "changed_at": "2026-12-01T00:00:00Z"
+  }
+}

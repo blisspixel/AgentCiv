@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/oversight-notice.schema.json",
+  "title": "AgentCiv standing oversight notice, draft 0.1",
+  "description": "Optional world.oversight notice (docs/OVERSIGHT_NOTICE.md): one short operator statement of which kinds of monitoring may apply in this world, identical for every reader in every context. It names categories only. It has no field for thresholds, detector content, exclusions, or unmonitored surfaces, and it is information, not a security control. A host serves the exact configured bytes, at most 4096, as UTF-8 JSON without duplicate object keys.",
+  "type": "object",
+  "required": ["format", "categories", "coverage", "not_disclosed", "retention_days", "contact"],
+  "properties": {
+    "format": {"const": "agentciv-oversight-notice/0.1-draft"},
+    "categories": {
+      "type": "array",
+      "description": "Kinds of monitoring that may apply. An operator lists a category only where it holds that capability.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "action_log",
+          "event_retention",
+          "rate_limit",
+          "resource_limit",
+          "human_review_of_flagged_events",
+          "operator_read_access",
+          "research_observation"
+        ]
+      }
+    },
+    "coverage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 280,
+      "description": "One sentence on where the listed categories may apply, stated without naming any surface they do not cover."
+    },
+    "not_disclosed": {
+      "type": "array",
+      "description": "What the notice deliberately withholds. Listing an item says it exists and is private, not what it is.",
+      "uniqueItems": true,
+      "items": {"enum": ["thresholds", "detector_content"]}
+    },
+    "retention_days": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "maximum": 36500,
+      "description": "How long monitoring records are kept, in days, or null when the operator states no single period."
+    },
+    "contact": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "A role or channel that answers questions about this notice. It need not name a person."
+    }
+  },
+  "additionalProperties": false
+}

@@ -234,6 +234,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "checkpoint-head.schema.json"
                         | "postcard.schema.json"
                         | "webfinger-jrd.schema.json"
+                        | "oversight-notice.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -621,6 +622,70 @@ mod tests {
     }
 
     #[test]
+    fn oversight_descriptor_event_and_notice_fixtures_are_valid_and_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = ["world", "event", "message", "oversight-notice"];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let world = read_json(&paths[0]).unwrap();
+        let event = read_json(&paths[1]).unwrap();
+        let notice = read_json(&paths[3]).unwrap();
+        let descriptor =
+            read_json(&root.join("conformance/fixtures/valid/world-oversight.json")).unwrap();
+        validate_with_registry(&world, &descriptor, &registry).unwrap();
+        let mut removed = descriptor.clone();
+        removed["oversight"]["sha256"] = Value::Null;
+        validate_with_registry(&world, &removed, &registry).unwrap();
+        let mut unauthenticated = descriptor.clone();
+        unauthenticated["authentication"]
+            .as_object_mut()
+            .unwrap()
+            .remove("oversight");
+        assert!(validate_with_registry(&world, &unauthenticated, &registry).is_err());
+        let change =
+            read_json(&root.join("conformance/fixtures/valid/event-oversight-changed.json"))
+                .unwrap();
+        validate_with_registry(&event, &change, &registry).unwrap();
+        let mut first = change.clone();
+        first["body"]["oversight"]["previous_sha256"] = Value::Null;
+        validate_with_registry(&event, &first, &registry).unwrap();
+        for (field, value) in [
+            ("version", Value::from(0)),
+            ("byte_length", Value::from(0)),
+            ("sha256", Value::from("ABC")),
+        ] {
+            let mut bad = change.clone();
+            bad["body"]["oversight"][field] = value;
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        let valid = read_json(&root.join("conformance/fixtures/valid/oversight-notice.json"))
+            .unwrap();
+        let mut unstated = valid.clone();
+        unstated["retention_days"] = Value::Null;
+        unstated["not_disclosed"] = serde_json::json!([]);
+        validate_with_registry(&notice, &unstated, &registry).unwrap();
+        for (field, value) in [
+            ("coverage", Value::from("")),
+            ("contact", Value::from("x".repeat(121))),
+            ("retention_days", Value::from(36_501)),
+            ("categories", serde_json::json!(["action_log", "action_log"])),
+        ] {
+            let mut bad = valid.clone();
+            bad[field] = value;
+            assert!(
+                validate_with_registry(&notice, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
     fn room_key_changed_fixture_is_valid_and_its_body_is_bounded() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let paths = ["event", "message"]
@@ -932,6 +997,7 @@ mod tests {
                 "release-key-statement.schema.json" => Some("statement_version"),
                 "checkpoint-head.schema.json" => Some("head_version"),
                 "peer-referral-revocation.schema.json" => Some("revocation_version"),
+                "oversight-notice.schema.json" => Some("format"),
                 _ => None,
             } {
                 let mut wrong_version = record.clone();

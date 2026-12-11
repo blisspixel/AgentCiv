@@ -1,0 +1,18 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:oversight-2",
+  "world": "civ:earth-17",
+  "sequence": 413,
+  "timestamp": "2026-12-01T00:00:00Z",
+  "kind": "oversight.changed",
+  "actor": "agent:operator",
+  "body": {
+    "oversight": {
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "previous_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "version": 2,
+      "byte_length": 312
+    }
+  }
+}

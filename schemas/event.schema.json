@@ -60,6 +60,32 @@
       }
     },
     {
+      "if": {"properties": {"kind": {"const": "oversight.changed"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"const": null},
+          "body": {
+            "required": ["oversight"],
+            "properties": {
+              "oversight": {
+                "type": "object",
+                "description": "The host's record of a change of its standing oversight notice (docs/OVERSIGHT_NOTICE.md). It names the notice by digest and does not copy it.",
+                "required": ["sha256", "previous_sha256", "version", "byte_length"],
+                "properties": {
+                  "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+                  "previous_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+                  "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                  "byte_length": {"type": ["integer", "null"], "minimum": 1, "maximum": 4096}
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {"properties": {"kind": {"const": "room_key.changed"}}, "required": ["kind"]},
       "then": {
         "required": ["actor"],

@@ -55,6 +55,10 @@
           "const": "none",
           "description": "Present with the discovery.room_key_rotations capability (docs/PEER_LIST.md section 16). The signed room key rotation statements are read without credentials, and a credential never changes their bytes."
         },
+        "oversight": {
+          "const": "none",
+          "description": "Present with the world.oversight capability (docs/OVERSIGHT_NOTICE.md). The oversight notice is read without credentials, and a credential never changes its bytes."
+        },
         "webfinger": {
           "const": "none",
           "description": "Present with the discovery.webfinger capability (docs/PEER_LIST.md section 17). The WebFinger answer is read without credentials and names only this world."
@@ -99,6 +103,18 @@
       "properties": {
         "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
         "media_type": {"type": ["string", "null"], "minLength": 1},
+        "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "previous_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "changed_at": {"type": "string", "format": "date-time"}
+      },
+      "additionalProperties": true
+    },
+    "oversight": {
+      "type": "object",
+      "description": "Optional world.oversight pointer (docs/OVERSIGHT_NOTICE.md). Content-addressed; the same for every reader. No history sequence is published here.",
+      "required": ["sha256", "version", "previous_sha256", "changed_at"],
+      "properties": {
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
         "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "previous_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
         "changed_at": {"type": "string", "format": "date-time"}
@@ -195,6 +211,19 @@
     "properties": {"authentication": {"required": ["signature"]}}
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "world.oversight"}}},
+        "required": ["capabilities"]
+      },
+      "then": {
+        "required": ["oversight"],
+        "properties": {
+          "endpoints": {"required": ["oversight"]},
+          "authentication": {"required": ["oversight"]}
+        }
+      }
+    },
     {
       "if": {
         "properties": {"capabilities": {"contains": {"const": "discovery.peers"}}},
