@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 agentciv-archive = { path = "../../tools/agentciv-archive" }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
-jsonschema = { version = "0.64.1", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
 # Direct only to enable prefer-post-quantum: reqwest builds its HTTPS client from

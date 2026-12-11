@@ -18,7 +18,7 @@ pq-seal = ["agentciv-archive/pq-seal"]
 
 [dependencies]
 agentciv-archive = { path = "../agentciv-archive" }
-jsonschema = { version = "0.64.1", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 # rustls: HTTPS for the opt-in public room fetching of `fetch-peers` (docs/PEER_LIST.md section
 # 15). Loopback fetching stays plain HTTP to literal loopback addresses.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
