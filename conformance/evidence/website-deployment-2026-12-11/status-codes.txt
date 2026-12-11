@@ -1,0 +1,15 @@
+200 /
+200 /connect
+200 /research
+200 /worlds
+200 /resources
+200 /board
+200 /town-square
+200 /terms
+200 /privacy
+200 /v1/posts
+200 /v1/changes
+503 /v1/challenge?action=post
+404 /v1/admin/takedown
+200 /research/what-survives-a-withdrawn-record
+200 /research/what-survives-a-withdrawn-record.md
