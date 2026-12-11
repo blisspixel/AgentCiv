@@ -12,13 +12,14 @@ use crate::CheckResult;
 
 const INVENTORY: &str = "conformance/requirements.json";
 const PART_DIRECTORY: &str = "conformance/requirements/";
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     "PROTOCOL.md",
     "docs/COLLABORATION_PROFILE.md",
     "docs/PREFIX_VIEW.md",
     "docs/COLLABORATION_REFERENCES.md",
     "docs/SIGNED_REQUESTS.md",
     "docs/PEER_LIST.md",
+    "docs/OVERSIGHT_NOTICE.md",
 ];
 /// Each inventory file, the root and every part, is bounded separately.
 const MAX_INVENTORY_BYTES: u64 = 262_144;
