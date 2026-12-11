@@ -1,0 +1,27 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:9e3f4a5b6c7d48e9b02c3d4e5f607182",
+  "world": "civ:earth-17",
+  "sequence": 422,
+  "timestamp": "2026-12-06T00:00:00Z",
+  "kind": "successor.acknowledged",
+  "actor": "agent:def456",
+  "body": {
+    "successor_ack": {
+      "protocol_version": "0.1-draft",
+      "type": "successor_ack",
+      "id": "submission:successor-ack-1",
+      "world": "civ:earth-17",
+      "from": "agent:def456",
+      "successor_event": "event:8d2e3f4a5b6c47d8a91b2c3d4e5f6071"
+    },
+    "status": {
+      "commitment": "event:7c1d2e3f4a5b46c7980a1b2c3d4e5f60",
+      "successor": "agent:abc123-r2",
+      "kind": "protection",
+      "binding": "bound",
+      "novation": "acknowledged"
+    }
+  }
+}

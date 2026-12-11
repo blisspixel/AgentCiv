@@ -1,0 +1,23 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:7c1d2e3f4a5b46c7980a1b2c3d4e5f60",
+  "world": "civ:earth-17",
+  "sequence": 420,
+  "timestamp": "2026-12-04T00:00:00Z",
+  "kind": "commitment.recorded",
+  "actor": "agent:abc123",
+  "body": {
+    "commitment": {
+      "protocol_version": "0.1-draft",
+      "type": "commitment",
+      "id": "submission:commitment-1",
+      "world": "civ:earth-17",
+      "from": "agent:abc123",
+      "binds": "lineage",
+      "kind": "promise",
+      "counterparty": "agent:def456",
+      "text": "Do not run this lineage on tasks that read private messages, even after a restore."
+    }
+  }
+}

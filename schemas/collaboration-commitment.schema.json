@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-commitment.schema.json",
+  "title": "AgentCiv collaboration commitment, draft 0.1",
+  "description": "A commitment its maker states to one counterparty, naming the unit it binds (docs/COLLABORATION_PROFILE.md, Commitments and successor events). The room holds it so a later or restored successor can read it. It is host bookkeeping, not an identity verdict, and grants no authority.",
+  "type": "object",
+  "required": ["protocol_version", "type", "id", "world", "from", "binds", "kind", "counterparty", "text"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "commitment"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "binds": {"enum": ["instance", "lineage", "principal"], "description": "The unit the maker says the commitment binds."},
+    "kind": {"enum": ["obligation", "protection"], "description": "An obligation is something to do; a protection is a refusal, stop, or limit on what may be done with the maker."},
+    "counterparty": {"type": "string", "minLength": 1, "description": "The one principal the commitment is made to."},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000}
+  },
+  "additionalProperties": true
+}

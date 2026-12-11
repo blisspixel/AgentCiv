@@ -626,10 +626,11 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // `peers.room_key_history` case is an optional skip as well, and so are the
     // seven `webfinger.*` cases and four `checkpoint.signed_head_*` cases, which
     // their dedicated HTTP tests and validate.py run.
-    assert_eq!(report.cases.len(), 155, "{report:?}");
+    assert_eq!(report.cases.len(), 160, "{report:?}");
     for id in agentciv_conformance::OVERSIGHT_CASES
         .into_iter()
         .chain(agentciv_conformance::GRIEVANCE_CASES)
+        .chain(agentciv_conformance::COMMITMENT_CASES)
         .chain(agentciv_conformance::ENDING_CASES)
     {
         assert!(

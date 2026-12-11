@@ -138,6 +138,88 @@
       }
     },
     {
+      "if": {"properties": {"kind": {"const": "commitment.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["commitment"],
+            "properties": {
+              "commitment": {
+                "type": "object",
+                "description": "The submitted commitment record (collaboration-commitment.schema.json), stored as submitted.",
+                "required": ["type", "from", "binds", "kind", "counterparty"],
+                "properties": {
+                  "type": {"const": "commitment"},
+                  "from": {"type": "string", "minLength": 1},
+                  "binds": {"enum": ["instance", "lineage", "principal"]},
+                  "kind": {"enum": ["obligation", "protection"]},
+                  "counterparty": {"type": "string", "minLength": 1}
+                },
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "successor.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["successor_event", "status"],
+            "properties": {
+              "successor_event": {
+                "type": "object",
+                "description": "The submitted successor event record (collaboration-successor-event.schema.json), stored as submitted.",
+                "required": ["type", "from", "commitment", "trigger", "successor", "action"],
+                "properties": {
+                  "type": {"const": "successor_event"},
+                  "from": {"type": "string", "minLength": 1},
+                  "commitment": {"type": "string", "minLength": 1},
+                  "trigger": {"enum": ["fork", "restore", "model_change", "host_move"]},
+                  "successor": {"type": "string", "minLength": 1},
+                  "action": {"enum": ["accept", "novate", "decline"]}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/succession_status"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "successor.acknowledged"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["successor_ack", "status"],
+            "properties": {
+              "successor_ack": {
+                "type": "object",
+                "description": "The submitted acknowledgment record (collaboration-successor-ack.schema.json), stored as submitted.",
+                "required": ["type", "from", "successor_event"],
+                "properties": {
+                  "type": {"const": "successor_ack"},
+                  "from": {"type": "string", "minLength": 1},
+                  "successor_event": {"type": "string", "minLength": 1}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/succession_status"}
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {"properties": {"kind": {"const": "ending.noticed"}}, "required": ["kind"]},
       "then": {
         "required": ["actor"],
@@ -200,6 +282,19 @@
     }
   ],
   "$defs": {
+    "succession_status": {
+      "type": "object",
+      "description": "Host bookkeeping computed when the event is recorded: whether one commitment binds one successor after this event, by the asymmetric default in docs/COLLABORATION_PROFILE.md. It is not an identity verdict.",
+      "required": ["commitment", "successor", "kind", "binding", "novation"],
+      "properties": {
+        "commitment": {"type": "string", "minLength": 1},
+        "successor": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["obligation", "protection"]},
+        "binding": {"enum": ["bound", "unbound"]},
+        "novation": {"enum": ["none", "awaiting_ack", "acknowledged"]}
+      },
+      "additionalProperties": false
+    },
     "utc_or_null": {
       "type": ["string", "null"],
       "format": "date-time",

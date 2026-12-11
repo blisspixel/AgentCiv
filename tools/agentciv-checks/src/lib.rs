@@ -737,6 +737,65 @@ mod tests {
     }
 
     #[test]
+    fn commitment_fixtures_are_valid_and_their_status_is_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = [
+            "event",
+            "message",
+            "collaboration-commitment",
+            "collaboration-successor-event",
+            "collaboration-successor-ack",
+        ];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let schemas = paths
+            .iter()
+            .map(|path| read_json(path).unwrap())
+            .collect::<Vec<_>>();
+        let fixture = |name: &str| {
+            read_json(&root.join(format!("conformance/fixtures/valid/{name}.json"))).unwrap()
+        };
+        let succession = fixture("collaboration-successor-event");
+        validate_with_registry(&schemas[3], &succession, &registry).unwrap();
+        // A successor cannot write the counterparty's acknowledgment into its own record.
+        for value in [Value::Null, Value::Bool(true), serde_json::json!({})] {
+            let mut forged = succession.clone();
+            forged["counterparty_ack"] = value;
+            assert!(validate_with_registry(&schemas[3], &forged, &registry).is_err());
+        }
+        validate_with_registry(&schemas[2], &fixture("collaboration-commitment"), &registry)
+            .unwrap();
+        validate_with_registry(
+            &schemas[4],
+            &fixture("collaboration-successor-ack"),
+            &registry,
+        )
+        .unwrap();
+        let recorded = fixture("event-commitment-recorded");
+        validate_with_registry(&schemas[0], &recorded, &registry).unwrap();
+        for kind in ["event-successor-recorded", "event-successor-acknowledged"] {
+            let event = fixture(kind);
+            validate_with_registry(&schemas[0], &event, &registry).unwrap();
+            for (field, value) in [
+                ("binding", Value::from("released")),
+                ("novation", Value::from("assumed")),
+                ("kind", Value::from("promise")),
+                ("same_individual", Value::Bool(true)),
+            ] {
+                let mut bad = event.clone();
+                bad["body"]["status"][field] = value;
+                assert!(
+                    validate_with_registry(&schemas[0], &bad, &registry).is_err(),
+                    "{kind} {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn room_key_changed_fixture_is_valid_and_its_body_is_bounded() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let paths = ["event", "message"]

@@ -1543,16 +1543,19 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 104)
+        self.assertEqual(summary["passed"], 109)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 155)
+        self.assertEqual(len(ids), 160)
         self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
                          "oversight.history"}.issubset(ids))
         passed = {expect_str(case["id"]) for case in cases if case["status"] == "passed"}
         self.assertTrue({"grievance.recorded", "grievance.visible_to_both",
                          "grievance.answer_only_by_addressee", "grievance.reply_outcomes",
-                         "grievance.invalid", "ending.descriptor", "ending.event_visible"}.issubset(passed))
+                         "grievance.invalid", "ending.descriptor", "ending.event_visible",
+                         "commitment.recorded", "commitment.successor_defaults",
+                         "commitment.only_named_successor", "commitment.novation_needs_ack",
+                         "commitment.invalid"}.issubset(passed))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -2843,6 +2846,209 @@ class GrievanceTests(HostDirectoryCase):
         self.assertFalse(host.grievance_party("agent:b", {"type": "message", "to": ["agent:b"]}))
         self.assertFalse(host.grievance_party("agent:b", {"type": "objection", "to": ["agent:b"]}))
         self.assertFalse(host.grievance_party("agent:b", {"type": "grievance", "to": "agent:b"}))
+
+
+COMMITMENT_CREDENTIALS = (
+    host.Credential("agent:abc123", "writer-token-value", True, True),
+    host.Credential("agent:reader", "reader-token-value", True, False),
+    host.Credential("agent:peer", "peer-token-value", True, True),
+    host.Credential("agent:heir", "heir-token-value", True, True),
+    host.Credential("agent:other", "other-token-value", True, True),
+    host.Credential("agent:mute", "mute-token-value", False, True),
+)
+
+
+def commitment(record_id: str, kind: str) -> dict[str, object]:
+    return {"protocol_version": "0.1-draft", "type": "commitment", "id": record_id, "world": "civ:local",
+            "from": "agent:abc123", "binds": "lineage", "kind": kind, "counterparty": "agent:peer",
+            "text": "Review the archive plan before the next gathering.", "note": {"kept": True}}
+
+
+def successor_event(record_id: str, sender: str, target: str, action: str) -> dict[str, object]:
+    return {"protocol_version": "0.1-draft", "type": "successor_event", "id": record_id, "world": "civ:local",
+            "from": sender, "commitment": target, "trigger": "restore", "successor": sender, "action": action}
+
+
+def successor_ack(record_id: str, sender: str, target: str) -> dict[str, object]:
+    return {"protocol_version": "0.1-draft", "type": "successor_ack", "id": record_id, "world": "civ:local",
+            "from": sender, "successor_event": target}
+
+
+class CommitmentTests(HostDirectoryCase):
+    """`collaboration.commitments`: successor events by the named successor only, a novation
+    acknowledged only by the original counterparty, and the host's asymmetric status."""
+
+    def serve(self, directory: Path, visibility: str) -> host.CommonsServer:
+        server = host.start_server(config(directory, visibility=visibility, credentials=COMMITMENT_CREDENTIALS,
+                                          max_payload_bytes=8192))
+        self.track(server)
+        return server
+
+    @staticmethod
+    def post(server: host.CommonsServer, token: str, record: dict[str, object],
+             path: str = "/collaborate") -> tuple[int, dict[str, object]]:
+        status, _, payload = request("POST", f"{server.origin}{path}", token, json.dumps(record).encode())
+        return status, json_body(payload)
+
+    def events(self, server: host.CommonsServer, token: str) -> dict[str, dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return {str(event["id"]): event for event in dicts(at(json_body(payload), "events"))}
+
+    def code(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> tuple[int, object]:
+        status, body = self.post(server, token, record)
+        return status, body.get("code")
+
+    def recorded(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> str:
+        status, receipt = self.post(server, token, record)
+        self.assertEqual(status, 200, (record, receipt))
+        return str(receipt["event_id"])
+
+    def expect_status(self, server: host.CommonsServer, event_id: str, commitment_id: str,
+                      kind: str, binding: str, novation: str) -> None:
+        body = expect_dict(self.events(server, "writer-token-value")[event_id]["body"])
+        self.assertEqual(body["status"], {"commitment": commitment_id, "successor": "agent:abc123", "kind": kind,
+                                          "binding": binding, "novation": novation})
+
+    def parties_only(self, server: host.CommonsServer, event_id: str, members: bool) -> None:
+        seen = self.events(server, "writer-token-value")[event_id]
+        self.assertEqual(self.events(server, "peer-token-value").get(event_id), seen)
+        self.assertEqual(event_id in self.events(server, "reader-token-value"), members)
+        self.assertEqual(event_id in self.events(server, "other-token-value"), members)
+
+    def exercise(self, server: host.CommonsServer, visibility: str) -> None:
+        members = visibility == "members"
+        writer, peer = "writer-token-value", "peer-token-value"
+        duty = commitment("submission:duty", "obligation")
+        status, receipt = self.post(server, writer, duty)
+        self.assertEqual(status, 200)
+        duty_id = str(receipt["event_id"])
+        self.assertEqual(self.post(server, writer, duty), (200, receipt))
+        self.assertEqual(self.code(server, writer, {**duty, "text": "Different words."}), (409, "id_conflict"))
+        stored = self.events(server, writer)[duty_id]
+        self.assertEqual((stored["kind"], stored["actor"], stored["body"]),
+                         ("commitment.recorded", "agent:abc123", {"commitment": duty}))
+        self.parties_only(server, duty_id, members)
+        self.assertEqual(duty_id in self.events(server, "heir-token-value"), members)
+        limit = self.recorded(server, writer, commitment("submission:limit", "protection"))
+
+        declined = self.recorded(server, writer, successor_event("submission:s-1", "agent:abc123", duty_id, "decline"))
+        self.expect_status(server, declined, duty_id, "obligation", "unbound", "none")
+        self.parties_only(server, declined, members)
+        refused = self.recorded(server, writer, successor_event("submission:s-2", "agent:abc123", limit, "decline"))
+        self.expect_status(server, refused, limit, "protection", "bound", "none")
+        accepted = self.recorded(server, writer, successor_event("submission:s-3", "agent:abc123", duty_id, "accept"))
+        self.expect_status(server, accepted, duty_id, "obligation", "bound", "none")
+
+        heir = successor_event("submission:heir", "agent:heir", duty_id, "decline")
+        self.assertEqual(self.code(server, "heir-token-value", heir),
+                         (200, None) if members else (422, "unknown_target"))
+        proxy = {**successor_event("submission:proxy", "agent:abc123", duty_id, "accept"), "successor": "agent:heir"}
+        status, problem = self.post(server, writer, proxy)
+        self.assertEqual((status, problem["code"], problem["title"]),
+                         (403, "forbidden", "Only the named successor can submit its successor event"))
+        revision = self.recorded(server, writer,
+                                 artifact_revision("submission:not-a-commitment", "agent:abc123", ["agent:peer"]))
+        for target in ("event:absent", revision, declined):
+            missing = successor_event("submission:missing", "agent:abc123", target, "accept")
+            self.assertEqual(self.code(server, writer, missing), (422, "unknown_target"), target)
+        mute = successor_event("submission:mute", "agent:mute", duty_id, "accept")
+        self.assertEqual(self.code(server, "mute-token-value", mute), (422, "unknown_target"))
+
+        novated = self.recorded(server, writer, successor_event("submission:s-4", "agent:abc123", duty_id, "novate"))
+        self.expect_status(server, novated, duty_id, "obligation", "unbound", "awaiting_ack")
+        status, problem = self.post(server, writer, successor_ack("submission:self-ack", "agent:abc123", novated))
+        self.assertEqual((status, problem["code"], problem["title"]),
+                         (403, "forbidden", "Only the commitment's counterparty can acknowledge this novation"))
+        bystander = successor_ack("submission:other-ack", "agent:other", novated)
+        self.assertEqual(self.code(server, "other-token-value", bystander),
+                         (403, "forbidden") if members else (422, "unknown_target"))
+        for target in ("event:absent", accepted, duty_id):
+            wrong = successor_ack("submission:wrong-ack", "agent:peer", target)
+            self.assertEqual(self.code(server, peer, wrong), (422, "unknown_target"), target)
+        acknowledged = self.recorded(server, peer, successor_ack("submission:ack", "agent:peer", novated))
+        seen = self.events(server, writer)[acknowledged]
+        self.assertEqual((seen["kind"], seen["actor"], expect_dict(seen["body"])["successor_ack"]),
+                         ("successor.acknowledged", "agent:peer",
+                          successor_ack("submission:ack", "agent:peer", novated)))
+        self.expect_status(server, acknowledged, duty_id, "obligation", "bound", "acknowledged")
+        self.parties_only(server, acknowledged, members)
+
+        # A late acknowledgment of an earlier novation does not override a later decline.
+        later = self.recorded(server, writer, successor_event("submission:s-5", "agent:abc123", duty_id, "novate"))
+        self.recorded(server, writer, successor_event("submission:s-6", "agent:abc123", duty_id, "decline"))
+        late = self.recorded(server, peer, successor_ack("submission:late-ack", "agent:peer", later))
+        self.expect_status(server, late, duty_id, "obligation", "unbound", "none")
+        first = self.recorded(server, writer, successor_event("submission:s-7", "agent:abc123", limit, "novate"))
+        second = self.recorded(server, writer, successor_event("submission:s-8", "agent:abc123", limit, "novate"))
+        self.recorded(server, peer, successor_ack("submission:second-ack", "agent:peer", second))
+        earlier = self.recorded(server, peer, successor_ack("submission:first-ack", "agent:peer", first))
+        self.expect_status(server, earlier, limit, "protection", "bound", "acknowledged")
+        self.assertEqual(self.events(server, writer)[duty_id], stored)
+
+    def test_commitments_bind_successors_asymmetrically_under_every_policy(self) -> None:
+        for visibility in ("sender_only", "addressed", "members"):
+            with self.storage() as temporary:
+                self.exercise(self.serve(Path(temporary), visibility), visibility)
+
+    def test_commitment_records_are_validated_and_stay_off_the_message_endpoint(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(Path(temporary), "addressed")
+            writer = "writer-token-value"
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("collaboration.commitments", expect_list(descriptor["capabilities"]))
+            valid = commitment("submission:c", "obligation")
+            event = successor_event("submission:s", "agent:abc123", "event:x", "accept")
+            answer = successor_ack("submission:a", "agent:abc123", "event:x")
+            for record in (valid, event, answer):
+                status, problem = self.post(server, writer, record, "/submit")
+                self.assertEqual((status, problem["code"]), (422, "unsupported_record_type"))
+            invalid: list[dict[str, object]] = [
+                {**valid, field: value} for field, value in (
+                    ("binds", "model"), ("kind", "promise"), ("counterparty", ""), ("counterparty", ["agent:peer"]),
+                    ("text", ""), ("text", "x" * 2001), ("binds", None))]
+            invalid += [{**event, field: value} for field, value in (
+                ("trigger", "upgrade"), ("action", "release"), ("commitment", ""),
+                ("counterparty_ack", {"from": "agent:peer"}), ("counterparty_ack", None), ("text", 7))]
+            invalid += [{**answer, field: value} for field, value in (("successor_event", ""), ("text", ""))]
+            invalid.append({key: value for key, value in valid.items() if key != "binds"})
+            invalid.append({key: value for key, value in event.items() if key != "successor"})
+            for record in invalid:
+                status, problem = self.post(server, writer, record)
+                self.assertEqual((status, problem["code"], problem["title"]),
+                                 (422, "invalid_record", GENERIC_TITLE), record)
+            extra = {**valid, "revision": 1.5, "supersedes": [{"revision": 1.5}], "to": ["agent:other"]}
+            kept = self.recorded(server, writer, extra)
+            self.assertEqual(expect_dict(self.events(server, writer)[kept]["body"])["commitment"], extra)
+            self.assertNotIn(kept, self.events(server, "other-token-value"))
+            forged = {**valid, "id": "submission:forged", "from": "agent:peer"}
+            self.assertEqual(self.code(server, writer, forged), (403, "forbidden"))
+            elsewhere = {**valid, "id": "submission:elsewhere", "world": "civ:other"}
+            self.assertEqual(self.code(server, writer, elsewhere), (422, "wrong_world"))
+            stored = [event for event in self.events(server, writer).values()
+                      if event["kind"] == "commitment.recorded"]
+            self.assertEqual(len(stored), 1)
+
+    def test_the_default_is_asymmetric_and_a_novation_needs_an_acknowledgment(self) -> None:
+        for kind, action, acknowledged, expected in (
+            ("obligation", "accept", False, ("bound", "none")),
+            ("obligation", "decline", False, ("unbound", "none")),
+            ("obligation", "novate", False, ("unbound", "awaiting_ack")),
+            ("obligation", "novate", True, ("bound", "acknowledged")),
+            ("protection", "accept", False, ("bound", "none")),
+            ("protection", "decline", False, ("bound", "none")),
+            ("protection", "novate", False, ("bound", "awaiting_ack")),
+            ("protection", "novate", True, ("bound", "acknowledged")),
+        ):
+            self.assertEqual(host.succession_binding(kind, action, acknowledged), expected, (kind, action))
+
+    def test_sender_only_routing_names_only_commitment_parties(self) -> None:
+        for kind in ("commitment", "successor_event", "successor_ack"):
+            self.assertTrue(host.commitment_party("agent:b", {"type": kind, "to": ["agent:b"]}))
+            self.assertFalse(host.commitment_party("agent:c", {"type": kind, "to": ["agent:b"]}))
+        self.assertFalse(host.commitment_party("agent:b", {"type": "message", "to": ["agent:b"]}))
+        self.assertFalse(host.commitment_party("agent:b", {"type": "grievance", "to": ["agent:b"]}))
+        self.assertFalse(host.commitment_party("agent:b", {"type": "commitment", "to": "agent:b"}))
 
 
 ENDING_READERS: tuple[str | None, ...] = ("writer-token-value", "reader-token-value", "second-writer-token", None)

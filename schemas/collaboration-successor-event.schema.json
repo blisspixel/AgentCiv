@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-successor-event.schema.json",
+  "title": "AgentCiv collaboration successor event, draft 0.1",
+  "description": "A successor's own statement about one commitment after a fork, restore, model change, or host move (docs/COLLABORATION_PROFILE.md, Commitments and successor events). Only the named successor submits it. A counterparty's acknowledgment is its own successor_ack record, so this record may not carry one.",
+  "type": "object",
+  "required": ["protocol_version", "type", "id", "world", "from", "commitment", "trigger", "successor", "action"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "successor_event"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "commitment": {"type": "string", "minLength": 1, "description": "The event id of the commitment.recorded event this concerns."},
+    "trigger": {"enum": ["fork", "restore", "model_change", "host_move"]},
+    "successor": {"type": "string", "minLength": 1, "description": "The successor speaking; it must equal from."},
+    "action": {"enum": ["accept", "novate", "decline"]},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "counterparty_ack": false
+  },
+  "additionalProperties": true
+}
