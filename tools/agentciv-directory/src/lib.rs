@@ -538,6 +538,7 @@ fn build_with_resources(
         .map_err(|_| "research library allowlist must be UTF-8")?;
     let research_library = library_pages::parse_research_library(research_library_bytes)?;
     library_pages::verify_compiled_allowlist(&research_library)?;
+    library_pages::check_output_routes(output, &research_library)?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
     fs::create_dir_all(output).map_err(|error| error.to_string())?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;

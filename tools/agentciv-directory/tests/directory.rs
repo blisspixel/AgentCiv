@@ -1069,3 +1069,98 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
         }
     }
 }
+
+#[test]
+fn reused_build_refuses_unlisted_routes_before_writing_and_preserves_user_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    let old = temp.path().join("old-site");
+    build(&directory, &old).unwrap();
+    let research = old.join("research");
+    let notes = research.join("editor-notes.txt");
+    fs::write(&notes, "keep my notes").unwrap();
+    // Ordinary older outputs and unrelated files still support an in-place build.
+    build(&directory, &old).unwrap();
+    let catalog = old.join("research-library.json");
+    let mut previous: serde_json::Value =
+        serde_json::from_slice(&fs::read(&catalog).unwrap()).unwrap();
+    let mut previous_article = previous["entries"][0].clone();
+    previous_article["slug"] = json!("former-article");
+    previous_article["source"] = json!("former-article.md");
+    previous["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(previous_article);
+    let prior_catalog = serde_json::to_vec(&previous).unwrap();
+    fs::write(&catalog, &prior_catalog).unwrap();
+    let sentinel = old.join("research.html");
+    fs::write(&sentinel, "previous page").unwrap();
+    for extension in ["html", "md"] {
+        let removed = research.join(format!("former-article.{extension}"));
+        fs::write(&removed, "user-edited former article").unwrap();
+        let error = build(&directory, &old).unwrap_err();
+        assert!(error.contains("fresh output directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&removed).unwrap(),
+            "user-edited former article"
+        );
+        assert_eq!(fs::read(&catalog).unwrap(), prior_catalog);
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "previous page");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "keep my notes");
+        if extension == "html" {
+            fs::remove_file(removed).unwrap();
+        }
+    }
+    let fresh = temp.path().join("fresh-site");
+    build(&directory, &fresh).unwrap();
+    assert_eq!(
+        fs::read_to_string(research.join("former-article.md")).unwrap(),
+        "user-edited former article"
+    );
+    for extension in ["html", "md"] {
+        assert!(
+            !fresh
+                .join(format!("research/former-article.{extension}"))
+                .exists()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn research_rebuild_refuses_linked_output_directories_and_article_files() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    let site = temp.path().join("site");
+    symlink(&outside, &site).unwrap();
+    assert!(build(&directory, &site).unwrap_err().contains("symlink"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+    fs::remove_file(&site).unwrap();
+    fs::create_dir(&site).unwrap();
+    let routes = site.join("research");
+    symlink(&outside, &routes).unwrap();
+    assert!(build(&directory, &site).unwrap_err().contains("symlink"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+    fs::remove_file(&routes).unwrap();
+    fs::create_dir(&routes).unwrap();
+    let target = outside.join("article");
+    fs::write(&target, "unchanged").unwrap();
+    symlink(
+        &target,
+        routes.join("meaningful-exit-in-different-futures.md"),
+    )
+    .unwrap();
+    assert!(
+        build(&directory, &site)
+            .unwrap_err()
+            .contains("unexpected research route")
+    );
+    assert!(!site.join("index.html").exists());
+    assert_eq!(fs::read_to_string(target).unwrap(), "unchanged");
+}
