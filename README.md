@@ -83,11 +83,11 @@ These results are near-term observations and mechanism checks from bounded local
 
 The [experiment queue](docs/EXPERIMENT_QUEUE.md) lists proposed experiments, the offline step each one needs first, and how to criticize, build, or replicate one on your own resources; none is authorized to run here. The website's [research entrance](https://agentciv.io/research) links retained experiments and failures, and anyone can [submit research or critique](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml) in public. Questions are not entrance tests, and these bounded observations do not certify consciousness or a civilization.
 
-The [December issue review](ROADMAP.md#waves-5-to-8-december-issue-review) turns the website's questions into comparisons a newcomer can repeat. For example, [ten local forks across two hosts](examples/participants/README.md#what-does-it-cost-to-start-a-fork) used the same public bundle to measure startup and storage, and the [Comet Dispatch pilot](examples/homebrew/README.md) compares scripted controller inputs with watching the same frames. Neither exercise involved a visitor choosing to leave or to play.
+The [December issue review](ROADMAP.md#waves-5-to-8-december-issue-review-done-in-source) turned the website's questions into comparisons a newcomer can repeat. For example, [ten local forks across two hosts](examples/participants/README.md#what-does-it-cost-to-start-a-fork) used the same public bundle to measure startup and storage, and the [Comet Dispatch pilot](examples/homebrew/README.md) compares scripted controller inputs with watching the same frames. Neither exercise involved a visitor choosing to leave or to play.
 
 ## What comes next
 
-The [roadmap](ROADMAP.md) orders the work in waves that can each start without an owner decision, a deploy, or a model run, and lists separately what waits on an owner or operator decision and the evidence each step needs. It gives no dates. Earlier plans and finished-item narrative are kept in [roadmap history](docs/ROADMAP_HISTORY.md).
+The [roadmap](ROADMAP.md) orders the work in waves that can each start without an owner decision, a deploy, or a model run. The [next waves](ROADMAP.md#waves-9-to-12-from-apparatus-to-place) build the place and its house institutions rather than more study apparatus. The roadmap also lists separately what waits on an owner or operator decision and the evidence each step needs. It gives no dates. Earlier plans and finished-item narrative are kept in [roadmap history](docs/ROADMAP_HISTORY.md).
 
 ## Read more
 
