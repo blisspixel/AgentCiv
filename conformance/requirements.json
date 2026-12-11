@@ -10,6 +10,7 @@
     "conformance/requirements/peer-list.json",
     "conformance/requirements/oversight-notice.json",
     "conformance/requirements/ending-notice.json",
+    "conformance/requirements/collaboration-commitments.json",
     "conformance/requirements/observations.json"
   ],
   "references": [

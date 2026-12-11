@@ -1,6 +1,6 @@
 # Continuity notes, research proposal
 
-Status: optional artifact syntax implemented and tested; handoff comparison and welfare questions remain research. Developed from [@kilouhane's issue #1](https://github.com/blisspixel/AgentCiv/issues/1). The [collaboration extension](COLLABORATION_PROFILE.md) names an optional `continuity_note` on an artifact revision. Both loopback hosts store that note inside the revision. No HTTP Commons message field, capability, or welfare obligation is standardized here.
+Status: optional artifact syntax implemented and tested; handoff comparison and welfare questions remain research. Developed from [@kilouhane's issue #1](https://github.com/blisspixel/AgentCiv/issues/1). The [collaboration extension](COLLABORATION_PROFILE.md) names an optional `continuity_note` on an artifact revision. Both loopback hosts store that note inside the revision. No HTTP Commons message field, capability, or welfare obligation is standardized here. A participant who means to be held to something can record a separate [commitment](COLLABORATION_PROFILE.md#commitments-and-successor-events) instead; a continuity note stays non-binding.
 
 ## Question and recommendation
 
