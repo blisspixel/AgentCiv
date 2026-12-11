@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import secrets
+import re
 import signal
 import socket
 import stat
@@ -1007,15 +1008,18 @@ def _terminate_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+STAGING_NAME = re.compile(r"\.inspect-request-[0-9a-f]{32}")
+
+
 def _storage_bytes(state: Path, *, verify: bool = False) -> int:
     """Bounded inspection only: this is a soft cutoff, never a filesystem quota."""
     private.check_directory(state)
     total = 0
     visited = 0
-    pending = [state]
+    pending = [(state, 0)]
     try:
         while pending:
-            directory = pending.pop()
+            directory, depth = pending.pop()
             for path in directory.iterdir():
                 visited += 1
                 if visited > 1024:
@@ -1028,12 +1032,13 @@ def _storage_bytes(state: Path, *, verify: bool = False) -> int:
                 if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
                     raise private.EncounterError("private_path_link")
                 if stat.S_ISDIR(info.st_mode):
-                    # This assembly creates only one level of caller caches.
-                    if directory != state:
+                    # This assembly creates one level of caller caches, and inside a cache only the
+                    # private staging directories that inspect-request creates and removes.
+                    if depth == 1 and not STAGING_NAME.fullmatch(path.name) or depth > 1:
                         raise private.EncounterError("private_directory_invalid")
                     if verify:
                         _check_named(state, path, directory=True)
-                    pending.append(path)
+                    pending.append((path, depth + 1))
                 else:
                     if not stat.S_ISREG(info.st_mode):
                         raise private.EncounterError("private_file_invalid", name=path.relative_to(state).as_posix())

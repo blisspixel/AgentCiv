@@ -984,6 +984,30 @@ class EncounterOperatorTests(unittest.TestCase):
         child.terminate.assert_not_called()
         child.kill.assert_not_called()
 
+    def test_storage_scan_counts_inspect_request_staging_and_refuses_other_nesting(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary).resolve() / "room"
+            operator.initialize(state, WORLD, [A], [], free_port())
+            cache = next(path for path in state.iterdir() if path.is_dir())
+            before = operator._storage_bytes(state, verify=True)
+            staging = cache / (".inspect-request-" + "0" * 32)
+            private.create_directory(staging)
+            private.write_new(staging / "view-staged.json", b"12345")
+            # A staging directory that inspect-request creates while serve runs is counted, not fatal.
+            self.assertEqual(operator._storage_bytes(state, verify=True), before + 5)
+            for name in (".inspect-request-short", "other"):
+                odd = cache / name
+                private.create_directory(odd)
+                with self.subTest(name=name), self.assertRaises(private.EncounterError) as refused:
+                    operator._storage_bytes(state)
+                self.assertEqual(refused.exception.code, "private_directory_invalid")
+                odd.rmdir()
+            deeper = staging / "nested"
+            private.create_directory(deeper)
+            with self.assertRaises(private.EncounterError) as refused:
+                operator._storage_bytes(state)
+            self.assertEqual(refused.exception.code, "private_directory_invalid")
+
     def test_session_and_soft_storage_limits_stop_owned_child_and_retain_private_state(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary).resolve() / "room"
@@ -1777,27 +1801,47 @@ class NewcomerToolsTests(unittest.TestCase):
             with self.assertRaises(private.EncounterError):
                 client.show(config, path)
 
-    def test_tool_resolution_uses_only_trusted_path_or_absolute_cargo_target(self) -> None:
+    def test_tool_resolution_uses_only_trusted_path_or_the_checkout_target(self) -> None:
+        name = "agentciv-reader.exe" if sys.platform == "win32" else "agentciv-reader"
         with tempfile.TemporaryDirectory() as temporary:
-            target = Path(temporary).resolve()
-            (target / "debug").mkdir()
-            binary = target / "debug" / ("agentciv-reader.exe" if sys.platform == "win32" else "agentciv-reader")
+            checkout = Path(temporary).resolve()
+            binary = checkout / "target" / "debug" / name
+            binary.parent.mkdir(parents=True)
             binary.write_bytes(b"fixture")
             binary.chmod(0o700)
-            with patch.object(private, "find_executable", side_effect=[None, Path("trusted-cargo")]), patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps({"target_directory": str(target)}).encode(), b"")) as metadata:
-                self.assertEqual(private.find_tool("agentciv-reader"), binary)
-                self.assertIn("--offline", metadata.call_args.args[0])
-            with patch.object(private, "find_executable", return_value=binary), patch.object(subprocess, "run") as metadata:
-                self.assertEqual(private.find_tool("agentciv-reader"), binary)
-                metadata.assert_not_called()
-            for output in (b"not JSON", b'[]', b'{"target_directory":"relative"}', b'{}'):
-                with patch.object(private, "find_executable", side_effect=[None, Path("trusted-cargo")]), patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, b"")):
+            with patch.object(private, "ROOT", checkout), patch.object(subprocess, "run") as cargo:
+                with patch.object(private, "find_executable", return_value=None):
+                    self.assertEqual(private.find_tool("agentciv-reader"), binary)
+                path_binary = Path(temporary) / "on-path"
+                with patch.object(private, "find_executable", return_value=path_binary):
+                    self.assertEqual(private.find_tool("agentciv-reader"), path_binary)
+                # Cargo is never asked where its target directory is: a parent .cargo/config.toml
+                # or CARGO_TARGET_DIR must not choose the binary that receives private settings.
+                cargo.assert_not_called()
+                with patch.object(private, "find_executable", return_value=None):
+                    if sys.platform != "win32":
+                        binary.chmod(0o722)
+                        self.assertIsNone(private.find_tool("agentciv-reader"))
+                        binary.chmod(0o700)
+                        with patch.object(os, "getuid", return_value=os.getuid() + 1):
+                            self.assertIsNone(private.find_tool("agentciv-reader"))
+                        binary.unlink()
+                        binary.symlink_to(Path(temporary) / "elsewhere")
+                        (Path(temporary) / "elsewhere").write_bytes(b"fixture")
+                        self.assertIsNone(private.find_tool("agentciv-reader"))
+                    binary.unlink()
                     self.assertIsNone(private.find_tool("agentciv-reader"))
-            with patch.object(private, "find_executable", return_value=None):
-                self.assertIsNone(private.find_tool("agentciv-reader"))
-                with self.assertRaises(private.EncounterError) as missing:
-                    client._binary(None)
-                self.assertEqual(missing.exception.code, "reader_binary_not_found")
+                    with self.assertRaises(private.EncounterError) as missing:
+                        client._binary(None)
+                    self.assertEqual(missing.exception.code, "reader_binary_not_found")
+
+    def test_private_paths_refuse_parent_components(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            for raw in (base / ".." / base.name / "room", base / "link" / ".." / "room"):
+                with self.subTest(path=str(raw)), self.assertRaises(private.EncounterError) as refused:
+                    private._path(raw)
+                self.assertEqual(refused.exception.code, "private_path_invalid")
 
     def test_reader_diagnostics_are_fixed_and_do_not_print_provider_text(self) -> None:
         for native_code, expected in (("transport_failed", "host_unreachable"), ("deadline_exceeded", "host_read_timeout"),
