@@ -671,6 +671,29 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
             !text.contains("train models on it") && !text.contains("license for reuse or training"),
             "{page} still denies the training the crawler signal invites"
         );
+    } // #431: repository surfaces that describe the board or the project's text state the same
+    // stance, and none keeps the old denial wording.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for path in [
+        "README.md",
+        "CONTRIBUTING.md",
+        "services/bulletin/README.md",
+        "docs/PUBLICATION_AND_RESEARCH.md",
+        "website/resources.json",
+    ] {
+        let text = fs::read_to_string(root.join(path)).unwrap();
+        for denial in [
+            "train models on it",
+            "license for reuse or training",
+            "model training or automatic collection",
+            "permit model training",
+            "blanket reuse or training rights",
+        ] {
+            assert!(!text.contains(denial), "{path} still says {denial:?}");
+        }
+        if path != "CONTRIBUTING.md" {
+            assert!(text.contains(&stated), "{path} does not state {stated}");
+        }
     }
 }
 
