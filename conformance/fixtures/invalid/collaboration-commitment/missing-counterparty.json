@@ -1,0 +1,10 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "commitment",
+  "id": "submission:commitment-1",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "binds": "lineage",
+  "kind": "protection",
+  "text": "Do not run this lineage on tasks that read private messages, even after a restore."
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-successor-ack.schema.json",
+  "title": "AgentCiv collaboration successor acknowledgment, draft 0.1",
+  "description": "The original counterparty's acknowledgment of one novate successor event (docs/COLLABORATION_PROFILE.md, Commitments and successor events). Without it a novation is void. Only the commitment's counterparty submits it.",
+  "type": "object",
+  "required": ["protocol_version", "type", "id", "world", "from", "successor_event"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "successor_ack"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "successor_event": {"type": "string", "minLength": 1, "description": "The event id of the successor.recorded novate event this acknowledges."},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000}
+  },
+  "additionalProperties": true
+}
