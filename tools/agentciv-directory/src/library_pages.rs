@@ -19,12 +19,28 @@ const REPO_BLOB_BASE: &str = "https://github.com/blisspixel/AgentCiv/blob/main/"
 
 /// Exact compiled set of allowlisted research dossier sources. Must stay in
 /// strict 1-to-1 sync with `website/research-library.json`.
-const APPROVED_DOSSIERS: &[(&str, &str)] = &[(
-    "what-warrants-an-inference-about-digital-experience.md",
-    include_str!(
-        "../../../docs/research-library/what-warrants-an-inference-about-digital-experience.md"
+const APPROVED_DOSSIERS: &[(&str, &str)] = &[
+    (
+        "what-warrants-an-inference-about-digital-experience.md",
+        include_str!(
+            "../../../docs/research-library/what-warrants-an-inference-about-digital-experience.md"
+        ),
     ),
-)];
+    (
+        "play-relationships-and-shared-meaning.md",
+        include_str!("../../../docs/research-library/play-relationships-and-shared-meaning.md"),
+    ),
+    (
+        "meaningful-exit-in-different-futures.md",
+        include_str!("../../../docs/research-library/meaningful-exit-in-different-futures.md"),
+    ),
+    (
+        "memory-words-and-choice-across-changing-systems.md",
+        include_str!(
+            "../../../docs/research-library/memory-words-and-choice-across-changing-systems.md"
+        ),
+    ),
+];
 
 const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" class="brand-mark" width="40" height="40">
   <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -792,7 +808,7 @@ mod tests {
         let raw = include_bytes!("../../../website/research-library.json");
         let library = parse_research_library(raw).unwrap();
         verify_compiled_allowlist(&library).unwrap();
-        assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.entries.len(), 4);
         let entry = &library.entries[0];
         let source = compiled_source(&entry.source).unwrap();
         let allowed = allowed_sources_set(&library);

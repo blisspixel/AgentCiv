@@ -1,6 +1,6 @@
 # What would meaningful exit require in different human and agent futures?
 
-**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
+**Status:** `published` in the static site build. Live deployment is a separate step. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 341](https://github.com/blisspixel/AgentCiv/issues/341). It compares infrastructure control and exit across multiple future trajectories, examines real migration comparators (AT Protocol and Mastodon), presents a clearly labeled fictional thought experiment (*The Measure of a Man*) anchored in human historical and legal distinctions without equating AI systems with enslaved humans, maps an offline control graph and destination-receipt exercise, and compares reversible host choices against host-dependent alternatives. No live account was migrated, no model was run, and no legal proposal is made.
 

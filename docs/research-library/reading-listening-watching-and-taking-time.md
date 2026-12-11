@@ -1,6 +1,6 @@
 # Reading, listening, watching, and taking time
 
-**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
+**Status:** `reviewed`. The [publication sequence in issue 343](https://github.com/blisspixel/AgentCiv/issues/343) places the departure dossier first. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier and reference guide for people and agents in the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 343](https://github.com/blisspixel/AgentCiv/issues/343) and pairing with [play, relationships, and shared meaning](play-relationships-and-shared-meaning.md) ([issue 340](https://github.com/blisspixel/AgentCiv/issues/340)) on voluntary participation. It offers a plain, accessible public-domain poem with preserved lineation and a voluntary stanza link, an optional source-linked interpretation placed below the poem, a separate synopsis comparison, a plain link to public-domain audio readings, adjacent human empirical studies, an EPUB 3.3 synchronization pattern, and an optional project-neutral companion reference. It requires no account, no tracking, no live inference, no media upload, and no recruitment.
 
@@ -229,6 +229,6 @@ Someone who did not write this dossier, working offline with only this file, sho
 - **Written:** 2026-12-08, first draft (`draft-unreviewed`). No private note and no withheld source was used in preparing this draft; temporary copies of public external sources were kept in `.agents/` outside tracked files and are quoted only in short attributed excerpts.
 - **First packet-only reading, 2026-12-10:** the reader answered the ten numbered questions and flagged the ambiguity of "no identifier". The fragment identifies a heading and contains no reader identifier. The revised packet needs a final pass.
 - **Source check, 2026-12-10:** compared the RPO text with Penn's printed page, the CHI paper's study design and subgroup caveats, Miall and Kuiken's study text, the Roediger and Karpicke abstract, both audio catalogs, EPUB 3.3 sections 9.2.2.6 to 9.2.2.8, and the two dated Nemalo contracts. Replaced long excerpts with paraphrases. The poem is public domain in the United States. Source summaries reproduce no participant answers or performances. Individual recordings still lack a text-alignment check.
-- **Site build allowlist:** not listed in `website/research-library.json`; excluded from `website/dist/` and live deployment.
+- **Site build allowlist.** This dossier remains off the list while the departure dossier awaits its private-note check.
 
 On 2026-12-10 a fresh reader using only the revised public packets answered all 10 numbered questions and distinguished a document fragment from a reader identifier and a whole-file duration from an aligned performance. The packet before this status entry had SHA-256 `261042bce8d1419246f43231459d39cff6be9a0ba747929881926f9895d962f7`.

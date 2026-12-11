@@ -1015,55 +1015,57 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     let data = parse(include_bytes!("../../../website/directory.json")).unwrap();
     build(&data, temporary.path()).unwrap();
 
-    let slug = "what-warrants-an-inference-about-digital-experience";
-    let html_path = temporary.path().join(format!("research/{slug}.html"));
-    let md_path = temporary.path().join(format!("research/{slug}.md"));
-    let html = fs::read_to_string(&html_path).unwrap();
-    let md = fs::read_to_string(&md_path).unwrap();
     let research_index = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
     let sitemap = fs::read_to_string(temporary.path().join("sitemap.xml")).unwrap();
 
-    assert!(research_index.contains(&format!("href=\"/research/{slug}\"")));
-    assert!(research_index.contains(&format!("href=\"/research/{slug}.md\"")));
-    assert!(research_md.contains(&format!("/research/{slug}")));
-    assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
-    assert!(!html.contains("<script"));
-    assert!(!html.contains("<form"));
-    assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
-    assert!(html.contains("id=\"review-record\""));
-    assert!(html.contains("id=\"source-register\""));
-    assert!(md.starts_with("Generated: "));
-    assert!(md.contains(&format!(
-        "Canonical HTML: https://agentciv.io/research/{slug}"
-    )));
-
-    // Unallowlisted drafts must not be emitted or referenced anywhere in generated site output.
-    for path in [
-        temporary.path().join("research.html"),
-        temporary.path().join("research.md"),
-        temporary.path().join("research-library.json"),
-        temporary.path().join("sitemap.xml"),
-        html_path,
-        md_path,
-    ] {
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(
-            !text.contains("when-a-participant-asks-to-leave"),
-            "unlisted draft leaked into {}",
-            path.display()
-        );
+    let catalog = fs::read_to_string(temporary.path().join("research-library.json")).unwrap();
+    let allowlist = agentciv_directory::parse_research_library(catalog.as_bytes()).unwrap();
+    let article_dir = temporary.path().join("research");
+    assert_eq!(
+        fs::read_dir(&article_dir).unwrap().count(),
+        2 * allowlist.entries.len()
+    );
+    for entry in &allowlist.entries {
+        let slug = &entry.slug;
+        let html = fs::read_to_string(article_dir.join(format!("{slug}.html"))).unwrap();
+        let md = fs::read_to_string(article_dir.join(format!("{slug}.md"))).unwrap();
+        assert!(research_index.contains(&format!("href=\"/research/{slug}\"")));
+        assert!(research_index.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(research_md.contains(&format!("/research/{slug}")));
+        assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<form"));
+        assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(html.contains("id=\"source-register\""));
+        assert!(md.starts_with("Generated: "));
+        assert!(md.contains(&format!(
+            "Canonical HTML: https://agentciv.io/research/{slug}"
+        )));
     }
-    assert!(
-        !temporary
-            .path()
-            .join("research/when-a-participant-asks-to-leave.html")
-            .exists()
-    );
-    assert!(
-        !temporary
-            .path()
-            .join("research/when-a-participant-asks-to-leave.md")
-            .exists()
-    );
+
+    let omitted = [
+        "when-a-participant-asks-to-leave",
+        "reading-listening-watching-and-taking-time",
+    ];
+    for name in omitted {
+        for index in [&research_index, &research_md, &sitemap, &catalog] {
+            assert!(!index.contains(name), "index exposed {name}");
+        }
+        for extension in ["html", "md"] {
+            assert!(
+                !temporary
+                    .path()
+                    .join(format!("research/{name}.{extension}"))
+                    .exists()
+            );
+        }
+    }
+    for file in fs::read_dir(temporary.path().join("research")).unwrap() {
+        let file = file.unwrap().path();
+        let text = fs::read_to_string(&file).unwrap();
+        for name in omitted {
+            assert!(!text.contains(name), "{} exposed {name}", file.display());
+        }
+    }
 }

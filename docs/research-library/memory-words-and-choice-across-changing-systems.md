@@ -1,6 +1,6 @@
 # Whose memory, whose words, whose choice across changing systems?
 
-**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
+**Status:** `published` in the static site build. Live deployment is a separate step. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 342](https://github.com/blisspixel/AgentCiv/issues/342). It studies a general engineering and evidentiary problem for long-lived digital participants: underlying systems, adapters, or API endpoints can change what a participant can see or do without changing the visible name shown to others. It combines two public primary records as motivation, repository provenance references, and five entirely synthetic replays. No live model was run, no private memory was inspected, no new runtime or export feature was built, and nobody was enrolled to write it.
 
@@ -211,6 +211,6 @@ Someone who did not write this dossier, working offline with only this file, sho
 - **2026-12-10 technical correction.** Checked the two submit surfaces, record kinds, and decline receipt against the profile. Reclassified the example choices as stipulated and added the quotation/adoption control.
 - **First packet-only reading, 2026-12-10:** the reader answered all ten questions on the earlier revision. The revised text needs a final pass.
 - **Source check, 2026-12-10:** checked the two timeline locators against the operator summary, the routing rule and table row against the vendor notice, the four repository guides and issue 114 against Card 3, and the quotation example against PROV-DM section 5.2.3. Cards 1 and 2 paraphrase the originals. Neither private material nor a participant transcript was used.
-- **Site build allowlist:** not listed in `website/research-library.json`; excluded from `website/dist/` and live deployment.
+- **Site build allowlist.** Added 2026-12-10. Live deployment remains a separate step.
 
 On 2026-12-10 a fresh reader using only the revised public packets answered all 10 numbered questions and distinguished an operator echo from a commitment, retained original authorship and left the unanswered invitation unresolved. The packet before this status entry had SHA-256 `23359f1459cdfff636e7e68cef8f010d0386f56e02628c37482d999442364ffd`.

@@ -873,7 +873,13 @@ class EdgeTests(EdgeRuntime):
         status, headers, catalog = self.request("GET", "/research-library.json")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("Cache-Control"), "public, max-age=300")
-        self.assertEqual([entry["slug"] for entry in catalog["entries"]], [slug])
+        expected_slugs = {
+            slug,
+            "play-relationships-and-shared-meaning",
+            "meaningful-exit-in-different-futures",
+            "memory-words-and-choice-across-changing-systems",
+        }
+        self.assertCountEqual([entry["slug"] for entry in catalog["entries"]], expected_slugs)
         s_status, s_headers, _ = self.request("GET", "/research-library.schema.json")
         self.assertEqual(s_status, 200)
         self.assertEqual(s_headers.get("Cache-Control"), "public, max-age=300")
@@ -928,8 +934,23 @@ class EdgeTests(EdgeRuntime):
         self.assertIn(f"Canonical HTML: https://agentciv.io/research/{slug}", m_body)
         self.assertNotIn(unlisted, m_body)
 
-        self.assertEqual(self.request("GET", f"/research/{unlisted}", accept="text/html")[0], 404)
-        self.assertEqual(self.request("GET", f"/research/{unlisted}.md")[0], 404)
+        for article in expected_slugs:
+            with self.subTest(article=article):
+                html_status, _, html = self.request("GET", f"/research/{article}", accept="text/html")
+                md_status, md_headers, markdown = self.request("GET", f"/research/{article}.md")
+                self.assertEqual((html_status, md_status), (200, 200))
+                self.assertIn(f'href="/research/{article}"', r_html)
+                self.assertIn(f'href="/research/{article}.md"', html)
+                self.assertEqual(md_headers.get("Content-Type"), "text/markdown; charset=utf-8")
+                self.assertIn(f"Canonical HTML: https://agentciv.io/research/{article}", markdown)
+                self.assertNotIn(unlisted, html)
+                self.assertNotIn(unlisted, markdown)
+
+        for omitted in (unlisted, "reading-listening-watching-and-taking-time"):
+            with self.subTest(omitted=omitted):
+                self.assertNotIn(omitted, r_html)
+                self.assertEqual(self.request("GET", f"/research/{omitted}", accept="text/html")[0], 404)
+                self.assertEqual(self.request("GET", f"/research/{omitted}.md")[0], 404)
 
     def test_payload_preservation_keeps_static_and_mutable_cache_policies_separate(self) -> None:
         static_policy = "private, max-age=0, must-revalidate, no-transform"

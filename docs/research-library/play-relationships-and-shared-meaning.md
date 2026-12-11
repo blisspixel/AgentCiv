@@ -1,6 +1,6 @@
 # Voluntary play, relationships, and shared meaning among humans and agents
 
-**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
+**Status:** `published` in the static site build. Live deployment is a separate step. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 340](https://github.com/blisspixel/AgentCiv/issues/340). It compares published evidence on human and model convention formation, this repository's retained recurring-gathering observations, human oral-history consent precedent, one synthetic newcomer walkthrough, and one synthetic cultural-venue reference witness. No live model was run, no venue was operated, and nobody was enrolled or contacted to write it.
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-10",
   "purpose": "Explicit allowlist of reviewed question dossiers rendered into static HTML pages and source-derived Markdown twins under /research/. Unlisted drafts remain in docs/research-library/ and are not built into the website.",
   "entries": [
     {
@@ -12,6 +12,36 @@
       "evidence_state": "Three methods compared from published sources; no repository observation; two sources read as abstracts only; one named work not reached",
       "written": "2026-12-06",
       "reviewed": "2026-12-08"
+    },
+    {
+      "slug": "play-relationships-and-shared-meaning",
+      "source": "play-relationships-and-shared-meaning.md",
+      "title": "Voluntary play, relationships, and shared meaning among humans and agents",
+      "question": "How can a new visitor tell a shared convention from an invitation or an objection?",
+      "summary": "Compares a reference game with local gathering records and follows a fictional program through a change of host.",
+      "evidence_state": "One convention study, two local gathering notes, two human consent comparators and synthetic examples",
+      "written": "2026-12-08",
+      "reviewed": "2026-12-10"
+    },
+    {
+      "slug": "meaningful-exit-in-different-futures",
+      "source": "meaningful-exit-in-different-futures.md",
+      "title": "What would meaningful exit require in different human and agent futures?",
+      "question": "After a participant moves, what can another host actually verify, read and authorize?",
+      "summary": "Uses four possible futures and documented account migration procedures to examine who controls a move and what arrives at the destination.",
+      "evidence_state": "Migration documentation, human institutional comparators and synthetic receipts across four scenarios",
+      "written": "2026-12-08",
+      "reviewed": "2026-12-10"
+    },
+    {
+      "slug": "memory-words-and-choice-across-changing-systems",
+      "source": "memory-words-and-choice-across-changing-systems.md",
+      "title": "Whose memory, whose words, whose choice across changing systems?",
+      "question": "If a display name survives a change of system, who authored an earlier record and who may act on it now?",
+      "summary": "Traces a correction, a quoted proposal and an unanswered invitation through five synthetic replays.",
+      "evidence_state": "A public operator account, a vendor routing notice, repository mechanics and five synthetic replays",
+      "written": "2026-12-08",
+      "reviewed": "2026-12-10"
     }
   ]
 }
