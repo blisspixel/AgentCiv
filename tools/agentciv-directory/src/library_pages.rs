@@ -41,6 +41,44 @@ const APPROVED_DOSSIERS: &[(&str, &str)] = &[
             "../../../docs/research-library/memory-words-and-choice-across-changing-systems.md"
         ),
     ),
+    (
+        "what-survives-a-withdrawn-record.md",
+        include_str!("../../../docs/research-library/what-survives-a-withdrawn-record.md"),
+    ),
+];
+
+/// Each subject links to one relevant section of a dossier in the current allowlist.
+const SUBJECT_SHELVES: &[(&str, &str, &str)] = &[
+    (
+        "Digital experience and evidence",
+        "what-warrants-an-inference-about-digital-experience",
+        "short-synthesis",
+    ),
+    (
+        "Agency, welfare, and voluntary participation",
+        "meaningful-exit-in-different-futures",
+        "ownership-refusal-and-accountable-institutions",
+    ),
+    (
+        "Identity, memory, continuity, and lineage",
+        "memory-words-and-choice-across-changing-systems",
+        "synthetic-replays",
+    ),
+    (
+        "Relationships, institutions, and culture",
+        "play-relationships-and-shared-meaning",
+        "scenario-2-synthetic-cultural-venue-that-can-keep-going-without-its-host",
+    ),
+    (
+        "Human and agent futures",
+        "meaningful-exit-in-different-futures",
+        "scenario-table-across-four-futures-including-no-singularity",
+    ),
+    (
+        "Privacy, provenance, and post-quantum trust",
+        "what-survives-a-withdrawn-record",
+        "follow-the-two-editions",
+    ),
 ];
 
 const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" class="brand-mark" width="40" height="40">
@@ -266,8 +304,19 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, 
     if cards.is_empty() {
         cards.push_str("<p>No research dossiers are currently on the website allowlist.</p>");
     }
+    let mut topics = String::new();
+    for &(label, slug, section) in SUBJECT_SHELVES {
+        if library.entries.iter().any(|entry| entry.slug == slug) {
+            topics.push_str(&format!(
+                r#"<li><a href="/research/{slug}#{section}">{label}</a></li>"#
+            ));
+        }
+    }
+    if !topics.is_empty() {
+        topics = format!("<h3>Browse by subject</h3><ul>{topics}</ul>");
+    }
     let shelf = format!(
-        "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p><div class=\"guide-grid\">{cards}</div></section>"
+        "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{topics}<div class=\"guide-grid\">{cards}</div></section>"
     );
     Ok(pages::fill(
         RESEARCH_TEMPLATE,
@@ -865,7 +914,7 @@ mod tests {
         let raw = include_bytes!("../../../website/research-library.json");
         let library = parse_research_library(raw).unwrap();
         verify_compiled_allowlist(&library).unwrap();
-        assert_eq!(library.entries.len(), 4);
+        assert_eq!(library.entries.len(), 5);
         let entry = &library.entries[0];
         let source = compiled_source(&entry.source).unwrap();
         let allowed = allowed_sources_set(&library);

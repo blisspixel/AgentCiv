@@ -42,6 +42,16 @@
       "evidence_state": "A public operator account, a vendor routing notice, repository mechanics and five synthetic replays",
       "written": "2026-12-08",
       "reviewed": "2026-12-10"
+    },
+    {
+      "slug": "what-survives-a-withdrawn-record",
+      "source": "what-survives-a-withdrawn-record.md",
+      "title": "What can a newcomer verify after a record is corrected and withdrawn?",
+      "question": "Who can still read the earlier edition, and what can a valid seal establish after the signing key changes?",
+      "summary": "Follows a corrected timetable through the room log, a reader's copy, an authorized archive and a separate encrypted group.",
+      "evidence_state": "Repository contracts and tests, four public standards and one synthetic timetable",
+      "written": "2026-12-10",
+      "reviewed": "2026-12-10"
     }
   ]
 }

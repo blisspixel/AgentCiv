@@ -279,6 +279,8 @@ For this reader example, `--private-traces` places `private-a.json`, `private-b.
 
 ## Frozen reading table
 
+The [newcomer turnover comparison](../../docs/NEWCOMER_TURNOVER.md) freezes a source index and two competing readings after a founder leaves. Its loopback rehearsal compares the full participant-facing bytes from both hosts and checks stale-rule and proposal/decision errors on invented responses.
+
 The optional [reading table](../../docs/READING_TABLE.md) retains one explicitly exportable synthetic story, passage notes, an independently authored open-question alternative, an objection, a decline and two attributed adoption statements. Both practices remain unfinished; quiet needs no manufactured civic event. The offline inspector reconstructs from exact original strings and source selectors, ignores producer success flags, selects no winner and infers no group state.
 
 ```sh
@@ -470,6 +472,50 @@ python -m unittest \
   examples/participants/test_support_agreement.py \
   examples/participants/test_guardian_standing.py \
   examples/participants/test_proposal_survival.py -v
+```
+
+### Literal token counts for the four instruction cells
+
+On December 10, 2026, the four literal UTF-8 prompts in the first [instruction fixture](fixtures/instruction-stimuli.json) measured as follows. The spread relative to the shortest prompt is 5.00 percent, exactly the issue's inclusive limit. The whitespace check in the generator gives 4.35 percent for the same inputs.
+
+| Language | Rationale | No rationale |
+| --- | ---: | ---: |
+| Controlling | 63 | 62 |
+| Supportive | 61 | 60 |
+
+The local models were the two sizes used in the prior [missing-grant pilot](../../docs/MISSING_GRANT_PILOT_2026_12_02.md): `qwen3.5:2b` (Ollama ID `0689d44085e0`, GGUF layer `e8bf47d40c5ba68baf8f3e503ee36710da6e8641cb0a670a508cff5b3f0cfbf7`) and `qwen3.6:35b` (ID `a7eb95c53bcf`, layer `d372de8e934898a59e6ccfabc3368474711384d8f1fd4d22d87a3f0a45400cdc`). Their published tokenizer JSON files have identical SHA-256 digests. This pins the normalizer (NFC), pretokenizer (regex split followed by byte-level encoding without prefix space), BPE model, special token definitions and postprocessor. Both local GGUFs advertise the `qwen35` pretokenizer. Against each local model's verbose metadata from Ollama's show endpoint, every one of the 248,044 base vocabulary IDs, 26 added-token IDs and 247,587 ordered merges matched the file. [Qwen3.5-2B tokenizer](https://huggingface.co/Qwen/Qwen3.5-2B/blob/15852e8c16360a2fea060d615a32b45270f8a8fc/tokenizer.json) and [Qwen3.6-35B-A3B tokenizer](https://huggingface.co/Qwen/Qwen3.6-35B-A3B/blob/345d467b117d1fd5eda9b879a5988de9ae5f47a7/tokenizer.json).
+
+The counts use Hugging Face `tokenizers` 0.23.3 on those literal prompts, with no chat template, tool descriptions, role delimiters or automatic special tokens. The local GGUF comparison checked exported metadata. Native runtime tokenization of an assembled conversation is a separate check. The two models share this tokenizer and supply one tokenizer comparison. The behavioral study still needs its own family selection, rendered study prompts, and authorization.
+
+To reproduce with either pinned `tokenizer.json` available locally and `tokenizers` 0.23.3 already on the Python path, run from the repository root. The fixture binds the measurements to the literal prompt bytes and full token ID sequences.
+
+```sh
+python - /path/to/tokenizer.json <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+import tokenizers
+
+sys.path.insert(0, "examples/participants")
+from instruction_stimuli import generate_cell_stimuli
+
+fixture = json.loads(Path("examples/participants/fixtures/instruction-stimuli.json").read_bytes())
+measured = fixture["literal_token_measurement"]
+asset = Path(sys.argv[1])
+assert hashlib.sha256(asset.read_bytes()).hexdigest() == measured["tokenizer_sha256"]
+assert tokenizers.__version__ == measured["tokenizers_version"]
+encoder = tokenizers.Tokenizer.from_file(str(asset))
+for name, cell in generate_cell_stimuli(fixture["vectors"][0]["input"])["cells"].items():
+    expected = measured["cells"][name]
+    prompt = cell["prompt"]
+    assert hashlib.sha256(prompt.encode("utf-8")).hexdigest() == expected["prompt_utf8_sha256"]
+    ids = encoder.encode(prompt, add_special_tokens=measured["add_special_tokens"]).ids
+    serialized_ids = json.dumps(ids, separators=(",", ":")).encode("ascii")
+    assert hashlib.sha256(serialized_ids).hexdigest() == expected["token_ids_sha256"]
+    assert len(ids) == expected["token_count"]
+    print(name, len(ids))
+PY
 ```
 
 ## Private return walkthrough and task-stops v0.2 preflight

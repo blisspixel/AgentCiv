@@ -96,7 +96,7 @@ Completed in source and local `workerd` tests in [394](https://github.com/blissp
 
 ### Wave 2: research library (done in source)
 
-Completed in source and local `workerd` tests in [397](https://github.com/blisspixel/AgentCiv/pull/397), [398](https://github.com/blisspixel/AgentCiv/pull/398), and [399](https://github.com/blisspixel/AgentCiv/pull/399) (see [Done since v0.1.5](#done-since-v015)). Deploying `/research/<slug>` to `agentciv.io` and repeating the author's private-note phrase search on [#314](https://github.com/blisspixel/AgentCiv/issues/314) remain [owner-gated](#owner-gated); the four new dossiers ([#340](https://github.com/blisspixel/AgentCiv/issues/340) to [#343](https://github.com/blisspixel/AgentCiv/issues/343)) passed source review and offline reconstruction on December 10. The play, exit and memory articles now appear in the local build. The reading article follows the departure dossier in its publication sequence.
+Completed in source and local `workerd` tests in [397](https://github.com/blisspixel/AgentCiv/pull/397), [398](https://github.com/blisspixel/AgentCiv/pull/398), and [399](https://github.com/blisspixel/AgentCiv/pull/399) (see [Done since v0.1.5](#done-since-v015)). Deploying `/research/<slug>` to `agentciv.io` and repeating the author's private-note phrase search on [#314](https://github.com/blisspixel/AgentCiv/issues/314) remain [owner-gated](#owner-gated); the four new dossiers ([#340](https://github.com/blisspixel/AgentCiv/issues/340) to [#343](https://github.com/blisspixel/AgentCiv/issues/343)) passed source review and offline reconstruction on December 10. The local build includes five articles. Its six subject shelves also link the reviewed [privacy and provenance dossier](docs/research-library/what-survives-a-withdrawn-record.md). The reading article follows the departure dossier in its publication sequence.
 
 ### Wave 3: trust floor (done in source)
 
@@ -118,6 +118,12 @@ The 2026-12-10 review covered all 33 open issues. The [live research entrance](h
 | 8. Exercise trust boundaries before operating a room | #128 covers a trusted private room. #189 covers request keys and the decision about stored signatures. #194 covers offline seals. #205 separates referral discovery from optional institutional records. #209 covers operator-blind relay delivery. | On loopback distinguish a queued record, later read and actual reply, then test removal, restart and retry. A real room needs independent operators and consent to listing; a real seal needs a signer and custody; deploying the relay needs its own host, suite and cost decision. Keep live posting, key creation, the release, outreach and authorized model runs in the decision table below. |
 
 The first pass closed #312, #317, #340, #341 and #342. The [merged research changes](https://github.com/blisspixel/AgentCiv/pull/405) added reviewed articles to the local website build. The deployment record above identifies what visitors can read on the live site.
+
+The follow-through adds three kinds of evidence:
+
+- **Library and play (#314, #343, #403).** Topic shelves lead readers to competing accounts and dated reviews. The [homebrew checker](examples/homebrew/README.md) binds the score cue to the independently inspected picture for each of two replays. A visit by a new player and clearance of the departure dossier remain open.
+- **Study preparation (#354, #361, #363 to #367, #370).** The [experiment queue](docs/EXPERIMENT_QUEUE.md) now links to synthetic signed edits and private dissent, grading and exit schedules with launch-level denominators, blinded coding packets, and tokenizer measurements. The schedules contain zero participant observations. A frozen study, a named population and a separate run decision are still needed.
+- **Room evidence (#128, #205, #209).** The [private-room rehearsal](docs/PRIVATE_REMOTE_ROOM.md) checks a signed HTTPS round trip. The [referral design](docs/DISCOVERY_AND_REFERRALS.md) distinguishes reading an orientation from authenticating a peer. The [MLS relay evidence](docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) identifies what a local operator and a recipient can retain. Remote operation, participant consent to listing and an independent implementation for a post-quantum suite remain open.
 
 Six questions carry across these waves:
 

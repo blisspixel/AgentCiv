@@ -186,18 +186,27 @@ fn one_to_one_and_group_traffic_leave_no_plaintext_on_the_relay_in(suite: Suite)
         let group = alice.relay().group(GROUP).unwrap();
         assert_eq!(group.current_epoch, 2);
         assert_eq!(group.ciphersuite, suite.name());
+        // With the connection open the recently written pages are still in the WAL.
+        // The visible group ID is a positive control for reading actual traffic.
+        let wal = fs::read(db.with_extension("sqlite3-wal")).unwrap();
+        assert_group_metadata_without_marker(&wal, marker);
     }
-    // Relay shut down; every file it wrote is scanned for the plaintext marker.
-    let mut scanned = 0;
+    // After the final connection closes, SQLite checkpoints those pages into the database.
+    let checkpointed = fs::read(&db).unwrap();
+    assert_group_metadata_without_marker(&checkpointed, marker);
     for entry in fs::read_dir(dir.path()).unwrap() {
         let bytes = fs::read(entry.unwrap().path()).unwrap();
-        scanned += bytes.len();
-        assert!(
-            !bytes.windows(marker.len()).any(|window| window == marker),
-            "plaintext marker found in relay storage"
-        );
+        assert!(!bytes.windows(marker.len()).any(|window| window == marker));
     }
-    assert!(scanned > 0);
+}
+
+fn assert_group_metadata_without_marker(bytes: &[u8], marker: &[u8]) {
+    assert!(
+        bytes
+            .windows(GROUP.len())
+            .any(|window| window == GROUP.as_bytes())
+    );
+    assert!(!bytes.windows(marker.len()).any(|window| window == marker));
 }
 
 #[test]

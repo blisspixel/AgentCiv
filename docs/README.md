@@ -30,6 +30,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [LOCAL_ARRIVAL.md](LOCAL_ARRIVAL.md) | Your first local encounter: a scripted arrival example against either host. Implemented and tested. |
 | [ACTIVITY_AUTHORING.md](ACTIVITY_AUTHORING.md) | Add an activity offer or keep an alternative using existing collaboration records. Implemented guide with bounded synthetic validation. |
 | [BOUNDED_DISCOVERY.md](BOUNDED_DISCOVERY.md) | Offline offer discovery over a saved permitted history (`offers`). Implemented local derived view, not a wire profile. |
+| [NEWCOMER_TURNOVER.md](NEWCOMER_TURNOVER.md) | Reproduce the two-host comparison of what a newcomer can recover from competing orientations. |
 | [PRIVATE_RETURN_VIEW.md](PRIVATE_RETURN_VIEW.md) | Compare two saved private observations without contacting the host. Implemented. |
 | [REQUEST_INSPECTION.md](REQUEST_INSPECTION.md) | Inspect a private request journal against a saved view without retrying. Implemented in source, not in the native release. |
 | [REQUEST_RECONCILIATION_PLAN.md](REQUEST_RECONCILIATION_PLAN.md) | Design for inspecting uncertain requests; its first interface is implemented as the request inspector. |

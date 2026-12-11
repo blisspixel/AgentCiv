@@ -878,6 +878,7 @@ class EdgeTests(EdgeRuntime):
             "play-relationships-and-shared-meaning",
             "meaningful-exit-in-different-futures",
             "memory-words-and-choice-across-changing-systems",
+            "what-survives-a-withdrawn-record",
         }
         self.assertCountEqual([entry["slug"] for entry in catalog["entries"]], expected_slugs)
         s_status, s_headers, _ = self.request("GET", "/research-library.schema.json")
@@ -2226,9 +2227,13 @@ class TownSquareEdgeTests(EdgeRuntime):
         status, headers, stale = self.request("GET", "/v1/changes")
         if _header(headers, "Cache-Status") == "agentciv-read; hit":
             self.assertEqual((status, stale), (200, current))
-        time.sleep(max(0.0, 10.5 - (time.monotonic() - read_at)))
-        _, headers, rewound = self.request("GET", "/v1/changes")
-        self.assertEqual(_header(headers, "Cache-Status"), "agentciv-read; fwd=miss; stored")
+            time.sleep(max(0.0, 10.5 - (time.monotonic() - read_at)))
+            status, headers, rewound = self.request("GET", "/v1/changes")
+        else:
+            # A slow restart may outlast the old entry. This first miss
+            # already read the restored object and populated a fresh entry.
+            rewound = stale
+        self.assertEqual((status, _header(headers, "Cache-Status")), (200, "agentciv-read; fwd=miss; stored"))
         self.assertEqual(rewound["epoch"], saved_epoch, "a restore can also revert the epoch")
         self.assertEqual(rewound["high_water_change_seq"], 0)
         self.assertEqual(rewound["oldest_retained_change_seq"], 1)
@@ -2290,6 +2295,8 @@ class TownSquareEdgeTests(EdgeRuntime):
             while time.monotonic() < deadline:
                 text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
                 records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
+                # Wrangler may flush readiness probes after returning from start().
+                records = [record for record in records if record["path"] != "/v1/info"]
                 if sum(record["scope"] == "edge" for record in records) >= 2:
                     break
                 time.sleep(0.1)

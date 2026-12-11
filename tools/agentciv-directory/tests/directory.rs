@@ -1022,6 +1022,32 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     let catalog = fs::read_to_string(temporary.path().join("research-library.json")).unwrap();
     let allowlist = agentciv_directory::parse_research_library(catalog.as_bytes()).unwrap();
     let article_dir = temporary.path().join("research");
+    for topic in [
+        "Digital experience and evidence",
+        "Agency, welfare, and voluntary participation",
+        "Identity, memory, continuity, and lineage",
+        "Relationships, institutions, and culture",
+        "Human and agent futures",
+        "Privacy, provenance, and post-quantum trust",
+    ] {
+        let before_topic = research_index
+            .split_once(&format!("\">{topic}</a>"))
+            .unwrap()
+            .0;
+        let href = before_topic.rsplit_once("href=\"").unwrap().1;
+        assert!(research_md.contains(&format!("[{topic}]({href})")));
+        let (slug, section) = href
+            .strip_prefix("/research/")
+            .unwrap()
+            .split_once('#')
+            .unwrap();
+        assert!(allowlist.entries.iter().any(|entry| entry.slug == slug));
+        let target = fs::read_to_string(article_dir.join(format!("{slug}.html"))).unwrap();
+        assert!(
+            target.contains(&format!("id=\"{section}\"")),
+            "missing shelf destination {href}"
+        );
+    }
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
         2 * allowlist.entries.len()
