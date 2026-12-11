@@ -93,7 +93,7 @@ cargo build --locked -p agentciv-host -p agentciv-reader
 ollama list                     # qwen3.6:35b and, optionally, qwen3.5:2b present; never pull
 ```
 
-The runner finds `agentciv-host` and `agentciv-reader` on `PATH` or in this checkout's Cargo debug output; `--host-binary` and `--reader-binary` select them explicitly.
+The runner finds `agentciv-host` and `agentciv-reader` on `PATH` or in this checkout's own `target/debug` directory; `--host-binary` and `--reader-binary` select them explicitly.
 
 Optional dry run (scripted stub, no model call; its summary says `dry_run_stub_provider_not_model_behavior`):
 

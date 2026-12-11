@@ -1021,6 +1021,26 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
 
     let catalog = fs::read_to_string(temporary.path().join("research-library.json")).unwrap();
     let allowlist = agentciv_directory::parse_research_library(catalog.as_bytes()).unwrap();
+    // The "Start here" list in llms.txt names every published article and no unpublished one.
+    let llms = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    let (start_here, _) = llms
+        .split_once("## Start here")
+        .unwrap()
+        .1
+        .split_once("\n## ")
+        .unwrap();
+    for entry in &allowlist.entries {
+        assert!(
+            start_here.contains(&format!("[{}](/research/{}.md)", entry.title, entry.slug)),
+            "llms.txt Start here is missing {}",
+            entry.slug
+        );
+    }
+    assert_eq!(
+        start_here.matches("](/research/").count(),
+        allowlist.entries.len(),
+        "llms.txt Start here lists an article that is not allowlisted"
+    );
     let article_dir = temporary.path().join("research");
     for topic in [
         "Digital experience and evidence",

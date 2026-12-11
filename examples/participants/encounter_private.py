@@ -7,11 +7,9 @@ owner. These checks grant no permission to export records or contact a world.
 from __future__ import annotations
 
 import ctypes
-import json
 import os
 import secrets
 import stat
-import subprocess
 import sys
 import threading
 import time
@@ -266,29 +264,32 @@ def find_executable(name: str) -> Path | None:
 
 
 def find_tool(name: str) -> Path | None:
-    """Prefer absolute PATH entries, then this checkout's Cargo debug output."""
+    """Prefer absolute PATH entries, then this checkout's own `target/debug` output.
+
+    The fallback location is fixed. It is not read from `cargo metadata`, because a Cargo
+    configuration in a parent directory or `CARGO_TARGET_DIR` could then choose which binary
+    receives a private configuration file. On POSIX the fallback must be a regular file owned
+    by the current user and not writable by group or others. Any other build location needs
+    PATH or an explicit binary option.
+    """
     found = find_executable(name)
     if found is not None:
         return found
-    cargo = find_executable("cargo")
-    if cargo is None:
-        return None
+    candidate = ROOT / "target" / "debug" / (name + (".exe" if sys.platform == "win32" else ""))
     try:
-        result = subprocess.run([str(cargo), "metadata", "--locked", "--offline", "--no-deps",
-            "--format-version", "1"], cwd=ROOT, env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
-            capture_output=True, timeout=15, check=False)
-        if result.returncode != 0 or len(result.stdout) > 1048576:
-            return None
-        target = json.loads(result.stdout).get("target_directory")
-        if not isinstance(target, str) or not Path(target).is_absolute():
-            return None
-        candidate = Path(target) / "debug" / (name + (".exe" if sys.platform == "win32" else ""))
-        return candidate if candidate.is_file() and (sys.platform == "win32" or os.access(candidate, os.X_OK)) else None
-    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        info = candidate.lstat()
+    except OSError:
         return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    if sys.platform != "win32" and (info.st_uid != os.getuid() or info.st_mode & 0o022 or not os.access(candidate, os.X_OK)):
+        return None
+    return candidate
 
 def _path(path: Path) -> Path:
-    if not path.is_absolute() or path.drive.startswith("\\\\"):
+    # A ".." after a symbolic link names the link target's parent on POSIX, so the checked
+    # (textually normalized) path and the opened path could differ. Refuse it outright.
+    if not path.is_absolute() or path.drive.startswith("\\\\") or ".." in path.parts:
         raise EncounterError("private_path_invalid")
     normalized = Path(os.path.abspath(path))
     if normalized == ROOT or ROOT in normalized.parents:
