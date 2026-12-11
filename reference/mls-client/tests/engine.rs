@@ -7,9 +7,12 @@ use sha2::{Digest, Sha256};
 
 const GROUP: &str = "room.engine-test";
 
+fn fixture_seed(name: &str) -> [u8; 32] {
+    Sha256::digest(format!("agentciv-mls-client test {name}")).into()
+}
+
 fn member(name: &str) -> Member {
-    let seed: [u8; 32] = Sha256::digest(format!("agentciv-mls-client test {name}")).into();
-    Member::new(name, seed).expect("member")
+    Member::new(name, fixture_seed(name)).expect("member")
 }
 
 fn flip(bytes: &[u8], index: usize) -> Vec<u8> {
@@ -165,6 +168,41 @@ fn five_member_add_update_remove_and_post_removal_secrecy_in(suite: Suite) {
         vec!["alice", "bob", "carol", "dave"]
     );
     assert_eq!(alice.remove_member("erin"), Err(ClientError::UnknownMember));
+}
+
+#[test]
+fn restored_snapshot_reads_old_traffic_but_lacks_its_own_fresh_update() {
+    for suite in Suite::ALL {
+        let mut alice = member("alice");
+        let mut bob = member("bob");
+        alice.create_group(GROUP, suite).unwrap();
+        add(&mut alice, &mut bob);
+        let mut snapshot = Member::restore(
+            "bob",
+            fixture_seed("bob"),
+            bob.export_state().unwrap(),
+            Some(GROUP),
+        )
+        .unwrap();
+        let before = alice.encrypt(b"before the update").unwrap();
+        assert_eq!(
+            expect_application(snapshot.process(&before)).1,
+            b"before the update"
+        );
+
+        let pending = bob.self_update().unwrap();
+        let update = commit_of(&mut bob, pending);
+        alice.process(&update).unwrap();
+        let after = alice.encrypt(b"after the update").unwrap();
+        assert_eq!(
+            expect_application(bob.process(&after)).1,
+            b"after the update"
+        );
+
+        // Both versions see the Commit. Only the updater generated the new private material.
+        assert!(snapshot.process(&update).is_err());
+        assert!(snapshot.process(&after).is_err());
+    }
 }
 
 #[test]
