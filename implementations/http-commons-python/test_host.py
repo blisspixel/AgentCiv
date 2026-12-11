@@ -36,6 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host  # noqa: E402
 
 
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
 def config(
     directory: Path,
     *,
@@ -1498,6 +1501,7 @@ class PublicRunnerTest(unittest.TestCase):
                     retention_seconds=86400,
                     max_payload_bytes=4096,
                     charter_path=directory / "charter.md",
+                    oversight_notice_path=REPOSITORY / "conformance/fixtures/valid/oversight-notice.json",
                 )
             )
             try:
@@ -1536,10 +1540,12 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 93)
+        self.assertEqual(summary["passed"], 97)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 144)
+        self.assertEqual(len(ids), 148)
+        self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
+                         "oversight.history"}.issubset(ids))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -2509,7 +2515,6 @@ class CharterTests(HostDirectoryCase):
                     host.load_config(path)
 
 
-REPOSITORY = Path(__file__).resolve().parents[2]
 OVERSIGHT_NOTICE = (REPOSITORY / "conformance/fixtures/valid/oversight-notice.json").read_bytes()
 OVERSIGHT_SECOND = (
     b'{"format":"agentciv-oversight-notice/0.1-draft","categories":["action_log","rate_limit"],'
