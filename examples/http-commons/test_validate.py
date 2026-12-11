@@ -37,7 +37,8 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | validate.CHECKPOINT_CASES | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
-        | validate.WEBFINGER_CASES | validate.OVERSIGHT_CASES)
+        | validate.WEBFINGER_CASES | validate.OVERSIGHT_CASES | validate.GRIEVANCE_CASES
+        | validate.ENDING_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
          "required": not (policy == "members" and case_id in validate.HIDDEN_CASES)}
@@ -101,6 +102,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(environment["AGENTCIV_CONFORMANCE_TOKEN"], tokens[0])
             self.assertNotIn("charter_path", config)
             self.assertNotIn("oversight_notice_path", config)
+            self.assertNotIn("planned_ending", config)
             with self.assertRaises(validate.ValidationFailure):
                 validate.configure(Path(temporary), "public")
         with tempfile.TemporaryDirectory() as temporary:
@@ -109,6 +111,9 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(charter.read_text(encoding="utf-8").startswith("# "))
             notice = Path(json.loads(path.read_text(encoding="utf-8"))["oversight_notice_path"])
             self.assertEqual(json.loads(notice.read_bytes())["format"], "agentciv-oversight-notice/0.1-draft")
+            ending = json.loads(path.read_text(encoding="utf-8"))["planned_ending"]
+            self.assertIsNone(ending["short_notice_basis"])
+            self.assertRegex(ending["planned_end"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
     def test_checkpoint_basis_cases_pass_or_skip_optionally_and_nothing_else(self) -> None:
         for case_id in sorted(validate.CHECKPOINT_CASES):

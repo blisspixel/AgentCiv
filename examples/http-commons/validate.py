@@ -82,6 +82,14 @@ WEBFINGER_CASES = {
 }
 # The optional world.oversight cases (docs/OVERSIGHT_NOTICE.md), run beside the charter cases.
 OVERSIGHT_CASES = {"oversight.descriptor", "oversight.constant", "oversight.addressed", "oversight.history"}
+# The optional collaboration.grievances cases (docs/COLLABORATION_PROFILE.md#grievance-and-reply) and
+# world.ending cases (docs/ENDING_NOTICE.md); both hosts advertise grievances, and the matrix
+# configures a planned ending beside the charter.
+GRIEVANCE_CASES = {
+    "grievance.recorded", "grievance.visible_to_both", "grievance.answer_only_by_addressee",
+    "grievance.reply_outcomes", "grievance.invalid",
+}
+ENDING_CASES = {"ending.descriptor", "ending.event_visible"}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -163,6 +171,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES | OVERSIGHT_CASES
+    expected |= GRIEVANCE_CASES | ENDING_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -413,6 +422,9 @@ def configure(
         config["charter_path"] = str(charter_path)
         # The same matrix serves the checked-in example oversight notice, the same bytes for every reader.
         config["oversight_notice_path"] = str(ROOT / "conformance/fixtures/valid/oversight-notice.json")
+        # A planned ending 60 days ahead needs no basis; the host records it once at startup.
+        planned = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=60)
+        config["planned_ending"] = {"planned_end": planned.strftime("%Y-%m-%dT%H:%M:%SZ"), "short_notice_basis": None}
     if archive is not None:
         # The peer list cases need a list bound to this world's origin, so the port is fixed here.
         port = free_loopback_port() if port is None else port
