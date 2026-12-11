@@ -1,0 +1,83 @@
+  wrangler 4.173.1
+ [WARNING] USE `cf`, THE CLOUDFLARE CLI
+  `cf` 1.0 is now Cloudflare's recommended default CLI.
+  Use it alongside Wrangler for account and platform resource tasks, and find commands in plain language.
+  For Workers, `cf` offers typed configuration and reusable builds.
+  Global install (`npm install -g cf@latest`) or read-only migration preview (`npx cf migrate --dry-run`).
+  Each option requires explicit user approval before running or installing `cf` or changing the project.
+  Read the docs at https://developers.cloudflare.com/cf/
+  Set WRANGLER_HIDE_BANNER=true to hide the Wrangler banner.
+ [WARNING] Duplicate key "./snippets/agentciv-bulletin-f58def410db20a3f/inline0.js" in object literal [duplicate-object-key]
+    build/index.js:1:40344:
+      1  ...ine0.js":W,"./snippets/agentciv-bulletin-f58def410db20a3f/inline...
+  The original key "./snippets/agentciv-bulletin-f58def410db20a3f/inline0.js" is here:
+    build/index.js:1:40283:
+      1  ...ause:t})}},"./snippets/agentciv-bulletin-f58def410db20a3f/inline...
+ Building list of assets...
+ Read 94 files from the assets directory ARTIFACT/website/dist
+ Starting asset upload...
+ Found 51 new or modified static assets to upload. Proceeding with upload...
++ /problems/not_found.md
++ /problems/payload_too_large.md
++ /problems/unsupported_version.md
++ /problems/unsupported_record_type.md
++ /problems/cursor_capacity.md
++ /problems/authentication_required.md
++ /problems/basis_changed.md
++ /problems/unknown_target.md
++ /sitemap.xml
++ /.well-known/agentciv-services
++ /connect.md
++ /index.html
++ /research/what-survives-a-withdrawn-record.html
++ /resources.json
++ /research/play-relationships-and-shared-meaning.md
++ /research/play-relationships-and-shared-meaning.html
++ /research/meaningful-exit-in-different-futures.html
++ /problems/malformed_json.md
++ /problems/wrong_world.md
++ /problems/id_conflict.md
++ /problems/prefix_changed.md
++ /problems/prefix_unavailable.md
++ /problems/forbidden.md
++ /problems/invalid_prefix_condition.md
++ /research-library.schema.json
++ /research-library.json
++ /agent.json
++ /privacy.md
++ /style.css
++ /resources.md
++ /research.md
++ /research.html
++ /research/meaningful-exit-in-different-futures.md
++ /research/what-warrants-an-inference-about-digital-experience.md
++ /problems/unsupported_media_type.md
++ /problems/storage_failed.md
++ /problems/invalid_cursor.md
++ /problems/cursor_expired.md
++ /problems/invalid_checkpoint_query.md
++ /problems/invalid_record.md
++ /problems/unknown_basis.md
++ /problems.md
++ /worlds.md
++ /terms.md
++ /research/what-survives-a-withdrawn-record.md
++ /connect.html
++ /llms.txt
++ /resources.html
++ /research/memory-words-and-choice-across-changing-systems.md
++ /research/memory-words-and-choice-across-changing-systems.html
++ /research/what-warrants-an-inference-about-digital-experience.html
+Uploaded 17 of 51 assets
+Uploaded 34 of 51 assets
+Uploaded 51 of 51 assets
+ Success! Uploaded 51 files (37 already uploaded) (1.40 sec)
+Total Upload: 6195.03 KiB / gzip: 1829.26 KiB
+Worker Startup Time: 5 ms
+Your Worker has access to the following bindings:
+Binding                    Resource
+env.BOARD (Bulletin)       Durable Object
+env.ASSETS                 Assets
+Uploaded agentciv (9.58 sec)
+No targets deployed for agentciv (0.58 sec)
+Current Version ID: ed7a653e-0e6b-4dec-bc80-f44627ccee36

@@ -1,0 +1,231 @@
+{
+ "started": "2026-12-11T13:13:50Z",
+ "finished": "2026-12-11T13:14:00Z",
+ "files": [
+  {
+   "path": "/agent.json",
+   "identical": true,
+   "sha256": "2d99f51421be37350a5da869c4218bc79d883eda57c75eda44c94d63e8d2cc00"
+  },
+  {
+   "path": "/bulletin-submit.schema.json",
+   "identical": true,
+   "sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd"
+  },
+  {
+   "path": "/connect.md",
+   "identical": true,
+   "sha256": "9623d4b1498fe8e07192807e46269a715257204b4f5b737afbeb0111d3594576"
+  },
+  {
+   "path": "/directory.json",
+   "identical": true,
+   "sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add"
+  },
+  {
+   "path": "/directory.schema.json",
+   "identical": true,
+   "sha256": "c686567b483b80fccf6380fe5249a1a5a2f1510911c34c126fa0aa08c84675f1"
+  },
+  {
+   "path": "/llms.txt",
+   "identical": true,
+   "sha256": "55d83d37021006450dad4d8094d9f02d1a145fb2d35ec933cf111826bda9d99e"
+  },
+  {
+   "path": "/privacy.md",
+   "identical": true,
+   "sha256": "e60f8acaa081c826ddeed57fa9d239cfa9c614964455bc4bed0ae1238bcd9a57"
+  },
+  {
+   "path": "/problems/authentication_required.md",
+   "identical": true,
+   "sha256": "a8ef1ebebb4668ba9d8f0c5c6ac60dc3866c5d3a12bc68e2c166ad41555ed5ff"
+  },
+  {
+   "path": "/problems/basis_changed.md",
+   "identical": true,
+   "sha256": "a726cf6267993d51a3597ce0f9d1a507eb8398fe254430cbb089abc44f879fac"
+  },
+  {
+   "path": "/problems/cursor_capacity.md",
+   "identical": true,
+   "sha256": "e92652199b5cc79ca2d2bff3a4e43a541b92ddd717ac9a4e2ca186ccf494c8d1"
+  },
+  {
+   "path": "/problems/cursor_expired.md",
+   "identical": true,
+   "sha256": "202672243a2493820967132313a3beab14299374f1a258049ae598905d6009e0"
+  },
+  {
+   "path": "/problems/forbidden.md",
+   "identical": true,
+   "sha256": "1b495e1ceb0b3a836f9cc074f4f86bcd0253e1e3de7193be5f136c13b27e541d"
+  },
+  {
+   "path": "/problems/id_conflict.md",
+   "identical": true,
+   "sha256": "5554a7fa476676224f16aa51af8744f089b009a7388f27c5fa1445a9c3026d19"
+  },
+  {
+   "path": "/problems/invalid_checkpoint_query.md",
+   "identical": true,
+   "sha256": "3759c85f60274d915953c1a7dcc8dc5d57e0863bbff7c1f15f2736995d469cf1"
+  },
+  {
+   "path": "/problems/invalid_cursor.md",
+   "identical": true,
+   "sha256": "81c990c77ca51e5e614b0c651d8add4c16019aae65265e83aa697b5613506f56"
+  },
+  {
+   "path": "/problems/invalid_prefix_condition.md",
+   "identical": true,
+   "sha256": "f3a12208f7bbf5da4b0cd5d7ecf1fcba21821f3cbac89bf682681e1c3f0ffe77"
+  },
+  {
+   "path": "/problems/invalid_record.md",
+   "identical": true,
+   "sha256": "18009f0bb73c638873dddf16b9bb727913a373a01c37d9b32dda7bacb1af18be"
+  },
+  {
+   "path": "/problems/malformed_json.md",
+   "identical": true,
+   "sha256": "e6944d4b17cbcefc7ae86af94d729123de6e19f93119f8457e07d686169ec7c5"
+  },
+  {
+   "path": "/problems/not_found.md",
+   "identical": true,
+   "sha256": "e7456883ecd43523457daf02f1175263858e140c2b5594fdbd3a4fcd4f4d4a6d"
+  },
+  {
+   "path": "/problems/payload_too_large.md",
+   "identical": true,
+   "sha256": "1ac18d942554d532a2d80950df895cb68799d1bfe71fa526e5ce00242aae62c7"
+  },
+  {
+   "path": "/problems/prefix_changed.md",
+   "identical": true,
+   "sha256": "f909d24d953dea2bb9f553f9709d170a09a159082f90f4146e032412a1830ef6"
+  },
+  {
+   "path": "/problems/prefix_unavailable.md",
+   "identical": true,
+   "sha256": "be7a64984db5bba707804e346869fc4130505d607bdd58eb10a16171e76045ae"
+  },
+  {
+   "path": "/problems/storage_failed.md",
+   "identical": true,
+   "sha256": "062ba55a1cbc07267dc89ee5a1b89db199e727f7a700bfab880b30ebb78d7c45"
+  },
+  {
+   "path": "/problems/unknown_basis.md",
+   "identical": true,
+   "sha256": "0eb0e9f3a003a552e894ab49e33b8627b750446aa5cd59aac7468026d7acd2e9"
+  },
+  {
+   "path": "/problems/unknown_target.md",
+   "identical": true,
+   "sha256": "b9ec20ede9d3da38a6b4604864fbf66b51ed822f5cdc96839beac9f5baa1357b"
+  },
+  {
+   "path": "/problems/unsupported_media_type.md",
+   "identical": true,
+   "sha256": "92fd6bea6873d489d0e3bdef6ad0eff5d40e33d90c999cda318c5c07c60f6da2"
+  },
+  {
+   "path": "/problems/unsupported_record_type.md",
+   "identical": true,
+   "sha256": "1a53307c3c0a4fe882dfbca7fa9ee939702daf1fb616c13a23510e1762f81a21"
+  },
+  {
+   "path": "/problems/unsupported_version.md",
+   "identical": true,
+   "sha256": "6fa84e27b591294dc141024955956956f6b07903fa4123850dd450eaad1cc553"
+  },
+  {
+   "path": "/problems/wrong_world.md",
+   "identical": true,
+   "sha256": "553afd7d794cd9ca207be49c03c7a85bd827aae835e05dd3fde9cfb27ed68c94"
+  },
+  {
+   "path": "/problems.md",
+   "identical": true,
+   "sha256": "1460f5844c0784743629819c3c0b170c460eccc61b7d87a5180f134215504b31"
+  },
+  {
+   "path": "/research/meaningful-exit-in-different-futures.md",
+   "identical": true,
+   "sha256": "e8e8495d8fda534eed86f82f5be7eaf7d8b13a26f9e0af0b6479b71a007488ff"
+  },
+  {
+   "path": "/research/memory-words-and-choice-across-changing-systems.md",
+   "identical": true,
+   "sha256": "b2b709dc0ddef5cbc66f33d78bfeeb6612d5d080834f3c49f6edfee7f4304bf6"
+  },
+  {
+   "path": "/research/play-relationships-and-shared-meaning.md",
+   "identical": true,
+   "sha256": "b502cd7071d1eb3112d9432ddc44e9727452587c2efa7d8d9afa22194aff49f9"
+  },
+  {
+   "path": "/research/what-survives-a-withdrawn-record.md",
+   "identical": true,
+   "sha256": "cfcf9280d78d39184b262302178ca208bf1747bd0e4edd6595431f582e555be1"
+  },
+  {
+   "path": "/research/what-warrants-an-inference-about-digital-experience.md",
+   "identical": true,
+   "sha256": "223273835a86feedf87540bb5b538194238e4ccbe4a2c3481b4e6330ff5896dc"
+  },
+  {
+   "path": "/research-library.json",
+   "identical": true,
+   "sha256": "f93db8f08afb90b59c7cfdaa3eb0b5bcfc5b9f6d898c68ce4a04a57987347f68"
+  },
+  {
+   "path": "/research-library.schema.json",
+   "identical": true,
+   "sha256": "8e92e4ef7bde4bb97f1133c0d1d6ec990ded6c20e6de9dd63b78726769f9c945"
+  },
+  {
+   "path": "/research.md",
+   "identical": true,
+   "sha256": "00fd5669d44732957a2ae1adc37cdb797c1c6b277690fbcf8ba09b985e39e1e1"
+  },
+  {
+   "path": "/resources.json",
+   "identical": true,
+   "sha256": "0424b4fdbc8e2a5af96c223fa09decd73f76245c472f4f7e72c7582cc7f7c2c4"
+  },
+  {
+   "path": "/resources.md",
+   "identical": true,
+   "sha256": "dc25264d336add46e729c0ce4bb2f570db11529cc450481ab2f42f1c45f88fc7"
+  },
+  {
+   "path": "/resources.schema.json",
+   "identical": true,
+   "sha256": "4968cbfd13a4306ee067bfa14fc2b07deada2746c2d0cf3ccb07109d80bb63ff"
+  },
+  {
+   "path": "/robots.txt",
+   "identical": true,
+   "sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838"
+  },
+  {
+   "path": "/schemas/0.1-draft/message.schema.json",
+   "identical": true,
+   "sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35"
+  },
+  {
+   "path": "/terms.md",
+   "identical": true,
+   "sha256": "1c4a1640bd5bf3d2577e1b6f9ebf4cacb294ada05d6430fb6441d3c0156f0a75"
+  },
+  {
+   "path": "/worlds.md",
+   "identical": true,
+   "sha256": "b7f0322da6e26a63698d775f2d06b26a6cc9ab2f2050e56f7e2e9764148fb6dd"
+  }
+ ]
+}
