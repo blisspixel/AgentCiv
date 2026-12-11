@@ -19,6 +19,10 @@ const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
 pub use charter::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
+mod commitment;
+#[cfg(test)]
+pub(crate) use commitment::binding as succession_binding;
+pub(crate) use commitment::commitment_party;
 mod ending;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
 mod nonces;
@@ -69,6 +73,9 @@ pub enum CollaborateError {
     Forbidden,
     /// A grievance reply from a principal who can see the grievance but is not its addressee.
     NotAddressee,
+    /// A novation acknowledgment from a principal who can see the novation but is not the
+    /// commitment's counterparty.
+    NotCounterparty,
     Condition(PrefixConditionError),
     Storage,
 }
@@ -710,7 +717,10 @@ fn collaborate_tx(
         let mut lookup = record.clone();
         let cites_revision = match record["type"].as_str() {
             Some("artifact_revision") => record.get("derived_from").is_some(),
-            Some("grievance" | "grievance_reply") => false,
+            Some(
+                "grievance" | "grievance_reply" | "commitment" | "successor_event"
+                | "successor_ack",
+            ) => false,
             _ => true,
         };
         if cites_revision {
@@ -728,7 +738,13 @@ fn collaborate_tx(
             .filter(|_| {
                 !matches!(
                     record["type"].as_str(),
-                    Some("grievance" | "grievance_reply")
+                    Some(
+                        "grievance"
+                            | "grievance_reply"
+                            | "commitment"
+                            | "successor_event"
+                            | "successor_ack"
+                    )
                 )
             })
             .and_then(Value::as_array_mut)
@@ -851,7 +867,15 @@ fn collaborate_tx(
                     &routing,
                     bytes,
                     "grievance.answered",
+                    None,
                     now,
+                )?;
+                save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
+                receipt
+            }
+            "commitment" | "successor_event" | "successor_ack" => {
+                let receipt = record_commitment_act(
+                    conn, principal, can_read, world_id, &record, bytes, now,
                 )?;
                 save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
                 receipt
@@ -924,6 +948,19 @@ fn ensure_collaboration_target(
                 .as_str()
                 .ok_or(CollaborateError::Storage)?;
             require_answerable_grievance(conn, principal, can_read, event_id).map(|_| ())
+        }
+        "commitment" => Ok(()),
+        "successor_event" => {
+            let event_id = record["commitment"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            commitment::require_commitment(conn, principal, can_read, event_id).map(|_| ())
+        }
+        "successor_ack" => {
+            let event_id = record["successor_event"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            commitment::require_acknowledgeable(conn, principal, can_read, event_id).map(|_| ())
         }
         "withdrawal" => {
             let row = require_visible_revision(conn, principal, can_read, record, "target_from")?;
@@ -1151,6 +1188,68 @@ fn require_answerable_grievance(
     Ok(actor)
 }
 
+/// Record a commitment, a successor event, or a novation acknowledgment. The stored event body
+/// keeps the submitted record unchanged; the lookup copy's host-written `to` names the other
+/// parties, who can read it under every visibility policy. A successor event and an
+/// acknowledgment also carry the host's `status` for their commitment and successor.
+fn record_commitment_act(
+    conn: &Connection,
+    principal: &str,
+    can_read: bool,
+    world_id: &str,
+    record: &Value,
+    bytes: &[u8],
+    now: i64,
+) -> Result<Value, CollaborateError> {
+    let mut routing = record.clone();
+    let field = |name: &str| record[name].as_str().ok_or(CollaborateError::Storage);
+    let (kind, status) = match field("type")? {
+        "commitment" => {
+            routing["to"] = json!([field("counterparty")?]);
+            ("commitment.recorded", None)
+        }
+        "successor_event" => {
+            let commitment_id = field("commitment")?;
+            let target = commitment::require_commitment(conn, principal, can_read, commitment_id)?;
+            routing["to"] = json!([target.maker, target.counterparty]);
+            let status = commitment::status(
+                commitment_id,
+                principal,
+                &target.kind,
+                field("action")?,
+                false,
+            );
+            ("successor.recorded", Some(status))
+        }
+        _ => {
+            let novation = field("successor_event")?;
+            let (commitment_id, successor, target) =
+                commitment::require_acknowledgeable(conn, principal, can_read, novation)?;
+            routing["to"] = json!([successor, target.maker]);
+            // The status is the successor's position after this acknowledgment. When the
+            // successor has since said something else, its latest event still decides.
+            let (action, acknowledged) = match commitment::latest(conn, &commitment_id, &successor)?
+            {
+                Some((latest, action, acknowledged)) if latest != novation => {
+                    (action, acknowledged)
+                }
+                _ => ("novate".to_owned(), true),
+            };
+            let status = commitment::status(
+                &commitment_id,
+                &successor,
+                &target.kind,
+                &action,
+                acknowledged,
+            );
+            ("successor.acknowledged", Some(status))
+        }
+    };
+    insert_collaboration_routed(
+        conn, principal, world_id, record, &routing, bytes, kind, status, now,
+    )
+}
+
 fn insert_collaboration(
     conn: &Connection,
     principal: &str,
@@ -1168,13 +1267,15 @@ fn insert_collaboration(
         record,
         original_bytes,
         kind,
+        None,
         now,
     )
 }
 
 /// Append one collaboration event. `record` is the stored body; `routing` is the lookup copy
 /// that read visibility and target checks consult, which equals `record` except for a
-/// grievance reply.
+/// grievance reply and the commitment records. `status`, when given, is the host's succession
+/// status stored beside the record in the event body.
 #[allow(clippy::too_many_arguments)]
 fn insert_collaboration_routed(
     conn: &Connection,
@@ -1184,6 +1285,7 @@ fn insert_collaboration_routed(
     routing: &Value,
     original_bytes: &[u8],
     kind: &str,
+    status: Option<Value>,
     now: i64,
 ) -> Result<Value, CollaborateError> {
     let sequence: i64 = conn
@@ -1205,10 +1307,16 @@ fn insert_collaboration_routed(
         "decline.recorded" => "decline",
         "grievance.recorded" => "grievance",
         "grievance.answered" => "grievance_reply",
+        "commitment.recorded" => "commitment",
+        "successor.recorded" => "successor_event",
+        "successor.acknowledged" => "successor_ack",
         _ => return Err(CollaborateError::Storage),
     };
     let mut body = serde_json::Map::new();
     body.insert(body_key.to_owned(), record.clone());
+    if let Some(status) = status {
+        body.insert("status".to_owned(), status);
+    }
     let event = json!({
         "protocol_version": "0.1-draft",
         "type": "event",
@@ -1916,14 +2024,20 @@ fn cursor_at_feed(
 /// An empty actor marks an operator event such as `charter.changed`, `oversight.changed`,
 /// `ending.noticed`, or `room_key.changed`; every reader sees it. A grievance and its replies
 /// are also visible to the other party under every policy: the grievance's addressee, and the
-/// grievance's author for a reply, whose lookup copy routes it there.
+/// grievance's author for a reply, whose lookup copy routes it there. A commitment, a successor
+/// event, and an acknowledgment are visible in the same way to the parties named in their
+/// host-written lookup `to`.
 fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json: &str) -> bool {
     if actor.is_empty() {
         return true;
     }
     match visibility {
         Visibility::Members => true,
-        Visibility::SenderOnly => actor == principal || grievance_party(principal, message_json),
+        Visibility::SenderOnly => {
+            actor == principal
+                || grievance_party(principal, message_json)
+                || commitment_party(principal, message_json)
+        }
         Visibility::Addressed => {
             if actor == principal {
                 return true;

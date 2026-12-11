@@ -140,6 +140,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.references",
             "collaboration.basis",
             "collaboration.grievances",
+            "collaboration.commitments",
             "events.prefix.validate",
             "submit.prefix.condition",
             "events.changes"
@@ -1065,6 +1066,14 @@ fn accept_collaboration(
             "Record sender does not match the credential",
         ));
     }
+    // Only the named successor speaks for itself; no one records a successor event for another.
+    if record["type"] == "successor_event" && record["successor"].as_str() != Some(principal) {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the named successor can submit its successor event",
+        ));
+    }
     match store.collaborate_conditional(principal, can_read, world_id, bytes, condition) {
         Ok(receipt) => Ok(receipt),
         Err(CollaborateError::Conflict) => Err(reject(
@@ -1091,6 +1100,11 @@ fn accept_collaboration(
             StatusCode::FORBIDDEN,
             "forbidden",
             "Only the addressee can answer this grievance",
+        )),
+        Err(CollaborateError::NotCounterparty) => Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the commitment's counterparty can acknowledge this novation",
         )),
         Err(CollaborateError::Condition(error)) => Err(reject_condition(error)),
         Err(CollaborateError::Storage) => Err(SubmitRejection::Storage),

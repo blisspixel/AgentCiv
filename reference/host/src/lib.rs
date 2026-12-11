@@ -922,6 +922,8 @@ mod checkpoint_tests;
 #[cfg(test)]
 mod citation_tests;
 #[cfg(test)]
+mod commitment_tests;
+#[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
 mod grievance_tests;
