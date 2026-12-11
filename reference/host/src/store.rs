@@ -19,6 +19,8 @@ const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
 pub use charter::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
+mod ending;
+pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
 mod nonces;
 mod operator;
 pub(crate) mod private;
@@ -65,6 +67,8 @@ pub enum CollaborateError {
     UnknownTarget,
     UnknownBasis,
     Forbidden,
+    /// A grievance reply from a principal who can see the grievance but is not its addressee.
+    NotAddressee,
     Condition(PrefixConditionError),
     Storage,
 }
@@ -704,7 +708,12 @@ fn collaborate_tx(
         let record: Value = serde_json::from_slice(bytes).map_err(|_| CollaborateError::Storage)?;
         // Only the lookup copy receives a numeric key. Stored data and retry bytes stay original.
         let mut lookup = record.clone();
-        if record["type"] != "artifact_revision" || record.get("derived_from").is_some() {
+        let cites_revision = match record["type"].as_str() {
+            Some("artifact_revision") => record.get("derived_from").is_some(),
+            Some("grievance" | "grievance_reply") => false,
+            _ => true,
+        };
+        if cites_revision {
             let revision = crate::validate::exact_citation_revision(&record, bytes)
                 .ok_or(CollaborateError::Storage)?;
             let target = if record["type"] == "artifact_revision" {
@@ -714,7 +723,16 @@ fn collaborate_tx(
             };
             target["revision"] = json!(revision);
         }
-        if let Some(items) = lookup.get_mut("supersedes").and_then(Value::as_array_mut) {
+        if let Some(items) = lookup
+            .get_mut("supersedes")
+            .filter(|_| {
+                !matches!(
+                    record["type"].as_str(),
+                    Some("grievance" | "grievance_reply")
+                )
+            })
+            .and_then(Value::as_array_mut)
+        {
             let revisions = crate::validate::exact_supersedes_revisions(bytes)
                 .ok_or(CollaborateError::Storage)?;
             if revisions.len() != items.len() {
@@ -802,6 +820,42 @@ fn collaborate_tx(
                 save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
                 receipt
             }
+            "grievance" => {
+                let receipt = insert_collaboration(
+                    conn,
+                    principal,
+                    world_id,
+                    &record,
+                    bytes,
+                    "grievance.recorded",
+                    now,
+                )?;
+                save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
+                receipt
+            }
+            "grievance_reply" => {
+                let event_id = record["grievance"]
+                    .as_str()
+                    .ok_or(CollaborateError::Storage)?;
+                let complainant =
+                    require_answerable_grievance(conn, principal, can_read, event_id)?;
+                // The lookup copy routes the reply to the grievance's author; the stored event
+                // body keeps the submitted record, including any `to` member, unchanged.
+                let mut routing = record.clone();
+                routing["to"] = json!([complainant]);
+                let receipt = insert_collaboration_routed(
+                    conn,
+                    principal,
+                    world_id,
+                    &record,
+                    &routing,
+                    bytes,
+                    "grievance.answered",
+                    now,
+                )?;
+                save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
+                receipt
+            }
             "withdrawal" => {
                 let row =
                     require_visible_revision(conn, principal, can_read, &lookup, "target_from")?;
@@ -863,6 +917,13 @@ fn ensure_collaboration_target(
         "objection" | "decline" => {
             require_visible_revision(conn, principal, can_read, record, "target_from")?;
             Ok(())
+        }
+        "grievance" => Ok(()),
+        "grievance_reply" => {
+            let event_id = record["grievance"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            require_answerable_grievance(conn, principal, can_read, event_id).map(|_| ())
         }
         "withdrawal" => {
             let row = require_visible_revision(conn, principal, can_read, record, "target_from")?;
@@ -1049,11 +1110,78 @@ fn require_visible_objection(
     }
 }
 
+/// `grievance_reply` targets a visible `grievance.recorded` event by id. A missing, hidden, or
+/// wrong-kind target is `UnknownTarget`, the same result for each. A visible grievance answered
+/// by anyone but its one addressee is `NotAddressee`. Returns the grievance's author, who is
+/// added to the reply's audience. The grievance itself is only read.
+fn require_answerable_grievance(
+    conn: &Connection,
+    principal: &str,
+    can_read: bool,
+    event_id: &str,
+) -> Result<String, CollaborateError> {
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT actor, event_json, message_json FROM events WHERE id = ?1",
+            params![event_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|_| CollaborateError::Storage)?;
+    let Some((actor, event_json, message_json)) = row else {
+        return Err(CollaborateError::UnknownTarget);
+    };
+    let event: Value = serde_json::from_str(&event_json).map_err(|_| CollaborateError::Storage)?;
+    if event["kind"] != "grievance.recorded" || actor.is_empty() {
+        return Err(CollaborateError::UnknownTarget);
+    }
+    let visible = if can_read {
+        visible_to(policy(conn)?.visibility, principal, &actor, &message_json)
+    } else {
+        actor == principal
+    };
+    if !visible {
+        return Err(CollaborateError::UnknownTarget);
+    }
+    let grievance: Value =
+        serde_json::from_str(&message_json).map_err(|_| CollaborateError::Storage)?;
+    if grievance["to"][0].as_str() != Some(principal) {
+        return Err(CollaborateError::NotAddressee);
+    }
+    Ok(actor)
+}
+
 fn insert_collaboration(
     conn: &Connection,
     principal: &str,
     world_id: &str,
     record: &Value,
+    original_bytes: &[u8],
+    kind: &str,
+    now: i64,
+) -> Result<Value, CollaborateError> {
+    insert_collaboration_routed(
+        conn,
+        principal,
+        world_id,
+        record,
+        record,
+        original_bytes,
+        kind,
+        now,
+    )
+}
+
+/// Append one collaboration event. `record` is the stored body; `routing` is the lookup copy
+/// that read visibility and target checks consult, which equals `record` except for a
+/// grievance reply.
+#[allow(clippy::too_many_arguments)]
+fn insert_collaboration_routed(
+    conn: &Connection,
+    principal: &str,
+    world_id: &str,
+    record: &Value,
+    routing: &Value,
     original_bytes: &[u8],
     kind: &str,
     now: i64,
@@ -1075,6 +1203,8 @@ fn insert_collaboration(
         "artifact.recorded" => "artifact_revision",
         "objection.recorded" => "objection",
         "decline.recorded" => "decline",
+        "grievance.recorded" => "grievance",
+        "grievance.answered" => "grievance_reply",
         _ => return Err(CollaborateError::Storage),
     };
     let mut body = serde_json::Map::new();
@@ -1098,7 +1228,7 @@ fn insert_collaboration(
             id,
             principal,
             event.to_string(),
-            record.to_string(),
+            routing.to_string(),
             original_sha256
         ],
     )
@@ -1783,15 +1913,17 @@ fn cursor_at_feed(
     Ok(token)
 }
 
-/// An empty actor marks an operator event such as `charter.changed`, `oversight.changed`, or
-/// `room_key.changed`; every reader sees it.
+/// An empty actor marks an operator event such as `charter.changed`, `oversight.changed`,
+/// `ending.noticed`, or `room_key.changed`; every reader sees it. A grievance and its replies
+/// are also visible to the other party under every policy: the grievance's addressee, and the
+/// grievance's author for a reply, whose lookup copy routes it there.
 fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json: &str) -> bool {
     if actor.is_empty() {
         return true;
     }
     match visibility {
         Visibility::Members => true,
-        Visibility::SenderOnly => actor == principal,
+        Visibility::SenderOnly => actor == principal || grievance_party(principal, message_json),
         Visibility::Addressed => {
             if actor == principal {
                 return true;
@@ -1803,6 +1935,24 @@ fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json
                 .is_some_and(|to| to.iter().any(|item| item.as_str() == Some(principal)))
         }
     }
+}
+
+/// Whether `principal` is named in the `to` of a stored grievance or grievance reply lookup copy.
+/// Other records never match, so `sender_only` stays sender-only for them.
+pub(crate) fn grievance_party(principal: &str, message_json: &str) -> bool {
+    if !message_json.contains("\"grievance") {
+        return false;
+    }
+    serde_json::from_str::<Value>(message_json)
+        .ok()
+        .filter(|message| {
+            matches!(
+                message["type"].as_str(),
+                Some("grievance" | "grievance_reply")
+            )
+        })
+        .and_then(|message| message.get("to").and_then(Value::as_array).cloned())
+        .is_some_and(|to| to.iter().any(|item| item.as_str() == Some(principal)))
 }
 
 fn policy(conn: &Connection) -> Result<Policy, StoreError> {
@@ -1863,7 +2013,7 @@ fn new_token(conn: &Connection) -> Result<String, ReadError> {
         .map_err(|_| ReadError::Storage)
 }
 
-fn unix_to_rfc3339(unix: i64) -> Option<String> {
+pub(crate) fn unix_to_rfc3339(unix: i64) -> Option<String> {
     if unix < 0 {
         return None;
     }

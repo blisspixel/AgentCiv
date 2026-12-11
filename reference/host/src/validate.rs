@@ -100,6 +100,9 @@ const OBJECTION_SCHEMA: &str = include_str!("../../../schemas/collaboration-obje
 const DECLINE_SCHEMA: &str = include_str!("../../../schemas/collaboration-decline.schema.json");
 const WITHDRAWAL_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-withdrawal.schema.json");
+const GRIEVANCE_SCHEMA: &str = include_str!("../../../schemas/collaboration-grievance.schema.json");
+const GRIEVANCE_REPLY_SCHEMA: &str =
+    include_str!("../../../schemas/collaboration-grievance-reply.schema.json");
 const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
 
 fn registry() -> &'static jsonschema::Registry<'static> {
@@ -117,6 +120,8 @@ fn registry() -> &'static jsonschema::Registry<'static> {
             OBJECTION_SCHEMA,
             DECLINE_SCHEMA,
             WITHDRAWAL_SCHEMA,
+            GRIEVANCE_SCHEMA,
+            GRIEVANCE_REPLY_SCHEMA,
         ] {
             let schema: Value = serde_json::from_str(source).expect("bundled schema is JSON");
             let id = schema["$id"]
@@ -155,6 +160,16 @@ fn objection_validator() -> &'static jsonschema::Validator {
 fn decline_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| compile_validator(DECLINE_SCHEMA))
+}
+
+fn grievance_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRIEVANCE_SCHEMA))
+}
+
+fn grievance_reply_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRIEVANCE_REPLY_SCHEMA))
 }
 
 fn oversight_notice_validator() -> &'static jsonschema::Validator {
@@ -213,6 +228,8 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
         "objection" => objection_validator(),
         "decline" => decline_validator(),
         "withdrawal" => withdrawal_validator(),
+        "grievance" => grievance_validator(),
+        "grievance_reply" => grievance_reply_validator(),
         _ => return Some("unsupported_record_type"),
     };
     if validator.validate(record).is_err() {
@@ -222,10 +239,13 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
         return Some("invalid_record");
     }
     // Check original numeric lexemes before any floating-point rounding can admit a fraction.
+    // A grievance and its reply cite no revision, so an unknown `revision` member on them is
+    // preserved without being read as a citation.
     let cited = match kind {
         "artifact_revision" => object
             .get("derived_from")
             .map(|citation| &citation["revision"]),
+        "grievance" | "grievance_reply" => None,
         _ => object.get("revision"),
     };
     if cited.is_some() && exact_citation_revision(record, bytes).is_none() {
@@ -403,7 +423,8 @@ pub fn invalid_record_title(record: &Value) -> &'static str {
             return title;
         }
     }
-    if record["type"] != "withdrawal" {
+    let kind = record["type"].as_str().unwrap_or_default();
+    if !matches!(kind, "withdrawal" | "grievance" | "grievance_reply") {
         if record.get("body").and_then(Value::as_object).is_none() {
             return "Invalid record: check /body";
         }

@@ -139,6 +139,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.submit",
             "collaboration.references",
             "collaboration.basis",
+            "collaboration.grievances",
             "events.prefix.validate",
             "submit.prefix.condition",
             "events.changes"
@@ -183,6 +184,17 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         descriptor["oversight"] = oversight;
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
             capabilities.push(json!("world.oversight"));
+        }
+    }
+    // `world.ending` appears once a planned ending was ever recorded, and stays after its removal
+    // so readers can follow the `ending.noticed` history. It has no endpoint of its own.
+    let ending_store = app.store.clone();
+    if let Ok(Ok(Some(ending))) =
+        tokio::task::spawn_blocking(move || ending_store.ending_descriptor()).await
+    {
+        descriptor["ending"] = ending;
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("world.ending"));
         }
     }
     // `room_keys` and `referral_preference` are operator statements that stand without a list.
@@ -1074,6 +1086,11 @@ fn accept_collaboration(
             StatusCode::FORBIDDEN,
             "forbidden",
             "Only the author can withdraw this revision",
+        )),
+        Err(CollaborateError::NotAddressee) => Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the addressee can answer this grievance",
         )),
         Err(CollaborateError::Condition(error)) => Err(reject_condition(error)),
         Err(CollaborateError::Storage) => Err(SubmitRejection::Storage),

@@ -35,7 +35,8 @@ use crate::peers::{
     ServedReferralRevocations, ServedRotations,
 };
 use crate::signature::{RegisteredKey, SignatureAlg};
-use crate::store::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES, Store, StoreError};
+use crate::store::{EndingError, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES, Store, StoreError};
+pub use crate::store::{NOTICE_PERIOD_SECONDS, PlannedEnding};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Visibility {
@@ -96,6 +97,9 @@ pub struct HostConfig {
     /// Optional `world.oversight` notice file (`agentciv-oversight-notice/0.1-draft`). Read and
     /// validated at startup; a changed digest appends `oversight.changed`.
     pub oversight_notice: Option<PathBuf>,
+    /// Optional `world.ending` planned ending (docs/ENDING_NOTICE.md). Recorded at startup; a
+    /// new, changed, or removed one appends `ending.noticed`. It never delays a stop.
+    pub planned_ending: Option<PlannedEnding>,
     /// Optional `discovery.peers` settings: a signed peer list file, the room's public keys,
     /// and the room's referral preference. The default publishes nothing.
     pub discovery: DiscoveryConfig,
@@ -151,6 +155,8 @@ struct ConfigFile {
     #[serde(default)]
     oversight_notice_path: Option<PathBuf>,
     #[serde(default)]
+    planned_ending: Option<serde_json::Value>,
+    #[serde(default)]
     peers_path: Option<PathBuf>,
     #[serde(default)]
     room_keys: Vec<RoomKeyFile>,
@@ -195,11 +201,45 @@ struct PublicKeyFile {
     not_after: Option<String>,
 }
 
+/// Read the `planned_ending` configuration member: absent or `null` for none, otherwise an object
+/// with a string `planned_end` and an optional string or `null` `short_notice_basis`, and no
+/// other member. Every other shape is the one fixed refusal; `checked_config` checks the values.
+fn planned_ending_from(
+    value: Option<&serde_json::Value>,
+) -> Result<Option<PlannedEnding>, HostError> {
+    let invalid = || HostError::Config(PLANNED_ENDING_INVALID.to_owned());
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let object = value.as_object().ok_or_else(invalid)?;
+    if object
+        .keys()
+        .any(|key| key != "planned_end" && key != "short_notice_basis")
+    {
+        return Err(invalid());
+    }
+    let planned_end = object
+        .get("planned_end")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(invalid)?
+        .to_owned();
+    let short_notice_basis = match object.get("short_notice_basis") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(basis)) => Some(basis.clone()),
+        Some(_) => return Err(invalid()),
+    };
+    Ok(Some(PlannedEnding {
+        planned_end,
+        short_notice_basis,
+    }))
+}
+
 pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
     let text = fs::read_to_string(path)
         .map_err(|_| HostError::Config("configuration file could not be read".to_owned()))?;
     let file: ConfigFile = serde_json::from_str(&text)
         .map_err(|_| HostError::Config("configuration file is not valid JSON".to_owned()))?;
+    let planned_ending = planned_ending_from(file.planned_ending.as_ref())?;
     let listen = file
         .listen
         .parse::<SocketAddr>()
@@ -285,6 +325,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 .unwrap_or_else(|| "text/markdown".to_owned()),
         }),
         oversight_notice: file.oversight_notice_path,
+        planned_ending,
         signing_keys,
         discovery: DiscoveryConfig {
             peers_path: file.peers_path,
@@ -320,6 +361,15 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
         return Err(HostError::Config(
             "at least one credential is required".to_owned(),
         ));
+    }
+    if let Some(ending) = &config.planned_ending
+        && (signature::parse_not_after(&ending.planned_end).is_none()
+            || ending
+                .short_notice_basis
+                .as_ref()
+                .is_some_and(|basis| !(1..=500).contains(&basis.chars().count())))
+    {
+        return Err(HostError::Config(PLANNED_ENDING_INVALID.to_owned()));
     }
     if let Some(charter) = &config.charter
         && !valid_media_type(&charter.media_type)
@@ -587,6 +637,15 @@ async fn bind(
         Some(path) => Some(read_oversight_notice(path)?),
         None => None,
     };
+    // The planned ending is checked and recorded before either document, so a refused ending
+    // records nothing at all.
+    store
+        .sync_ending(&config.world_id, config.planned_ending.as_ref())
+        .map_err(|error| match error {
+            EndingError::Past => HostError::Config(PLANNED_ENDING_PAST.to_owned()),
+            EndingError::ShortNotice => HostError::Config(PLANNED_ENDING_SHORT_NOTICE.to_owned()),
+            EndingError::Storage => HostError::Storage,
+        })?;
     store
         .sync_charter(
             &config.world_id,
@@ -768,6 +827,14 @@ fn read_charter(path: &Path) -> Result<Vec<u8>, HostError> {
     Ok(bytes)
 }
 
+/// The fixed refusal for a `planned_ending` that is not the documented shape.
+pub const PLANNED_ENDING_INVALID: &str = "planned ending must be an object with planned_end in UTC like 2027-01-01T00:00:00Z and short_notice_basis of 1 to 500 characters or null";
+/// The fixed refusal for a planned end that is not after the current time.
+pub const PLANNED_ENDING_PAST: &str = "planned ending is not in the future";
+/// The fixed refusal for a new or changed planned end inside the notice period without a basis.
+pub const PLANNED_ENDING_SHORT_NOTICE: &str =
+    "planned ending is less than 30 days away and states no short_notice_basis";
+
 /// The fixed refusal for an oversight notice file that is not a notice the host may serve.
 pub const OVERSIGHT_NOTICE_INVALID: &str = "oversight notice must be one agentciv-oversight-notice/0.1-draft UTF-8 JSON object of at most 4096 bytes without duplicate keys";
 
@@ -854,6 +921,10 @@ mod charter_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 mod citation_tests;
+#[cfg(test)]
+mod ending_tests;
+#[cfg(test)]
+mod grievance_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]

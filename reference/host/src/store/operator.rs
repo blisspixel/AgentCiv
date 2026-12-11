@@ -1,5 +1,5 @@
 //! Operator events: records the host appends for the operator's own configuration changes,
-//! such as `charter.changed`, `oversight.changed`, and `room_key.changed`. They have no actor,
+//! such as `charter.changed`, `oversight.changed`, `ending.noticed`, and `room_key.changed`. They have no actor,
 //! so `visible_to` shows them to every reader whatever the world's history visibility.
 
 use rusqlite::{Connection, params};
@@ -18,6 +18,18 @@ pub(super) fn append(
     let now: i64 = conn
         .query_row("SELECT unixepoch('now')", [], |row| row.get(0))
         .map_err(|_| StoreError::Storage)?;
+    append_at(conn, world_id, kind, body, now)
+}
+
+/// `append` at a time the caller already read, so a check made against that time and the
+/// event's timestamp agree.
+pub(super) fn append_at(
+    conn: &Connection,
+    world_id: &str,
+    kind: &str,
+    body: &Value,
+    now: i64,
+) -> Result<String, StoreError> {
     let timestamp = unix_to_rfc3339(now).ok_or(StoreError::Storage)?;
     let sequence: i64 = conn
         .query_row(
