@@ -35,7 +35,7 @@ use crate::peers::{
     ServedReferralRevocations, ServedRotations,
 };
 use crate::signature::{RegisteredKey, SignatureAlg};
-use crate::store::{MAX_CHARTER_BYTES, Store, StoreError};
+use crate::store::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES, Store, StoreError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Visibility {
@@ -93,6 +93,9 @@ pub struct HostConfig {
     pub signing_keys: Vec<RegisteredKey>,
     /// Optional `world.charter` file. Read at startup; a changed digest appends `charter.changed`.
     pub charter: Option<CharterConfig>,
+    /// Optional `world.oversight` notice file (`agentciv-oversight-notice/0.1-draft`). Read and
+    /// validated at startup; a changed digest appends `oversight.changed`.
+    pub oversight_notice: Option<PathBuf>,
     /// Optional `discovery.peers` settings: a signed peer list file, the room's public keys,
     /// and the room's referral preference. The default publishes nothing.
     pub discovery: DiscoveryConfig,
@@ -145,6 +148,8 @@ struct ConfigFile {
     charter_path: Option<PathBuf>,
     #[serde(default)]
     charter_media_type: Option<String>,
+    #[serde(default)]
+    oversight_notice_path: Option<PathBuf>,
     #[serde(default)]
     peers_path: Option<PathBuf>,
     #[serde(default)]
@@ -279,6 +284,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 .charter_media_type
                 .unwrap_or_else(|| "text/markdown".to_owned()),
         }),
+        oversight_notice: file.oversight_notice_path,
         signing_keys,
         discovery: DiscoveryConfig {
             peers_path: file.peers_path,
@@ -575,6 +581,12 @@ async fn bind(
         Some(charter) => Some(read_charter(&charter.path)?),
         None => None,
     };
+    // Both documents are read and checked before either is recorded, so a refused start
+    // records nothing.
+    let oversight = match &config.oversight_notice {
+        Some(path) => Some(read_oversight_notice(path)?),
+        None => None,
+    };
     store
         .sync_charter(
             &config.world_id,
@@ -585,6 +597,9 @@ async fn bind(
                     .map(|charter| charter.media_type.as_str()),
             ),
         )
+        .map_err(|_| HostError::Storage)?;
+    store
+        .sync_oversight(&config.world_id, oversight.as_deref())
         .map_err(|_| HostError::Storage)?;
     let listener = TcpListener::bind(config.listen)
         .await
@@ -753,6 +768,27 @@ fn read_charter(path: &Path) -> Result<Vec<u8>, HostError> {
     Ok(bytes)
 }
 
+/// The fixed refusal for an oversight notice file that is not a notice the host may serve.
+pub const OVERSIGHT_NOTICE_INVALID: &str = "oversight notice must be one agentciv-oversight-notice/0.1-draft UTF-8 JSON object of at most 4096 bytes without duplicate keys";
+
+/// A bounded read of the operator's oversight notice. Anything but a valid notice of at most
+/// `MAX_OVERSIGHT_BYTES` is a configuration error with one fixed message, whatever the defect,
+/// so the refusal does not describe the file.
+fn read_oversight_notice(path: &Path) -> Result<Vec<u8>, HostError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(u64::try_from(MAX_OVERSIGHT_BYTES).unwrap_or(u64::MAX) + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| HostError::Config("oversight notice file could not be read".to_owned()))?;
+    if bytes.len() > MAX_OVERSIGHT_BYTES || !validate::oversight_notice_valid(&bytes) {
+        return Err(HostError::Config(OVERSIGHT_NOTICE_INVALID.to_owned()));
+    }
+    Ok(bytes)
+}
+
 fn valid_media_type(value: &str) -> bool {
     let token = |part: &str| {
         !part.is_empty()
@@ -820,6 +856,8 @@ mod checkpoint_tests;
 mod citation_tests;
 #[cfg(test)]
 mod hardening_tests;
+#[cfg(test)]
+mod oversight_tests;
 #[cfg(test)]
 mod peers_http_tests;
 #[cfg(test)]

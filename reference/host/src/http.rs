@@ -100,6 +100,8 @@ pub fn router(app: App) -> Router {
         .route("/events", get(events))
         .route("/charter", get(current_charter))
         .route("/charter/sha256/{digest}", get(charter_version))
+        .route("/oversight", get(current_oversight))
+        .route("/oversight/sha256/{digest}", get(oversight_version))
         .route("/changes", get(changes))
         .route("/checkpoint", get(checkpoint))
         .fallback(not_found)
@@ -166,6 +168,21 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         descriptor["charter"] = charter;
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
             capabilities.push(json!("world.charter"));
+        }
+    }
+    // `world.oversight` follows the same rule as the charter. Discovery is the same for every
+    // reader; no credential is consulted here.
+    let oversight_store = app.store.clone();
+    if let Ok(Ok(Some(oversight))) =
+        tokio::task::spawn_blocking(move || oversight_store.oversight_descriptor()).await
+    {
+        endpoints["oversight"] = json!(format!("{}/oversight", app.origin));
+        authentication["oversight"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        descriptor["oversight"] = oversight;
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("world.oversight"));
         }
     }
     // `room_keys` and `referral_preference` are operator statements that stand without a list.
@@ -407,13 +424,35 @@ async fn webfinger(State(app): State<Arc<App>>, uri: Uri) -> Response {
     response
 }
 
+/// Which content-addressed operator document a request reads.
+#[derive(Clone, Copy)]
+enum Document {
+    Charter,
+    Oversight,
+}
+
 /// `GET /charter`: the current charter bytes, unauthenticated, with a digest `ETag`.
 async fn current_charter(State(app): State<Arc<App>>) -> Response {
-    charter_response(&app, None, "no-cache").await
+    document_response(&app, Document::Charter, None, "no-cache").await
 }
 
 /// `GET /charter/sha256/{digest}`: any recorded charter version, by its digest.
 async fn charter_version(State(app): State<Arc<App>>, Path(digest): Path<String>) -> Response {
+    document_version(&app, Document::Charter, digest).await
+}
+
+/// `GET /oversight`: the current oversight notice bytes. The handler takes no headers, so every
+/// reader, with or without a credential, receives the same bytes.
+async fn current_oversight(State(app): State<Arc<App>>) -> Response {
+    document_response(&app, Document::Oversight, None, "no-cache").await
+}
+
+/// `GET /oversight/sha256/{digest}`: any recorded oversight notice, by its digest.
+async fn oversight_version(State(app): State<Arc<App>>, Path(digest): Path<String>) -> Response {
+    document_version(&app, Document::Oversight, digest).await
+}
+
+async fn document_version(app: &App, document: Document, digest: String) -> Response {
     if digest.len() != 64
         || !digest
             .bytes()
@@ -421,12 +460,27 @@ async fn charter_version(State(app): State<Arc<App>>, Path(digest): Path<String>
     {
         return problem(StatusCode::NOT_FOUND, "not_found", "Not found");
     }
-    charter_response(&app, Some(digest), "public, max-age=31536000, immutable").await
+    document_response(
+        app,
+        document,
+        Some(digest),
+        "public, max-age=31536000, immutable",
+    )
+    .await
 }
 
-async fn charter_response(app: &App, digest: Option<String>, cache: &'static str) -> Response {
+async fn document_response(
+    app: &App,
+    document: Document,
+    digest: Option<String>,
+    cache: &'static str,
+) -> Response {
     let store = app.store.clone();
-    let found = tokio::task::spawn_blocking(move || store.charter_bytes(digest.as_deref())).await;
+    let found = tokio::task::spawn_blocking(move || match document {
+        Document::Charter => store.charter_bytes(digest.as_deref()),
+        Document::Oversight => store.oversight_bytes(digest.as_deref()),
+    })
+    .await;
     match found {
         Ok(Ok(Some(charter))) => {
             let mut response = (StatusCode::OK, charter.bytes).into_response();
@@ -444,7 +498,10 @@ async fn charter_response(app: &App, digest: Option<String>, cache: &'static str
         Ok(Err(_)) | Err(_) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "storage_failed",
-            "Charter could not be read",
+            match document {
+                Document::Charter => "Charter could not be read",
+                Document::Oversight => "Oversight notice could not be read",
+            },
         ),
     }
 }

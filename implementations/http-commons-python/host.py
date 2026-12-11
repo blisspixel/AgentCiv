@@ -44,6 +44,19 @@ MAX_CURSORS_PER_OWNER = 4096
 MAX_CURSOR_OWNER_BYTES = 1024
 MAX_PAYLOAD_CAP = 8 * 1024 * 1024
 MAX_CHARTER_BYTES = 65536
+# The largest oversight notice a host serves, and its only media type (docs/OVERSIGHT_NOTICE.md).
+MAX_OVERSIGHT_BYTES = 4096
+OVERSIGHT_MEDIA_TYPE = "application/json"
+OVERSIGHT_NOTICE_FORMAT = "agentciv-oversight-notice/0.1-draft"
+OVERSIGHT_NOTICE_INVALID = (
+    "oversight notice must be one agentciv-oversight-notice/0.1-draft UTF-8 JSON object of at most"
+    " 4096 bytes without duplicate keys"
+)
+OVERSIGHT_CATEGORIES = frozenset({
+    "action_log", "event_retention", "rate_limit", "resource_limit",
+    "human_review_of_flagged_events", "operator_read_access", "research_observation",
+})
+OVERSIGHT_NOT_DISCLOSED = frozenset({"thresholds", "detector_content"})
 MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -1845,6 +1858,9 @@ class HostConfig:
     # Optional `world.charter` file, read at startup; a changed digest appends `charter.changed`.
     charter_path: Path | None = None
     charter_media_type: str = "text/markdown"
+    # Optional `world.oversight` notice file, validated at startup; a changed digest appends
+    # `oversight.changed`.
+    oversight_notice_path: Path | None = None
     # Public keys for optional signed requests; each acts as its principal's credential.
     signing_keys: tuple[SigningKey, ...] = ()
     # Canonical https origin advertised behind a TLS-terminating proxy; the listener stays loopback.
@@ -2045,6 +2061,9 @@ def load_config(path: Path) -> HostConfig:
             credentials=tuple(credentials),
             charter_path=None if file.get("charter_path") is None else Path(file["charter_path"]),
             charter_media_type=file.get("charter_media_type", "text/markdown"),
+            oversight_notice_path=(
+                None if file.get("oversight_notice_path") is None else Path(file["oversight_notice_path"])
+            ),
             signing_keys=tuple(signing_keys),
             public_origin=file.get("public_origin"),
             peers_path=None if file.get("peers_path") is None else Path(file["peers_path"]),
@@ -2068,6 +2087,8 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file.get("charter_path", ""), str) or not isinstance(file.get("charter_media_type", ""), str):
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file.get("public_origin", ""), (str, type(None))):
+        raise ConfigError("configuration file is not valid JSON")
+    if not isinstance(file.get("oversight_notice_path", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
     return checked_config(config)
 
@@ -2441,6 +2462,46 @@ def parse_request_json(body: bytes) -> object:
     return value
 
 
+def _unique_strings(value: object, allowed: frozenset[str], *, non_empty: bool) -> bool:
+    if not isinstance(value, list) or (non_empty and not value):
+        return False
+    return all(isinstance(item, str) and item in allowed for item in value) and len(set(value)) == len(value)
+
+
+def _bounded_text(value: object, maximum: int) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= maximum
+
+
+def oversight_notice_valid(data: bytes) -> bool:
+    """Whether `data` is one `agentciv-oversight-notice/0.1-draft` notice of at most 4096 bytes.
+
+    This mirrors schemas/oversight-notice.schema.json, which stays authoritative: UTF-8 JSON
+    without duplicate keys, exactly the six members, a closed category list, and no member for
+    thresholds, detector content, or unmonitored surfaces. String lengths count code points.
+    """
+    if len(data) > MAX_OVERSIGHT_BYTES:
+        return False
+    try:
+        notice = as_object(parse_request_json(data))
+    except (MalformedJson, UnicodeDecodeError):
+        return False
+    if notice is None or set(notice) != {"format", "categories", "coverage", "not_disclosed",
+                                         "retention_days", "contact"}:
+        return False
+    retention = notice["retention_days"]
+    if isinstance(retention, float) and retention.is_integer():
+        retention = int(retention)
+    return (
+        notice["format"] == OVERSIGHT_NOTICE_FORMAT
+        and _unique_strings(notice["categories"], OVERSIGHT_CATEGORIES, non_empty=True)
+        and _bounded_text(notice["coverage"], 280)
+        and _unique_strings(notice["not_disclosed"], OVERSIGHT_NOT_DISCLOSED, non_empty=False)
+        and (retention is None or (isinstance(retention, int) and not isinstance(retention, bool)
+                                   and 0 <= retention <= 36500))
+        and _bounded_text(notice["contact"], 120)
+    )
+
+
 def parse_object(raw: str | bytes) -> JsonObject:
     try:
         parsed: object = json.loads(raw)
@@ -2481,8 +2542,8 @@ def _wall_time() -> int:
 
 
 def visible_to(visibility: str, principal: str, actor: str, message: JsonObject) -> bool:
-    # An empty actor marks an operator event such as `charter.changed` or `room_key.changed`;
-    # every reader sees it.
+    # An empty actor marks an operator event such as `charter.changed`, `oversight.changed`, or
+    # `room_key.changed`; every reader sees it.
     if not actor:
         return True
     if visibility == "members":
@@ -2514,6 +2575,21 @@ def create_private_database(path: Path) -> None:
     os.close(descriptor)
 
 
+@dataclass(frozen=True)
+class AddressedDocument:
+    """One kind of content-addressed operator document (`world.charter`, `world.oversight`)."""
+    # Prefix of its metadata keys and the member name of its event body.
+    name: str
+    table: str
+    event_kind: str
+    # Whether the descriptor and event report a `media_type`; a notice is always JSON.
+    reports_media_type: bool
+
+
+CHARTER = AddressedDocument("charter", "charters", "charter.changed", True)
+OVERSIGHT = AddressedDocument("oversight", "oversight_notices", "oversight.changed", False)
+
+
 class Store:
     def __init__(self, config: HostConfig) -> None:
         self.config = config
@@ -2521,7 +2597,11 @@ class Store:
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
         self._sync_policy()
+        # Both documents are read and checked before either is recorded, so a refused start
+        # records nothing.
+        notice = self._read_oversight_notice()
         self._sync_charter()
+        self._sync_oversight(notice)
 
     def _read_charter(self) -> bytes | None:
         path = self.config.charter_path
@@ -2536,39 +2616,56 @@ class Store:
             raise ConfigError("charter file must hold 1 to 65536 bytes")
         return data
 
+    def _read_oversight_notice(self) -> bytes | None:
+        """The operator's notice bytes, or None. Anything but a valid notice is one fixed error."""
+        path = self.config.oversight_notice_path
+        if path is None:
+            return None
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(MAX_OVERSIGHT_BYTES + 1)
+        except OSError as error:
+            raise ConfigError("oversight notice file could not be read") from error
+        if not oversight_notice_valid(data):
+            raise ConfigError(OVERSIGHT_NOTICE_INVALID)
+        return data
+
     def _sync_charter(self) -> bool:
         """Record the operator's current charter; append `charter.changed` only on a change."""
         data = self._read_charter()
-        media = self.config.charter_media_type if data is not None else ""
+        return self._sync_document(CHARTER, data, self.config.charter_media_type if data is not None else "")
+
+    def _sync_oversight(self, data: bytes | None) -> bool:
+        """Record the operator's current notice; append `oversight.changed` only on a change."""
+        return self._sync_document(OVERSIGHT, data, OVERSIGHT_MEDIA_TYPE if data is not None else "")
+
+    def _sync_document(self, document: AddressedDocument, data: bytes | None, media: str) -> bool:
         digest = hashlib.sha256(data).hexdigest() if data is not None else ""
+        name = document.name
         with self._lock:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                stored = self._meta(connection, "charter_sha256")
-                stored_media = self._meta(connection, "charter_media_type") or ""
+                stored = self._meta(connection, f"{name}_sha256")
+                stored_media = self._meta(connection, f"{name}_media_type") or ""
                 if (stored is None and data is None) or (stored == digest and stored_media == media):
                     connection.execute("COMMIT")
                     return False
-                version = int(self._meta(connection, "charter_version") or "0") + 1
+                version = int(self._meta(connection, f"{name}_version") or "0") + 1
                 previous = stored or None
                 if data is not None:
                     connection.execute(
-                        "INSERT OR IGNORE INTO charters (sha256, media_type, bytes) VALUES (?, ?, ?)",
+                        f"INSERT OR IGNORE INTO {document.table} (sha256, media_type, bytes) VALUES (?, ?, ?)",
                         (digest, media, data),
                     )
-                body: JsonObject = {"charter": {
-                    "sha256": digest or None,
-                    "previous_sha256": previous,
-                    "version": version,
-                    "media_type": media or None,
-                    "byte_length": len(data) if data is not None else None,
-                }}
-                timestamp = self._append_operator_event(connection, "charter.changed", body)
-                for key, value in (("charter_sha256", digest), ("charter_media_type", media),
-                                   ("charter_version", str(version)), ("charter_previous_sha256", previous or ""),
-                                   ("charter_changed_at", timestamp)):
-                    self._put_meta(connection, key, value)
+                record: JsonObject = {"sha256": digest or None, "previous_sha256": previous, "version": version}
+                if document.reports_media_type:
+                    record["media_type"] = media or None
+                record["byte_length"] = len(data) if data is not None else None
+                timestamp = self._append_operator_event(connection, document.event_kind, {name: record})
+                for key, value in (("sha256", digest), ("media_type", media), ("version", str(version)),
+                                   ("previous_sha256", previous or ""), ("changed_at", timestamp)):
+                    self._put_meta(connection, f"{name}_{key}", value)
                 connection.execute("COMMIT")
                 return True
             except sqlite3.Error as error:
@@ -2645,30 +2742,48 @@ class Store:
 
     def charter_descriptor(self) -> JsonObject | None:
         """The descriptor's `charter` object, or None when no charter was ever configured."""
+        return self._document_descriptor(CHARTER)
+
+    def oversight_descriptor(self) -> JsonObject | None:
+        """The descriptor's `oversight` object, or None when no notice was ever configured."""
+        return self._document_descriptor(OVERSIGHT)
+
+    def _document_descriptor(self, document: AddressedDocument) -> JsonObject | None:
+        name = document.name
         with self._lock:
             connection = self._connect()
             try:
-                version = self._meta(connection, "charter_version")
+                version = self._meta(connection, f"{name}_version")
                 if version is None:
                     return None
                 def text(key: str) -> str | None:
-                    return self._meta(connection, key) or None
-                return {"sha256": text("charter_sha256"), "media_type": text("charter_media_type"),
-                        "version": int(version), "previous_sha256": text("charter_previous_sha256"),
-                        "changed_at": text("charter_changed_at")}
+                    return self._meta(connection, f"{name}_{key}") or None
+                described: JsonObject = {"sha256": text("sha256")}
+                if document.reports_media_type:
+                    described["media_type"] = text("media_type")
+                described.update({"version": int(version), "previous_sha256": text("previous_sha256"),
+                                  "changed_at": text("changed_at")})
+                return described
             finally:
                 connection.close()
 
     def charter_bytes(self, digest: str | None) -> tuple[str, str, bytes] | None:
         """(sha256, media type, bytes) for one digest, or for the current charter."""
+        return self._document_bytes(CHARTER, digest)
+
+    def oversight_bytes(self, digest: str | None) -> tuple[str, str, bytes] | None:
+        """(sha256, media type, bytes) for one digest, or for the current oversight notice."""
+        return self._document_bytes(OVERSIGHT, digest)
+
+    def _document_bytes(self, document: AddressedDocument, digest: str | None) -> tuple[str, str, bytes] | None:
         with self._lock:
             connection = self._connect()
             try:
-                wanted = digest if digest is not None else self._meta(connection, "charter_sha256")
+                wanted = digest if digest is not None else self._meta(connection, f"{document.name}_sha256")
                 if not wanted:
                     return None
                 row = connection.execute(
-                    "SELECT sha256, media_type, bytes FROM charters WHERE sha256 = ?", (wanted,)
+                    f"SELECT sha256, media_type, bytes FROM {document.table} WHERE sha256 = ?", (wanted,)
                 ).fetchone()
                 if row is None:
                     return None
@@ -2777,6 +2892,11 @@ class Store:
                 PRIMARY KEY (key_id, nonce)
             );
             CREATE TABLE IF NOT EXISTS charters (
+                sha256 TEXT PRIMARY KEY,
+                media_type TEXT NOT NULL,
+                bytes BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS oversight_notices (
                 sha256 TEXT PRIMARY KEY,
                 media_type TEXT NOT NULL,
                 bytes BLOB NOT NULL
@@ -3814,6 +3934,18 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("world.charter")
                 endpoints["charter"] = f"{self.origin}/charter"
                 authentication["charter"] = "none"
+        # `world.oversight` follows the same rule. Discovery reads no credential, so every reader
+        # receives the same pointer.
+        oversight = self.store.oversight_descriptor()
+        if oversight is not None:
+            described["oversight"] = oversight
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("world.oversight")
+                endpoints["oversight"] = f"{self.origin}/oversight"
+                authentication["oversight"] = "none"
         # `room_keys` and `referral_preference` are operator statements that stand without a list.
         # `discovery.peers` is advertised only while a verified, unexpired list is served.
         if self.config.room_keys:
@@ -3909,6 +4041,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/charter" or path.path.startswith("/charter/sha256/"):
             self._charter(path.path)
+            return
+        if path.path == "/oversight" or path.path.startswith("/oversight/sha256/"):
+            self._oversight(path.path)
             return
         if path.path == "/changes":
             self._changes(path.query)
@@ -4096,13 +4231,23 @@ class Handler(BaseHTTPRequestHandler):
     def _charter(self, path: str) -> None:
         """Unauthenticated charter bytes: current at `/charter`, any version by digest."""
         digest = None if path == "/charter" else path[len("/charter/sha256/"):]
+        self._addressed_document(CHARTER, digest, "Charter could not be read")
+
+    def _oversight(self, path: str) -> None:
+        """Unauthenticated oversight notice bytes: current at `/oversight`, any version by digest.
+        No request header is read, so every reader receives the same bytes."""
+        digest = None if path == "/oversight" else path[len("/oversight/sha256/"):]
+        self._addressed_document(OVERSIGHT, digest, "Oversight notice could not be read")
+
+    def _addressed_document(self, document: AddressedDocument, digest: str | None, failure: str) -> None:
         if digest is not None and (len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
             self._problem(404, "not_found", "Not found")
             return
+        store = self._commons().store
         try:
-            found = self._commons().store.charter_bytes(digest)
+            found = store.charter_bytes(digest) if document is CHARTER else store.oversight_bytes(digest)
         except (StorageFailure, sqlite3.Error):
-            self._problem(500, "storage_failed", "Charter could not be read")
+            self._problem(500, "storage_failed", failure)
             return
         if found is None:
             self._problem(404, "not_found", "Not found")

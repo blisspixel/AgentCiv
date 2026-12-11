@@ -33,6 +33,7 @@ pub(crate) fn config_in(dir: &std::path::Path) -> HostConfig {
             },
         ],
         charter: None,
+        oversight_notice: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),

@@ -1,6 +1,6 @@
 //! Operator events: records the host appends for the operator's own configuration changes,
-//! such as `charter.changed` and `room_key.changed`. They have no actor, so `visible_to` shows
-//! them to every reader whatever the world's history visibility.
+//! such as `charter.changed`, `oversight.changed`, and `room_key.changed`. They have no actor,
+//! so `visible_to` shows them to every reader whatever the world's history visibility.
 
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};

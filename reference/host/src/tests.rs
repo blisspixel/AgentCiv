@@ -40,6 +40,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
             },
         ],
         charter: None,
+        oversight_notice: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),

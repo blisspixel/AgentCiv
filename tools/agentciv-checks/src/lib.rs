@@ -664,8 +664,8 @@ mod tests {
                 "{field}"
             );
         }
-        let valid = read_json(&root.join("conformance/fixtures/valid/oversight-notice.json"))
-            .unwrap();
+        let valid =
+            read_json(&root.join("conformance/fixtures/valid/oversight-notice.json")).unwrap();
         let mut unstated = valid.clone();
         unstated["retention_days"] = Value::Null;
         unstated["not_disclosed"] = serde_json::json!([]);
@@ -674,7 +674,10 @@ mod tests {
             ("coverage", Value::from("")),
             ("contact", Value::from("x".repeat(121))),
             ("retention_days", Value::from(36_501)),
-            ("categories", serde_json::json!(["action_log", "action_log"])),
+            (
+                "categories",
+                serde_json::json!(["action_log", "action_log"]),
+            ),
         ] {
             let mut bad = valid.clone();
             bad[field] = value;

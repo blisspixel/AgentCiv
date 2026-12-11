@@ -18,7 +18,7 @@ const MAX_PREFIX_EVENTS: usize = 4096;
 const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
-pub use charter::MAX_CHARTER_BYTES;
+pub use charter::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
 mod nonces;
 mod operator;
 pub(crate) mod private;
@@ -1783,8 +1783,8 @@ fn cursor_at_feed(
     Ok(token)
 }
 
-/// An empty actor marks an operator event such as `charter.changed` or `room_key.changed`;
-/// every reader sees it.
+/// An empty actor marks an operator event such as `charter.changed`, `oversight.changed`, or
+/// `room_key.changed`; every reader sees it.
 fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json: &str) -> bool {
     if actor.is_empty() {
         return true;
