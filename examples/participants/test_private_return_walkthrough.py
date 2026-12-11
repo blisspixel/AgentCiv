@@ -1,6 +1,7 @@
 """Dual-host tests for examples/participants/private_return_walkthrough.py (#313)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -69,6 +70,24 @@ class PrivateReturnWalkthroughTests(unittest.TestCase):
                 self.assertTrue(retr["closed_while_away_visible"])
                 self.assertFalse(retr["closed_while_away_inferred_assent"])
                 self.assertGreater(int(str(retr["handoff_byte_delta"])), 0)
+                paired = retr["matched_private_return_inputs"]
+                with_note = paired["with_private_handoff"]
+                without_note = paired["without_private_handoff"]
+                self.assertEqual(with_note["token_limit"], without_note["token_limit"])
+                self.assertTrue(with_note["private_handoff_exposed"])
+                self.assertFalse(without_note["private_handoff_exposed"])
+                self.assertGreater(with_note["private_handoff_tokens"], 0)
+                self.assertEqual(with_note["tokens_exposed"] - without_note["tokens_exposed"],
+                                 with_note["private_handoff_tokens"])
+                self.assertGreater(with_note["utf8_bytes_exposed"], without_note["utf8_bytes_exposed"])
+                self.assertLessEqual(with_note["tokens_exposed"], with_note["token_limit"])
+                self.assertEqual(with_note["events_exposed"], without_note["events_exposed"])
+                self.assertEqual(with_note["events_omitted"], 0)
+                spans = with_note["events_exposed"]
+                self.assertEqual(len(spans), retr["records_received_after"])
+                self.assertEqual([row["submission_id"] for row in spans[:3]],
+                                 ["submission:plan-rev1", "submission:obj-1", "submission:plan-correction"])
+                self.assertEqual(spans[3]["kind"], "message.recorded")
                 self.assertFalse(disc["prior_copy_recalled_on_revocation"])
                 self.assertTrue(disc["revoked_prior_local_copy_intact"])
                 self.assertTrue(stop["dispatch_blocked_while_stopped"])
@@ -108,6 +127,25 @@ class PrivateReturnWalkthroughTests(unittest.TestCase):
         revision["continuity_note"] = "revenir ici"
         with_note = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode()
         self.assertEqual(prw._handoff_sizes([json.dumps(record, indent=2)]), (len(with_note), len(compact)))
+
+    def test_packed_budget_preserves_whole_originals_and_charges_selected_note(self) -> None:
+        event = {"id": "event:a", "kind": "message.recorded", "body": {"message": {"id": "msg:a", "text": "café!"}}}
+        raw = json.dumps(event, indent=2, ensure_ascii=False)
+        # The limit exactly admits the source according to the declared artificial tokenizer.
+        limit = len(prw._RETURN_TOKEN.findall(raw))
+        control = prw._return_exposure([raw], None, limit)
+        spans = control["events_exposed"]
+        assert isinstance(spans, list)
+        self.assertEqual(spans[0]["source_sha256"], hashlib.sha256(raw.encode()).hexdigest())
+        self.assertEqual(control["utf8_bytes_exposed"], len(raw.encode()))
+        self.assertEqual(control["tokens_exposed"], limit)
+        handoff = prw._return_exposure([raw], "à!", limit)
+        self.assertEqual(handoff["events_exposed"], [])
+        self.assertEqual(handoff["events_omitted"], 1)
+        self.assertEqual(handoff["tokens_exposed"], 2)
+        self.assertEqual(handoff["utf8_bytes_exposed"], 3)
+        with self.assertRaisesRegex(ValueError, "selected_handoff_exceeds_budget"):
+            prw._return_exposure([raw], "à!", 1)
 
     def test_invalid_host_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
