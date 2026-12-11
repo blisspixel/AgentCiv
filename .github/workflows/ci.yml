@@ -237,6 +237,8 @@ jobs:
         run: python -m coverage run -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
       - name: Test the scripted loopback participant
         run: python -m coverage run -m unittest discover -s examples/participants -p "test_*.py"
+      - name: Test the homebrew score cue checker
+        run: python -m coverage run -m unittest discover -s examples/homebrew
       - name: Test the public report operator adapter
         run: python -m coverage run -m unittest examples/http-commons/test_validate.py
       - name: Test language-neutral wire vectors against the Python host

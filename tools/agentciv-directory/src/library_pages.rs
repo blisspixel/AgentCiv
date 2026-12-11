@@ -238,11 +238,22 @@ pub(crate) fn allowed_sources_set(library: &ResearchLibrary) -> BTreeSet<&str> {
 }
 
 /// Render the allowlist-driven "Research library" shelf for `/research`.
-pub(crate) fn render_research_page(library: &ResearchLibrary) -> String {
+pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, String> {
     let mut cards = String::new();
     for entry in &library.entries {
+        let source = compiled_source(&entry.source)?;
+        let history = if source.lines().any(|line| line == "## Revision history") {
+            "revision-history"
+        } else if source.lines().any(|line| line == "## Review record") {
+            "review-record"
+        } else {
+            return Err(format!(
+                "research dossier {} lacks a dated review or revision section",
+                entry.slug
+            ));
+        };
         cards.push_str(&format!(
-            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED DOSSIER / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a></div></article>",
+            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED DOSSIER / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a><a href=\"/research/{slug}#{history}\">Revision history</a></div></article>",
             slug = escape(&entry.slug),
             reviewed = escape(&entry.reviewed),
             title = escape(&entry.title),
@@ -258,7 +269,10 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> String {
     let shelf = format!(
         "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p><div class=\"guide-grid\">{cards}</div></section>"
     );
-    pages::fill(RESEARCH_TEMPLATE, &[("RESEARCH_LIBRARY", &shelf)])
+    Ok(pages::fill(
+        RESEARCH_TEMPLATE,
+        &[("RESEARCH_LIBRARY", &shelf)],
+    ))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -387,13 +401,14 @@ fn heading_slug(text: &str, seen: &mut BTreeMap<String, usize>) -> String {
     if base.is_empty() {
         base.push_str("section");
     }
-    let count = seen.entry(base.clone()).or_insert(0);
-    let slug = if *count == 0 {
-        base
-    } else {
-        format!("{base}-{count}")
-    };
-    *count += 1;
+    let mut suffix = seen.get(&base).copied().unwrap_or(0);
+    let mut slug = base.clone();
+    while seen.contains_key(&slug) {
+        suffix += 1;
+        slug = format!("{base}-{suffix}");
+    }
+    seen.insert(base, suffix);
+    seen.entry(slug.clone()).or_insert(0);
     slug
 }
 
@@ -631,7 +646,8 @@ pub(crate) fn markdown_to_html(source: &str, allowed_sources: &BTreeSet<&str>) -
     let normalized = source.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.lines().collect();
     let mut out = String::with_capacity(source.len() * 2);
-    let mut slugs = BTreeMap::new();
+    // The surrounding page owns the skip link target.
+    let mut slugs = BTreeMap::from([(String::from("main"), 0)]);
     let mut i = 0;
 
     while i < lines.len() {
@@ -923,7 +939,11 @@ mod tests {
         empty["entries"] = json!([]);
         let parsed_empty = parse_research_library(&serde_json::to_vec(&empty).unwrap()).unwrap();
         assert!(verify_compiled_allowlist(&parsed_empty).is_err());
-        assert!(render_research_page(&parsed_empty).contains("No research dossiers"));
+        assert!(
+            render_research_page(&parsed_empty)
+                .unwrap()
+                .contains("No research dossiers")
+        );
     }
 
     #[test]
@@ -1005,6 +1025,25 @@ Paragraph with **bold**, *italic*, `code <tag>`, [allowlisted](published-one.md#
         assert!(!md.split("```").next().unwrap().contains("secret-draft"));
         assert!(!md.contains("javascript:"));
         assert!(md.contains("<raw> [not-a-link](secret-draft.md)"));
+    }
+
+    #[test]
+    fn return_links_keep_unique_targets_when_heading_suffixes_collide() {
+        let html = markdown_to_html(
+            "[Return](#stanza-2)\n## Stanza 2\n## Stanza 2-1\n## Stanza 2\n## Stanza 2-2\n## Main",
+            &BTreeSet::new(),
+        );
+        for id in [
+            "stanza-2",
+            "stanza-2-1",
+            "stanza-2-2",
+            "stanza-2-2-1",
+            "main-1",
+        ] {
+            assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+        }
+        assert!(html.contains("href=\"#stanza-2\""));
+        assert!(!html.contains("id=\"main\""));
     }
 
     #[test]

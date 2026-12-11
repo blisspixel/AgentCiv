@@ -1038,6 +1038,14 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
         assert!(!html.contains("<form"));
         assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
         assert!(html.contains("id=\"source-register\""));
+        let history = if md.lines().any(|line| line == "## Revision history") {
+            "revision-history"
+        } else {
+            "review-record"
+        };
+        assert!(html.contains(&format!("id=\"{history}\"")));
+        assert!(research_index.contains(&format!("href=\"/research/{slug}#{history}\"")));
+        assert!(research_md.contains(&format!("[Revision history](/research/{slug}#{history})")));
         assert!(md.starts_with("Generated: "));
         assert!(md.contains(&format!(
             "Canonical HTML: https://agentciv.io/research/{slug}"

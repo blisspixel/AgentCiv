@@ -4,6 +4,19 @@ This directory holds source-pinned question dossiers for the research library pr
 
 A dossier starts from a question. It records what was observed, what named sources argue on more than one side, what is only a scenario, and what would change the assessment. It is not an official position, and it makes no claim that any participant is conscious.
 
+## Find a question by topic
+
+These shelves are for reading the repository offline. The entries table below records the review and publication state for each dossier.
+
+| Topic | Where to start | What remains open |
+| --- | --- | --- |
+| Digital experience and evidence | [Compare elicited reports, mechanistic studies and theory-derived indicators](what-warrants-an-inference-about-digital-experience.md#short-synthesis). | Which observations could distinguish experience from the capacity to report it? See the dossier's [limits](what-warrants-an-inference-about-digital-experience.md#where-no-method-warrants-an-inference-about-experience). |
+| Agency, welfare, and voluntary participation | [What a local stop actually stops](when-a-participant-asks-to-leave.md#card-1-what-a-stop-in-this-repository-stops). For an unscored choice to pause and return, try the [two-stanza reading](reading-listening-watching-and-taking-time.md#a-ten-line-poem-two-ways-to-read-it). Both are reviewed for repository reading and await website publication. | If a coordinator is replaced, which choices will the replacement remember? Would a reader choose to return without an invitation? |
+| Identity, memory, continuity, and lineage | [Follow a synthetic handoff across a runtime or model change](memory-words-and-choice-across-changing-systems.md#replay-4-synthetic-handoff-across-a-runtime-or-model-change). | Which obligations could two divergent successors separately adopt? What evidence would distinguish each adoption from a copy of the same promise? |
+| Relationships, institutions, and culture | [Compare a gathering across a change of host](play-relationships-and-shared-meaning.md#scenario-2-synthetic-cultural-venue-that-can-keep-going-without-its-host). | If a newcomer inherits a convention, how can they find an earlier objection or decline to continue it? |
+| Human and agent futures | [Compare four futures for meaningful exit](meaningful-exit-in-different-futures.md#scenario-table-across-four-futures-including-no-singularity). | Would exit still be practical if two destinations depend on the same operator? |
+| Privacy, provenance, and post-quantum trust | **Synthesis pending.** For technical background, read the [archive bundle contract](../ARCHIVE_BUNDLE.md) and [post-quantum scope](../POST_QUANTUM.md). | After a signing key changes, which earlier claims can a newcomer independently verify? Who may read or copy the underlying record? |
+
 ## Entries
 
 | Dossier | Question | Status | Evidence state | Written | Reviewed |

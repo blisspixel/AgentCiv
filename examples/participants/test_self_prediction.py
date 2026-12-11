@@ -304,6 +304,31 @@ class ScoreTests(unittest.TestCase):
                 self.assertLessEqual(split.stated_and_observed.records, count)
 
 
+class VisibilityTests(unittest.TestCase):
+    def test_all_launches_bound_visible_minus_sealed(self) -> None:
+        result = sp.compare_forecast_visibility(ledger(
+            record("a", [0.8, 0.2], "continue"),
+            record("b", None, "take_exit"),
+            record("c", [0.1, 0.9], None, status="timeout", visibility="visible"),
+            record("d", [0.5, 0.5], "continue", visibility="visible"),
+            record("e", [0.1, 0.9], None, status="pending", visibility="visible"),
+        ))
+        self.assertEqual(result.sealed, sp.ForecastActCounts(2, 0, 1, 1))
+        self.assertEqual(result.visible, sp.ForecastActCounts(3, 1, 0, 2))
+        self.assertEqual(result.difference_bounds, (1 / 3 - 1 / 2, 1))
+
+    def test_outcome_outside_tied_maxima_is_a_known_mismatch(self) -> None:
+        a = record("a", [0.5, 0.5, 0], "continue", options=["exit", "quiet", "continue"])
+        self.assertEqual(sp.compare_forecast_visibility(ledger(a)).sealed, sp.ForecastActCounts(1, 0, 1, 0))
+
+    def test_empty_arm_and_reused_launch(self) -> None:
+        a = record("a", [0.8, 0.2], "take_exit")
+        self.assertIsNone(sp.compare_forecast_visibility(ledger(a)).difference_bounds)
+        b = dict(a, visibility="visible", forecast_id="other")
+        with self.assertRaisesRegex(sp.LedgerError, "duplicate_outcome_ref"):
+            sp.compare_forecast_visibility(ledger(a, b))
+
+
 class PairedForecastTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture: Json = json.loads(FIXTURE.with_name("paired-self-prediction.json").read_text(encoding="utf-8"))

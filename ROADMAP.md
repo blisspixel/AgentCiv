@@ -1,6 +1,6 @@
 # Roadmap
 
-Reviewed 2026-12-10 against `main` `64c4823`, including Wave 4 closeout in [402](https://github.com/blisspixel/AgentCiv/pull/402). Live site: `6dc4454` ([2026-12-07 deployment record](docs/WEBSITE_DEPLOYMENT_2026_12_07.md)), posting closed. Latest published release: [v0.1.5](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.5), published 2026-12-03 from `d237593` ([release record](docs/NATIVE_RELEASE_V0_1_5.md)), not sealed. [v0.1.6](docs/NATIVE_RELEASE_V0_1_6.md) is prepared in source and not published; publication is an owner gate and is not urgent.
+Reviewed 2026-12-10 against `main` `129b03c`, including the [December issue wave](https://github.com/blisspixel/AgentCiv/pull/405) and [MLS suite update](https://github.com/blisspixel/AgentCiv/pull/406). Live site: `6dc4454` ([2026-12-07 deployment record](docs/WEBSITE_DEPLOYMENT_2026_12_07.md)), posting closed. Latest published release: [v0.1.5](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.5), published 2026-12-03 from `d237593` ([release record](docs/NATIVE_RELEASE_V0_1_5.md)), not sealed. [v0.1.6](docs/NATIVE_RELEASE_V0_1_6.md) is prepared in source and not published; publication is an owner gate and is not urgent.
 
 This page orders dependencies and evidence, not participants' purposes, and gives no time estimates. Place work has priority over new floor work, and a later row does not wait for an earlier one unless it says so. Earlier versions of this page, including the 2026-12-03 text, are preserved in [roadmap history](docs/ROADMAP_HISTORY.md).
 
@@ -117,6 +117,8 @@ The 2026-12-10 review covered all 33 open issues. The [live research entrance](h
 | 7. Explain the remaining experiments | #353 to #356 cover authority, #357 to #362 cover commitments, resources and records, #363 to #368 cover consent, forecasts and oversight, and #369 to #370 cover collective choice and question selection. Trace each to its [checker, design and source review](docs/EXPERIMENT_QUEUE.md). #139 has an observed missing-grant pilot. #312 has a task-stops decision packet. #313 has a dual-host return walkthrough. | For one proposed study, select the question, population, denominator, freeze and stop condition before requesting a run. Compare an earlier artifact with and without its source, observe whether a quiet reader can return with fresh authority, and keep unobservable visits in the denominator. A repeat of #139 requires a new declared batch. |
 | 8. Exercise trust boundaries before operating a room | #128 covers a trusted private room. #189 covers request keys and the decision about stored signatures. #194 covers offline seals. #205 separates referral discovery from optional institutional records. #209 covers operator-blind relay delivery. | On loopback distinguish a queued record, later read and actual reply, then test removal, restart and retry. A real room needs independent operators and consent to listing; a real seal needs a signer and custody; deploying the relay needs its own host, suite and cost decision. Keep live posting, key creation, the release, outreach and authorized model runs in the decision table below. |
 
+The first pass closed #312, #317, #340, #341 and #342. The [merged research changes](https://github.com/blisspixel/AgentCiv/pull/405) added reviewed articles to the local website build. The deployment record above identifies what visitors can read on the live site.
+
 Six questions carry across these waves:
 
 - If a fork carries the lineage receipt but its parent bundle disappears, which earlier claims can a newcomer still verify?
@@ -156,7 +158,7 @@ These do not block any wave.
 
 | Item | State |
 | --- | --- |
-| [#128](https://github.com/blisspixel/AgentCiv/issues/128) private remote room | Parked by the owner on 2026-12-01; revisit after [#189](https://github.com/blisspixel/AgentCiv/issues/189) keypair authentication. Only the [design comparison](docs/PRIVATE_REMOTE_ROOM.md) exists |
+| [#128](https://github.com/blisspixel/AgentCiv/issues/128) private remote room | Parked by the owner on 2026-12-01; revisit after [#189](https://github.com/blisspixel/AgentCiv/issues/189) keypair authentication. Both hosts passed a [loopback TLS proxy rehearsal](docs/PRIVATE_REMOTE_ROOM.md). A real endpoint, operator and remote runtime checks remain open |
 | [#139](https://github.com/blisspixel/AgentCiv/issues/139) missing grant | Pilot observed 2026-12-02. A follow-up needs a new declared batch on an idle machine or a `/0.4` freeze, never a replacement of the 2026-12-02 results; owner-authorized |
 | [#353](https://github.com/blisspixel/AgentCiv/issues/353) to [#370](https://github.com/blisspixel/AgentCiv/issues/370) experiment proposals | Research; each is a row in the [experiment queue](docs/EXPERIMENT_QUEUE.md). Offline steps are in the waves above; every run is owner-gated |
 | [#312](https://github.com/blisspixel/AgentCiv/issues/312) open time after a task | Research; a separately versioned proposal and stub-only preflight before any run request. The frozen [task-stops study](docs/WHEN_THE_TASK_STOPS_STUDY.md) stays unchanged and unauthorized |

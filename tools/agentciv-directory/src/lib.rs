@@ -549,7 +549,7 @@ fn build_with_resources(
         &maintainer_handles(),
     );
     let guides = pages::resources(&library);
-    let research = library_pages::render_research_page(&research_library);
+    let research = library_pages::render_research_page(&research_library)?;
     let build_utc = markdown::current_build_utc()?;
     let lastmod = &build_utc[..10];
     let metadata = markdown::current_metadata_for(&build_utc)?;

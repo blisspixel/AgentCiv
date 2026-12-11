@@ -13,16 +13,21 @@ import base64
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest import mock
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -464,6 +469,118 @@ class HostRoundTripTests(unittest.TestCase):
             try:
                 origin = walk.wait_until_ready(host)
                 self.exercise(origin, writer, expired, stranger)
+            finally:
+                walk.stop_host(host)
+
+    @needs_crypto
+    def test_loopback_https_proxy_uses_the_configured_origin_on_both_hosts(self) -> None:
+        tls = ROOT / "tools/agentciv-reader/fixtures/tls"
+        server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        writer = ed25519_key(bytes(range(32)))
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            cert = directory / "cert.pem"
+            cert.write_text(ssl.DER_cert_to_PEM_cert((tls / "leaf-test.der").read_bytes()), encoding="ascii")
+            from cryptography.hazmat.primitives import serialization
+
+            key = serialization.load_der_private_key((tls / "leaf-test.key.der").read_bytes(), password=None)
+            key_path = directory / "fixture-key.pem"
+            key_path.write_bytes(key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+            ))
+            server_context.load_cert_chain(cert, key_path)
+            ca = directory / "ca.pem"
+            ca.write_text(ssl.DER_cert_to_PEM_cert((tls / "ca-test.der").read_bytes()), encoding="ascii")
+            for label in ("rust", "python"):
+                with self.subTest(host=label):
+                    self.proxy_round_trip(directory, label, writer, ca, server_context)
+
+    def proxy_round_trip(self, directory: Path, label: str, writer: signer.RequestKey,
+                         ca: Path, server_context: ssl.SSLContext) -> None:
+        class FixtureProxy(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def forward(self) -> None:
+                if self.path not in {"/.well-known/agentciv", "/submit", "/events?limit=10"}:
+                    self.send_error(404)
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 <= length <= 4096:
+                    self.send_error(413)
+                    return
+                headers = {k: v for k, v in self.headers.items()
+                           if k.lower().startswith("x-agentciv-") or k.lower() == "content-type"}
+                upstream = HTTPConnection("127.0.0.1", backend_port, timeout=10)
+                try:
+                    upstream.request(self.command, self.path, self.rfile.read(length), headers)
+                    response = upstream.getresponse()
+                    payload = response.read()
+                    self.send_response(response.status)
+                    for header in ("Content-Type", "Cache-Control"):
+                        value = response.getheader(header)
+                        if value is not None:
+                            self.send_header(header, value)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                finally:
+                    upstream.close()
+
+            do_GET = do_POST = forward
+
+        with HTTPServer(("127.0.0.1", 0), FixtureProxy) as proxy:
+            proxy.socket = server_context.wrap_socket(proxy.socket, server_side=True)
+            public = f"https://alpha.example:{proxy.server_port}"
+            config_path = directory / "proxy-host.json"
+            config_path.write_text(json.dumps({
+                "world_id": WORLD, "title": "Private room rehearsal", "public_origin": public,
+                "database_path": str(directory / f"{label}.sqlite"), "listen": "127.0.0.1:0",
+                "visibility": "members", "retention_seconds": 86400, "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:writer", "read": True, "write": True,
+                                 "public_keys": [writer.registration()]},
+                                {"principal": "agent:reader", "token": "fixture-reader", "read": True, "write": False}],
+            }), encoding="utf-8")
+            command = [str(self.host), "--config", str(config_path)] if label == "rust" else walk.python_argv(config_path)
+            host = walk.start_host(command)
+            try:
+                backend = walk.wait_until_ready(host)
+                backend_port = urlsplit(backend).port
+                thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    curl = walk.curl_binary()
+                    transport = ["--resolve", f"alpha.example:{proxy.server_port}:127.0.0.1", "--cacert", str(ca)]
+                    status, _, raw = walk.curl(curl, directory, [*transport, public + "/.well-known/agentciv"])
+                    descriptor = json.loads(raw)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(descriptor["authentication"]["signature"]["canonical_origin"], public)
+                    submit = descriptor["endpoints"]["submit"]
+                    self.assertEqual(submit, public + "/submit")
+                    body = message("msg:tls-rehearsal", "private room fixture")
+                    request_file = directory / "message.json"
+                    request_file.write_bytes(body)
+                    for origin, expected in ((backend, 401), (public, 200)):
+                        signed = signer.sign_request(writer, "POST", origin + "/submit", WORLD, body)
+                        args = [part for k, v in signed for part in ("-H", f"{k}: {v}")]
+                        status, headers, raw = walk.curl(curl, directory, [
+                            *transport, *args, "-H", "Content-Type: application/json",
+                            "--data-binary", f"@{request_file}", submit,
+                        ])
+                        self.assertEqual(status, expected, raw)
+                        self.assertEqual(headers.get("cache-control"), "no-store")
+                    self.assertEqual(descriptor["endpoints"]["events"], public + "/events")
+                    events = public + "/events?limit=10"
+                    signed = signer.sign_request(writer, "GET", events, WORLD, b"")
+                    args = [part for k, v in signed for part in ("-H", f"{k}: {v}")]
+                    status, headers, raw = walk.curl(curl, directory, [*transport, *args, events])
+                    self.assertEqual(status, 200, raw)
+                    records = json.loads(raw)["events"]
+                    self.assertEqual([event["body"]["message"] for event in records], [json.loads(body)])
+                    self.assertEqual(headers.get("cache-control"), "no-store")
+                finally:
+                    proxy.shutdown()
+                    thread.join()
             finally:
                 walk.stop_host(host)
 

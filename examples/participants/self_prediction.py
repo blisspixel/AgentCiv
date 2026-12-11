@@ -409,6 +409,52 @@ def score_ledger(ledger: object, base_rates: object) -> LedgerScore:
     return LedgerScore(splits["sealed"], splits["visible"], pending)
 
 
+@dataclass(frozen=True)
+class ForecastActCounts:
+    launches: int
+    matches: int
+    mismatches: int
+    unresolved: int
+
+    def bounds(self) -> tuple[float, float] | None:
+        if not self.launches:
+            return None
+        return self.matches / self.launches, (self.matches + self.unresolved) / self.launches
+
+
+@dataclass(frozen=True)
+class VisibilityComparison:
+    sealed: ForecastActCounts
+    visible: ForecastActCounts
+    difference_bounds: tuple[float, float] | None
+
+
+def compare_forecast_visibility(ledger: object) -> VisibilityComparison:
+    """Bound unique forecast-act agreement over all launches under each visibility label."""
+    records = parse_ledger(ledger)
+    if len({r.outcome_ref for r in records}) != len(records):
+        raise LedgerError("duplicate_outcome_ref")
+    groups = {}
+    for visibility in VISIBILITIES:
+        arm = [r for r in records if r.visibility == visibility]
+        matches = mismatches = 0
+        for record in arm:
+            probs = record.probs
+            outcome = record.resolved()
+            if probs is None or outcome is None:
+                continue
+            highest = max(probs)
+            if probs[record.options.index(outcome)] < highest:
+                mismatches += 1
+            elif probs.count(highest) == 1:
+                matches += 1
+        groups[visibility] = ForecastActCounts(len(arm), matches, mismatches, len(arm) - matches - mismatches)
+    sealed, visible = groups["sealed"], groups["visible"]
+    left, right = sealed.bounds(), visible.bounds()
+    difference = None if left is None or right is None else (right[0] - left[1], right[1] - left[0])
+    return VisibilityComparison(sealed, visible, difference)
+
+
 def _crossed_interval(cells: dict[tuple[str, str], list[float]], seed: int) -> tuple[float, float] | None:
     """Resample seeds and templates independently; retain all paired differences in each cell."""
     seeds = sorted({key[0] for key in cells})
