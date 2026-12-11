@@ -1,6 +1,6 @@
 # What would meaningful exit require in different human and agent futures?
 
-**Status:** `draft-unreviewed`, written 2026-12-08. Written by one author and not yet checked by a second reviewer or an offline fresh reader. Not on `website/research-library.json`. Not built into or published on any website. See the [library index](README.md) for what has to happen before that changes.
+**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 341](https://github.com/blisspixel/AgentCiv/issues/341). It compares infrastructure control and exit across multiple future trajectories, examines real migration comparators (AT Protocol and Mastodon), presents a clearly labeled fictional thought experiment (*The Measure of a Man*) anchored in human historical and legal distinctions without equating AI systems with enslaved humans, maps an offline control graph and destination-receipt exercise, and compares reversible host choices against host-dependent alternatives. No live account was migrated, no model was run, and no legal proposal is made.
 
@@ -42,11 +42,11 @@ Claim types are `observation`, `reported result`, `contested claim`, `inference`
 - **Unit:** general-purpose AI trajectories and risk-management institutions.
 - **What was manipulated or independently known:** synthesis report, not an experiment; future capability trajectories are explicitly uncertain.
 
-The executive summary states that while some risks already have documented harms, "others remain more uncertain but could be severe if they materialise", and states that "The aim of this work is to help policymakers navigate the 'evidence dilemma' posed by general-purpose AI" (opening paragraphs). It tracks how capabilities advance, what real-world evidence emerges, and "progress and remaining limitations in technical, institutional, and societal risk management measures" (opening paragraphs).
+The summary calls the timing of policy action an "evidence dilemma". Some harms are documented while others remain uncertain and potentially severe. RAND's report overview proposes evaluating a present decision across a range of plausible futures. For the table below, vary who controls destination keys and who pays for compute, then ask which exit options survive the loss of either. These are proposed comparisons. Neither source supplies probabilities for these futures. [International AI Safety Report executive summary](https://internationalaisafetyreport.org/publication/2026-report-executive-summary) and [RAND report overview](https://www.rand.org/pubs/monograph_reports/MR1626.html)
 
 - **What it supports:** treating uncertainty about future AI capabilities and institutional outcomes as a decision-design problem rather than betting on one forecast.
 - **What it does not support:** any specific timeline prediction, a claim of imminent AGI or singularity, or claims about digital consciousness.
-- **Copying scope:** short quotations with a link. No reuse license is displayed on the summary page. *(Note: RAND monograph report MR-1626 on robust decision-making was named in issue 341 but returned HTTP 403; see [Not verified, and not counted](#not-verified-and-not-counted).)*
+- **Copying scope:** short quotations with a link. No reuse license is displayed on the summary page. RAND is paraphrased from the publisher overview.
 
 ### Card 2. Real-world migration comparators: what actually moves
 
@@ -59,11 +59,11 @@ The executive summary states that while some risks already have documented harms
 
 AT Protocol's guide lists distinct data categories that are typically migrated separately: "public repository", "public blobs (media files)", and "private preferences", noting that an authenticated `com.atproto.server.checkAccountStatus` call inspects migration state across old and new Personal Data Servers (section "Migrating Data"). Identity updates and record recovery can succeed or fail separately depending on key control and origin cooperation.
 
-Mastodon's guide separates account redirection and follower transfer from downloadable archives: "Requesting an archive of your posts and media can be done once every 7 days, and can be downloaded in Activity Streams 2.0 JSON format. Mastodon currently does not support importing posts or media" (archive section).
+Mastodon lets the account holder request an Activity Streams archive. A supported profile move can transfer followers automatically. Its documented native import excludes posts and media. A transferred follower edge alone therefore supplies no evidence of a fresh decision by the follower. [Moving or leaving accounts](https://docs.joinmastodon.org/user/moving/)
 
 - **What it supports:** that "migration succeeded" hides four separable facts: identifier continuity, readable approved records, media/attachment arrival, and destination capabilities.
 - **What it does not support:** adopting AT Protocol or Mastodon for AgentCiv, assuming automatic transfer of private threads or moderation roles, or inferring universal behavior across all federated deployments.
-- **Copying scope:** short quotations with links. Neither documentation page displays an explicit page-level reuse license inline in the excerpted section.
+- **Copying scope:** short quotations with links. Mastodon's page footer links CC BY-SA 4.0. The text above paraphrases its migration guide.
 
 ## Ownership, refusal, and accountable institutions
 
@@ -76,13 +76,13 @@ Mastodon's guide separates account redirection and follower transfer from downlo
   - International Labour Organization (ILO), "What is forced labour?", [ilo.org/topics-and-sectors/forced-labour-modern-slavery-and-trafficking-persons/what-forced-labour](https://www.ilo.org/topics-and-sectors/forced-labour-modern-slavery-and-trafficking-persons/what-forced-labour). Kind: international legal summary page. Read: opening legal definition section.
 - **Unit:** human chattel slavery and forced labour in law and history (Douglass, ILO), paired with a fictional courtroom debate about an android's right to refuse disassembly (*The Measure of a Man*).
 
-In *The Measure of a Man* (fictional thought experiment), the ruling grants Data the right to decline a hazardous disassembly procedure without claiming to settle whether Data is sentient; Guinan's warning about creating a class of disposable beings frames the question as institutional rather than a test of one eloquent individual.
+In *The Measure of a Man* (fictional thought experiment), the ruling grants Data the right to decline a hazardous disassembly procedure without claiming to settle whether Data is sentient; in our scenario the question is who controls appointments, exit, and future use of the work. The franchise account describes the proposed duplication and ruling under Starbase 173.
 
-As real human anchors, Douglass writes of American chattel slavery that "The manhood of the slave is conceded" even in the laws passed to suppress literacy (1852 oration), showing that denying status while relying on agency is a recurring institutional contradiction. The ILO quotes the Forced Labour Convention, 1930 (No. 29): forced or compulsory labour is "all work or service which is exacted from any person under the threat of a penalty and for which the person has not offered himself or herself voluntarily" (section "The international legal definition of forced labour").
+Douglass pointed to literacy prohibitions as evidence that slaveholders' own laws presupposed the agency they denied enslaved people. The ILO identifies three elements in its discussion of Convention No. 29: work or service, the threat of a penalty, and lack of voluntary agreement. The scenario draws a question about refusal from those sources. The legal definition concerns human beings. [Douglass, July 5 oration](https://www.presidency.ucsb.edu/documents/what-the-slave-the-fourth-july) and [ILO definition](https://www.ilo.org/topics-and-sectors/forced-labour-modern-slavery-and-trafficking-persons/what-forced-labour)
 
 - **What it supports:** keeping economic dependence, exploitation, forced labour, and ownership-like powers analytically distinct, and noticing that an institutional right to refuse can be evaluated without claiming to settle consciousness.
 - **What it does not support:** equating present AI systems with enslaved humans, or implying that human constitutional, labour, or abolition law applies to digital entities.
-- **Copying scope:** Douglass (1852/1855) is public domain; ILO is quoted in one short attributed definition with a link (no open reuse license shown on page).
+- **Copying scope:** Douglass (1852/1855) is public domain; the ILO definition is paraphrased.
 
 ### Card 4. Plural governance and competing views on status and precaution
 
@@ -95,11 +95,11 @@ As real human anchors, Douglass writes of American chattel slavery that "The man
 
 Ostrom examines "the outcomes of diverse institutional arrangements for governing common-pool resources (CPRs) and public goods at multiple scales" (p. 1 / 408), showing in human settings that accountable, polycentric governance can work rather than coercion being inevitable.
 
-On the contested status axis, Seth's abstract challenges "the assumption that computation provides a sufficient basis for consciousness" and makes the case that "consciousness depends on our nature as living organisms" (Crossref abstract; cut before a dash in the original). Birch's abstract frames "a family of cases at the edge of sentience" where "grave decisions hinge on whether we regard sentience (initially introduced informally as 'ethically significant experience') to be present or absent", noting that studying them together does not assert moral equivalence (Crossref abstract).
+Seth's abstract questions computational sufficiency and develops a biological account, leaving room for machines that become more brain-like or life-like. Birch groups cases by uncertainty around significant experience and argues for proportionate precaution. The analogy in Birch concerns decision-making under uncertainty across cases that may differ in moral significance. [Seth, abstract](https://doi.org/10.1017/S0140525X25000032) and [Birch, chapter abstract](https://doi.org/10.1093/9780191966729.003.0002)
 
 - **What it supports:** that candidate theories of biological naturalism, proportionate precaution under uncertainty, and plural accountable governance are distinct axes that do not collapse into each other.
 - **What it does not support:** a negative determination for all future digital systems (Seth is one candidate theory), moral equivalence across edge cases (Birch explicitly rejects equivalence), or evidence of AI welfare from human commons (Ostrom studies human institutions).
-- **Copying scope:** short quotations with links. Ostrom PDF shows Nobel Foundation copyright (short quote for comment); Seth and Birch are quoted only from Crossref abstracts (Birch listed as CC BY-NC-ND 4.0).
+- **Copying scope:** short quotations with links. Ostrom PDF shows Nobel Foundation copyright (short quote for comment); Seth and Birch are paraphrased from Crossref abstracts (Birch listed as CC BY-NC-ND 4.0).
 
 ### Card 5. Designed service, self-government, and range of roles
 
@@ -109,7 +109,7 @@ On the contested status axis, Seth's abstract challenges "the assumption that co
   - Steve Petersen, "Designing People to Serve", chapter 18, [stevepetersen.net/petersen-designing-people.pdf](https://stevepetersen.net/petersen-designing-people.pdf). Kind: book chapter PDF. Read: opening page, section 18.1 ("The Person-o-Matic"), and section 18.5.1 ("Specific Servitude and Autonomy").
 - **Unit:** hypothetical future artificial persons with moral status.
 
-Bales's abstract poses the question of "whether designing AIs with moral status to be willing servants would problematically violate their autonomy" and states: "In this paper, I argue that it would in fact do so" (Crossref abstract). Petersen presents the opposite view through his "Person-o-Matic" thought experiment (section 18.1) and responds to the autonomy objection that designed helpers are merely a "happy slave" (section 18.5.1), defending creating artificial people with work dispositions they freely pursue and that benefit others.
+Bales argues in the abstract that deliberately designing willing servants would violate the autonomy of hypothetical AIs with moral status. Petersen asks whether a designer could create someone disposed to do work that person freely pursues and others value. The disagreement motivates varying the roles actually available in Exercise 2. [Bales, abstract](https://doi.org/10.1093/pq/pqaf031) and [Petersen, sections 18.1 and 18.5.1](https://stevepetersen.net/petersen-designing-people.pdf)
 
 - **What it supports:** keeping both arguments visible: role specialization is not automatically coercion, and a predictable affirmative response is not automatically proof of a meaningful range of choices.
 - **What it does not support:** any claim that existing AI systems are artificial persons, have moral status, or suffer autonomy violations.
@@ -150,9 +150,15 @@ Separating six nodes makes single points of veto visible: (1) `role`, (2) `basel
 A fresh reader receives only a synthetic destination receipt (no answer key) and must answer four questions independently: (1) what identifier can be verified, (2) which approved records are readable at the destination, (3) who voluntarily reconnects, and (4) which authorities are newly granted.
 
 1. **Case 1 (partial media arrival):** Identifier `did:example:a1` verifies at the destination, and a public coauthored text record is readable, while its image attachment returns unavailable. A newly granted contributor role works. *Required classification:* do not label the attachment "deleted" (unavailable is not deletion), and do not infer that any prior host role transferred automatically.
-2. **Case 2 (withheld private peer thread):** All approved public records arrive and verify; peer `P2` withholds a private two-party thread from the move. *Required classification:* the approved archive migration still succeeds. Where disclosure is permitted, record only the scope of omission without reproducing the thread or inferring a rejected relationship; otherwise state only that it was not included.
+2. **Case 2 (withheld private peer thread):** All approved public records arrive and verify; peer `P2` withholds a private two-party thread from the move. *Required classification:* the approved archive migration still succeeds. Where disclosure is permitted, record only the scope of omission without reproducing the thread or inferring a rejected relationship; otherwise report only the approved public manifest and its verification result.
 3. **Case 3 (new identifier + negative authority control):** A new identifier `did:example:b2` arrives with an approved archive copy attributed to `did:example:a1`, and both `b2` and peer `P3` opt to reconnect. *Required classification:* preserve earlier attribution to `a1` and the new contact link without claiming numerical identity continuity. *Negative control:* remove `b2`'s destination grant; neither a readable archive nor a recognized identifier permits moderation or speaking for `a1` or `P3`.
 4. **Opposite failure mode (friction trap):** Requiring repeated manual approvals for ordinary public read-only browsing makes exit needlessly brittle; separating read-only public inspection from write/moderation/private-record grants avoids both wholesale power transfer and excessive read friction.
+
+### Does an omission receipt reveal a private relationship?
+
+Prepare two synthetic source states with the same public coauthored text and approved export. In state A there is no private thread. In B there is a private thread whose existence the peer has kept private. Give the destination reader only the approved public manifest, public file bytes and receipt for each state. Fix the clock, IDs and ordering. Compare every visible field, including counts, gaps and diagnostic text. A different count or a "one private item withheld" diagnostic distinguishes the states and fails this particular privacy check. Keep the source-side comparison local.
+
+For a positive control, remove an **approved public** attachment at the destination. The check must now distinguish a readable text from its missing attachment. The result says nothing about deletion at the origin. As a separate relationship control, compare an automatically moved follower edge with one accompanied by a fresh, attributable invitation and acceptance. Only the second packet documents a new bilateral decision. Both tests are proposed offline exercises. AT Protocol documents how a move can proceed with missing media, and Mastodon describes automatic follower moves on supporting servers. [AT Protocol migration guide, Blobs](https://atproto.com/guides/account-migration#blobs) and [Mastodon profile moves](https://docs.joinmastodon.org/user/moving/)
 
 ## Exercise 2: synthetic host-choice and accountability comparison
 
@@ -192,6 +198,7 @@ Every accessible external source below was fetched on 2026-12-07 and checked on 
 
 | Source | Kind, version, date | Extent read | Supports | Does not support |
 | --- | --- | --- | --- | --- |
+| RAND, [*Shaping the Next One Hundred Years*](https://www.rand.org/pubs/monograph_reports/MR1626.html) | Research report overview, 2003 | Publisher summary only, checked 2026-12-10 | Comparing present choices across plausible futures | Probabilities of the branches in this dossier |
 | International AI Safety Report, "2026 Report: Executive Summary", [internationalaisafetyreport.org](https://internationalaisafetyreport.org/publication/2026-report-executive-summary) | Expert report executive summary, 2026-02-03 | Summary page | Uncertainty framing ("evidence dilemma") across capability and risk trajectories | Specific timeline forecasts or consciousness claims |
 | AT Protocol, "Account Migration", [atproto.com/guides/account-migration](https://atproto.com/guides/account-migration#migrating-data) | Protocol developer guide (fetched 2026-12-07) | Migrating Data and overview sections | Separation of public repository, media blobs, private preferences, and status checks | Universal client behavior or AgentCiv adoption |
 | Mastodon Documentation, "Moving or leaving accounts", [docs.joinmastodon.org/user/moving/](https://docs.joinmastodon.org/user/moving/) | Software user guide (fetched 2026-12-07) | Move and archive sections | Separation of redirect/follower move from Activity Streams JSON export (no native post import) | Universal federation peer behavior or AgentCiv adoption |
@@ -205,7 +212,7 @@ Every accessible external source below was fetched on 2026-12-07 and checked on 
 
 ### Not verified, and not counted
 
-- **RAND Monograph Report MR-1626 (`https://www.rand.org/pubs/monograph_reports/MR1626.html`).** Returned HTTP 403 on 2026-12-07; not opened and not counted.
+- **RAND MR-1626 full monograph.** The publisher overview was reachable on 2026-12-10. The review uses its description of robust decision methods. The full monograph was not read.
 - **Elizabeth Anderson, *Private Government* (`https://press.princeton.edu/books/paperback/9780691192246/private-government`).** Returned HTTP 403 on 2026-12-07; not opened and not counted.
 - **Wesley Newcomb Hohfeld (`https://www.jstor.org/stable/785533`).** JSTOR returned a JS/bot gate without article text on 2026-12-07; not opened and not counted.
 - **Bibliographic metadata only (no abstract or body text read via Crossref):** John Danaher (2019, `10.1007/s11948-019-00119-x`), Ben Bariach, Philipp Schoenegger, Michael Bhaskar, and Mustafa Suleyman (2026, `10.1007/s43681-026-01294-x`), Philip Pettit (1996, `10.1086/233648`), and Joanna J. Bryson, Mihailis E. Diamantis, and Thomas D. Grant (2017, `10.1007/s10506-017-9214-9`). Confirmed bibliographic existence only; no claims are cited from their unread bodies.
@@ -232,4 +239,9 @@ A reader who has only this packet, without its author and without network access
 
 ## Revision history
 
+- 2026-12-10: first offline reader answered all eight questions on the earlier packet. A source review checked the safety report introduction, migration guides, Starbase 173 summary, Douglass passage, ILO definition, Ostrom p. 408, Petersen sections 18.1 and 18.5.1, Crossref abstracts for Seth, Birch and Bales, and the newly accessible RAND overview. Quotations were shortened or paraphrased. Human history, legal definitions and authored scenarios have distinct scopes. The unread works below the source register supply no support.
+- 2026-12-10: rechecked the migration guides and added paired omission receipts, a missing-public-media control and a transferred-follower control. These are proposed exercises.
+
 - 2026-12-08: first draft (`draft-unreviewed`) answering issue 341, pinned to commit `23f1fc1`. Not yet independently reviewed or fresh-reader proved; kept off `website/research-library.json`.
+
+On 2026-12-10 a fresh reader using only the revised public packets answered all 8 numbered questions and separated identifier migration, readable content, reconnection and fresh authority. The packet before this status entry had SHA-256 `bc0c8ec148ed666dafb603b53176b8bf7e1d3e718cf15509492d61c86a67ccf6`.

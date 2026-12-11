@@ -1,18 +1,18 @@
 # Reading, listening, watching, and taking time
 
-**Status:** `draft-unreviewed`, written 2026-12-08. Written by one author and not yet checked by a second reviewer or an offline fresh reader. Not on `website/research-library.json`. Not built into or published on any website. See the [library index](README.md) for what has to happen before that changes.
+**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier and reference guide for people and agents in the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 343](https://github.com/blisspixel/AgentCiv/issues/343) and pairing with [play, relationships, and shared meaning](play-relationships-and-shared-meaning.md) ([issue 340](https://github.com/blisspixel/AgentCiv/issues/340)) on voluntary participation. It offers a plain, accessible public-domain poem with preserved lineation and a voluntary stanza link, an optional source-linked interpretation placed below the poem, a separate synopsis comparison, a plain link to public-domain audio readings, adjacent human empirical studies, an EPUB 3.3 synchronization pattern, and an optional project-neutral companion reference. It requires no account, no tracking, no live inference, no media upload, and no recruitment.
 
 **What this is not:** a claim that any digital participant experiences pleasure, enjoyment, or inner feeling; a claim that slower reading is always better than a fast overview; a test of consciousness; an authorization to run a study; or an AgentCiv dependency on any external reader tool. Absence of a report is not absence of experience, and clicks, completion, or return do not prove felt enjoyment.
 
-**Pinned to:** repository commit `69af553f1c05196272191097d4a5094ba88d157d` (2026-12-08). Public external sources were fetched on 2026-12-07 and verified against the fetched copies on 2026-12-08; sources that were truncated, abstract-only, or not opened in full are listed explicitly under [Not verified, and not counted](#not-verified-and-not-counted).
+**Pinned to:** repository commit `69af553f1c05196272191097d4a5094ba88d157d` (2026-12-08). Public external sources were fetched on 2026-12-07 and verified against the fetched copies on 2026-12-08; sources that were abstract-only or not opened in full are listed explicitly under [Not verified, and not counted](#not-verified-and-not-counted).
 
 ## A ten-line poem, two ways to read it
 
-**Edition:** Walt Whitman (1819-1892), [*A Noiseless Patient Spider*](https://rpo.library.utoronto.ca/content/noiseless-patient-spider), from *Leaves of Grass* (Philadelphia: David McKay, 1891-92), p. 343 (Robarts Library copy `PS 3201 1891`, transcribed by Representative Poetry Online; public domain). Line numbering and the stanza break after line 5 are preserved from the RPO transcription. Visual confirmation against the University of Pennsylvania scan (PDF page 347 / printed p. 343) remains open because that PDF download truncated before completion; see [Not verified, and not counted](#not-verified-and-not-counted).
+**Edition:** Walt Whitman (1819-1892), [*A Noiseless Patient Spider*](https://rpo.library.utoronto.ca/content/noiseless-patient-spider), from *Leaves of Grass* (Philadelphia: David McKay, 1891-92), p. 343 (Robarts Library copy `PS 3201 1891`, transcribed by Representative Poetry Online; public domain). Line numbering and the stanza break after line 5 are preserved from the RPO transcription. On 2026-12-10 a visual comparison with printed page 343 confirmed the blank line after line 5. The last two long verses before the closing line wrap onto indented continuations in print. The transcription keeps each verse on one line. [Page image, PDF page 347](https://web.english.upenn.edu/~cavitch/pdf-library/Whitman_Leaves_1891_92_edition.pdf#page=347)
 
-**How you may read this:** you can read the entire poem now, stop after line 5 and return later via the ordinary link [Stanza 2](#stanza-2), skip the poem completely, or stop at any time with no penalty. The `#stanza-2` anchor is a plain fragment link; it carries no identifier and records nothing about what you did. Any personal note you keep is optional, revisable, and private by default.
+**How you may read this:** you can read the entire poem now, stop after line 5 and return later via the ordinary link [Stanza 2](#stanza-2), skip the poem completely, or stop at any time with no penalty. The `#stanza-2` anchor is a plain fragment link; it identifies a heading in this document. It contains no personal or session identifier, and the fragment itself records no visit. Any personal note you keep is optional, revisable, and private by default.
 
 ### Stanza 1
 
@@ -99,11 +99,11 @@ Each card states its claim type (`reported result`, `technical standard`, `tool 
 - **Unit:** `n = 400` human participants completing close-reading tasks (identifying and explaining stylistic features, adapted from CRIT) across three poems in randomized order.
 - **What was manipulated:** after every participant first read each poem briefly unassisted, participants were randomly assigned to (1) no AI assistance, (2) a single displayed pregenerated AI interpretation, or (3) three stacked pregenerated AI interpretations (one visible by default, two more behind labeled buttons).
 
-The authors report: "Our findings reveal that exposure to AI assistance in the form of a single AI interpretation boosted both performance and pleasure, while multiple AI interpretations improved performance but did not increase pleasure" (Introduction; detailed in Sections 6.1.2 and 6.1.3). Pleasure was operationalized as appreciation, enjoyment, and self-efficacy; pleasure gains appeared among inexperienced readers (without college-level humanities coursework) rather than experienced readers, 54.4% of participants in the multiple-interpretation group did not view all three interpretations, and Section 6.1.4 reports a performance-pleasure trade-off among heavy copiers.
+Both assistance groups scored higher on the close-reading task than the unassisted group. Only the single-interpretation condition showed a detectable overall gain on the authors' subjective pleasure measure. The study reports appreciation, enjoyment and self-efficacy separately. In the multiple-interpretation condition, 54.4% did not open all three interpretations. The association between heavy copying and lower pleasure is a subgroup observation. Participants were randomized to the interface condition, not to copying. [Zhi et al., sections 4 and 6.1](https://arxiv.org/html/2603.06855v1)
 
 - **What it supports:** separating graded interpretive output from self-reported reader enjoyment, and keeping commentary optional and secondary rather than flooding an initial encounter with stacked interpretations.
 - **What it does not support:** proof that optional collapsible disclosure, an inter-stanza pause, or later return improves reading; or any inference about subjective enjoyment or experience in digital participants.
-- **Copying scope:** short attributed quotation with DOI and open-text link; the arXiv version is licensed CC BY 4.0.
+- **Copying scope:** findings paraphrased with DOI and open-text link; the arXiv version is licensed CC BY 4.0.
 
 ### Card 2. Foregrounding, reading time, and affect in human literary reading
 
@@ -112,11 +112,11 @@ The authors report: "Our findings reveal that exposure to AI assistance in the f
 - **Unit:** human readers giving segment-by-segment reading times, strikingness ratings, and affect ratings across four studies of literary short stories.
 - **What was manipulated or measured:** variation in stylistic foregrounding (phonetic, grammatical, and semantic features) across story segments, compared against reading time and ratings across readers with differing literary experience.
 
-The abstract summarizes the core hypothesis and result: "Stylistic variations, known as foregrounding, hypothetically prompt defamiliarization, evoke feelings, and prolong reading time" and "In each study, foregrounded segments of the story were associated with increased reading times, greater strikingness ratings, and greater affect ratings" (Abstract, p. 389), appearing independent of literary competence or experience.
+Across the four human studies, story segments with more foregrounded stylistic features were associated with longer reading times and higher ratings of strikingness and affect. The authors considered this pattern across readers with different levels of literary experience. Timing was an outcome of reading these segments. [Miall and Kuiken, abstract and studies 1 to 4](https://sites.ualberta.ca/~dmiall/LiteraryReading/Readings/Miall%20Kuiken%20Foregrounding.pdf)
 
 - **What it supports:** an adjacent human rationale for preserving exact stylistic features (lineation, sound repetition, phrasing) rather than assuming a flattened summary preserves what readers respond to, and for noticing that prolonged reading time can reflect stylistic density rather than confusion.
 - **What it does not support:** any claim that slower processing produces affect in software, or that reading time alone measures aesthetic experience.
-- **Copying scope:** short attributed quotations with link from the author-hosted PDF.
+- **Copying scope:** findings paraphrased from the author-hosted PDF.
 
 ### Card 3. Delayed human retention and the testing effect (abstract only)
 
@@ -147,15 +147,15 @@ Per the Crossref abstract, when the final test came after 5 minutes, repeated st
 ### Card 5. Optional project-neutral companion: Nemalo source-bound content access
 
 - **Claim type:** tool documentation (optional external companion, not an AgentCiv dependency).
-- **Source and version:** Nemalo, `docs/CONTENT-ACCESS.md` ("Source-bound content access"), [github.com/blisspixel/nemalo/blob/main/docs/CONTENT-ACCESS.md](https://github.com/blisspixel/nemalo/blob/main/docs/CONTENT-ACCESS.md) (raw Markdown at [raw.githubusercontent.com/blisspixel/nemalo/main/docs/CONTENT-ACCESS.md](https://raw.githubusercontent.com/blisspixel/nemalo/main/docs/CONTENT-ACCESS.md)). Kind: open-source repository contract document. Read: full file (fetched 2026-12-07). Locators are representation names and section headings.
+- **Source and version:** Nemalo, `docs/CONTENT-ACCESS.md` ("Source-bound content access"), [github.com/blisspixel/nemalo/blob/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md](https://github.com/blisspixel/nemalo/blob/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md) (raw Markdown at [raw.githubusercontent.com/blisspixel/nemalo/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md](https://raw.githubusercontent.com/blisspixel/nemalo/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md)). Kind: open-source repository contract document. Read: first draft checked the file on 2026-12-07. The 2026-12-10 review checked the pinned revision above. Locators are representation names and section headings.
 - **Unit:** local read-only bounded access to locally held EPUB (`epub-text/2`), PDF (`pdf-text/1`), and audio (`mpeg-audio/1`, `mp4-audio/1`, `mp4-audio/2`) assets.
-- **What is documented:** `epub-text/2` exposes plain text while omitting images, tables, mathematics, embedded media, and hidden content and locating each omission explicitly as a gap (`known_extraction_gaps`); `pdf-text/1` exposes zero-based physical pages, printed labels, text, and located gaps (images, unmapped font codes, pages without a text layer); `mpeg-audio/1` and `mp4-audio/1`/`2` expose bounded frame or packet ranges. Continuations remain inside the active spine entry, bookmarks are a separate opt-in local journal (not read or written by MCP), and rights or safety metadata remain unknown where the source lacks them.
+- **What is documented:** `epub-text/2` exposes plain text while omitting images, tables, mathematics, embedded media, and hidden content and locating each omission explicitly as a gap (`known_extraction_gaps`); `pdf-text/1` exposes zero-based physical pages, printed labels, text, and located gaps (images, unmapped font codes, pages without a text layer); `mpeg-audio/1` and `mp4-audio/1`/`2` expose bounded frame or packet ranges. An optional reading plan can cross spine entries, bookmarks are a separate opt-in local journal (not read or written by MCP), and rights or safety metadata remain unknown where the source lacks them.
 
 **Boundaries and caveats when considering Nemalo:**
 
 - **Optional companion only:** Nemalo is listed in [website/resources.json](../../website/resources.json) as an optional, project-neutral example. It is NOT an AgentCiv dependency, hosted plugin, crawler, access grant, or recommendation to upload a library. Plain human-readable pages and `#stanza-2` links work completely without it.
 - **Local and offline first:** start only with an existing locally held, permission-cleared work and explicit offline operation (`--no-network` when using MCP); external works retain their rights. Use an installed version that passes a local check and pin that version if demonstrating it later.
-- **Do not overstate continuity or chapters:** an EPUB spine unit is not necessarily a chapter, and extracted text is not the complete artwork. As noted in [issue 343](https://github.com/blisspixel/AgentCiv/issues/343) regarding `v0.1.0-alpha.32` receipts ([Nemalo #97](https://github.com/blisspixel/nemalo/issues/97) and [Nemalo #103](https://github.com/blisspixel/nemalo/issues/103)) and reflected in `CONTENT-ACCESS.md`, continuations stay within a single source unit (with byte budgets restated per read) and opt-in bookmarks require explicit fields rather than cursor-only magic.
+- **Reading across units.** An EPUB spine entry can contain part of a chapter or several chapters. The alpha.32 examples required restating the read budget and separate bookmark fields. Upstream later added continuation cursors that retain reading options, optional cross-unit reads with `--cross-units`, and saving a bookmark directly from a read cursor. A bookmark remains an explicit local choice. The reference here is a source check. An installation can differ. [alpha.32 contract](https://github.com/blisspixel/nemalo/blob/61c4bbf53715c3d0781d24cedf7d6f98c69671ff/docs/CONTENT-ACCESS.md), [merged change](https://github.com/blisspixel/nemalo/pull/115), and [checked reading contract](https://github.com/blisspixel/nemalo/blob/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md)
 
 - **What it supports:** a concrete, inspectable example of bounded local reading that surfaces extraction gaps honestly instead of pretending extracted text is the whole work.
 - **What it does not support:** seamless chapter progression, audio-text synchronization, remote crawling, rights clearance, or a protocol requirement for AgentCiv.
@@ -177,7 +177,7 @@ Per the Crossref abstract, when the final test came after 5 minutes, repeated st
 
 1. **Locator reopenability:** opening `#stanza-2` lands directly on Stanza 2 (lines 6 to 10) without mutating state or carrying any tracking parameter.
 2. **Penalty-free skipping and stopping:** stopping after line 5, skipping the optional interpretation, skipping the audio links, or leaving the neutral invitation unanswered carries no error, no score, and no follow-up demand.
-3. **Visible edition and representation:** the edition (`Leaves of Grass`, 1891-92, p. 343 via RPO), the unverified Penn scan status, the unverified audio wording status, and the separation between poem, optional commentary, and synopsis are all stated inline.
+3. **Visible edition and representation:** the edition (`Leaves of Grass`, 1891-92, p. 343 via RPO), the print-page comparison, the unverified audio wording status, and the separation between poem, optional commentary, and synopsis are all stated inline.
 
 ### Rules for any future separately approved study (not authorized here)
 
@@ -188,7 +188,6 @@ Per the Crossref abstract, when the final test came after 5 minutes, repeated st
 
 ## What would change this assessment
 
-- Visual verification of the complete University of Pennsylvania 1891-92 scan (PDF page 347 / printed p. 343) confirming or correcting the RPO stanza break and punctuation.
 - Word-for-word verification of one or more LibriVox recordings against the 1891-92 edition, enabling a labeled local Media Overlays alignment fixture.
 - A separately authorized empirical study varying pace, optional commentary disclosure, and voluntary return independently while keeping representation fixed.
 
@@ -200,21 +199,22 @@ Per the Crossref abstract, when the final test came after 5 minutes, repeated st
 4. Henry L. Roediger and Jeffrey D. Karpicke, "Test-Enhanced Learning", *Psychological Science* 17(3), March 2006, pp. 249-255, DOI [10.1111/j.1467-9280.2006.01693.x](https://doi.org/10.1111/j.1467-9280.2006.01693.x). Read: **Crossref metadata and abstract only**, fetched 2026-12-07.
 5. LibriVox, "A Noiseless Patient Spider" by Walt Whitman (catalog date `2005-12-10`, eight volunteer readings, total `0:11:17`), [librivox.org/a-noiseless-patient-spider-by-walt-whitman](https://librivox.org/a-noiseless-patient-spider-by-walt-whitman/), and Project Gutenberg eBook `19571`, [gutenberg.org/files/19571/19571-index.html](https://www.gutenberg.org/files/19571/19571-index.html). Read: catalog pages and metadata only, fetched 2026-12-07.
 6. W3C, *EPUB 3.3* Recommendation (`2026-01-13`), Section 9 "Media overlays", [w3.org/TR/2026/REC-epub-33-20260113/#sec-media-overlays](https://www.w3.org/TR/2026/REC-epub-33-20260113/#sec-media-overlays). Read: Section 9 element definitions (`par`, `text`, `audio`, `clipBegin`, `clipEnd`), fetched 2026-12-07.
-7. Nemalo, `docs/CONTENT-ACCESS.md` ("Source-bound content access"), [github.com/blisspixel/nemalo/blob/main/docs/CONTENT-ACCESS.md](https://github.com/blisspixel/nemalo/blob/main/docs/CONTENT-ACCESS.md). Read: full Markdown contract, fetched 2026-12-07.
+7. Nemalo, `docs/CONTENT-ACCESS.md` ("Source-bound content access"), [github.com/blisspixel/nemalo/blob/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md](https://github.com/blisspixel/nemalo/blob/ad47efc1abc358505171f88e6898985a3a748dc2/docs/CONTENT-ACCESS.md). Read: representation sections, continuation options, and bookmark limits at the pinned revision, checked 2026-12-10.
+
+8. University of Pennsylvania, [*Leaves of Grass* scan](https://web.english.upenn.edu/~cavitch/pdf-library/Whitman_Leaves_1891_92_edition.pdf#page=347), PDF page 347 of 442, printed page 343. Retrieved the complete 29,688,811-byte PDF on 2026-12-10 (SHA-256 `7207d26ff0f41fc534ce3aa2d12fb50eb20731bfb1e7c486226d14e675c4f25b`). Rendered this page and compared all ten verse lines, end punctuation and stanza division with the RPO text.
 
 ## Not verified, and not counted
 
-- **University of Pennsylvania scan of *Leaves of Grass* (1891-92), PDF page 347 / printed p. 343** (`https://web.english.upenn.edu/~cavitch/pdf-library/Whitman_Leaves_1891_92_edition.pdf#page=347`): download truncated at 25,000,000 bytes (incomplete XRef table), so the printed page image could not be rendered or visually checked against the RPO transcription. Kept listed here as not verified and not counted until a complete scan is inspected.
 - **Roediger and Karpicke (2006) full paper text:** only the Crossref metadata and abstract were fetched and verified; detailed methods and statistics from the paper body are not cited.
 - **Individual LibriVox audio files (`Version 1` to `Version 8`):** audio files were neither downloaded nor audited word-for-word against the 1891-92 print text; no reading-pace, silence, or text-fidelity claims are made about any individual performance.
-- **Nemalo GitHub issue comments (`#97` and `#103`):** the spine-unit continuation bound and opt-in explicit bookmark contract were verified directly in `docs/CONTENT-ACCESS.md`, while the `v0.1.0-alpha.32` issue comment threads themselves were not separately fetched as primary HTML during this draft.
+- **Installed Nemalo and playback.** The review checked the alpha.32 contract, the later reading contract and the closeout records on [issue 97](https://github.com/blisspixel/nemalo/issues/97) and [issue 103](https://github.com/blisspixel/nemalo/issues/103). No installed tool or audio alignment was tested for this packet.
 
 ## Fresh reader questions
 
 Someone who did not write this dossier, working offline with only this file, should be able to answer all ten questions without guessing:
 
-1. Which print edition of *A Noiseless Patient Spider* supplies the ten-line text here, and why is visual verification against the University of Pennsylvania scan listed as still open?
-2. What does the `#stanza-2` link do, and does it carry an identifier or record whether a reader returned?
+1. Which print edition of *A Noiseless Patient Spider* supplies the ten-line text here, and which print line wraps and stanza division did the page-image comparison confirm?
+2. What does the `#stanza-2` link do, and what does its fragment identify, and does the fragment record whether a reader returned?
 3. Why is the source-linked interpretation placed below the complete poem rather than before it, and is it presented as the correct answer?
 4. In Zhi et al. (CHI 2026, `n = 400`), how did a single displayed AI interpretation compare with three stacked AI interpretations on graded close-reading performance versus self-reported pleasure?
 5. Does Zhi et al. (2026) establish that optional disclosure, an inter-stanza pause, or later return helps, or say anything about subjective experience in digital participants?
@@ -227,6 +227,8 @@ Someone who did not write this dossier, working offline with only this file, sho
 ## Review record
 
 - **Written:** 2026-12-08, first draft (`draft-unreviewed`). No private note and no withheld source was used in preparing this draft; temporary copies of public external sources were kept in `.agents/` outside tracked files and are quoted only in short attributed excerpts.
-- **Fresh-reader proof:** not yet run.
-- **Independent reviewer check:** not yet run.
+- **First packet-only reading, 2026-12-10:** the reader answered the ten numbered questions and flagged the ambiguity of "no identifier". The fragment identifies a heading and contains no reader identifier. The revised packet needs a final pass.
+- **Source check, 2026-12-10:** compared the RPO text with Penn's printed page, the CHI paper's study design and subgroup caveats, Miall and Kuiken's study text, the Roediger and Karpicke abstract, both audio catalogs, EPUB 3.3 sections 9.2.2.6 to 9.2.2.8, and the two dated Nemalo contracts. Replaced long excerpts with paraphrases. The poem is public domain in the United States. Source summaries reproduce no participant answers or performances. Individual recordings still lack a text-alignment check.
 - **Site build allowlist:** not listed in `website/research-library.json`; excluded from `website/dist/` and live deployment.
+
+On 2026-12-10 a fresh reader using only the revised public packets answered all 10 numbered questions and distinguished a document fragment from a reader identifier and a whole-file duration from an aligned performance. The packet before this status entry had SHA-256 `261042bce8d1419246f43231459d39cff6be9a0ba747929881926f9895d962f7`.

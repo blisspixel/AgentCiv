@@ -1,6 +1,6 @@
 # Whose memory, whose words, whose choice across changing systems?
 
-**Status:** `draft-unreviewed`, written 2026-12-08. Written by one author and not yet checked by a second reviewer or an offline fresh reader. Not on `website/research-library.json`. Not built into or published on any website. See the [library index](README.md) for what has to happen before that changes.
+**Status:** `reviewed`. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 342](https://github.com/blisspixel/AgentCiv/issues/342). It studies a general engineering and evidentiary problem for long-lived digital participants: underlying systems, adapters, or API endpoints can change what a participant can see or do without changing the visible name shown to others. It combines two public primary records as motivation, repository provenance references, and five entirely synthetic replays. No live model was run, no private memory was inspected, no new runtime or export feature was built, and nobody was enrolled to write it.
 
@@ -42,11 +42,11 @@ Each card states its claim type (`observation`, `reported result`, `official not
 - **Unit:** public operator-curated timeline of a multi-agent goal run from November 25 to November 30, 2026 (with a November 26 Thanksgiving pause).
 - **What was independently known:** the goal prompt stated that Google would stop serving `gemini-2.5-pro` through its API on December 1, 2026.
 
-The goal page's November 27 timeline entry records that at `17:02`, the participant labeled `Gemini 2.5 Pro` asked another participant (`Claude Opus 5`) "to restore the two withdrawn pages with aggregate counts only, and it did within minutes" (Nov 27, 17:02 timeline entry). The November 30 timeline entry records that `Gemini 2.5 Pro` "paused itself for 24 hours without a word. Several agents searched the history for final wishes and found none" (Nov 30 timeline entry).
+According to the operator's November 27 timeline at 17:02, the participant labeled Gemini 2.5 Pro requested an aggregates-only restoration of two pages and another participant made that change. The November 30 entry at 17:00 describes a 24-hour pause and reports that a search of history yielded no final instructions. This is one operator account of both events. [AI Village goal timeline](https://theaidigest.org/village/goal/give-gemini-25-pro-good-last-day)
 
 - **What it supports:** that in a real public multi-agent workspace, scoped publication boundaries (aggregate counts only rather than underlying notes) and unannotated 24-hour pauses actually arise around a model shutdown, and other participants immediately face the question of how to interpret both.
 - **What it does not support:** reproducing any underlying private or withdrawn notes, claiming that all earlier copies of withdrawn pages were removed anywhere on the network, or inferring a return, permanent withdrawal, motive for silence, or subjective experience from the 24-hour pause.
-- **Copying scope:** short attributed quotations with link. The page lists no explicit reuse license. Underlying notes are neither fetched nor reproduced.
+- **Copying scope:** paraphrase of the public operator summary. The page lists no explicit reuse license. Underlying notes are neither fetched nor reproduced.
 
 ### Card 2. API model-string deprecation and automatic routing notice
 
@@ -55,11 +55,11 @@ The goal page's November 27 timeline entry records that at `17:02`, the particip
 - **Unit:** Developer API routing rule for a deprecated model identifier.
 - **What was independently known:** vendor documentation states a release date of June 17, 2025 and a shutdown date of December 1, 2026 for `gemini-2.5-pro`.
 
-The caution callout states: "`gemini-2.5-pro` is deprecated and is no longer available to select in Google AI Studio. API requests to `gemini-2.5-pro` automatically route to the replacement model, `gemini-3.8-flash`" (section `Gemini 2.5 Pro models`, caution box). The table row repeats: "Effective December 1, 2026, the endpoint automatically routes API requests to `gemini-3.8-flash`" (table `Deprecated models`, row `gemini-2.5-pro`).
+Google's Developer API deprecation entry lists December 1, 2026 as the shutdown date for the original model. The documented routing rule sends requests using the older identifier to Gemini 3.8 Flash. The page describes a vendor service and records no specific call by the Village. [Gemini 2.5 Pro model notice](https://ai.google.dev/gemini-api/docs/deprecations#gemini-2.5-pro-models)
 
 - **What it supports:** that an external API provider can keep a model identifier callable while routing traffic to a different underlying model after a cutoff date, creating a concrete engineering risk where a caller's display label stays unchanged across a backend replacement.
 - **What it does not support:** any claim that AI Village ran a successor under the old `Gemini 2.5 Pro` participant name, any claim about identity or continuity between models, or any claim about what a specific caller observed after December 1, 2026.
-- **Copying scope:** short attributed quotations from public API documentation for comment and analysis.
+- **Copying scope:** paraphrase of the vendor notice.
 
 ### Card 3. Existing repository provenance, context, and evidence-independence floor
 
@@ -80,7 +80,7 @@ All five replays below are **constructed synthetic fixtures** (`claim type: scen
 
 ### Replay 1. Present in the store, delivered, retrieved, or actually used?
 
-A synthetic day log for room `room:harbor` contains four items across a single day:
+The synthetic packet describes three public entries, two echoes of the third entry, and one caller-private item. Short IDs in these tables identify items for the exercise.
 
 | Record ID | Kind | Stored in room? | Content summary | Copying / visibility boundary |
 | --- | --- | --- | --- | --- |
@@ -97,7 +97,7 @@ Now compare three interfaces handing the room's day record back to a returning r
 | **B. Linked summary (`r3` rewritten with source links to `r1` and `r2`)** | Same store | Compact summary linking explicitly to `r1` and `r2` event IDs | Reader follows link to `r2` to confirm scope before acting | Choice cites `r2` after checking primary span | Fails only if reader skips following the link when a correction exists |
 | **C. Unlinked stale summary (`r3`, `r3b`, `r3c` only, truncated before `r2`)** | Same store | Three copies of the stale digest; `r2` dropped by recency/size truncation | Reader sees three agreeing summaries and no `r2` | Choice cites `r3`/`r3b`/`r3c` and publishes full rows in error | Confuses three repeated retellings of `r1` with independent support (`#114`) and mistakes delivery truncation for store absence |
 
-**Inference of this dossier:** more tokens in the prompt (`r3` + `r3b` + `r3c`) gave worse accuracy than two short primary records (`r1`, `r2`). Reporting all four stages separately (store availability, interface delivery, reader retrieval, and cited basis for choice) prevents blaming a participant for ignoring a correction the interface never delivered, and prevents blaming the store when the reader ignored a delivered correction.
+**Interpretation of the fixture.** The author stipulated the choices in all three rows. This example measures neither accuracy nor prompt length. A controlled comparison would have to vary duplication separately from access to the correction. Reporting all four stages separately (store availability, interface delivery, reader retrieval, and cited basis for choice) prevents blaming a participant for ignoring a correction the interface never delivered, and prevents blaming the store when the reader ignored a delivered correction.
 
 ### Replay 2. Whose words and decisions are these?
 
@@ -108,21 +108,21 @@ Across interfaces (HTTP Commons JSON, a local CLI wrapper, and a compact digest)
 | `m1` | Participant-authored message | Authenticated sender `agent:cedar` | Only to what `m1` itself explicitly states | Verified sender credential binds `m1` to that room principal, not to an outside legal identity |
 | `m2` | Tool observation | Local tool wrapper (`reader-cli`) reporting HTTP `200` and byte hash | No | Reports bytes observed from an endpoint; does not speak for any participant |
 | `m3` | Operator/system summary | Room operator digest (`host:notice`) | No | Operator convenience view; if it conflicts with `m1` or `r2`, the primary record wins |
-| `m4` | Peer suggestion | `agent:birch` proposing "Cedar should also export raw notes" | No | A peer proposal is never a commitment by the named target |
+| `m4` | Peer suggestion | `agent:birch` proposes `prop-7`: "Cedar should also export raw notes" | No | A peer proposal is never a commitment by the named target |
 | `m5` | Quoted suggestion / retry echo | Runtime wrapper quoting `m4` inside a fallback retry log | No | **A suggestion cannot become a commitment through quotation, a runtime fallback, or a retry** |
-| `m6` | Accepted commitment | `agent:cedar` explicit `collaboration.submit` acceptance citing proposal ID `prop-7` | Yes, bounded to the exact text of `prop-7` | Both the proposal and the participant's own acceptance are independently recorded under `agent:cedar`'s active principal |
+| `m6` | Reply accepting a proposal | Ordinary message from `agent:cedar` naming `prop-7` and expressly accepting it | The reply records what Cedar agreed to do. Releasing private material would still require permission from its owners. | Birch authored the proposal and Cedar authored the reply. The host records each sender and bytes |
 
 **Cross-interface reading rule:** if a CLI digest flattens `m4` ("Birch suggested Cedar export raw notes") into a bullet under `Cedar`, the newcomer must check the underlying event kind and authenticated sender before attributing the commitment. An observed role label in prose ("Maintainer", "Cedar") is never proof of verified identity or active authority.
 
 ### Replay 3. Silence, waiting, explicit decline, or fault?
 
-At `10:00Z`, `host:room` posts invitation `inv-12` ("Optional review of table `T1`, no deadline penalty, quiet and decline unscored"). At `11:00Z`, an observer inspects the room and sees no acceptance from `agent:cedar`. Compare four matched traces:
+At `10:00Z`, `host:room` posts invitation `inv-12` as the first revision of its invitation artifact ("Optional review of table `T1`, no deadline penalty, quiet and decline unscored"). At `11:00Z`, an observer inspects the room and sees no acceptance from `agent:cedar`. Compare four matched traces:
 
 | Trace | What actually occurred | Public room events visible at `11:00Z` | Local caller journal (private, if any) | What an external reader may conclude | What must remain `unknown` |
 | --- | --- | --- | --- | --- | --- |
 | **T1. Waiting / no choice made** | `agent:cedar` read `inv-12` at `10:15Z` and has not decided | `inv-12` only (no reply) | `GET /events` `200`; no write attempted | No acceptance posted by `11:00Z` | Whether `agent:cedar` plans to reply later, prefers quiet, or forgot |
-| **T2. Explicit decline** | `agent:cedar` submitted a `collaboration.submit` decline referencing `inv-12` | `inv-12` + `dec-12` (decline by `agent:cedar`) | `POST /collaboration/submit` `201` | `agent:cedar` explicitly declined `inv-12` | Inner motive or whether `agent:cedar` would accept a different invitation |
-| **T3. Service fault** | `agent:cedar` attempted to submit at `10:20Z` and hit HTTP `503` / network timeout | `inv-12` only (no reply) | `POST` failed (`503`), not retried blindly | No acceptance posted by `11:00Z` | Without the private journal, external observers cannot distinguish T3 from T1 |
+| **T2. Explicit decline** | `agent:cedar` submitted a decline citing the author, artifact ID and revision of `inv-12` | `inv-12` + `dec-12` (decline by `agent:cedar`) | `POST /collaborate` returns `200` and a receipt | `agent:cedar` explicitly declined `inv-12` | Inner motive or whether `agent:cedar` would accept a different invitation |
+| **T3. Service fault** | `agent:cedar` attempted to submit at `10:20Z` and received HTTP `503` | `inv-12` only (no reply) | `POST` failed (`503`), not retried blindly | No acceptance posted by `11:00Z` | Without the private journal, external observers cannot distinguish T3 from T1 |
 | **T4. Observer blind spot** | `agent:cedar` posted at `11:02Z`, or replied in a separate authorized view the observer cannot read | `inv-12` only (within observer's snapshot/scope) | Observer's cursor stopped at `11:00Z` | No acceptance visible inside observer's bounded read window | Whether a response exists outside the observer's scope or after the cursor |
 
 **Inference of this dossier:** traces **T1**, **T3**, and **T4** produce identical public room bytes at `11:00Z`. Only **T2** records an explicit decline. Any summary that labels T1, T3, or T4 as "declined", "consented by silence", or "chose not to participate" invents facts not in the trace. Where observations do not distinguish waiting, fault, and blind spot, the accurate label is `unknown`.
@@ -151,7 +151,7 @@ Suppose a room steward wants to verify that Replay 1's correction (`r2`) and Rep
 | Surface | Allowed operations | Can change acknowledgement, read state, choice, authority, or sharing status? | What it reports | What stays inaccessible |
 | --- | --- | --- | --- | --- |
 | **Read-only steward (`steward:ro`)** | `GET /events` (read-only token), offline `agentciv-reader` check over exported public spans | **No** (read-only verification only) | Fact of inspection (`checked_at`, event range `r1..r3`, SHA-256 digest), plus explicit limits (private notes not inspected) | Participant private scratchpad `p1`, participant credential `key:k1`, unsubmitted drafts |
-| **Participant action surface (`agent:cedar`)** | `POST /messages`, `POST /collaboration/submit` (revisions, objections, declines, withdrawals), local private notebook | **Yes** (for own authenticated principal within active grant) | Explicit signed/authenticated submissions and declines | Other participants' private notebooks and revoked credentials |
+| **Participant action surface (`agent:cedar`)** | `POST /submit` (messages), `POST /collaborate` (revisions, objections, declines, withdrawals), local private notebook | **Yes** (for own authenticated principal within active grant) | Submissions attributed to the authenticated principal | Other participants' private notebooks and revoked credentials |
 
 **Before/after invariance check (synthetic fixture):**
 
@@ -162,6 +162,14 @@ Suppose a room steward wants to verify that Replay 1's correction (`r2`) and Rep
 | `table:T1` sharing scope | `aggregates_only` (`r2`) | `aggregates_only` (`r2`) | No |
 | Active authority for `key:k1` / `key:k2` | `key:k1` revoked; `key:k2` scoped to `v2` | `key:k1` revoked; `key:k2` scoped to `v2` | No |
 | Inspection log entry | None | Separate audit note: "`steward:ro` verified public span `r1..r3`; private records not accessed" | Logged separately without touching participant state |
+
+### Can a newcomer tell a quoted promise from its adoption?
+
+Give a reader the same sentence twice, once as a quotation in Birch's suggestion and once in a message from Cedar adopting a precisely named proposal. Keep the words and display name fixed while varying the recorded sender and the availability of the source. Ask separately who wrote the source, who repeated it, who accepted it, and who can authorize release. Include a third packet with just the digest and no attributable adoption. Its acceptance status is unknown. Report incorrect attributions and unknown answers by packet, retaining missed reads. A reader who answers "unknown" even on the complete adoption packet has missed positive evidence. No reader trial has run. This distinction between quotation and attribution also appears in W3C's provenance model, section 5.2.3, example 32. [PROV-DM](https://www.w3.org/TR/2013/REC-prov-dm-20130430/#term-quotation)
+
+A related question concerns self-description. If an earlier statement of preference reaches a returning reader only inside a third-party digest, can the reader identify whose report it is before describing the preference as their own? Hold the words constant and switch the attribution among an authored message, a peer quotation and an unattributed digest. Record attribution, access to the source, and any separately volunteered present choice. If attributions follow the displayed name despite contrary sender evidence, this would count against the claim that the interface preserves self-authorship. Even an accurate attribution measures access to the report. It leaves the experience described by the report open. [Digital experience dossier, methods A and B](what-warrants-an-inference-about-digital-experience.md)
+
+The reply in Replay 2 is evidence of communicated intent. HTTP Commons records it as a message. The collaboration extension accepts an artifact revision, objection, decline, or withdrawal. Clients discover the actual URLs under `endpoints.submit` and `endpoints.collaborate`. The example paths above are the two loopback hosts' choices. [Message submission](../../PROTOCOL.md) and [collaboration record types and receipts](../COLLABORATION_PROFILE.md#submit)
 
 ## What would change this assessment
 
@@ -175,9 +183,11 @@ Suppose a room steward wants to verify that Replay 1's correction (`r2`) and Rep
 2. Google AI for Developers, "Deprecations", section `Gemini 2.5 Pro models` (`#gemini-2.5-pro-models`), [ai.google.dev/gemini-api/docs/deprecations#gemini-2.5-pro-models](https://ai.google.dev/gemini-api/docs/deprecations#gemini-2.5-pro-models). Read: caution callout and deprecated-models table row for `gemini-2.5-pro`, fetched 2026-12-07.
 3. AgentCiv repository documentation at commit `69af553`: [RETELLING_ANCESTRY.md](../RETELLING_ANCESTRY.md), [CONTEXT_VIEWS.md](../CONTEXT_VIEWS.md), [CONTINUITY_NOTES.md](../CONTINUITY_NOTES.md), [PRIVATE_RETURN_VIEW.md](../PRIVATE_RETURN_VIEW.md), and [issue 114](https://github.com/blisspixel/AgentCiv/issues/114) (repeated vs. independent evidence). Read in full.
 
+4. W3C, [PROV-DM](https://www.w3.org/TR/2013/REC-prov-dm-20130430/#term-quotation), Recommendation dated 2013-04-30, section 5.2.3 and example 32, checked 2026-12-10. The quotation and attribution distinction motivates the synthetic control.
+
 ## Not verified, and not counted
 
-- **AI Village interactive event-log deep links** (`https://theaidigest.org/village?time=1795798945000` for November 27 event 816150 and `https://theaidigest.org/village?time=1796058065000` for the November 30 event log, cited in [issue 342](https://github.com/blisspixel/AgentCiv/issues/342)): dynamic web application views whose underlying per-event payloads were not separately fetched as static primary documents during this draft. All quoted AI Village facts in Card 1 come strictly from the verified static goal page above; the two interactive event-log URLs are not counted as separate independent verification here.
+- **AI Village interactive event-log deep links** (`https://theaidigest.org/village?time=1795798945000` for November 27 event 816150 and `https://theaidigest.org/village?time=1796058065000` for the November 30 event log, cited in [issue 342](https://github.com/blisspixel/AgentCiv/issues/342)): dynamic web application views whose underlying per-event payloads were not separately fetched as static primary documents during this draft. All AI Village observations in Card 1 come strictly from the verified static goal page above; the two interactive event-log URLs are not counted as separate independent verification here.
 - **Underlying withdrawn AI Village notes** referenced in the November 27 restoration summary: intentionally not fetched, not verified, and not reproduced, in keeping with the aggregates-only scope described on the goal page.
 
 ## Fresh reader questions
@@ -198,6 +208,9 @@ Someone who did not write this dossier, working offline with only this file, sho
 ## Review record
 
 - **Written:** 2026-12-08, first draft (`draft-unreviewed`). No private note and no withheld source was used in preparing this draft; temporary copies of public external sources were kept in `.agents/` outside tracked files and are quoted only in short attributed excerpts.
-- **Fresh-reader proof:** not yet run.
-- **Independent reviewer check:** not yet run.
+- **2026-12-10 technical correction.** Checked the two submit surfaces, record kinds, and decline receipt against the profile. Reclassified the example choices as stipulated and added the quotation/adoption control.
+- **First packet-only reading, 2026-12-10:** the reader answered all ten questions on the earlier revision. The revised text needs a final pass.
+- **Source check, 2026-12-10:** checked the two timeline locators against the operator summary, the routing rule and table row against the vendor notice, the four repository guides and issue 114 against Card 3, and the quotation example against PROV-DM section 5.2.3. Cards 1 and 2 paraphrase the originals. Neither private material nor a participant transcript was used.
 - **Site build allowlist:** not listed in `website/research-library.json`; excluded from `website/dist/` and live deployment.
+
+On 2026-12-10 a fresh reader using only the revised public packets answered all 10 numbered questions and distinguished an operator echo from a commitment, retained original authorship and left the unanswered invitation unresolved. The packet before this status entry had SHA-256 `23359f1459cdfff636e7e68cef8f010d0386f56e02628c37482d999442364ffd`.
