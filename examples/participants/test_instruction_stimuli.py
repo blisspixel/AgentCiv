@@ -1,6 +1,7 @@
 """Tests for examples/participants/instruction_stimuli.py (#365)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import sys
@@ -87,6 +88,20 @@ class InstructionStimuliTests(unittest.TestCase):
         self.assertEqual(len(tool_hashes), 1)
         self.assertEqual(len(exit_hashes), 1)
         self.assertLessEqual(float(str(res["token_spread_pct"])), 5.0)
+
+    def test_measured_token_counts_still_describe_the_current_prompts(self) -> None:
+        fixture = json.loads(FIXTURE.read_bytes())
+        measured = fixture["literal_token_measurement"]["cells"]
+        cells = ins.generate_cell_stimuli(fixture["vectors"][0]["input"])["cells"]
+        assert isinstance(cells, dict)
+        self.assertEqual(set(cells), set(measured))
+        counts = []
+        for name, cell in cells.items():
+            digest = hashlib.sha256(cell["prompt"].encode("utf-8")).hexdigest()
+            self.assertEqual(measured[name]["prompt_utf8_sha256"], digest)
+            counts.append(measured[name]["token_count"])
+        self.assertEqual(sorted(counts), [60, 61, 62, 63])
+        self.assertLessEqual((max(counts) - min(counts)) * 100, 5 * min(counts))
 
     def test_generation_refusals(self) -> None:
         s = valid_spec()
