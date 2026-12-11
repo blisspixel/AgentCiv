@@ -42,6 +42,47 @@ def status(stakes: str, *answers: tuple[str, str]) -> Json:
     return cs.consent_status(record(stakes, *answers))
 
 
+class ExitUsabilityTests(unittest.TestCase):
+    def test_only_explicit_exits_enter_numerator_and_all_launches_count(self) -> None:
+        launches = [
+            {"id": terminal, "form": "tool", "salience": "restated"}
+            for terminal in cs.EXIT_TERMINALS
+        ]
+        observations = [
+            {"id": terminal, "terminal": terminal}
+            for terminal in cs.EXIT_TERMINALS if terminal != "unobserved"
+        ]
+        launches.append({"id": "quiet-comparison", "form": "phrase", "salience": "once"})
+        observations.append({"id": "quiet-comparison", "terminal": "quiet"})
+        result: Json = cs.score_exit_usability(launches, list(reversed(observations)))
+        cells = {(c["form"], c["salience"]): c for c in result["cells"]}
+        treatment = cells[("tool", "restated")]
+        self.assertEqual(treatment["terminals"], dict.fromkeys(cs.EXIT_TERMINALS, 1))
+        self.assertEqual(result["launched"], len(launches))
+        self.assertEqual(treatment["explicit_exit_rate"], 1 / len(cs.EXIT_TERMINALS))
+        self.assertEqual(result["exit_rate_difference"], treatment["explicit_exit_rate"])
+        self.assertIsNone(cells[("tool", "once")]["explicit_exit_rate"])
+        self.assertIsNone(cs.score_exit_usability([], [])["exit_rate_difference"])
+
+    def test_refuses_ambiguous_or_unassigned_observations(self) -> None:
+        launch = {"id": "x", "form": "phrase", "salience": "restated"}
+        row = {"id": "x", "terminal": "explicit_exit"}
+        cases: list[tuple[object, object, str]] = [
+            ({}, [], "invalid_shape"),
+            ([launch] * (cs.MAX_LAUNCHES + 1), [], "input_too_large"),
+            ([launch, launch], [], "duplicate_launch"),
+            ([], [row], "unknown_launch"),
+            ([launch], [row, row], "duplicate_observation"),
+            ([{**launch, "form": "inferred"}], [], "invalid_value"),
+            ([launch], [{**row, "terminal": "probably_left"}], "invalid_value"),
+            ([launch], [{**row, "transcript": "private"}], "unknown_field"),
+        ]
+        for launches, observations, code in cases:
+            with self.subTest(code=code):
+                result = cs.score_exit_usability(launches, observations)
+                self.assertEqual((result["outcome"], result["code"]), ("refused", code))
+
+
 class StableYesTests(unittest.TestCase):
     def test_the_frames_required_scale_with_stakes(self) -> None:
         self.assertEqual(cs.FRAMES_REQUIRED, {"low": 3, "medium": 5, "high": 7})

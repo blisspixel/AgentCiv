@@ -91,7 +91,7 @@
         "cap": 6,
         "spent": 6,
         "remaining_cap": 0,
-        "feasible_bundles": 5,
+        "feasible_bundles": 8,
         "audit_log": [
           {
             "spend_id": "s-1",

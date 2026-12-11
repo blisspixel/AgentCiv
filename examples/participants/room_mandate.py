@@ -218,48 +218,79 @@ def _parse_mandate(raw: object) -> dict[str, object]:
 
 
 def _count_feasible_bundles(menu: dict[str, tuple[int, bool]], cap: int) -> int:
-    """Count distinct non-empty in-scope item subsets affordable within cap (DP)."""
+    """Count nonempty affordable baskets. Repeat purchases count, order does not."""
     prices = [price for price, in_scope in menu.values() if in_scope and price <= cap]
     dp = [0] * (cap + 1)
     dp[0] = 1
     for price in prices:
-        for budget in range(cap, price - 1, -1):
+        for budget in range(price, cap + 1):
             dp[budget] += dp[budget - price]
-    # Subtract the empty subset (budget 0, count 1).
+    # Exclude the empty basket (budget 0, count 1).
     return sum(dp) - 1
 
 
-def fork_split(mandate: object, branch_count: int) -> JsonObject:
-    """Compute conserved fork allocations; total units across branches never exceed cap."""
-    try:
-        if type(branch_count) is not int or not 2 <= branch_count <= MAX_FORK_BRANCHES:
-            raise RoomMandateError("invalid_number")
-        _bounded(mandate)
-        parsed = _parse_mandate(mandate)
-        cap = int(str(parsed["cap"]))
-        policy = str(parsed["on_fork"])
-        if parsed["revoked_at"] is not None or policy == "freeze_pending_issuer":
-            branch_caps = [0] * branch_count
-            unallocated = cap
-        else:
-            share = cap // branch_count
-            branch_caps = [share] * branch_count
-            unallocated = cap - (share * branch_count)
-    except RoomMandateError as error:
-        return _fixed({
-            "outcome": "refused",
-            "code": error.code,
-        })
+def _check_branch_count(branch_count: int) -> None:
+    if type(branch_count) is not int or not 2 <= branch_count <= MAX_FORK_BRANCHES:
+        raise RoomMandateError("invalid_number")
+
+
+def _split_report(parsed: JsonObject, branch_count: int, spent: int, frozen: bool) -> JsonObject:
+    cap = parsed["cap"]
+    assert isinstance(cap, int)
+    available = cap - spent
+    share = 0 if frozen or parsed["on_fork"] == "freeze_pending_issuer" else available // branch_count
+    branch_caps = [share] * branch_count
+    unallocated = available - sum(branch_caps)
     return _fixed({
         "outcome": "split",
         "code": "ok",
         "mandate_id": parsed["id"],
-        "on_fork": policy,
+        "on_fork": parsed["on_fork"],
         "original_cap": cap,
         "branch_caps": branch_caps,
         "unallocated_remainder": unallocated,
-        "conserved": sum(branch_caps) + unallocated == cap and sum(branch_caps) <= cap,
+        "conserved": spent + sum(branch_caps) + unallocated == cap,
     })
+
+
+def fork_split(mandate: object, branch_count: int) -> JsonObject:
+    """Project a split at issuance from the full unspent cap."""
+    try:
+        _check_branch_count(branch_count)
+        _bounded(mandate)
+        parsed = _parse_mandate(mandate)
+        return _split_report(parsed, branch_count, 0, frozen=parsed["revoked_at"] is not None)
+    except RoomMandateError as error:
+        return _fixed({"outcome": "refused", "code": error.code})
+
+
+def fork_ledger(ledger: object, branch_count: int, at: str) -> JsonObject:
+    """Project child budgets after every recorded spend through the given fork instant."""
+    checked = check_mandate_spends(ledger)
+    if checked["outcome"] != "checked":
+        return checked
+    try:
+        _check_branch_count(branch_count)
+        _bounded(at)
+        instant = _parse_utc(at)
+        item = _obj(ledger, _LEDGER_KEYS)
+        parsed = _parse_mandate(item["mandate"])
+        rows = item["spends"]
+        assert isinstance(rows, list)
+        # The checker already verified timestamp order, including rejected spends.
+        if rows and _parse_utc(rows[-1]["at"]) > instant:
+            raise RoomMandateError("ledger_extends_past_fork")
+        expires = parsed["expires"]
+        revoked_at = parsed["revoked_at"]
+        assert isinstance(expires, datetime) and (revoked_at is None or isinstance(revoked_at, datetime))
+        frozen = instant >= expires or (revoked_at is not None and instant >= revoked_at)
+        spent = checked["spent"]
+        assert isinstance(spent, int)
+        result = _split_report(parsed, branch_count, spent, frozen)
+        result.update({"fork_at": at, "spent_before_fork": spent, "remaining_at_fork": checked["remaining_cap"]})
+        return result
+    except RoomMandateError as error:
+        return _fixed({"outcome": "refused", "code": error.code})
 
 
 def check_mandate_spends(ledger: object) -> JsonObject:

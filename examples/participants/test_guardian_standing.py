@@ -80,6 +80,8 @@ class GuardianStandingTests(unittest.TestCase):
             ("entity_cannot_bear_liability", standing_bundle(charter={**ch, "liability_bearer": "agent:visitor"})),
             ("invalid_number", standing_bundle(charter={**ch, "funded_hours_per_month": -1})),
             ("invalid_date", standing_bundle(charter={**ch, "review_by": "2027/06/01"})),
+            ("invalid_date", standing_bundle(charter={**ch, "review_by": "2027-02-29"})),
+            ("contest_outside_charter", standing_bundle(charter={**ch, "powers": ["request_review"]})),
             ("invalid_shape", standing_bundle(originals="none")),
             ("duplicate_record_id", standing_bundle(originals=[b["originals"][0], b["originals"][0]])),
             ("invalid_digest", standing_bundle(originals=[{"record_id": "rec-1", "sha256": "md5:1"}])),
@@ -116,13 +118,14 @@ class GuardianStandingTests(unittest.TestCase):
                     self.assertFalse(r["originals_unchanged"])
 
     def test_part_a_coding_kappa_and_refusals(self) -> None:
-        # Unanimous single label -> pe = 1.0, kappa = 1.0 cleanly (no division by zero)
         unanimous = {
             "format": gs.CODING_FORMAT,
             "coder_a": [{"instrument": "i1", "dimension": "voice", "label": "present"}],
             "coder_b": [{"instrument": "i1", "dimension": "voice", "label": "present"}],
         }
-        self.assertEqual(gs.score_instrument_coding(unanimous)["cohens_kappa"], 1.0)
+        report = gs.score_instrument_coding(unanimous)
+        self.assertEqual((report["observed_agreement"], report["expected_agreement"]), (1.0, 1.0))
+        self.assertIsNone(report["cohens_kappa"])
         for code, val in [
             ("unsupported_format", {**unanimous, "format": "bad"}),
             ("invalid_shape", {**unanimous, "coder_a": []}),

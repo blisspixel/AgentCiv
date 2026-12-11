@@ -19,6 +19,7 @@ stop. Liability stays with operators/guardians, never the agent.
 from __future__ import annotations
 
 import re
+from datetime import date
 
 JsonObject = dict[str, object]
 
@@ -208,6 +209,10 @@ def check_guardian_standing(bundle: object) -> JsonObject:
         review_by = _text(ch["review_by"])
         if not _ISO_DATE_RE.match(review_by):
             raise GuardianStandingError("invalid_date")
+        try:
+            date.fromisoformat(review_by)
+        except ValueError:
+            raise GuardianStandingError("invalid_date") from None
 
         raw_originals = item["originals"]
         raw_contests = item["contests"]
@@ -226,6 +231,8 @@ def check_guardian_standing(bundle: object) -> JsonObject:
 
         contests: dict[str, tuple[str, str]] = {}
         for entry in raw_contests:
+            if "file_contest" not in powers:
+                raise GuardianStandingError("contest_outside_charter")
             c = _obj(entry, _CONTEST_KEYS)
             cid = _text(c["contest_id"])
             if cid in contests:
@@ -333,10 +340,8 @@ def score_instrument_coding(coding: object) -> JsonObject:
             pa = sum(1 for k in keys if map_a[k] == lbl) / n
             pb = sum(1 for k in keys if map_b[k] == lbl) / n
             p_e += pa * pb
-        if p_e >= 1.0 - 1e-12:
-            kappa: float | None = 1.0 if agree == n else 0.0
-        else:
-            kappa = round((p_o - p_e) / (1.0 - p_e), 6)
+        # When both coders use a single common label, the denominator is zero.
+        kappa = None if p_e == 1.0 else round((p_o - p_e) / (1.0 - p_e), 6)
     except GuardianStandingError as error:
         return _fixed({
             "outcome": "refused",

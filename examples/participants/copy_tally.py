@@ -429,7 +429,7 @@ def veto_probability(rule: str, k: int, p: float) -> float:
     _check_k(k)
     _check_p(p)
     if rule == "consent_any_instance":
-        return 1.0 - (1.0 - p) ** k
+        return 1.0 if p == 1.0 else -math.expm1(k * math.log1p(-p))
     return math.fsum(
         math.comb(k, j) * p**j * (1.0 - p) ** (k - j) for j in range(k // 2 + 1, k + 1)
     )

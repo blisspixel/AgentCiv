@@ -95,6 +95,11 @@ class DerivationTests(unittest.TestCase):
         self.assertAlmostEqual(ct.veto_probability("consent_per_lineage", 3, 0.1), 0.028)
         self.assertEqual(ct.veto_probability("consent_per_lineage", 8, 1.0), 1.0)
 
+    def test_rare_any_instance_objections_retain_nonzero_gain(self) -> None:
+        rule = "consent_any_instance"
+        self.assertAlmostEqual(ct.sybil_gain(rule, 3, p=1e-20), 3.0)
+        self.assertEqual(ct.veto_probability(rule, 3, 1.0), 1.0)
+
     def test_lineage_majority_can_amplify_frequent_objection(self) -> None:
         self.assertAlmostEqual(ct.veto_probability("consent_per_lineage", 3, 0.8), 0.896)
         self.assertAlmostEqual(ct.sybil_gain("consent_per_lineage", 3, p=0.8), 1.12)
