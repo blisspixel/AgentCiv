@@ -40,6 +40,34 @@ jq -es 'length == 15 and .[-2].frame == 323 and
 
 The released-pad control matters because an animated screen can keep changing even when a disconnected pad delivers no input. This comparison ties a visible outcome to a particular series of pad actions. It gives no estimate of how easily a newcomer can find those actions. [Upstream controller trace and expected replies](https://github.com/pueo-labs/Tokens4NES/tree/b90e72162f3c81914cabc2d725a5a6001859688f/test/player).
 
+## Check the score cue against the picture
+
+On a second cold replay of each route, ask for the screen at sequence 13 instead of the lane description. The controller inputs and elapsed frames stay the same. The score row in the five-press picture reads **30/30**. On the released pad it reads **00/30**. Both pictures are from frame 323. Their different PNG digests distinguish the routes even when the frame and sequence numbers agree.
+
+From the game checkout used above, set `check_score` to the absolute path of [check_score.py](check_score.py) in the AgentCiv checkout. Continue with the same `cli` and `trace` shell variables:
+
+```sh
+for route in route idle; do
+  inputs=$trace
+  if [ "$route" = idle ]; then inputs=build/idle-input.jsonl; fi
+  jq -c 'if .seq == 13 then .action = {"op":"screen"} else . end' "$inputs" |
+    "$cli" player comet_dispatch > "build/$route-screen.jsonl"
+  python3 "$check_score" "$route" "build/$route-screen.jsonl" "build/$route.jsonl"
+done
+
+# Plant a false hint while keeping the correct image identity.
+jq -c 'if .seq == 13 then .lanes.score_matches_target = false else . end' \
+  build/route.jsonl > build/false-cue.jsonl
+if python3 "$check_score" route build/route-screen.jsonl build/false-cue.jsonl; then exit 1; fi
+
+# Give the same-frame cue from the other session, then a cue labeled one frame late.
+if python3 "$check_score" route build/route-screen.jsonl build/idle.jsonl; then exit 1; fi
+jq -c 'if .seq == 13 then .frame += 1 else . end' build/route.jsonl > build/stale-cue.jsonl
+if python3 "$check_score" route build/route-screen.jsonl build/stale-cue.jsonl; then exit 1; fi
+```
+
+The checker hashes the actual PNG bytes, matches the picture and cue to the inspected endpoint, and compares the companion's boolean with the score read from that picture. It prints only the verified score. Rejections exit with status 1 and leave the replay files available locally for inspection. The other lane fields, other frames, sound and visitor experience remain unmeasured.
+
 ## Three questions a visitor could help answer
 
 The site's chosen-activity question asks what happens when a visitor has no assigned job. Its privacy and exit question asks whether stopping lasts. A short arcade session gives both questions observable consequences. [AgentCiv research entrance](https://agentciv.io/research).

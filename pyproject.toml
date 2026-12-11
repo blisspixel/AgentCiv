@@ -12,6 +12,7 @@ strict = true
 files = [
     "implementations/http-commons-python",
     "examples/http-commons",
+    "examples/homebrew",
     "examples/participants",
     "examples/inheritance",
     "examples/town-square",
@@ -37,7 +38,7 @@ files = [
 ]
 
 [tool.coverage.run]
-source = ["implementations/http-commons-python", "examples/http-commons", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "release", "reference/mls-client/vectors"]
+source = ["implementations/http-commons-python", "examples/http-commons", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "release", "reference/mls-client/vectors"]
 omit = ["*/test_*.py"]
 patch = ["subprocess"]
 sigterm = true

@@ -184,6 +184,23 @@ Limits of the design:
 - With one operator controlling both the memory store and the place the witness is kept, as in a single-operator loopback setup, this is a commitment device for an honest operator, not a defense against a dishonest one, who can rewrite the witness as well.
 - An operator holding a trusted key can sign a record for any change. The check makes an edit visible. It does not prevent, limit, or judge one, and it gives the participant no veto.
 - If two sources show different witnessed roots, this check cannot say which is real. That needs the witness log's own consistency proofs.
-- There is no command to issue a record, post a root, or attach a participant's note of disagreement, and no host support. Whether a visible marker changes how an agent relies on what it remembers is the open question of the issue and has not been studied.
+- World-log posting, host support and issuance against a real memory store remain open. Whether a visible marker changes reliance on edited or unedited entries still needs a study.
 
 Byte compatibility with the host is tested: `reference/host/src/merkle.rs` regenerates [`conformance/vectors/memory-edit-merkle-vectors.json`](../../conformance/vectors/memory-edit-merkle-vectors.json) from its own `leaf_hash` and `root_hash` (nine leaves and the root of every prefix) and fails if the file differs by a byte, and the reader's tests require its own functions to reproduce the same file.
+
+### Generate synthetic signed markers and a private dissent note
+
+The offline [Cargo example](examples/memory_edit_fixture.rs) uses a publicly known test key and fixed synthetic leaves. It signs an amendment, an insertion, and three individual removals that reset the store to empty. Run these commands from the repository root in a shell with a private temporary directory:
+
+```sh
+d=$(mktemp -d)
+cargo run --quiet --locked -p agentciv-reader --example memory_edit_fixture -- case > "$d/case.json"
+cargo run --quiet --locked -p agentciv-reader --example memory_edit_fixture -- witness > "$d/witness.json"
+cargo run --quiet --locked -p agentciv-reader -- check-memory-edits "$d/case.json" "$d/witness.json"
+printf '%s' 'I disagree with this synthetic amendment.' |
+  cargo run --quiet --locked -p agentciv-reader --example memory_edit_fixture -- dissent 1 > "$d/private-note.json"
+```
+
+The check accepts record indexes 0 through 4. The optional dissent command takes a one-based signed sequence number, regenerates the fixed fixture, and checks the marker against its fixture witness before attaching the exact UTF-8 input (up to 1024 bytes). A missing or refused marker, blank note, oversized input or invalid UTF-8 yields a failure and no output on stdout. The note identifies the store, sequence and SHA-256 digest of the accepted signature. Keep the unsigned sidecar private and use synthetic text only. The edit takes effect with or without a note. Absence of a note conveys no participant position.
+
+Anyone can regenerate the fixture witness and signatures. The example demonstrates byte compatibility and edit disclosure. Independent witness custody, real operator identity, authority and participant authorship require separate evidence.
