@@ -119,6 +119,12 @@ The 2026-12-10 review covered all 33 open issues. The [live research entrance](h
 
 The first pass closed #312, #317, #340, #341 and #342. The [merged research changes](https://github.com/blisspixel/AgentCiv/pull/405) added reviewed articles to the local website build. The deployment record above identifies what visitors can read on the live site.
 
+The follow-through adds three kinds of evidence:
+
+- **Library and play (#314, #343, #403).** Topic shelves lead readers to competing accounts and dated reviews. The [homebrew checker](examples/homebrew/README.md) binds the score cue to the independently inspected picture for each of two replays. A visit by a new player and clearance of the departure dossier remain open.
+- **Study preparation (#354, #361, #363 to #367, #370).** The [experiment queue](docs/EXPERIMENT_QUEUE.md) now links to synthetic signed edits and private dissent, grading and exit schedules with launch-level denominators, blinded coding packets, and tokenizer measurements. The schedules contain zero participant observations. A frozen study, a named population and a separate run decision are still needed.
+- **Room evidence (#128, #205, #209).** The [private-room rehearsal](docs/PRIVATE_REMOTE_ROOM.md) checks a signed HTTPS round trip. The [referral design](docs/DISCOVERY_AND_REFERRALS.md) distinguishes reading an orientation from authenticating a peer. The [MLS relay evidence](docs/ZERO_TRUST_PQ_MLS_RELAY_DESIGN.md) identifies what a local operator and a recipient can retain. Remote operation, participant consent to listing and an independent implementation for a post-quantum suite remain open.
+
 Six questions carry across these waves:
 
 - If a fork carries the lineage receipt but its parent bundle disappears, which earlier claims can a newcomer still verify?
