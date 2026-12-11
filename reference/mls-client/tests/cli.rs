@@ -339,13 +339,13 @@ fn encrypted_at_rest() -> Value {
 }
 
 fn hybrid_suite() -> Value {
-    json!({"name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519", "id": "0x004f",
+    json!({"name": "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519", "id": "0x0010",
         "draft_id": "0x0010", "pq_confidentiality": true, "pq_authentication": false,
         "codepoint": "provisional"})
 }
 
 fn mldsa65_suite() -> Value {
-    json!({"name": "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65", "id": "0x0051",
+    json!({"name": "MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65", "id": "0x0021",
         "draft_id": "0x0021", "pq_confidentiality": true, "pq_authentication": true,
         "codepoint": "provisional"})
 }
@@ -886,7 +886,7 @@ fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_jo
         assert_eq!(
             document,
             json!({"outcome": "failed", "code": "state_incompatible",
-                "mls_engine": "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1",
+                "mls_engine": "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2",
                 "state_changed": false,
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
                     and be added again; this build cannot read the earlier group"}),
@@ -1002,8 +1002,79 @@ fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_jo
     assert_eq!(state["format"], "agentciv-mls-state/0.2");
     assert_eq!(
         state["mls_engine"],
-        "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1"
+        "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2"
     );
+}
+
+/// RC.1 files were produced by the CLI and Member at 3ed6d96. Each encrypted file holds
+/// a real group. Its saved anchor is exactly one generation behind, so an RC.1 load repairs it.
+#[test]
+fn rc1_snapshots_and_their_anchors_survive_refusal_and_new_groups_require_fresh_admission() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openmls-rc1");
+    for suite in Suite::ALL {
+        let root = tempfile::tempdir().expect("private root");
+        let dir = root.path().join("old");
+        fs::create_dir(&dir).expect("state dir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("chmod");
+        }
+        let label = suite.label();
+        let state = fs::read(fixtures.join(format!("{label}.sealed"))).expect("RC.1 state");
+        let anchor =
+            fs::read(fixtures.join(format!("{label}.previous-anchor"))).expect("RC.1 anchor");
+        let anchor_path = root.path().join("old.anchor");
+        private_file(&dir.join("state.sealed"), &state);
+        private_file(&anchor_path, &anchor);
+        for command in ["show", "rekey-state", "migrate-state", "accept-state"] {
+            let mut args = vec![command, "--state-dir", dir.to_str().expect("path")];
+            if command == "accept-state" {
+                args.push("--accept-rollback-risk");
+            }
+            let (status, result) = mls(&args);
+            assert_eq!(
+                (status, &result["code"]),
+                (1, &json!("state_incompatible")),
+                "{command} {label}: {result}"
+            );
+            assert_eq!(result["state_changed"], false);
+            assert_eq!(fs::read(dir.join("state.sealed")).unwrap(), state);
+            assert_eq!(fs::read(&anchor_path).unwrap(), anchor);
+            assert_eq!(listing(&dir), ["lock", "state.sealed"]);
+        }
+        if suite == Suite::Classical {
+            continue;
+        }
+        let relay = Relay::start();
+        let mut alice = Actor::new(root.path(), "alice");
+        alice.init(&relay);
+        alice.ok(
+            "create-group",
+            &["--group-id", "room.recreated", "--suite", label],
+        );
+        let old_package = fs::read(fixtures.join(format!("{label}.kp"))).expect("old KeyPackage");
+        relay
+            .client()
+            .publish_key_package("retired", "carol", suite, &old_package)
+            .unwrap();
+        alice.fails("add", &["--principal", "carol"], "key_package_incompatible");
+        let shown = alice.ok("show", &[]);
+        assert_eq!(shown["group"]["epoch"], 0);
+        assert_eq!(shown["group"]["members"], json!(["alice"]));
+        assert!(shown["pending_commit"].is_null());
+        let mut carol = Actor::new(root.path(), "carol");
+        carol.init(&relay);
+        carol.ok("publish-key-package", &["--suite", label]);
+        alice.ok("add", &["--principal", "carol"]);
+        carol.ok("join", &[]);
+        alice.ok("receive", &[]);
+        alice.ok("send", &["--text", "fresh group"]);
+        assert_eq!(
+            Actor::texts(&carol.ok("receive", &[])),
+            vec![pair("alice", "fresh group")]
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1514,8 +1585,8 @@ fn oversize_input_and_an_unreachable_or_read_only_relay_fail_with_fixed_codes() 
         let text = String::from_utf8_lossy(&help.stdout).into_owned();
         assert!(help.status.success());
         assert!(text.contains("Post-quantum member authentication (--pq-auth, default required)"));
-        assert!(text.contains("openmls 0.10.0-rc.1's provisional code points"));
-        assert!(text.contains("(0x004f and 0x0051"));
+        assert!(text.contains("the draft-08 code points"));
+        assert!(text.contains("(0x0010 and 0x0021"));
         assert!(text.contains("loopback"));
     }
 

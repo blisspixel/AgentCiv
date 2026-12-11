@@ -15,14 +15,14 @@ agentciv-archive = { path = "../../tools/agentciv-archive", features = ["pq-seal
 argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
-openmls = "0.10.0-rc.1"
+openmls = "0.10.0-rc.2"
 # Release candidates: the newest openmls line, adopted under the project's keep-current policy. The
-# feature defines the post-quantum suites (provisional code points 0x004F and 0x0051) and pulls
+# feature defines the post-quantum suites (provisional code points 0x0010 and 0x0021) and pulls
 # pure ML-KEM HPKE and libcrux-ml-dsa. It is enabled here only, never on openmls. The provider's
 # legacy-pq-key-derivation feature, which would read openmls 0.9 key material, is not enabled:
 # earlier state and KeyPackages are refused instead (docs/MLS_CLIENT_CLI.md).
-openmls_libcrux_crypto = { version = "0.5.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
-openmls_traits = "0.7.0-rc.1"
+openmls_libcrux_crypto = { version = "0.5.0-rc.2", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = "0.7.0-rc.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
 # Direct only to enable prefer-post-quantum: reqwest builds its HTTPS client from
 # rustls::crypto::aws_lc_rs::default_provider(), which then offers X25519MLKEM768 first.

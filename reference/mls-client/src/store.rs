@@ -102,7 +102,7 @@ pub const PREVIOUS_STATE_FORMAT: &str = "agentciv-mls-state/0.1";
 /// reads, recorded in every saved state as `mls_engine`. `Cargo.toml` asks for these releases as
 /// minimums, so a lock update can move to a later one; a test then fails until this value names
 /// the locked releases and someone decides whether the earlier value stays compatible.
-pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1";
+pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2";
 /// Every `mls_engine` value this build loads. Another value is refused with
 /// [`StoreError::Incompatible`]: an upgrade adds an earlier value here only after a test shows
 /// that state written by that release still works.
@@ -1583,13 +1583,13 @@ impl StateDir {
     pub fn load(&self) -> Result<SavedState, StoreError> {
         match &self.mode {
             Mode::Plain => parse(&read_bounded(&self.path.join(PLAIN_FILE), MAX_STATE_BYTES)?),
-            Mode::Sealed(sealed) => parse(&self.read_current(sealed)?),
+            Mode::Sealed(sealed) => self.read_current(sealed),
         }
     }
 
     /// Read and decrypt the encrypted state file, split off its guard, and check it against the
     /// anchor file. Returns the state document and remembers the guard.
-    fn read_current(&self, sealed: &Sealed) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+    fn read_current(&self, sealed: &Sealed) -> Result<SavedState, StoreError> {
         let file = read_bounded(&self.path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
         let plaintext = sealed.open(&file)?;
         if sealed.version() == UNANCHORED_VERSION {
@@ -1598,12 +1598,16 @@ impl StateDir {
             return Err(StoreError::Unanchored);
         }
         let (mut lineage, state) = Lineage::split(&plaintext, sha256(&file))?;
-        if lineage.check(read_anchor_from(self.anchor_store.as_ref()))? {
-            self.write_anchor(&mut lineage)?;
+        let repair = lineage.check(read_anchor_from(self.anchor_store.as_ref()))?;
+        // Fully validate the authenticated document before repairing an interrupted anchor write.
+        let mut saved = parse(state)?;
+        if repair && let Err(error) = self.write_anchor(&mut lineage) {
+            saved.wipe();
+            return Err(error);
         }
         lineage.anchored = true;
         *self.lineage.borrow_mut() = Some(lineage);
-        Ok(Zeroizing::new(state.to_vec()))
+        Ok(saved)
     }
 
     /// Replace `name` atomically with `bytes` and make the replacement durable.
@@ -1631,7 +1635,7 @@ impl StateDir {
             Mode::Sealed(sealed) => sealed,
         };
         if self.lineage.borrow().is_none() {
-            self.read_current(sealed)?;
+            self.read_current(sealed)?.wipe();
         }
         let mut slot = self.lineage.borrow_mut();
         let lineage = slot.as_mut().ok_or(StoreError::WriteFailed)?;
@@ -1778,8 +1782,10 @@ impl StateDir {
             (StoreError::Unanchored, state)
         } else {
             let (mut found, state) = Lineage::split(&plaintext, sha256(&file))?;
+            let mut saved = parse(state)?;
             let reason = match found.check(read_anchor_from(dir.anchor_store.as_ref())) {
                 Ok(due) => {
+                    saved.wipe();
                     if due {
                         dir.write_anchor(&mut found)?;
                     }
@@ -1787,12 +1793,11 @@ impl StateDir {
                 }
                 Err(reason) => reason,
             };
-            let state = parse(state)?;
             lineage.generation = found.generation;
             lineage.accepted_total = found.accepted_total;
             lineage.accepted = std::mem::take(&mut found.accepted);
             dir.mode = Mode::Sealed(Box::new(sealed));
-            (reason, state)
+            (reason, saved)
         };
         if lineage.accepted.len() == MAX_ACCEPTED_RECORDS {
             lineage.accepted.remove(0);

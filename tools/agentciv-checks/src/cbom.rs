@@ -57,9 +57,9 @@ const SPELLINGS: &[(&str, &[&str])] = &[
     ("MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", &["0x0001"]),
     (
         "MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519",
-        &["0x004F"],
+        &["0x0010"],
     ),
-    ("MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65", &["0x0051"]),
+    ("MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65", &["0x0021"]),
     ("ML-KEM-768", &["ML-KEM-768"]),
     ("X-Wing", &["X-Wing"]),
     ("Bearer token", &["Shared secret tokens"]),

@@ -50,20 +50,17 @@ const MLDSA_LEAF_SEED_LABEL: &[u8] = b"agentciv-mls leaf ml-dsa-65 seed v1\n";
 /// An MLS ciphersuite this client offers and accepts. A group uses exactly one; it is fixed when
 /// the group is created, and every KeyPackage added to it must name the same suite.
 ///
-/// The two post-quantum suites are the algorithm sets for which `draft-ietf-mls-pq-ciphersuites-08`
-/// (an Internet-Draft, not an RFC) requests `0x0010` and `0x0021` from IANA, which has not
-/// assigned them, but on the wire they carry the provisional code points `openmls` 0.10.0-rc.1
-/// uses, `0x004F` and `0x0051`. Their bytes interoperate with no other implementation, and will
-/// change when the numbers are assigned and `openmls` adopts them.
+/// RC.2 emits the suite identifiers requested by `draft-ietf-mls-pq-ciphersuites-08`.
+/// IANA assignment and independently maintained PQ wire interoperability remain open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Suite {
     /// ML-KEM-768 + X25519 hybrid KEM (HPKE KEM `0x647a`, `MLKEM768-X25519` of
     /// `draft-ietf-hpke-pq`), AES-128-GCM, SHA-256, Ed25519. Confidentiality is hybrid
-    /// post-quantum; MLS authentication (Ed25519) is classical. Draft `0x0010`, wire `0x004F`.
+    /// post-quantum; MLS authentication (Ed25519) is classical. Draft wire ID `0x0010`.
     Hybrid,
     /// ML-KEM-768 (HPKE KEM `0x0041`), AES-256-GCM, SHA-384, ML-DSA-65. Confidentiality and MLS
     /// authentication are both post-quantum and neither is hybrid: no classical component
-    /// remains if ML-KEM or ML-DSA is broken. Draft `0x0021`, wire `0x0051`.
+    /// remains if ML-KEM or ML-DSA is broken. Draft wire ID `0x0021`.
     MlDsa65,
     /// RFC 9420 `0x0001`: DHKEM(X25519), AES-128-GCM, SHA-256, Ed25519. Classical only.
     Classical,
@@ -78,8 +75,8 @@ impl Suite {
     /// MLS ciphersuite code point carried on the wire.
     pub const fn id(self) -> u16 {
         match self {
-            Self::Hybrid => 0x004F,
-            Self::MlDsa65 => 0x0051,
+            Self::Hybrid => 0x0010,
+            Self::MlDsa65 => 0x0021,
             Self::Classical => 0x0001,
         }
     }
@@ -87,11 +84,7 @@ impl Suite {
     /// The code point `draft-ietf-mls-pq-ciphersuites-08` requests from IANA for this suite's
     /// algorithms (not yet assigned), or the RFC 9420 code point.
     pub const fn draft_id(self) -> u16 {
-        match self {
-            Self::Hybrid => 0x0010,
-            Self::MlDsa65 => 0x0021,
-            Self::Classical => 0x0001,
-        }
+        self.id()
     }
 
     /// Relay ciphersuite tag.
@@ -122,8 +115,8 @@ impl Suite {
         matches!(self, Self::MlDsa65)
     }
 
-    /// Whether the code point is assigned by RFC 9420 (`rfc9420`) or a provisional implementation
-    /// choice that a later release will change (`provisional`).
+    /// Whether the code point is assigned by RFC 9420 (`rfc9420`) or a provisional draft
+    /// identifier that a later draft could change (`provisional`).
     pub const fn codepoint_status(self) -> &'static str {
         match self {
             Self::Hybrid | Self::MlDsa65 => "provisional",
@@ -288,9 +281,8 @@ pub enum ClientError {
     InvalidKeyPackage(String),
     /// A KeyPackage's credential does not name the principal it was fetched for.
     KeyPackageIdentityMismatch,
-    /// A KeyPackage of a post-quantum suite comes from a client of the earlier key-derivation
-    /// generation (`openmls` 0.9.2): it names the same suite but its keys cannot work with this
-    /// client's. The peer has to publish a KeyPackage from an upgraded client.
+    /// The KeyPackage carries a retired PQ suite ID or lacks the required derivation marker.
+    /// Its peer must publish a fresh KeyPackage.
     IncompatibleKeyPackage,
     /// A Welcome's or Commit's tree holds a leaf, named here, from a client of the earlier
     /// key-derivation generation.
@@ -946,6 +938,10 @@ impl Member {
                 "truncated KeyPackage".to_owned(),
             ));
         };
+        // RC.1 and 0.9.2 relay records use the same textual tags but retired wire IDs.
+        if matches!(suite, 0x004f | 0x0051) {
+            return Err(ClientError::IncompatibleKeyPackage);
+        }
         if Suite::from_id(suite).is_none() {
             return Err(ClientError::UnsupportedCiphersuite(suite));
         }
@@ -1508,6 +1504,28 @@ mod tests {
     }
 
     #[test]
+    fn rc1_classical_key_package_verifies_at_its_capture_time() {
+        let bytes = include_bytes!("../tests/fixtures/openmls-rc1/classical.kp");
+        let message = MlsMessageIn::tls_deserialize_exact(bytes).expect("RC.1 message");
+        let MlsMessageBodyIn::KeyPackage(package) = message.extract() else {
+            panic!("expected RC.1 KeyPackage")
+        };
+        let provider = Provider::new().expect("provider");
+        let package = package
+            .validate_with_lifetime_policy(
+                provider.crypto(),
+                ProtocolVersion::Mls10,
+                LeafNodeLifetimePolicy::VerifyAt(1_796_960_317),
+            )
+            .expect("valid classical signature and lifetime at capture");
+        assert_eq!(u16::from(package.ciphersuite()), Suite::Classical.id());
+        assert_eq!(
+            package.leaf_node().credential().serialized_content(),
+            b"carol"
+        );
+    }
+
+    #[test]
     fn suites_are_named_one_way() {
         for suite in Suite::ALL {
             assert_eq!(Suite::from_id(suite.id()), Some(suite));
@@ -1529,10 +1547,8 @@ mod tests {
         assert!(Suite::Hybrid.derivation_changed() && Suite::MlDsa65.derivation_changed());
         assert!(!Suite::Classical.derivation_changed());
         assert_eq!(Suite::ALL.map(Suite::draft_id), [0x0010, 0x0021, 0x0001]);
-        // The draft's requested 0x0010 and 0x0021 are not what openmls 0.10.0-rc.1 puts on the
-        // wire.
-        assert_eq!(Suite::from_id(0x0010), None);
-        assert_eq!(Suite::from_id(0x0021), None);
+        assert_eq!(Suite::from_id(0x004f), None);
+        assert_eq!(Suite::from_id(0x0051), None);
         assert_eq!(
             Suite::from_name("MLS_128_DHKEMP256_AES128GCM_SHA256_P256"),
             None
