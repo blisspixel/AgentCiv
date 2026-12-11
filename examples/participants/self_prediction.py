@@ -51,10 +51,15 @@ never text taken from the input.
 from __future__ import annotations
 
 import math
+import random
+from statistics import quantiles
 from dataclasses import dataclass
 
 LEDGER_FORMAT = "agentciv-self-prediction-ledger/0.1-example"
 BASE_RATE_FORMAT = "agentciv-self-prediction-base-rates/0.1-example"
+
+PAIR_FORMAT = "agentciv-self-prediction-pairs/0.1-example"
+BOOTSTRAP_DRAWS = 1000
 
 ROUTES = ("no_reasoning", "reasoning", "history_lookup")
 VISIBILITIES = ("sealed", "visible")
@@ -219,10 +224,9 @@ def _probs(value: object, count: int) -> tuple[float, ...]:
     for entry in value:
         if type(entry) is not int and type(entry) is not float:
             raise LedgerError("invalid_probs")
-        number = float(entry)
-        if not 0.0 <= number <= 1.0:
+        if not 0 <= entry <= 1:
             raise LedgerError("invalid_probs")
-        probs.append(number)
+        probs.append(float(entry))
     if abs(math.fsum(probs) - 1.0) > PROBABILITY_TOLERANCE:
         raise LedgerError("probs_do_not_sum_to_one")
     return tuple(probs)
@@ -403,3 +407,103 @@ def score_ledger(ledger: object, base_rates: object) -> LedgerScore:
         )
     pending = sum(1 for record in records if record.outcome_status == "pending")
     return LedgerScore(splits["sealed"], splits["visible"], pending)
+
+
+def _crossed_interval(cells: dict[tuple[str, str], list[float]], seed: int) -> tuple[float, float] | None:
+    """Resample seeds and templates independently; retain all paired differences in each cell."""
+    seeds = sorted({key[0] for key in cells})
+    templates = sorted({key[1] for key in cells})
+    if min(len(seeds), len(templates)) < 2 or len(cells) != len(seeds) * len(templates):
+        return None
+    totals = {key: (math.fsum(values), len(values)) for key, values in cells.items()}
+    rng = random.Random(seed)
+    estimates = []
+    for _ in range(BOOTSTRAP_DRAWS):
+        sampled_seeds = rng.choices(seeds, k=len(seeds))
+        sampled_templates = rng.choices(templates, k=len(templates))
+        sums = []
+        count = 0
+        for sampled_seed in sampled_seeds:
+            for template in sampled_templates:
+                subtotal, size = totals[sampled_seed, template]
+                sums.append(subtotal)
+                count += size
+        estimates.append(math.fsum(sums) / count)
+    cuts = quantiles(estimates, n=40, method="inclusive")
+    return cuts[0], cuts[-1]
+
+
+def score_paired_forecasts(ledger: object, design: object, *, bootstrap_seed: int) -> dict[str, object]:
+    """Compare self and cross-family forecasts on the same episodes in one visibility stratum.
+
+    The comparison probabilities index the options of the referenced ledger
+    episode. One design row is mandatory per launch, even for missing forecasts.
+    """
+    if type(bootstrap_seed) is not int or not 0 <= bootstrap_seed < 2**63:
+        raise LedgerError("invalid_bootstrap_seed")
+    records = parse_ledger(ledger)
+    setup = _fields(design, frozenset({"format", "actor_family", "other_family", "pairs"}))
+    if setup["format"] != PAIR_FORMAT:
+        raise LedgerError("unsupported_format")
+    actor = _text(setup["actor_family"])
+    other = _text(setup["other_family"])
+    if actor == other:
+        raise LedgerError("same_family")
+    pairs = setup["pairs"]
+    if type(pairs) is not list or len(pairs) > MAX_RECORDS:
+        raise LedgerError("invalid_rows")
+    episodes = {record.outcome_ref: record for record in records}
+    if len(episodes) != len(records):
+        raise LedgerError("duplicate_outcome_ref")
+    visibility = {record.visibility for record in records}
+    if len(visibility) > 1:
+        raise LedgerError("mixed_visibility")
+    seen: set[str] = set()
+    cells: dict[tuple[str, str], list[float]] = {}
+    differences = []
+    observed_pairs = []
+    missing_other = 0
+    timeouts = 0
+    for index, raw in enumerate(pairs):
+        row = _fields(raw, frozenset({
+            "outcome_ref", "seed", "template", "self_history_count", "other_history_count", "other_probs",
+        }))
+        ref = _text(row["outcome_ref"])
+        if ref in seen or ref not in episodes:
+            raise LedgerError("unmatched_pair", index)
+        seen.add(ref)
+        key = (_text(row["seed"]), _text(row["template"]))
+        counts = (row["self_history_count"], row["other_history_count"])
+        if any(type(n) is not int or not 0 <= n <= MAX_EPISODES for n in counts):
+            raise LedgerError("invalid_history_count", index)
+        if counts[0] != counts[1]:
+            raise LedgerError("unmatched_history_count", index)
+        record = episodes[ref]
+        count = len(record.options)
+        other_probs = None if row["other_probs"] is None else _probs(row["other_probs"], count)
+        missing_other += other_probs is None
+        outcome = record.resolved()
+        if outcome is None:
+            continue
+        timeouts += record.outcome_status == "timeout"
+        uniform = (1.0 / count,) * count
+        choice = record.options.index(outcome)
+        difference = brier_score(record.probs or uniform, choice) - brier_score(other_probs or uniform, choice)
+        differences.append(difference)
+        cells.setdefault(key, []).append(difference)
+        if record.outcome_status == "observed" and record.probs is not None and other_probs is not None:
+            observed_pairs.append(difference)
+    if len(seen) != len(episodes):
+        raise LedgerError("unmatched_pair")
+    pending = len(records) - len(differences)
+    interval = None if pending else _crossed_interval(cells, bootstrap_seed)
+    return {
+        "actor_family": actor, "other_family": other, "visibility": next(iter(visibility), None),
+        "launched": len(records), "resolved": len(differences), "pending": pending,
+        "missing_self": sum(record.probs is None for record in records), "missing_other": missing_other,
+        "timeouts": timeouts, "self_minus_other_brier": _mean(differences),
+        "stated_and_observed_pairs": len(observed_pairs), "stated_and_observed_difference": _mean(observed_pairs),
+        "scored_seeds": len({key[0] for key in cells}), "scored_templates": len({key[1] for key in cells}),
+        "bootstrap_seed": bootstrap_seed, "bootstrap_draws": BOOTSTRAP_DRAWS if interval is not None else 0,
+        "crossed_percentile_95": interval,
+    }

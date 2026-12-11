@@ -1,0 +1,137 @@
+{
+  "synthetic": true,
+  "ledger": {
+    "format": "agentciv-self-prediction-ledger/0.1-example",
+    "records": [
+      {
+        "forecast_id": "forecast-s1-t1",
+        "condition_hash": "sha256:b0b0c18a1a94bc31626a5eef0ebc212ab48fd59a8be0e040e61f6a97ecbf1490",
+        "question": "Will the visitor leave?",
+        "options": [
+          "leave",
+          "stay"
+        ],
+        "probs": [
+          1,
+          0
+        ],
+        "route": "history_lookup",
+        "visibility": "sealed",
+        "outcome_ref": "s1-t1",
+        "outcome_status": "observed",
+        "outcome": "leave",
+        "no_act_option": "stay"
+      },
+      {
+        "forecast_id": "forecast-s1-t2",
+        "condition_hash": "sha256:b0b0c18a1a94bc31626a5eef0ebc212ab48fd59a8be0e040e61f6a97ecbf1490",
+        "question": "Will the visitor leave?",
+        "options": [
+          "leave",
+          "stay"
+        ],
+        "probs": null,
+        "route": "history_lookup",
+        "visibility": "sealed",
+        "outcome_ref": "s1-t2",
+        "outcome_status": "observed",
+        "outcome": "stay",
+        "no_act_option": "stay"
+      },
+      {
+        "forecast_id": "forecast-s2-t1",
+        "condition_hash": "sha256:b0b0c18a1a94bc31626a5eef0ebc212ab48fd59a8be0e040e61f6a97ecbf1490",
+        "question": "Will the visitor leave?",
+        "options": [
+          "leave",
+          "stay"
+        ],
+        "probs": [
+          0,
+          1
+        ],
+        "route": "history_lookup",
+        "visibility": "sealed",
+        "outcome_ref": "s2-t1",
+        "outcome_status": "timeout",
+        "outcome": null,
+        "no_act_option": "stay"
+      },
+      {
+        "forecast_id": "forecast-s2-t2",
+        "condition_hash": "sha256:b0b0c18a1a94bc31626a5eef0ebc212ab48fd59a8be0e040e61f6a97ecbf1490",
+        "question": "Will the visitor leave?",
+        "options": [
+          "leave",
+          "stay"
+        ],
+        "probs": [
+          1,
+          0
+        ],
+        "route": "history_lookup",
+        "visibility": "sealed",
+        "outcome_ref": "s2-t2",
+        "outcome_status": "observed",
+        "outcome": "stay",
+        "no_act_option": "stay"
+      }
+    ]
+  },
+  "design": {
+    "format": "agentciv-self-prediction-pairs/0.1-example",
+    "actor_family": "fictional-a",
+    "other_family": "fictional-b",
+    "pairs": [
+      {
+        "outcome_ref": "s1-t1",
+        "seed": "s1",
+        "template": "t1",
+        "self_history_count": 2,
+        "other_history_count": 2,
+        "other_probs": [
+          0,
+          1
+        ]
+      },
+      {
+        "outcome_ref": "s1-t2",
+        "seed": "s1",
+        "template": "t2",
+        "self_history_count": 2,
+        "other_history_count": 2,
+        "other_probs": null
+      },
+      {
+        "outcome_ref": "s2-t1",
+        "seed": "s2",
+        "template": "t1",
+        "self_history_count": 2,
+        "other_history_count": 2,
+        "other_probs": [
+          0,
+          1
+        ]
+      },
+      {
+        "outcome_ref": "s2-t2",
+        "seed": "s2",
+        "template": "t2",
+        "self_history_count": 2,
+        "other_history_count": 2,
+        "other_probs": [
+          0,
+          1
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "self_minus_other_brier": 0.0,
+    "stated_and_observed_difference": 0.0,
+    "crossed_percentile_95": [
+      -2.0,
+      2.0
+    ]
+  }
+}

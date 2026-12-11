@@ -356,6 +356,18 @@ python -m unittest examples/participants/test_self_prediction.py -v
 
 [fixtures/self-prediction.json](fixtures/self-prediction.json) holds invented forecasts and outcomes with their expected scores. The tests check hand-computed scores, 300 seeded ledgers against an independent restatement, a case for every refusal code, and hostile input. No agent produced any of these records, so the numbers say nothing about any agent. The route and visibility labels are claims by whoever kept the ledger and are not checked. The scores describe behavior under observation only. They are not a lie detector, a consciousness test, or a score of worth, and they are not a participation gate or a training signal.
 
+### Does a family forecast its own choices more accurately?
+
+The cross-family comparison in #364 has a different baseline from the historical base rate. Both forecasters predict the same actor's choice on the same episode. Each receives the same number of past episodes. Binder and colleagues use a cross-prediction control in a learned behavioral prediction task. A difference in AgentCiv's proposed task could reflect access to relevant information, training, or forecast strategy. [Binder et al., *Looking Inward*](https://arxiv.org/abs/2410.13787)
+
+`score_paired_forecasts(ledger, design, bootstrap_seed=364)` joins one comparison forecast to every launch by its unique outcome reference. Supply one actor family, a different forecast family, and one visibility condition per analysis. The comparison probabilities follow the ledger episode's option order. Record the count of past episodes supplied to each forecaster. The function checks those counts for equality. The operator would still have to establish what each forecaster actually saw, withhold the other family's prediction from the actor, and freeze the assignment before outcomes.
+
+The endpoint is the episode-weighted mean of self Brier minus other-family Brier. A negative difference favors the self-forecast. A null forecast gets the uniform distribution across that episode's options and a timeout gets the declared no-act option. Pending outcomes stay in the launch count and prevent interval calculation. A second mean includes only episodes with both forecasts and an observed choice.
+
+For a fully resolved, complete grid of at least two seeds and two templates, the reference resamples those two sets independently with replacement. Each sampled intersection contributes all its paired differences, including repeat episodes. The report gives the central 95 percent of 1,000 bootstrap means using interpolated percentiles and a supplied random seed. It estimates sensitivity to the choice of seeds and templates under a crossed design. It assumes exchangeable sampled levels on each axis. It cannot account for another source of dependence such as shared sessions. An incomplete grid or a single level on either axis yields a point estimate only. [Owen, *The pigeonhole bootstrap*](https://doi.org/10.1214/07-AOAS122)
+
+The [four-episode fixture](fixtures/paired-self-prediction.json) has differences of -2, 0, 0 and 2. Their mean is zero and the synthetic percentile endpoints are -2 and 2. Those endpoints exercise the resampling arithmetic. Four invented episodes cannot establish coverage or forecasting skill. The issue estimates 389 paired items per family under its assumed effect and clustering. A study still needs a preregistration, its mixed-effects analysis, a justification for the dependence assumptions, and separate authorization.
+
 ## Offline consent status
 
 ```sh
