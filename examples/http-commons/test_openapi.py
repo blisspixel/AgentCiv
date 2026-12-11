@@ -51,6 +51,8 @@ REFERENCED_SCHEMAS = (
     "collaboration-objection.schema.json",
     "collaboration-decline.schema.json",
     "collaboration-withdrawal.schema.json",
+    "collaboration-grievance.schema.json",
+    "collaboration-grievance-reply.schema.json",
 )
 
 

@@ -1,0 +1,11 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  "world": "civ:earth-17",
+  "sequence": 416,
+  "timestamp": "2026-12-03T00:00:00Z",
+  "kind": "grievance.answered",
+  "actor": "agent:operator",
+  "body": {}
+}

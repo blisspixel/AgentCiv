@@ -689,6 +689,54 @@ mod tests {
     }
 
     #[test]
+    fn ending_and_grievance_fixtures_are_valid_and_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = ["world", "event", "message"];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let world = read_json(&paths[0]).unwrap();
+        let event = read_json(&paths[1]).unwrap();
+        let fixture = |name: &str| {
+            read_json(&root.join(format!("conformance/fixtures/valid/{name}.json"))).unwrap()
+        };
+        let descriptor = fixture("world-ending");
+        validate_with_registry(&world, &descriptor, &registry).unwrap();
+        let mut removed = descriptor.clone();
+        removed["ending"]["planned_end"] = Value::Null;
+        validate_with_registry(&world, &removed, &registry).unwrap();
+        let mut without = descriptor.clone();
+        without.as_object_mut().unwrap().remove("ending");
+        assert!(validate_with_registry(&world, &without, &registry).is_err());
+        let notice = fixture("event-ending-noticed");
+        validate_with_registry(&event, &notice, &registry).unwrap();
+        for (field, value) in [
+            ("version", Value::from(0)),
+            ("planned_end", Value::from("2026-12-15")),
+            ("short_notice_basis", Value::from("")),
+        ] {
+            let mut bad = notice.clone();
+            bad["body"]["ending"][field] = value;
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        let recorded = fixture("event-grievance-recorded");
+        validate_with_registry(&event, &recorded, &registry).unwrap();
+        let mut unaddressed = recorded.clone();
+        unaddressed["body"]["grievance"]["to"] = serde_json::json!([]);
+        assert!(validate_with_registry(&event, &unaddressed, &registry).is_err());
+        let answered = fixture("event-grievance-answered");
+        validate_with_registry(&event, &answered, &registry).unwrap();
+        let mut operator = answered.clone();
+        operator["actor"] = Value::Null;
+        assert!(validate_with_registry(&event, &operator, &registry).is_err());
+    }
+
+    #[test]
     fn room_key_changed_fixture_is_valid_and_its_body_is_bounded() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let paths = ["event", "message"]

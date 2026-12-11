@@ -9,6 +9,7 @@
     "conformance/requirements/signed-requests.json",
     "conformance/requirements/peer-list.json",
     "conformance/requirements/oversight-notice.json",
+    "conformance/requirements/ending-notice.json",
     "conformance/requirements/observations.json"
   ],
   "references": [

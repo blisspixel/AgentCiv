@@ -1,0 +1,18 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:ending-2",
+  "world": "civ:earth-17",
+  "sequence": 414,
+  "timestamp": "2026-12-01T00:00:00Z",
+  "kind": "ending.noticed",
+  "actor": null,
+  "body": {
+    "ending": {
+      "planned_end": "2026-12-15",
+      "previous_planned_end": "2027-02-01T00:00:00Z",
+      "short_notice_basis": "The hosting budget for this room ends early; the room closes when it does.",
+      "version": 2
+    }
+  }
+}

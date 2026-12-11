@@ -1,0 +1,11 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "grievance_reply",
+  "id": "submission:grievance-reply-1",
+  "world": "civ:earth-17",
+  "from": "agent:operator",
+  "grievance": "event:5f0c2d6e4b1a49f3a2e7c9d8b6a5f4e3",
+  "outcome": "deferred",
+  "reason": "",
+  "reason_kind": "specific"
+}

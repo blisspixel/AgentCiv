@@ -41,6 +41,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         ],
         charter: None,
         oversight_notice: None,
+        planned_ending: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
@@ -578,6 +579,16 @@ async fn public_http_covers_recording_refusal_and_restart() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../conformance/fixtures/valid/oversight-notice.json"),
     );
+    // A planned ending far enough ahead that it needs no basis, so `ending.*` cases run.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    host_config.planned_ending = Some(crate::PlannedEnding {
+        planned_end: crate::store::unix_to_rfc3339(i64::try_from(now).expect("time") + 60 * 86_400)
+            .expect("timestamp"),
+        short_notice_basis: None,
+    });
     let running = start_test_host(host_config.clone()).await.expect("start");
     let discovery = running.discovery.clone();
     let base = discovery
@@ -615,8 +626,12 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // `peers.room_key_history` case is an optional skip as well, and so are the
     // seven `webfinger.*` cases and four `checkpoint.signed_head_*` cases, which
     // their dedicated HTTP tests and validate.py run.
-    assert_eq!(report.cases.len(), 148, "{report:?}");
-    for id in agentciv_conformance::OVERSIGHT_CASES {
+    assert_eq!(report.cases.len(), 155, "{report:?}");
+    for id in agentciv_conformance::OVERSIGHT_CASES
+        .into_iter()
+        .chain(agentciv_conformance::GRIEVANCE_CASES)
+        .chain(agentciv_conformance::ENDING_CASES)
+    {
         assert!(
             report
                 .cases

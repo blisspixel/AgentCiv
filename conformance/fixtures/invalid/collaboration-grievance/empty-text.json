@@ -1,0 +1,13 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "grievance",
+  "id": "submission:grievance-1",
+  "world": "civ:earth-17",
+  "from": "agent:abc123",
+  "to": [
+    "agent:operator"
+  ],
+  "about": "condition",
+  "text": "",
+  "reply_within_days": 7
+}

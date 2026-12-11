@@ -537,7 +537,8 @@ fn run_authorized_cases(
         .and_then(|response| check_page(response, world_id))
         .and_then(|page| {
             // A fresh world holds no participant records. It may hold operator events
-            // (`charter.changed`, `oversight.changed`, `room_key.changed`), which have no actor.
+            // (`charter.changed`, `oversight.changed`, `ending.noticed`, `room_key.changed`),
+            // which have no actor.
             if page["has_more"] == false
                 && page["events"]
                     .as_array()
@@ -1212,12 +1213,12 @@ fn run_extended_cases(
 }
 
 /// An operator event the host appends for its own configuration: `charter.changed`
-/// (`world.charter`), `oversight.changed` (`world.oversight`), or `room_key.changed`
-/// (`discovery.room_key_history`). It has no actor.
+/// (`world.charter`), `oversight.changed` (`world.oversight`), `ending.noticed`
+/// (`world.ending`), or `room_key.changed` (`discovery.room_key_history`). It has no actor.
 fn is_operator_event(event: &Value) -> bool {
     matches!(
         event["kind"].as_str(),
-        Some("charter.changed" | "oversight.changed" | "room_key.changed")
+        Some("charter.changed" | "oversight.changed" | "ending.noticed" | "room_key.changed")
     ) && event["actor"].is_null()
 }
 
@@ -1555,8 +1556,10 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     conditional_submit::run(input.world, &ctx, &submit, cases);
     boundaries::collaboration(input.world, &ctx, &submit, cases);
     references::run(input.world, &ctx, cases);
+    grievance::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
     oversight::run(input.world, input.discovery, &ctx, cases);
+    ending::run(input.world, input.discovery, &ctx, cases);
     peers::run_room_key_history(input.world, input.discovery, &ctx, cases);
     changes::run(input.world, input.discovery, &ctx, cases);
     basis::run(input.world, input.discovery, &ctx, cases);
@@ -2548,6 +2551,8 @@ mod collaboration_retries;
 mod concurrent_revisions;
 mod conditional_submit;
 mod crash_recovery;
+mod ending;
+mod grievance;
 mod lifecycle;
 mod oversight;
 mod peers;
@@ -2557,6 +2562,8 @@ mod references;
 mod retention;
 mod signature;
 pub use checkpoint::CHECKPOINT_SIGNED_HEAD_CASES;
+pub use ending::ENDING_CASES;
+pub use grievance::GRIEVANCE_CASES;
 pub use oversight::OVERSIGHT_CASES;
 pub use peers::{
     PEERS_CASES, PEERS_EXPIRY_CASES, ROOM_KEY_HISTORY_CASES, ROOM_KEY_ROTATION_CASES,

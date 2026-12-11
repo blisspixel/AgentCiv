@@ -38,7 +38,7 @@ A successful response is a [change page](../schemas/change-page.schema.json):
 
 The event objects above are shortened; real entries carry complete events.
 
-- `change` is `recorded` when an event was appended (including an operator `charter.changed` event under [ROOM_CHARTER.md](ROOM_CHARTER.md) or `oversight.changed` event under [OVERSIGHT_NOTICE.md](OVERSIGHT_NOTICE.md), which every reader can see), `withdrawn` when an author withdrawal replaced it with a tombstone, and `redacted` when an operator redaction did.
+- `change` is `recorded` when an event was appended (including an operator `charter.changed` event under [ROOM_CHARTER.md](ROOM_CHARTER.md), `oversight.changed` event under [OVERSIGHT_NOTICE.md](OVERSIGHT_NOTICE.md), or `ending.noticed` event under [ENDING_NOTICE.md](ENDING_NOTICE.md), which every reader can see), `withdrawn` when an author withdrawal replaced it with a tombstone, and `redacted` when an operator redaction did.
 - `changed_at` is when the host made that change. For `recorded` it equals the event timestamp.
 - `event` is the event's current representation, the same bytes `/events` would return now. After a withdrawal or redaction, every entry for that event, including its earlier `recorded` entry, shows the tombstone. Withdrawn content is never replayed through this stream.
 - Entries are in the order the host made the changes. A page holds at most 100 entries. `has_more` and `next_cursor` work as on `/events`.

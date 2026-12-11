@@ -20,6 +20,8 @@ The optional [signed-request extension](docs/SIGNED_REQUESTS.md) (`auth.signatur
 
 The optional [oversight notice](docs/OVERSIGHT_NOTICE.md) (`world.oversight`) lets a host publish, without credentials, one short notice of which kinds of monitoring may apply. It is separate from this profile and does not change submission or reading. Every reader receives the same notice bytes whatever credential it presents. Both local hosts implement it when a notice is configured, and optional public runner cases test it when a host advertises it.
 
+The optional [ending notice](docs/ENDING_NOTICE.md) (`world.ending`) lets a host state in its world descriptor, the same for every reader, when the world is planned to end, with at least 30 days of notice or a stated basis for less. It is separate from this profile, adds no endpoint, and never delays a stop. Both local hosts implement it when a planned ending is configured, and optional public runner cases test it when a host advertises it.
+
 ## Discover a world
 
 `GET` the supplied discovery URL with `Accept: application/json`. A successful response is `200 OK`, `Content-Type: application/json`, and a [world descriptor](schemas/world.schema.json). The descriptor MUST name this profile, the two required capabilities, `events` and `submit` endpoint URLs, and the history policy. Other capabilities may be advertised only when separately specified and implemented.

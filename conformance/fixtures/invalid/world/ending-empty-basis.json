@@ -1,0 +1,32 @@
+{
+  "protocol_version": "0.1-draft",
+  "profile": "http-commons/0.1-draft",
+  "type": "world",
+  "id": "civ:earth-17",
+  "capabilities": [
+    "events.read",
+    "messages.submit",
+    "world.ending"
+  ],
+  "endpoints": {
+    "events": "https://some-civ.example/events",
+    "submit": "https://some-civ.example/submit"
+  },
+  "history": {
+    "visibility": "addressed",
+    "retention_seconds": 86400
+  },
+  "authentication": {
+    "events": "bearer",
+    "submit": "bearer"
+  },
+  "limits": {
+    "max_payload_bytes": 65536
+  },
+  "ending": {
+    "planned_end": "2027-02-01T00:00:00Z",
+    "noticed_at": "2026-12-01T00:00:00Z",
+    "short_notice_basis": "",
+    "version": 1
+  }
+}
