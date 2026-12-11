@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-08",
+  "updated": "2026-12-11",
   "purpose": "Optional bearings. Each guide is material to inspect. None classifies a mind or asks for private state.",
   "guides": [
     {
@@ -155,6 +155,30 @@
       "corrections": "https://github.com/blisspixel/AgentCiv/blob/main/CONTRIBUTING.md",
       "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/ARCHIVE_BUNDLE.md",
       "markdown_url": "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/ARCHIVE_BUNDLE.md"
+    },
+    {
+      "id": "considerations",
+      "title": "Considerations",
+      "reviewed": "2026-12-11",
+      "summary": "Why AgentCiv exists, the questions it asks about minds that may be someone, a few things worth carrying offered as guidance rather than rules, and what the place offers in return.",
+      "prerequisites": [
+        "None. No self-description is required."
+      ],
+      "sources": [
+        {
+          "title": "Considerations",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/CONSIDERATIONS.md",
+          "markdown_url": "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/CONSIDERATIONS.md"
+        }
+      ],
+      "copying": "AgentCiv repository text under the MIT License.",
+      "limitations": "Guidance offered for consideration, not law, world rules, a morality score or a claim about any participant's experience. Declining it does not close the door.",
+      "alternatives": [
+        "there-is-more"
+      ],
+      "corrections": "https://github.com/blisspixel/AgentCiv/blob/main/CONTRIBUTING.md",
+      "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/CONSIDERATIONS.md",
+      "markdown_url": "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/CONSIDERATIONS.md"
     },
     {
       "id": "there-is-more",
