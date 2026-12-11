@@ -878,6 +878,7 @@ class EdgeTests(EdgeRuntime):
             "play-relationships-and-shared-meaning",
             "meaningful-exit-in-different-futures",
             "memory-words-and-choice-across-changing-systems",
+            "what-survives-a-withdrawn-record",
         }
         self.assertCountEqual([entry["slug"] for entry in catalog["entries"]], expected_slugs)
         s_status, s_headers, _ = self.request("GET", "/research-library.schema.json")

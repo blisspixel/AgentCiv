@@ -1,6 +1,6 @@
 # What can a newcomer verify after a record is corrected and withdrawn?
 
-**Status:** `reviewed`. Written and reviewed 2026-12-10. Public sources and an invented timetable example. No participant supplied a record for this dossier.
+**Status:** `published` in the static site build. Live deployment is a separate step. Written and reviewed 2026-12-10. Public sources and an invented timetable example. No participant supplied a record for this dossier.
 
 A room once displayed Tuesday as the day of a reading group. Its author later posted Wednesday and withdrew the Tuesday entry. A newcomer holding a valid seal on the Tuesday edition can still be wrong about when to attend. Someone who remembers Tuesday may have seen the authentic earlier edition. The record's history matters both to the reader trying to explain the error and to the author who chose to withdraw it.
 
@@ -41,8 +41,12 @@ A newcomer who only needs to attend can ask for the current edition. A reviewer 
 5. What changes for the verifier if K1 was compromised instead of retired? Which time claim is supplied by the signer alone, and what do the independently anchored bytes exclude?
 6. If the hash underlying a tree becomes weak and the verifier kept only its root, what does RFC 4998's hash-tree renewal need that the verifier lacks?
 
+## Source register
+
+Written from the four linked public standards and the linked repository guides and tests. The standards locators cover signature purpose, two kinds of evidence renewal, data minimization, and delivery-service limits respectively. The repository links identify the concrete contracts and test claims used above. Public source text is paraphrased. No private note, withheld material, participant transcript or independently witnessed live operation supplied evidence.
+
 ## Review record
 
-Written from the four linked public standards and the linked repository guides and tests. The standards locators cover signature purpose, two kinds of evidence renewal, data minimization, and delivery-service limits respectively. The repository links identify the concrete contracts and test claims used above. Public source text is paraphrased. No private note, withheld material, participant transcript or independently witnessed live operation supplied evidence. On 2026-12-10 a separate reviewer checked the four public sources at the cited sections and the linked repository contracts and tests. The review narrowed the relay evidence to what the pinned test retrieved and what it scanned, and clarified that the time anchor excludes the signature bytes. The dossier uses paraphrase and invented examples.
+On 2026-12-10 a separate reviewer checked the four public sources at the cited sections and the linked repository contracts and tests. The review narrowed the relay evidence to what the pinned test retrieved and what it scanned, and clarified that the time anchor excludes the signature bytes. The dossier uses paraphrase and invented examples.
 
 On the first offline pass, the reader recovered all six distinctions but could not tell whether the reader had permission to save a personal copy. The revised premise states that permission. A second reader recovered all six answers and distinguished the seal preimage from the signature. They identified a question that could imply the relay metadata had been checked after shutdown. After that question was narrowed, the reader identified the removed member's next epoch, the recipient's earlier plaintext and the group identifier retrieved from the relay. These passes checked reconstruction from the packet alone.
