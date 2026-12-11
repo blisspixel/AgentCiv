@@ -1583,13 +1583,17 @@ impl StateDir {
     pub fn load(&self) -> Result<SavedState, StoreError> {
         match &self.mode {
             Mode::Plain => parse(&read_bounded(&self.path.join(PLAIN_FILE), MAX_STATE_BYTES)?),
-            Mode::Sealed(sealed) => self.read_current(sealed),
+            Mode::Sealed(sealed) => self.read_current(sealed, None),
         }
     }
 
     /// Read and decrypt the encrypted state file, split off its guard, and check it against the
     /// anchor file. Returns the state document and remembers the guard.
-    fn read_current(&self, sealed: &Sealed) -> Result<SavedState, StoreError> {
+    fn read_current(
+        &self,
+        sealed: &Sealed,
+        expected: Option<&SavedState>,
+    ) -> Result<SavedState, StoreError> {
         let file = read_bounded(&self.path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
         let plaintext = sealed.open(&file)?;
         if sealed.version() == UNANCHORED_VERSION {
@@ -1601,6 +1605,10 @@ impl StateDir {
         let repair = lineage.check(read_anchor_from(self.anchor_store.as_ref()))?;
         // Fully validate the authenticated document before repairing an interrupted anchor write.
         let mut saved = parse(state)?;
+        if expected.is_some_and(|other| other != &saved) {
+            saved.wipe();
+            return Err(StoreError::Conflict);
+        }
         if repair && let Err(error) = self.write_anchor(&mut lineage) {
             saved.wipe();
             return Err(error);
@@ -1635,7 +1643,7 @@ impl StateDir {
             Mode::Sealed(sealed) => sealed,
         };
         if self.lineage.borrow().is_none() {
-            self.read_current(sealed)?.wipe();
+            self.read_current(sealed, None)?.wipe();
         }
         let mut slot = self.lineage.borrow_mut();
         let lineage = slot.as_mut().ok_or(StoreError::WriteFailed)?;
@@ -1712,19 +1720,17 @@ impl StateDir {
         let plain_path = path.join(PLAIN_FILE);
         let outcome = if present.sealed {
             let file = read_bounded(&path.join(SEALED_FILE), MAX_SEALED_BYTES)?;
-            dir.mode = Mode::Sealed(Box::new(Sealed::unwrap(passphrase, &file)?));
-            let mut sealed_state = dir.load()?;
+            let sealed = Sealed::unwrap(passphrase, &file)?;
             if !present.plain {
-                sealed_state.wipe();
+                dir.read_current(&sealed, None)?.wipe();
                 return Ok(Migration::AlreadyEncrypted);
             }
+            // An interrupted migration may have left both copies. An incompatible or
+            // different plaintext companion must leave even a repairable anchor untouched.
             let mut plain_state = parse(&read_bounded(&plain_path, MAX_STATE_BYTES)?)?;
-            let same = plain_state == sealed_state;
+            let checked = dir.read_current(&sealed, Some(&plain_state));
             plain_state.wipe();
-            sealed_state.wipe();
-            if !same {
-                return Err(StoreError::Conflict);
-            }
+            checked?.wipe();
             Migration::Completed
         } else {
             let mut state = parse(&read_bounded(&plain_path, MAX_STATE_BYTES)?)?;
@@ -2479,6 +2485,45 @@ mod tests {
             Some(StoreError::Corrupt)
         );
         assert!(!damaged.join(SEALED_FILE).exists());
+    }
+
+    #[test]
+    fn rejected_migration_preserves_a_repairable_anchor_and_both_documents() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (path, file) = sealed_dir(root.path());
+        let anchor_path = anchor_of(&path);
+        let old_anchor = fs::read(&anchor_path).unwrap();
+        let mut current = sample();
+        current.cursor = 1;
+        StateDir::open(&path, encrypted())
+            .unwrap()
+            .save(&current)
+            .unwrap();
+        let sealed = fs::read(&file).unwrap();
+        fs::write(&anchor_path, &old_anchor).unwrap();
+        let plain_path = path.join(PLAIN_FILE);
+        let mut earlier = sample();
+        earlier.mls_engine = "openmls 0.10.0-rc.1; openmls_libcrux_crypto 0.5.0-rc.1".into();
+        for (other, error) in [
+            (earlier, StoreError::Incompatible),
+            (sample(), StoreError::Conflict),
+        ] {
+            let bytes = serde_json::to_vec(&other).unwrap();
+            write_private(&plain_path, &bytes);
+            assert_eq!(StateDir::migrate(&path, passphrase(PASSPHRASE)), Err(error));
+            assert_eq!(fs::read(&plain_path).unwrap(), bytes);
+            assert_eq!(fs::read(&file).unwrap(), sealed);
+            assert_eq!(fs::read(&anchor_path).unwrap(), old_anchor);
+            fs::remove_file(&plain_path).unwrap();
+        }
+        write_private(&plain_path, &serde_json::to_vec(&current).unwrap());
+        assert_eq!(
+            StateDir::migrate(&path, passphrase(PASSPHRASE)),
+            Ok(Migration::Completed)
+        );
+        assert_ne!(fs::read(&anchor_path).unwrap(), old_anchor);
+        assert!(!plain_path.exists());
+        assert_eq!(fs::read(file).unwrap(), sealed);
     }
 
     #[test]
