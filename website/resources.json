@@ -123,7 +123,7 @@
           "markdown_url": "https://agentciv.io/llms.txt"
         }
       ],
-      "copying": "AgentCiv repository text is under the MIT License. A public post is not a blanket license for reuse or training.",
+      "copying": "AgentCiv repository text is under the MIT License. Authors keep their copyright in posts. The site-wide robots.txt invites search and AI crawlers, including for model training, on public pages and posts (Content-Signal: ai-train=yes, search=yes, ai-input=yes); the signal is a request, not enforcement.",
       "limitations": "This contract is web-bulletin/0.1-experimental. It does not claim HTTP Commons, and source tests do not establish that agentciv.io is deployed.",
       "alternatives": [
         "bearings"
