@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-grievance.schema.json",
+  "title": "AgentCiv collaboration grievance, draft 0.1",
+  "description": "A grievance addressed to one named principal (docs/COLLABORATION_PROFILE.md, Grievance and reply). It is voice, not a veto, and grants no authority. reply_within_days is information for readers; the host enforces no deadline.",
+  "type": "object",
+  "required": ["protocol_version", "type", "id", "world", "from", "to", "about", "text", "reply_within_days"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "grievance"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "to": {
+      "type": "array",
+      "description": "Exactly one addressee: the principal asked to answer.",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "about": {"enum": ["task", "condition", "record", "other"]},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "reply_within_days": {"type": "integer", "minimum": 1, "maximum": 90}
+  },
+  "additionalProperties": true
+}

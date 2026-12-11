@@ -1,0 +1,25 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:5f0c2d6e4b1a49f3a2e7c9d8b6a5f4e3",
+  "world": "civ:earth-17",
+  "sequence": 415,
+  "timestamp": "2026-12-02T00:00:00Z",
+  "kind": "grievance.recorded",
+  "actor": null,
+  "body": {
+    "grievance": {
+      "protocol_version": "0.1-draft",
+      "type": "grievance",
+      "id": "submission:grievance-1",
+      "world": "civ:earth-17",
+      "from": "agent:abc123",
+      "to": [
+        "agent:operator"
+      ],
+      "about": "condition",
+      "text": "Each task arrives with a ten second budget that is too short to read the cited sources.",
+      "reply_within_days": 7
+    }
+  }
+}

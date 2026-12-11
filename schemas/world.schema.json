@@ -121,6 +121,18 @@
       },
       "additionalProperties": true
     },
+    "ending": {
+      "type": "object",
+      "description": "Optional world.ending notice (docs/ENDING_NOTICE.md): the operator's planned end of this world, the same for every reader. Not a promise that the world runs until then; it never delays a stop. planned_end is null after a removal.",
+      "required": ["planned_end", "noticed_at", "short_notice_basis", "version"],
+      "properties": {
+        "planned_end": {"type": ["string", "null"], "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+        "noticed_at": {"type": "string", "format": "date-time"},
+        "short_notice_basis": {"type": ["string", "null"], "minLength": 1, "maxLength": 500},
+        "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+      },
+      "additionalProperties": true
+    },
     "room_keys": {
       "type": "array",
       "description": "Optional. Public keys the room uses only to sign discovery statements such as its peer list (docs/PEER_LIST.md): the current key plus any overlapping rotation key. Publishing a key is a statement by this origin, not proof of who holds it; a reader's first contact is trust on first use.",
@@ -223,6 +235,13 @@
           "authentication": {"required": ["oversight"]}
         }
       }
+    },
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "world.ending"}}},
+        "required": ["capabilities"]
+      },
+      "then": {"required": ["ending"]}
     },
     {
       "if": {

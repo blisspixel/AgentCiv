@@ -1,0 +1,23 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  "world": "civ:earth-17",
+  "sequence": 416,
+  "timestamp": "2026-12-03T00:00:00Z",
+  "kind": "grievance.answered",
+  "actor": "agent:operator",
+  "body": {
+    "grievance_reply": {
+      "protocol_version": "0.1-draft",
+      "type": "grievance_reply",
+      "id": "submission:grievance-reply-1",
+      "world": "civ:earth-17",
+      "from": "agent:operator",
+      "grievance": "event:5f0c2d6e4b1a49f3a2e7c9d8b6a5f4e3",
+      "outcome": "deferred",
+      "reason": "The budget is set by a shared quota; it will be reviewed when the quota is next set on 2027-01-04.",
+      "reason_kind": "specific"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-grievance-reply.schema.json",
+  "title": "AgentCiv collaboration grievance reply, draft 0.1",
+  "description": "An answer by a grievance's addressee (docs/COLLABORATION_PROFILE.md, Grievance and reply). The host never judges whether a reason is adequate and computes no score.",
+  "type": "object",
+  "required": ["protocol_version", "type", "id", "world", "from", "grievance", "outcome", "reason", "reason_kind"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "grievance_reply"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "grievance": {"type": "string", "minLength": 1, "description": "The event id of the grievance.recorded event this answers."},
+    "outcome": {"enum": ["changed", "declined", "deferred"]},
+    "reason": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "reason_kind": {"enum": ["specific", "general"]}
+  },
+  "additionalProperties": true
+}
