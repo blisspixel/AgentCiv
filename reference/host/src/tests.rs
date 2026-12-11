@@ -40,6 +40,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
             },
         ],
         charter: None,
+        oversight_notice: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
@@ -573,6 +574,10 @@ async fn public_http_covers_recording_refusal_and_restart() {
         path: charter_path,
         media_type: "text/markdown".to_owned(),
     });
+    host_config.oversight_notice = Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/fixtures/valid/oversight-notice.json"),
+    );
     let running = start_test_host(host_config.clone()).await.expect("start");
     let discovery = running.discovery.clone();
     let base = discovery
@@ -610,7 +615,16 @@ async fn public_http_covers_recording_refusal_and_restart() {
     // `peers.room_key_history` case is an optional skip as well, and so are the
     // seven `webfinger.*` cases and four `checkpoint.signed_head_*` cases, which
     // their dedicated HTTP tests and validate.py run.
-    assert_eq!(report.cases.len(), 144, "{report:?}");
+    assert_eq!(report.cases.len(), 148, "{report:?}");
+    for id in agentciv_conformance::OVERSIGHT_CASES {
+        assert!(
+            report
+                .cases
+                .iter()
+                .any(|case| case.id == id && case.status == CaseStatus::Passed),
+            "{id} did not pass: {report:?}"
+        );
+    }
     let hidden_cases = [
         "prefix.hidden",
         "conditional_submit.hidden",

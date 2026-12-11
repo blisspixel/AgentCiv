@@ -36,6 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host  # noqa: E402
 
 
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+
 def config(
     directory: Path,
     *,
@@ -48,6 +51,7 @@ def config(
     credentials: tuple[host.Credential, ...] | None = None,
     charter_path: Path | None = None,
     charter_media_type: str = "text/markdown",
+    oversight_notice_path: Path | None = None,
 ) -> host.HostConfig:
     if credentials is None:
         credentials = (
@@ -67,6 +71,7 @@ def config(
         credentials=credentials,
         charter_path=charter_path,
         charter_media_type=charter_media_type,
+        oversight_notice_path=oversight_notice_path,
     )
 
 
@@ -1496,6 +1501,7 @@ class PublicRunnerTest(unittest.TestCase):
                     retention_seconds=86400,
                     max_payload_bytes=4096,
                     charter_path=directory / "charter.md",
+                    oversight_notice_path=REPOSITORY / "conformance/fixtures/valid/oversight-notice.json",
                 )
             )
             try:
@@ -1534,10 +1540,12 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 93)
+        self.assertEqual(summary["passed"], 97)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 144)
+        self.assertEqual(len(ids), 148)
+        self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
+                         "oversight.history"}.issubset(ids))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -2505,6 +2513,181 @@ class CharterTests(HostDirectoryCase):
                 path.write_text(json.dumps({**file, **bad}), encoding="utf-8")
                 with self.assertRaises(host.ConfigError):
                     host.load_config(path)
+
+
+OVERSIGHT_NOTICE = (REPOSITORY / "conformance/fixtures/valid/oversight-notice.json").read_bytes()
+OVERSIGHT_SECOND = (
+    b'{"format":"agentciv-oversight-notice/0.1-draft","categories":["action_log","rate_limit"],'
+    b'"coverage":"Any request to this host may be recorded at any time.","not_disclosed":["thresholds"],'
+    b'"retention_days":null,"contact":"operator role"}'
+)
+# Three credentialed readers and one unauthenticated reader compared in every constancy check.
+OVERSIGHT_READERS: tuple[str | None, ...] = ("writer-token-value", "reader-token-value", "second-writer-token", None)
+
+
+class OversightNoticeTests(HostDirectoryCase):
+    """`world.oversight`: one constant notice, the same bytes for every reader, and its history."""
+
+    @staticmethod
+    def settings(directory: Path, data: bytes | None) -> host.HostConfig:
+        path = None
+        if data is not None:
+            path = directory / "oversight.json"
+            path.write_bytes(data)
+        return config(directory, visibility="sender_only", oversight_notice_path=path)
+
+    def serve(self, settings: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(settings)
+        self.track(server)
+        return server
+
+    def oversight_events(self, server: host.CommonsServer, token: str) -> list[dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return [event for event in dicts(at(json_body(payload), "events")) if event["kind"] == "oversight.changed"]
+
+    def assert_constant(self, server: host.CommonsServer, expected: bytes) -> None:
+        digest = hashlib.sha256(expected).hexdigest()
+        pointers = []
+        for token in OVERSIGHT_READERS:
+            status, headers, body = request("GET", f"{server.origin}/oversight", token)
+            self.assertEqual((status, body, headers["etag"], headers["content-type"], headers["cache-control"]),
+                             (200, expected, f'"{digest}"', "application/json", "no-cache"), token)
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv", token)[2])
+            self.assertEqual(at(descriptor, "oversight", "sha256"), digest)
+            pointers.append(descriptor["oversight"])
+        self.assertTrue(all(pointer == pointers[0] for pointer in pointers))
+
+    def test_notice_is_constant_for_every_reader_and_its_history_is_visible(self) -> None:
+        first_sha = hashlib.sha256(OVERSIGHT_NOTICE).hexdigest()
+        second_sha = hashlib.sha256(OVERSIGHT_SECOND).hexdigest()
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            server = self.serve(self.settings(directory, OVERSIGHT_NOTICE))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("world.oversight", expect_list(descriptor["capabilities"]))
+            self.assertEqual(at(descriptor, "endpoints", "oversight"), f"{server.origin}/oversight")
+            self.assertEqual(at(descriptor, "authentication", "oversight"), "none")
+            pointer = expect_dict(descriptor["oversight"])
+            self.assertEqual(set(pointer), {"sha256", "version", "previous_sha256", "changed_at"})
+            self.assertEqual((pointer["sha256"], pointer["version"], pointer["previous_sha256"]), (first_sha, 1, None))
+            self.assert_constant(server, OVERSIGHT_NOTICE)
+            status, headers, body = request("GET", f"{server.origin}/oversight/sha256/{first_sha}")
+            self.assertEqual((status, body, headers["cache-control"]),
+                             (200, OVERSIGHT_NOTICE, "public, max-age=31536000, immutable"))
+            for path in (f"/oversight/sha256/{'0' * 64}", f"/oversight/sha256/{'A' * 64}", "/oversight/sha256/abc"):
+                self.assertEqual(request("GET", f"{server.origin}{path}")[0], 404, path)
+            for token in ("writer-token-value", "reader-token-value", "second-writer-token"):
+                events = self.oversight_events(server, token)
+                self.assertEqual(len(events), 1, token)
+                self.assertIsNone(events[0]["actor"])
+                self.assertEqual(events[0]["body"], {"oversight": {
+                    "sha256": first_sha, "previous_sha256": None, "version": 1, "byte_length": len(OVERSIGHT_NOTICE)}})
+                self.assertEqual(events[0]["timestamp"], pointer["changed_at"])
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, OVERSIGHT_NOTICE))
+            self.assertEqual(len(self.oversight_events(server, "reader-token-value")), 1)
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, OVERSIGHT_SECOND))
+            self.assert_constant(server, OVERSIGHT_SECOND)
+            events = self.oversight_events(server, "second-writer-token")
+            self.assertEqual(len(events), 2)
+            self.assertEqual(at(events[1], "body", "oversight"), {
+                "sha256": second_sha, "previous_sha256": first_sha, "version": 2, "byte_length": len(OVERSIGHT_SECOND)})
+            self.assertEqual(request("GET", f"{server.origin}/oversight/sha256/{first_sha}", "reader-token-value")[2],
+                             OVERSIGHT_NOTICE)
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, None))
+            events = self.oversight_events(server, "reader-token-value")
+            self.assertEqual(len(events), 3)
+            self.assertEqual(at(events[2], "body", "oversight"), {
+                "sha256": None, "previous_sha256": second_sha, "version": 3, "byte_length": None})
+            for reader in OVERSIGHT_READERS:
+                descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv", reader)[2])
+                self.assertEqual((at(descriptor, "oversight", "sha256"), at(descriptor, "oversight", "version")),
+                                 (None, 3))
+                self.assertEqual(request("GET", f"{server.origin}/oversight", reader)[0], 404)
+            self.assertEqual(request("GET", f"{server.origin}/oversight/sha256/{first_sha}")[0], 200)
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, None))
+            self.assertEqual(len(self.oversight_events(server, "reader-token-value")), 3)
+
+    def test_a_world_without_a_notice_does_not_advertise_one(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(self.settings(Path(temporary), None))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertNotIn("world.oversight", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("oversight", expect_dict(descriptor["endpoints"]))
+            self.assertNotIn("oversight", expect_dict(descriptor["authentication"]))
+            self.assertNotIn("oversight", descriptor)
+            self.assertEqual(request("GET", f"{server.origin}/oversight")[0], 404)
+            self.assertEqual(self.oversight_events(server, "reader-token-value"), [])
+
+    def test_an_invalid_notice_refuses_startup_with_one_fixed_error_and_records_nothing(self) -> None:
+        text = OVERSIGHT_NOTICE.decode("utf-8").rstrip()
+        invalid = [path.read_bytes() for path in sorted((REPOSITORY / "conformance/fixtures/invalid/oversight-notice")
+                                                       .glob("*.json"))]
+        self.assertGreaterEqual(len(invalid), 10)
+        utf8_broken = bytearray(OVERSIGHT_NOTICE)
+        utf8_broken[text.index("operator")] = 0xFF
+        invalid += [
+            (text + " " * (4097 - len(text))).encode(),
+            b"", b"not json", b"[]",
+            text.replace("{", '{"contact":"other",', 1).encode(),
+            bytes(utf8_broken),
+            b"\xef\xbb\xbf" + OVERSIGHT_NOTICE,
+            text.replace('"coverage"', '"coverage": NaN, "x"', 1).encode(),
+        ]
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            for data in invalid:
+                with self.assertRaises(host.ConfigError, msg=repr(data)) as raised:
+                    host.Store(self.settings(directory, data))
+                self.assertEqual(str(raised.exception), host.OVERSIGHT_NOTICE_INVALID)
+            missing = config(directory, oversight_notice_path=directory / "absent.json")
+            with self.assertRaises(host.ConfigError) as raised:
+                host.Store(missing)
+            self.assertEqual(str(raised.exception), "oversight notice file could not be read")
+            server = self.serve(self.settings(directory, None))
+            self.assertEqual(self.oversight_events(server, "reader-token-value"), [])
+            stop_server(server)
+            exact = (text + " " * (4096 - len(text))).encode()
+            server = self.serve(self.settings(directory, exact))
+            self.assertEqual(len(request("GET", f"{server.origin}/oversight")[2]), 4096)
+
+    def test_validator_accepts_schema_valid_variants_and_counts_code_points(self) -> None:
+        notice = expect_dict(json.loads(OVERSIGHT_NOTICE))
+        accepted: list[dict[str, object]] = [
+            {"retention_days": None, "not_disclosed": []}, {"retention_days": 30.0},
+            {"retention_days": 36500}, {"coverage": "\u00e9" * 280, "contact": "\u00e9" * 120}]
+        for variant in accepted:
+            self.assertTrue(host.oversight_notice_valid(json.dumps({**notice, **variant}).encode()), variant)
+        refused: list[dict[str, object]] = [
+            {"retention_days": True}, {"retention_days": 36501}, {"coverage": "x" * 281},
+            {"contact": 7}, {"categories": "action_log"}, {"not_disclosed": ["thresholds", "thresholds"]},
+            {"categories": [["action_log"]]}]
+        for variant in refused:
+            self.assertFalse(host.oversight_notice_valid(json.dumps({**notice, **variant}).encode()), variant)
+
+    def test_configuration_file_names_the_notice_path(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            path = directory / "host.json"
+            file: dict[str, object] = {
+                "world_id": "civ:local", "title": "Local", "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0", "visibility": "members", "retention_seconds": 60, "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:a", "token": "t", "read": True, "write": True}]}
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertIsNone(host.load_config(path).oversight_notice_path)
+            path.write_text(json.dumps({**file, "oversight_notice_path": str(directory / "n.json")}), encoding="utf-8")
+            self.assertEqual(host.load_config(path).oversight_notice_path, directory / "n.json")
+            path.write_text(json.dumps({**file, "oversight_notice_path": 7}), encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.load_config(path)
 
 
 class ChangeStreamTests(HostDirectoryCase):

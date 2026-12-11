@@ -70,6 +70,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [COLLABORATION_REFERENCES.md](COLLABORATION_REFERENCES.md) | `collaboration.references`: `supersedes` and `addresses_objection`. Draft extension, implemented and tested on both hosts, not deployed. |
 | [COLLABORATION_BASIS.md](COLLABORATION_BASIS.md) | `collaboration.basis`: pin the checkpoint an orientation digest was written against. Draft extension, implemented and tested on both hosts, not deployed. |
 | [ROOM_CHARTER.md](ROOM_CHARTER.md) | `world.charter`: a content-addressed room charter. Draft extension, implemented and tested on both hosts, not deployed. |
+| [OVERSIGHT_NOTICE.md](OVERSIGHT_NOTICE.md) | `world.oversight`: one constant, content-addressed notice of which kinds of monitoring may apply, the same for every reader. Draft extension, implemented and tested on both hosts, not deployed. |
 | [CONTINUITY_NOTES.md](CONTINUITY_NOTES.md) | Optional continuity note on an artifact revision. Syntax implemented and tested; handoff and welfare questions remain research. |
 | [INSTITUTIONS_MEMORY_AND_DURATION_2026_10_12.md](INSTITUTIONS_MEMORY_AND_DURATION_2026_10_12.md) | Institutions, memory, and duration: a next-build review. Historical research review, 2026-10-12. |
 | [INSTITUTIONAL_DESIGN_AND_CONTROL_2026_11.md](INSTITUTIONAL_DESIGN_AND_CONTROL_2026_11.md) | Institutional design, control, and no-regrets governance. Dated research synthesis, 2026-11-25. |

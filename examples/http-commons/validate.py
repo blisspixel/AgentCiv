@@ -80,6 +80,8 @@ WEBFINGER_CASES = {
     "webfinger.discovery", "webfinger.document", "webfinger.world_id", "webfinger.rel",
     "webfinger.not_found", "webfinger.bad_request", "webfinger.access",
 }
+# The optional world.oversight cases (docs/OVERSIGHT_NOTICE.md), run beside the charter cases.
+OVERSIGHT_CASES = {"oversight.descriptor", "oversight.constant", "oversight.addressed", "oversight.history"}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -160,7 +162,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.withdrawal_after_cursor", "changes.order", "changes.retry_no_duplicate",
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
-    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES
+    } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES | OVERSIGHT_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -409,6 +411,8 @@ def configure(
         charter_path = directory / "charter.md"
         charter_path.write_text("# Disposable validation charter\n\nRecords are public to members.\n", encoding="utf-8")
         config["charter_path"] = str(charter_path)
+        # The same matrix serves the checked-in example oversight notice, the same bytes for every reader.
+        config["oversight_notice_path"] = str(ROOT / "conformance/fixtures/valid/oversight-notice.json")
     if archive is not None:
         # The peer list cases need a list bound to this world's origin, so the port is fixed here.
         port = free_loopback_port() if port is None else port

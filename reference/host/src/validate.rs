@@ -100,6 +100,7 @@ const OBJECTION_SCHEMA: &str = include_str!("../../../schemas/collaboration-obje
 const DECLINE_SCHEMA: &str = include_str!("../../../schemas/collaboration-decline.schema.json");
 const WITHDRAWAL_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-withdrawal.schema.json");
+const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
 
 fn registry() -> &'static jsonschema::Registry<'static> {
     static REGISTRY: OnceLock<jsonschema::Registry<'static>> = OnceLock::new();
@@ -154,6 +155,17 @@ fn objection_validator() -> &'static jsonschema::Validator {
 fn decline_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| compile_validator(DECLINE_SCHEMA))
+}
+
+fn oversight_notice_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(OVERSIGHT_NOTICE_SCHEMA))
+}
+
+/// Whether `bytes` are one `agentciv-oversight-notice/0.1-draft` document: UTF-8 JSON without
+/// duplicate object keys that the bundled notice schema accepts. The byte cap is the caller's.
+pub fn oversight_notice_valid(bytes: &[u8]) -> bool {
+    parse_unique_json(bytes).is_some_and(|notice| oversight_notice_validator().is_valid(&notice))
 }
 
 fn withdrawal_validator() -> &'static jsonschema::Validator {
