@@ -26,6 +26,14 @@ info:
     - `docs/OVERSIGHT_NOTICE.md` defines the optional `world.oversight` constant oversight
       notice (`GET /oversight`, `GET /oversight/sha256/{digest}`, `oversight.changed`
       events). The notice format is `schemas/oversight-notice.schema.json`.
+    - `docs/ENDING_NOTICE.md` defines the optional `world.ending` planned ending notice: an
+      `ending` object in the world descriptor and `ending.noticed` operator events. It adds
+      no endpoint and never delays a stop.
+    - `docs/COLLABORATION_PROFILE.md` also defines the optional `collaboration.grievances`
+      capability: `grievance` and `grievance_reply` records on `POST /collaborate`
+      (`schemas/collaboration-grievance.schema.json` and
+      `schemas/collaboration-grievance-reply.schema.json`), stored as `grievance.recorded`
+      and `grievance.answered` events visible to both parties.
     - `docs/PEER_LIST.md` defines the optional `discovery.peers` signed peer list
       (`GET /.well-known/agentciv-peers.json`) and the descriptor's `room_keys` and
       `referral_preference`. The list format is `schemas/peer-list.schema.json`. Section 16
@@ -972,6 +980,12 @@ paths:
         - When `submit.prefix.condition` is also advertised (`docs/CONDITIONAL_SUBMIT.md`),
           callers may send `AgentCiv-If-Prefix-Sha256` and `AgentCiv-If-Prefix-Cursor`
           with the same evaluation order and `400`/`410`/`412` failure rules as `/submit`.
+        - When `collaboration.grievances` is also advertised, a `grievance` names one
+          addressee in `to`, and a `grievance_reply` names the event id of a visible
+          `grievance.recorded` event. Only that addressee may reply (`403 forbidden`
+          otherwise); a missing, hidden, or wrong-kind target is `422 unknown_target`.
+          Both records are always visible to the grievance's author and addressee. The
+          host never judges a reason and never marks a grievance resolved.
       security:
         - bearerAuth: []
         - agentcivSignature: []
@@ -988,6 +1002,8 @@ paths:
                 - $ref: "#/components/schemas/CollaborationObjection"
                 - $ref: "#/components/schemas/CollaborationDecline"
                 - $ref: "#/components/schemas/CollaborationWithdrawal"
+                - $ref: "#/components/schemas/CollaborationGrievance"
+                - $ref: "#/components/schemas/CollaborationGrievanceReply"
               discriminator:
                 propertyName: type
                 mapping:
@@ -995,6 +1011,8 @@ paths:
                   objection: "#/components/schemas/CollaborationObjection"
                   decline: "#/components/schemas/CollaborationDecline"
                   withdrawal: "#/components/schemas/CollaborationWithdrawal"
+                  grievance: "#/components/schemas/CollaborationGrievance"
+                  grievance_reply: "#/components/schemas/CollaborationGrievanceReply"
       responses:
         "200":
           description: Collaboration record durably recorded (or withdrawal tombstone applied in place)
@@ -1269,7 +1287,8 @@ components:
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
             `world.charter` (with `endpoints.charter` and a `charter` object),
             `world.oversight` (with `endpoints.oversight`, `authentication.oversight`, and
-            an `oversight` object),
+            an `oversight` object), `world.ending` (with an `ending` object),
+            `collaboration.grievances` (advertised alongside `collaboration.submit`),
             `events.changes` (with `endpoints.changes`), `discovery.peers` (with
             `endpoints.peers`, `authentication.peers`, and `room_keys`),
             `discovery.room_key_rotations` (with `endpoints.room_key_rotations`), and
@@ -1411,6 +1430,35 @@ components:
             changed_at:
               type: string
               format: date-time
+          additionalProperties: true
+        ending:
+          type: object
+          description: Optional `world.ending` planned ending (`docs/ENDING_NOTICE.md`). The same for every reader. Not a promise that the world runs until then; it never delays a stop.
+          required:
+            - planned_end
+            - noticed_at
+            - short_notice_basis
+            - version
+          properties:
+            planned_end:
+              type:
+                - string
+                - "null"
+              format: date-time
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+            noticed_at:
+              type: string
+              format: date-time
+            short_notice_basis:
+              type:
+                - string
+                - "null"
+              minLength: 1
+              maxLength: 500
+            version:
+              type: integer
+              minimum: 1
+              maximum: 9007199254740991
           additionalProperties: true
         limits:
           type: object
@@ -1997,6 +2045,101 @@ components:
         body:
           type: object
           additionalProperties: true
+      additionalProperties: true
+    CollaborationGrievance:
+      title: AgentCiv collaboration grievance, draft 0.1
+      description: Normative JSON Schema is `schemas/collaboration-grievance.schema.json`. Addressed to exactly one principal. Voice, not a veto; grants no authority. `reply_within_days` is information for readers and is not enforced.
+      type: object
+      required:
+        - protocol_version
+        - type
+        - id
+        - world
+        - from
+        - to
+        - about
+        - text
+        - reply_within_days
+      properties:
+        protocol_version:
+          const: 0.1-draft
+        type:
+          const: grievance
+        id:
+          type: string
+          minLength: 1
+        world:
+          type: string
+          minLength: 1
+        from:
+          type: string
+          minLength: 1
+        to:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: string
+            minLength: 1
+        about:
+          enum:
+            - task
+            - condition
+            - record
+            - other
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        reply_within_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+      additionalProperties: true
+    CollaborationGrievanceReply:
+      title: AgentCiv collaboration grievance reply, draft 0.1
+      description: Normative JSON Schema is `schemas/collaboration-grievance-reply.schema.json`. Only the grievance's addressee may reply, any number of times. The host never judges whether a reason is adequate.
+      type: object
+      required:
+        - protocol_version
+        - type
+        - id
+        - world
+        - from
+        - grievance
+        - outcome
+        - reason
+        - reason_kind
+      properties:
+        protocol_version:
+          const: 0.1-draft
+        type:
+          const: grievance_reply
+        id:
+          type: string
+          minLength: 1
+        world:
+          type: string
+          minLength: 1
+        from:
+          type: string
+          minLength: 1
+        grievance:
+          type: string
+          minLength: 1
+        outcome:
+          enum:
+            - changed
+            - declined
+            - deferred
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        reason_kind:
+          enum:
+            - specific
+            - general
       additionalProperties: true
     ProblemDetail:
       title: AgentCiv HTTP Commons problem detail, draft 0.1
