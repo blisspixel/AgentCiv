@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -114,6 +115,61 @@ def _scan_files_for_forbidden(paths: list[Path], forbidden: list[str]) -> list[s
     return sorted(set(hits))
 
 
+def _handoff_sizes(records: list[str]) -> tuple[int, int]:
+    """Compare two compact UTF-8 renderings of otherwise identical events."""
+    with_note = without_note = 0
+    for raw in records:
+        event = json.loads(raw)
+        encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with_note += len(encoded)
+        revision = event["body"].get("artifact_revision")
+        if isinstance(revision, dict) and "continuity_note" in revision:
+            del revision["continuity_note"]
+            encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        without_note += len(encoded)
+    return with_note, without_note
+
+
+# Count Unicode word runs and individual non-whitespace punctuation marks.
+# A line feed between complete segments costs one byte and zero tokens.
+_RETURN_TOKEN = re.compile(r"\w+|[^\w\s]")
+RETURN_TOKEN_LIMIT = 1024
+
+
+def _return_exposure(records: list[str], selected_note: str | None, limit: int) -> JsonObject:
+    """Pack whole segments in source order and receipt the material that fit."""
+    segments = [] if selected_note is None else [selected_note]
+    used = sum(len(_RETURN_TOKEN.findall(segment)) for segment in segments)
+    if used > limit:
+        raise ValueError("selected_handoff_exceeds_budget")
+    for raw in records:
+        count = len(_RETURN_TOKEN.findall(raw))
+        if used + count > limit:
+            break
+        segments.append(raw)
+        used += count
+
+    exposed: list[JsonObject] = []
+    event_segments = segments if selected_note is None else segments[1:]
+    for raw in event_segments:
+        event_id, kind, submission = walk.submission_in(json.loads(raw))
+        original = raw.encode("utf-8")
+        exposed.append({
+            "event_id": event_id, "kind": kind, "submission_id": submission,
+            "source_sha256": hashlib.sha256(original).hexdigest(), "source_bytes": len(original),
+        })
+    payload = "\n".join(segments)
+    return {
+        "token_limit": limit,
+        "tokens_exposed": len(_RETURN_TOKEN.findall(payload)),
+        "utf8_bytes_exposed": len(payload.encode("utf-8")),
+        "private_handoff_exposed": selected_note is not None,
+        "private_handoff_tokens": len(_RETURN_TOKEN.findall(selected_note or "")),
+        "events_exposed": exposed,
+        "events_omitted": len(records) - len(exposed),
+    }
+
+
 def _require(condition: bool, code: str) -> None:
     if not condition:
         raise ValueError(code)
@@ -163,7 +219,7 @@ def run_walkthrough(
             "owner": RETURNING,
             "stored_in_room": False,
             "sentinel": private_sentinel,
-            "note": "Private working reminder kept strictly outside shared room history.",
+            "note": "On return, inspect the unfinished archive plan and read any earlier objection before choosing.",
         })
 
         # Initialize room on loopback with returning, peer, unrelated, and revoked principals.
@@ -558,21 +614,22 @@ def run_walkthrough(
         _require(not (parent_tokens & fork_tokens), "fork_inherited_parent_token")
         _require(not ({str(c["principal"]) for c in parent_creds} & {str(c["principal"]) for c in fork_creds}), "fork_inherited_parent_principal")
 
-        # Measure observable history byte budget with vs without participant-selected handoff continuity_note.
+        # Preserve the same authorized source spans in both private return inputs.
         records_raw = [str(r) for r in snapshot["records"]]
-        bytes_with_handoff = sum(len(r.encode("utf-8")) for r in records_raw)
-        records_without_note: list[str] = []
-        for r in records_raw:
-            ev = json.loads(r)
-            if isinstance(ev.get("body"), dict) and isinstance(ev["body"].get("artifact_revision"), dict):
-                ev["body"]["artifact_revision"].pop("continuity_note", None)
-            records_without_note.append(json.dumps(ev, separators=(",", ":")))
-        bytes_without_handoff = sum(len(r.encode("utf-8")) for r in records_without_note)
+        bytes_with_handoff, bytes_without_handoff = _handoff_sizes(records_raw)
+        selected_note = json.loads(private_note_path.read_bytes())["note"]
+        with_private = _return_exposure(records_raw, selected_note, RETURN_TOKEN_LIMIT)
+        without_private = _return_exposure(records_raw, None, RETURN_TOKEN_LIMIT)
+        _require(with_private["events_omitted"] == without_private["events_omitted"] == 0,
+                 "return_budget_dropped_fixture_source")
+        _require(with_private["events_exposed"] == without_private["events_exposed"],
+                 "return_comparison_changed_history")
+
 
         # Verify sentinel leak scan across room state, archive exports, fork state, runtime DB, and unrelated view.
         forbidden_leaks = _scan_files_for_forbidden(
             [room_state, export_dir, fork_state, runtime_dir, unrelated_view],
-            [private_sentinel],
+            [private_sentinel, selected_note],
         )
         _require(len(forbidden_leaks) == 0, "private_sentinel_leaked")
 
@@ -609,6 +666,13 @@ def run_walkthrough(
                     "bytes_with_participant_handoff": bytes_with_handoff,
                     "bytes_without_participant_handoff": bytes_without_handoff,
                     "handoff_byte_delta": bytes_with_handoff - bytes_without_handoff,
+                    "matched_private_return_inputs": {
+                        "tokenizer": "unicode_word_runs_and_single_nonspace_punctuation",
+                        "history_order": "saved_snapshot_order",
+                        "selection": "participant_fixture_selects_note_field_only",
+                        "with_private_handoff": with_private,
+                        "without_private_handoff": without_private,
+                    },
                 },
                 "explicit_disclosure": {
                     "shared_continuity_note_audience": "members",
@@ -699,7 +763,7 @@ def run_walkthrough(
 
         report_json = json.dumps(report, indent=2) + "\n"
         # Final leak scan on the public report itself (sentinel + all tokens).
-        all_secrets = [private_sentinel, *parent_tokens, *fork_tokens, *runtime_secrets]
+        all_secrets = [private_sentinel, selected_note, *parent_tokens, *fork_tokens, *runtime_secrets]
         for secret in all_secrets:
             _require(secret not in report_json, "secret_leaked_into_public_report")
         (output / "report.json").write_text(report_json, encoding="utf-8")

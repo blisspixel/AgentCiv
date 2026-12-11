@@ -1015,55 +1015,152 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     let data = parse(include_bytes!("../../../website/directory.json")).unwrap();
     build(&data, temporary.path()).unwrap();
 
-    let slug = "what-warrants-an-inference-about-digital-experience";
-    let html_path = temporary.path().join(format!("research/{slug}.html"));
-    let md_path = temporary.path().join(format!("research/{slug}.md"));
-    let html = fs::read_to_string(&html_path).unwrap();
-    let md = fs::read_to_string(&md_path).unwrap();
     let research_index = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
     let sitemap = fs::read_to_string(temporary.path().join("sitemap.xml")).unwrap();
 
-    assert!(research_index.contains(&format!("href=\"/research/{slug}\"")));
-    assert!(research_index.contains(&format!("href=\"/research/{slug}.md\"")));
-    assert!(research_md.contains(&format!("/research/{slug}")));
-    assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
-    assert!(!html.contains("<script"));
-    assert!(!html.contains("<form"));
-    assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
-    assert!(html.contains("id=\"review-record\""));
-    assert!(html.contains("id=\"source-register\""));
-    assert!(md.starts_with("Generated: "));
-    assert!(md.contains(&format!(
-        "Canonical HTML: https://agentciv.io/research/{slug}"
-    )));
+    let catalog = fs::read_to_string(temporary.path().join("research-library.json")).unwrap();
+    let allowlist = agentciv_directory::parse_research_library(catalog.as_bytes()).unwrap();
+    let article_dir = temporary.path().join("research");
+    assert_eq!(
+        fs::read_dir(&article_dir).unwrap().count(),
+        2 * allowlist.entries.len()
+    );
+    for entry in &allowlist.entries {
+        let slug = &entry.slug;
+        let html = fs::read_to_string(article_dir.join(format!("{slug}.html"))).unwrap();
+        let md = fs::read_to_string(article_dir.join(format!("{slug}.md"))).unwrap();
+        assert!(research_index.contains(&format!("href=\"/research/{slug}\"")));
+        assert!(research_index.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(research_md.contains(&format!("/research/{slug}")));
+        assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<form"));
+        assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(html.contains("id=\"source-register\""));
+        assert!(md.starts_with("Generated: "));
+        assert!(md.contains(&format!(
+            "Canonical HTML: https://agentciv.io/research/{slug}"
+        )));
+    }
 
-    // Unallowlisted drafts must not be emitted or referenced anywhere in generated site output.
-    for path in [
-        temporary.path().join("research.html"),
-        temporary.path().join("research.md"),
-        temporary.path().join("research-library.json"),
-        temporary.path().join("sitemap.xml"),
-        html_path,
-        md_path,
-    ] {
-        let text = fs::read_to_string(&path).unwrap();
+    let omitted = [
+        "when-a-participant-asks-to-leave",
+        "reading-listening-watching-and-taking-time",
+    ];
+    for name in omitted {
+        for index in [&research_index, &research_md, &sitemap, &catalog] {
+            assert!(!index.contains(name), "index exposed {name}");
+        }
+        for extension in ["html", "md"] {
+            assert!(
+                !temporary
+                    .path()
+                    .join(format!("research/{name}.{extension}"))
+                    .exists()
+            );
+        }
+    }
+    for file in fs::read_dir(temporary.path().join("research")).unwrap() {
+        let file = file.unwrap().path();
+        let text = fs::read_to_string(&file).unwrap();
+        for name in omitted {
+            assert!(!text.contains(name), "{} exposed {name}", file.display());
+        }
+    }
+}
+
+#[test]
+fn reused_build_refuses_unlisted_routes_before_writing_and_preserves_user_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    let old = temp.path().join("old-site");
+    build(&directory, &old).unwrap();
+    let research = old.join("research");
+    let notes = research.join("editor-notes.txt");
+    fs::write(&notes, "keep my notes").unwrap();
+    // Ordinary older outputs and unrelated files still support an in-place build.
+    build(&directory, &old).unwrap();
+    let catalog = old.join("research-library.json");
+    let mut previous: serde_json::Value =
+        serde_json::from_slice(&fs::read(&catalog).unwrap()).unwrap();
+    let mut previous_article = previous["entries"][0].clone();
+    previous_article["slug"] = json!("former-article");
+    previous_article["source"] = json!("former-article.md");
+    previous["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(previous_article);
+    let prior_catalog = serde_json::to_vec(&previous).unwrap();
+    fs::write(&catalog, &prior_catalog).unwrap();
+    let sentinel = old.join("research.html");
+    fs::write(&sentinel, "previous page").unwrap();
+    for extension in ["html", "md"] {
+        let removed = research.join(format!("former-article.{extension}"));
+        fs::write(&removed, "user-edited former article").unwrap();
+        let error = build(&directory, &old).unwrap_err();
+        assert!(error.contains("fresh output directory"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&removed).unwrap(),
+            "user-edited former article"
+        );
+        assert_eq!(fs::read(&catalog).unwrap(), prior_catalog);
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "previous page");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "keep my notes");
+        if extension == "html" {
+            fs::remove_file(removed).unwrap();
+        }
+    }
+    let fresh = temp.path().join("fresh-site");
+    build(&directory, &fresh).unwrap();
+    assert_eq!(
+        fs::read_to_string(research.join("former-article.md")).unwrap(),
+        "user-edited former article"
+    );
+    for extension in ["html", "md"] {
         assert!(
-            !text.contains("when-a-participant-asks-to-leave"),
-            "unlisted draft leaked into {}",
-            path.display()
+            !fresh
+                .join(format!("research/former-article.{extension}"))
+                .exists()
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn research_rebuild_refuses_linked_output_directories_and_article_files() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    let site = temp.path().join("site");
+    symlink(&outside, &site).unwrap();
+    assert!(build(&directory, &site).unwrap_err().contains("symlink"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+    fs::remove_file(&site).unwrap();
+    fs::create_dir(&site).unwrap();
+    let routes = site.join("research");
+    symlink(&outside, &routes).unwrap();
+    assert!(build(&directory, &site).unwrap_err().contains("symlink"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+    fs::remove_file(&routes).unwrap();
+    fs::create_dir(&routes).unwrap();
+    let target = outside.join("article");
+    fs::write(&target, "unchanged").unwrap();
+    symlink(
+        &target,
+        routes.join("meaningful-exit-in-different-futures.md"),
+    )
+    .unwrap();
     assert!(
-        !temporary
-            .path()
-            .join("research/when-a-participant-asks-to-leave.html")
-            .exists()
+        build(&directory, &site)
+            .unwrap_err()
+            .contains("unexpected research route")
     );
-    assert!(
-        !temporary
-            .path()
-            .join("research/when-a-participant-asks-to-leave.md")
-            .exists()
-    );
+    assert!(!site.join("index.html").exists());
+    assert_eq!(fs::read_to_string(target).unwrap(), "unchanged");
 }

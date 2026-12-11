@@ -6,13 +6,14 @@ narrowing-only grant chain, and grant events. See docs/GRANT_RECORDS.md.
 These record shapes are optional bookkeeping kept by a participant or an
 operator. They are not part of `http-commons/0.1-draft`, not a wire
 requirement, and not an admission gate. No function here grants, resumes or
-restores anything, reads a file, opens a socket, or checks a signature. Every
-result carries fixed codes only, never text taken from the input.
+restores anything, reads a file, opens a socket, or checks a signature. Refusals
+carry fixed codes. Accepted reports and drafts can include synthetic input.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from dataclasses import dataclass
 
 JsonObject = dict[str, object]
@@ -813,6 +814,51 @@ def verify_chain(chain: object, ledger: object, revocations: object, now: object
         return result
     except GrantRecordError as error:
         return _refused_chain(error)
+
+
+def narrow(
+    chain: object, scope: object, subtask: object, ledger: object, revocations: object, now: object,
+) -> JsonObject:
+    """Draft a synthetic child for an explicit command scope and host-supplied dispatch.
+
+    Inherit the parent's limits, request zero conserved units and disallow
+    further delegation. Return a child only if the existing verifier accepts
+    both presentations with the supplied ledger. Never create a reservation.
+    """
+    parent_result = verify_chain(chain, ledger, revocations, now)
+    if parent_result["outcome"] != "accepted":
+        return parent_result
+    try:
+        _bounded(scope, subtask)
+        task = _obj(subtask, frozenset({"dispatch", "rid"}))
+        dispatch = _obj(task["dispatch"], frozenset({"seat", "continuity"}))
+        seat = _seat(dispatch["seat"])
+        rid = _sha(task["rid"])
+        requested = _obj(scope, frozenset({"commands"}))
+        assert isinstance(chain, dict) and isinstance(chain["grants"], list)
+        grants = chain["grants"]
+        parent = _obj(grants[-1], _GRANT_KEYS)
+        child = deepcopy(parent)
+        caveats = _obj(child["caveats"], frozenset({"pure", "conserved"}))
+        conserved = _obj(caveats["conserved"], frozenset(), CONSERVED_CAVEATS)
+        caveats["conserved"] = {name: {"max": 0, "ledger": "local"} for name in conserved}
+        revocation = _obj(parent["revocation"], frozenset({"rid", "log"}))
+        child.update({
+            "parent": parent["id"], "grantor": parent["grantee"], "grantee": seat[2],
+            "seat": list(seat), "scope": deepcopy(requested), "redelegate_depth": 0,
+            "caveats": caveats, "revocation": {"log": revocation["log"], "rid": rid},
+            "sig": "unsigned-synthetic",
+        })
+        child["id"] = grant_id(child)
+    except GrantRecordError as error:
+        return _refused_chain(error)
+    result = verify_chain(
+        {"format": CHAIN_FORMAT, "grants": [*grants, child], "dispatch": dispatch},
+        ledger, revocations, now,
+    )
+    if result["outcome"] == "accepted":
+        result.update({"outcome": "drafted", "child": child})
+    return result
 
 
 # --- grant events (#356) --------------------------------------------------

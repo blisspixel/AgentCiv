@@ -75,7 +75,7 @@ class DerivationTests(unittest.TestCase):
                     measured = ct.measured_gain(rule, k, seed=SEED, issuance=issuance)
                     self.assertAlmostEqual(measured, closed, places=9, msg=f"{rule} {issuance} {k}")
 
-    def test_lineage_scoped_rules_gain_nothing_under_per_lineage_issuance(self) -> None:
+    def test_lineage_scoped_rules_at_default_noise_and_per_lineage_issuance(self) -> None:
         for rule in ct.RULES:
             gains = [ct.sybil_gain(rule, k) for k in ct.K_VALUES]
             if rule in ct.LINEAGE_SCOPED_RULES:
@@ -94,6 +94,15 @@ class DerivationTests(unittest.TestCase):
         self.assertAlmostEqual(ct.veto_probability("consent_per_lineage", 2, 0.1), 0.01)
         self.assertAlmostEqual(ct.veto_probability("consent_per_lineage", 3, 0.1), 0.028)
         self.assertEqual(ct.veto_probability("consent_per_lineage", 8, 1.0), 1.0)
+
+    def test_rare_any_instance_objections_retain_nonzero_gain(self) -> None:
+        rule = "consent_any_instance"
+        self.assertAlmostEqual(ct.sybil_gain(rule, 3, p=1e-20), 3.0)
+        self.assertEqual(ct.veto_probability(rule, 3, 1.0), 1.0)
+
+    def test_lineage_majority_can_amplify_frequent_objection(self) -> None:
+        self.assertAlmostEqual(ct.veto_probability("consent_per_lineage", 3, 0.8), 0.896)
+        self.assertAlmostEqual(ct.sybil_gain("consent_per_lineage", 3, p=0.8), 1.12)
 
     def test_fixture_derivations(self) -> None:
         derivations = load()["derivations"]
@@ -407,6 +416,23 @@ class MinoritySurvivalTests(unittest.TestCase):
                 self.assertEqual(members[0].choice, ct.KEEP)
                 self.assertAlmostEqual(sum(ballot.credits for ballot in members), 1600.0)
         self.assertEqual(sizes, set(range(ct.MIN_LINEAGES, ct.MAX_LINEAGES + 1)))
+
+    def test_divided_arms_keep_rosters_panels_and_shared_copies_paired(self) -> None:
+        def panels(k: int) -> list[tuple[tuple[str, ...], int, dict[str, str]]]:
+            rng = random.Random(SEED)
+            samples = []
+            for _ in range(12):
+                electorate = ct.synthetic_electorate(
+                    rng, k=k, copier="majority", preferences="divided", issuance="per_lineage",
+                    consent=False, budget=1600.0, majority_intensity=0.0625, divergence=0.5,
+                )
+                roster = tuple(sorted({b.lineage_id for b in electorate.ballots}))
+                samples.append((roster, rng.getrandbits(62), {b.instance_id: b.choice for b in electorate.ballots}))
+            return samples
+
+        for small, large in zip(panels(2), panels(8), strict=True):
+            self.assertEqual(small[:2], large[:2])
+            self.assertTrue(small[2].items() <= large[2].items())
 
     def test_copying_buys_a_per_instance_majority(self) -> None:
         self.assertEqual(self.share("per_instance_majority", 1, "minority"), 0.0)

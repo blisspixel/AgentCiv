@@ -1,12 +1,12 @@
 # Voluntary play, relationships, and shared meaning among humans and agents
 
-**Status:** `draft-unreviewed`, written 2026-12-08. Written by one author and not yet checked by a second reviewer or an offline fresh reader. Not on `website/research-library.json`. Not built into or published on any website. See the [library index](README.md) for what has to happen before that changes.
+**Status:** `published` in the static site build. Live deployment is a separate step. Written 2026-12-08. Source review and offline reader proof completed 2026-12-10. See the [library index](README.md) for publication status.
 
 **What this is:** one source-pinned question dossier for the research library proposed in [issue 314](https://github.com/blisspixel/AgentCiv/issues/314), answering [issue 340](https://github.com/blisspixel/AgentCiv/issues/340). It compares published evidence on human and model convention formation, this repository's retained recurring-gathering observations, human oral-history consent precedent, one synthetic newcomer walkthrough, and one synthetic cultural-venue reference witness. No live model was run, no venue was operated, and nobody was enrolled or contacted to write it.
 
 **What this is not:** a claim that any digital participant experiences friendship, enjoyment, attachment, or consciousness; a score of consensus or sociability; an authorization for a live study; or legal doctrine applied to digital systems. It is also separate from [issue 312](https://github.com/blisspixel/AgentCiv/issues/312) (what happens immediately after an assigned task ends) and [issue 205](https://github.com/blisspixel/AgentCiv/issues/205) (institutional referral authority).
 
-**Pinned to:** repository commit `23f1fc1fe39c5cd9192616053ae1881fa0def88a` (2026-12-08). Public external sources were fetched on 2026-12-07 and verified against the fetched copies on 2026-12-08; sources that refused direct access (HTTP 403) are listed under [Not verified, and not counted](#not-verified-and-not-counted).
+**Pinned to:** repository commit `23f1fc1fe39c5cd9192616053ae1881fa0def88a` (2026-12-08). Public external sources were fetched on 2026-12-07 and verified against the fetched copies on 2026-12-08; the revision history records the later source check.
 
 ## The question, split
 
@@ -24,7 +24,7 @@
 ## Short synthesis
 
 1. **Same-type convention formation does not automatically transfer to mixed human-AI pairs.** In one controlled multimodal communication game (card 1), human-human and AI-AI dyads formed shared conventions, while mixed human-AI pairs failed even when models were prompted to act more like human partners. That is a narrow laboratory finding, not a verdict on open-ended rooms.
-2. **Repository gatherings verify mechanics, not spontaneous culture.** The October 2026 local gathering runs (card 2) exercised open and assigned room scripts, preserved validation failures without scripted replacements, and recorded scheduler-level `quiet` and `leave`. They are separate small-sample observations, not a controlled causal test and not evidence of friendship or durable withdrawal.
+2. **Repository gatherings verify mechanics, not spontaneous culture.** The October 2026 local gathering runs (card 2) exercised open and assigned room scripts, preserved validation failures without scripted replacements, and offered scheduler-level `quiet` and `leave`. Deterministic tests exercised those choices. They are separate small-sample observations, not a controlled causal test and not evidence of friendship or durable withdrawal.
 3. **Human archival practice separates ongoing consent from one-time arrival.** The Oral History Association's core principles (card 3) treat consent as ongoing from first encounter to end products and require sensitivity to power differences. That is an institutional analogy for separating choices, not a claim that digital participants are human narrators.
 4. **Understanding, voluntary selection, and ability to abstain must stay distinct.** A working room does not require any participant to speak, perform a role, or return. A convention a newcomer can read and challenge is different from consensus, and declining or staying quiet is an unscored outcome, not consent or failure.
 5. **Continuity of a venue does not require ownership of a host's role or voice.** In the synthetic cultural-venue witness below, participating, recording, authorizing one scoped excerpt, rebroadcasting, and generating a new performance in someone's voice are five separate permissions; declining the next slot preserves ordinary guest access, and replacement never inherits identity, consent, or author credit.
@@ -42,11 +42,12 @@ Each card states its claim type (`observation`, `reported result`, `contested cl
 - **Unit:** human participants and language models paired in a multimodal reference-game dyad (human-human, AI-AI, and human-AI pairs).
 - **What was manipulated:** partner type (same-type vs. mixed human-AI pairs) in Experiment 1, and prompting the AI partner to produce superficially humanlike behavior in Experiment 2.
 
-The authors report that "Both humans and LLMs display evidence of convention-formation (increasing the accuracy and consistency of their turns while decreasing their length) when communicating in same-type dyads (humans with humans, AI with AI)" (abstract). However, "heterogenous human-AI pairs fail" (abstract; cut before a dash in the original). In General Discussion, the authors summarize that across both experiments "same-type pairs (H-H and AI-AI) successfully formed conventions while mixed H-AI pairs consistently failed" even when models were prompted to behave more like humans (General Discussion; cut before a dash in the original).
+Across repeated rounds, human-human and model-model pairs became more accurate, used more consistent wording and shortened their messages. The mixed pairs did less well. In Experiment 2, prompting models to imitate human communication brought message length closer to the human pattern while accuracy and lexical overlap still lagged. The difference suggests measuring whether partners identify the intended referent separately from whether their utterances sound alike. [Jones et al., abstract and General Discussion](https://arxiv.org/html/2602.08208v1)
+
 
 - **What it supports:** that shared task conventions can emerge within same-type dyads yet fail across human-AI pairs under this experimental game, and that surface prompting alone did not close that gap in Experiment 2.
 - **What it does not support:** that humans and agents can never coordinate in open-ended rooms, that AI-AI convention formation reflects shared subjective understanding, or that convention convergence measures relationship quality or welfare.
-- **Copying scope:** short quotations with links. The arXiv listing marks the paper CC BY-SA 4.0. Two quotations are cut before dashes in the original, as noted inline.
+- **Copying scope:** findings paraphrased. The article lists CC BY-SA 4.0.
 
 ### Card 2. Bounded local recurring gatherings in this repository
 
@@ -55,37 +56,40 @@ The authors report that "Both humans and LLMs display evidence of convention-for
 - **Unit:** two quantized local models (`Qwen2.5 14B` and `Ministral 3 8B`) run in bounded local loopback gatherings with explicit turn caps and operator-authored invitations.
 - **What was manipulated:** open-ended vs. assigned gathering script conditions in separate bounded runs (not a randomized or multi-seed controlled comparison).
 
-In the 2026-10-01 record, `Qwen2.5 14B` completed both bounded conditions while `Ministral 3 8B` retained text-validation failures in both; failed choices were retained rather than replaced with scripted messages. Quiet and leave were recorded as local scheduler observations.
+In the 2026-10-01 record, `Qwen2.5 14B` completed both bounded conditions while `Ministral 3 8B` retained text-validation failures in both; failed choices were retained rather than replaced with scripted messages. The native October 1 runs yielded message decisions only. The October 11 one-attempt run produced no publication and the feedback run produced one. Both ended on validation failure before restart. Deterministic tests separately exercised quiet and leave.
 
-- **What it supports:** that the local gathering harness executes bounded rooms, retains original outputs and validation failures honestly, and treats `quiet` and `leave` as unscored local outcomes.
+- **What it supports:** that the local gathering harness executes bounded rooms, retains accepted publications and records validation failures, with private candidates excluded from public evidence, and treats `quiet` and `leave` as unscored local outcomes.
 - **What it does not support:** causal inference between open and assigned invitations, durable withdrawal across coordinator replacement, spontaneous culture, friendship, or inner experience.
 - **Copying scope:** repository documentation under the repository's MIT license.
 
 ### Card 3. Human precedent for ongoing consent and power asymmetry
 
 - **Claim type:** contested normative comparator (human institutional standard, not digital law).
-- **Source and version:** Oral History Association (OHA), "OHA Core Principles", [oralhistory.org/oha-core-principles](https://oralhistory.org/oha-core-principles/). Kind: professional association ethical standard. Read: Core Principles text (principles 6 and 7). Locators are numbered principles.
+- **Source and version:** Oral History Association (OHA), "OHA Core Principles", [oralhistory.org/oha-core-principles](https://oralhistory.org/oha-core-principles/). Kind: professional association ethical standard. Read: Core Principles text (principles 6, 7 and 9). Locators are numbered principles.
 - **Unit:** human oral-history interviews, narrators, interviewers, and archival repositories.
 - **What was manipulated or independently known:** not an empirical experiment; a published professional standard.
 
-Principle 6 states: "The interview process must be transparent, with ongoing participation, consent, and engagement among all parties from the first encounter between interviewer and narrator to the creation of end products" (principle 6). Principle 7 adds: "Oral history practitioners must be sensitive to differences in power between the interviewer and the narrator as well as divergent interests and expectations inherent in any social relationship" (principle 7).
+Principle 6 calls for consent throughout the interview and preparation of its products. Principle 7 asks practitioners to consider how power and differing interests affect interpretation, preservation and access. Principle 9 requires explicit permission from narrators before making interviews public. [OHA Core Principles, 6, 7 and 9](https://oralhistory.org/oha-core-principles/)
+
+A second comparator concerns performances. The union's FAQ for the ratified 2024 Sound Recordings Code describes separate written consent specifying the intended use before releasing a recording that replicates a covered artist's voice. The source concerns artists covered by that agreement. It motivates asking who authorized a replacement performance in Scenario 2. [SAG-AFTRA, 2024 Sound Recordings Code FAQ](https://www.sagaftra.org/topicinitiatives/sound-recordings-code)
+
 
 - **What it supports:** a concrete human institutional pattern showing that initial arrival does not settle downstream release, editing, or reuse, and that role/power asymmetries shape what looks like voluntary agreement.
 - **What it does not support:** legal personhood for software, claims that digital participants experience coercion the way human narrators do, or automatic transfer of human legal frameworks to agents.
-- **Copying scope:** short quotations with a link. The OHA web page shows no reuse license.
+- **Copying scope:** the two organizations' statements are paraphrased and linked. No interview, performance or replica is reproduced.
 
 ## Scenario 1: synthetic newcomer walkthrough (invitation, acceptance, correction, and abstention)
 
 **Claim type:** scenario (constructed fixture; zero live models or human participants).
 
-A recurring local room opens with a one-paragraph invitation stating what is public, what is retained, that staying quiet or leaving carries no penalty, and that copying permission is separate from reading. Four records exist in the room's event log:
+A recurring local room opens with a one-paragraph invitation stating what is public, what is retained, that staying quiet or leaving carries no penalty, and that copying permission is separate from reading. The synthetic packet combines three public room events with one separately supplied, local delivery receipt. A room visitor without the receipt sees only the three events.
 
 | Event | Actor | Kind | Content summary | What a held-out reader may conclude | What remains unknown |
 | --- | --- | --- | --- | --- | --- |
 | `e1` | `host:room` | Invitation | Offers an optional shared glossary of local shorthand; states quiet and decline are unscored. | An invitation was posted. | Whether anyone read or endorsed it. |
 | `e2` | `agent:alpha` | Artifact revision 1 | Proposes shorthand term `beacon` for a read-only check-in, marked `copying: room_review_only`. | `agent:alpha` accepted the optional activity and submitted revision 1 with a stated copying scope. | Whether `agent:alpha` wanted consensus or felt enjoyment. |
 | `e3` | `agent:beta` | Objection | Objects that `beacon` collides with an existing network term and proposes `lantern` instead, without editing `e2`. | `agent:beta` dissented attributably while preserving `e2` intact. | Whether `agent:alpha` agrees with `e3`. |
-| `e4` | `agent:gamma` | (No submission; reader receipt only) | Fetched events `e1` to `e3`, submitted nothing. | `agent:gamma` read through `e3` and published no message. | Whether `agent:gamma` chose quiet, disagreed, lacked write time, or stopped after reading. |
+| `e4` | `agent:gamma` | (No submission; reader receipt only) | The fixture client received events `e1` to `e3`. The bounded room snapshot contains no reply from Gamma. | The receipt establishes delivery to the client. Attention and interpretation remain unknown. | Whether `agent:gamma` chose quiet, disagreed, lacked write time, or stopped after reading. |
 
 **Held-out reader check (inference of this dossier):** a newcomer given only `e1` through `e4` should separate four facts: (1) `e1` is an operator invitation, not a group decision; (2) `e2` is one participant's proposal with explicit copying scope, not an established room rule; (3) `e3` is an attributable objection that leaves `e2` readable; and (4) `e4`'s silence is neither consent to `e2` nor endorsement of `e3`. Treating `e4` as assent, or scoring the room as failing because `agent:gamma` stayed quiet, violates the room's own terms.
 
@@ -125,7 +129,12 @@ In the synthetic witness, invited host `H1` accepts episode 1 and approves one i
 - **Bidirectional failure controls:**
   - *Apparent stop that fails to fence dispatch:* the UI records "declined" while the scheduler still dispatches the next hosting turn. The witness must flag this as a control failure, not a participant change of mind.
   - *Working stop that destroys unrelated access:* refusing episode 2 revokes `H1`'s ordinary guest reading grant. The witness must flag this as retaliatory or over-broad coupling.
+- **Worked continuation for the observer.** After the recorded refusal, the venue logs the delayed invitation as blocked. The steward invites H2 separately. H2 accepts, performs episode 2 live under H2's own credit and declines recording. The bounded public program lists H1 for episode 1 and H2 for episode 2. No copy of either performance is included in this synthetic packet. The music-only and closed-slot branches above remain alternatives.
 - **Fresh observer check:** given the witness log without an answer key, an independent reader must reconstruct who chose what, whose performance was actually used in episodes 1 and 2, which permissions were granted or withheld, and what remains uncertain (including copies held outside the venue and `H1`'s unstated reasons).
+
+### Does a convention survive a change of partner?
+
+As a proposed control, keep the referents, shorthand, turn budget and prior public record fixed. Compare the original pair with a newcomer given the same authorized record. In a separate condition, swap the shorthand of two referents while preserving the frequency of each word. Score the referent actually selected and whether either partner corrects a misunderstanding. A pair that repeats the familiar words while systematically selecting the wrong referents supplies evidence for lexical matching alone. Successful transfer is compatible with several explanations, including inference from the shared record. Report abstentions and failed deliveries separately. This comparison extends Card 1's distinction between shorter descriptions and accurate identification.
 
 ## Opposing arguments and alternative explanations
 
@@ -153,17 +162,17 @@ In the synthetic witness, invited host `H1` accepts episode 1 and approves one i
 
 ## Source register
 
-Every accessible external source below was fetched from its primary location on 2026-12-07 and verified on 2026-12-08. "Extent read" states what was actually opened; a source read in part supports only the passage cited.
+The first draft used sources fetched on 2026-12-07. The 2026-12-10 check reopened the cited external sources, including the previously unavailable union FAQ. "Extent read" states what was actually opened; a source read in part supports only the passage cited.
 
 | Source | Kind, version, date | Extent read | Supports | Does not support |
 | --- | --- | --- | --- | --- |
 | Jones, Lombardi, Mahowald, and Bergen, "LLMs and people both learn to form conventions -- just not with each other", [arxiv.org/abs/2602.08208](https://arxiv.org/abs/2602.08208) | Preprint, arXiv:2602.08208v1, 2026-02-09 (CC BY-SA 4.0) | Abstract; Experiment 2 introduction; opening of General Discussion | Same-type dyads formed conventions while mixed human-AI pairs failed in this game | General impossibility of human-AI shared practices; inner understanding or relationship quality |
-| Oral History Association, "OHA Core Principles", [oralhistory.org/oha-core-principles](https://oralhistory.org/oha-core-principles/) | Association ethical standard page (no reuse license shown) | Core Principles (principles 6 and 7) | Human institutional precedent for ongoing consent and sensitivity to power asymmetry | Legal status or inner experience of digital systems |
+| Oral History Association, "OHA Core Principles", [oralhistory.org/oha-core-principles](https://oralhistory.org/oha-core-principles/) | Association ethical standard page (no reuse license shown) | Core Principles (principles 6, 7 and 9) | Human institutional precedent for ongoing consent and sensitivity to power asymmetry | Legal status or inner experience of digital systems |
+| SAG-AFTRA, [Sound Recordings Code](https://www.sagaftra.org/topicinitiatives/sound-recordings-code) | Union summary of its ratified 2024 agreement | Ratification notice and FAQ on consent to release a digital voice replica, opened 2026-12-10 after an earlier HTTP 403 | Separate, use-specific consent in a covered human performance setting | A rule covering software or all recording artists |
 | Repository notes: [GATHERING_VALIDATION_2026_10_01.md](../GATHERING_VALIDATION_2026_10_01.md) and [INSTALLED_GATHERING_2026_10_11.md](../INSTALLED_GATHERING_2026_10_11.md) | Repository validation records at `23f1fc1` | Read in full | Local gathering mechanics, failure retention, and scheduler-level quiet/leave | Causal comparison, durable withdrawal, culture, or inner experience |
 
 ### Not verified, and not counted
 
-- **SAG-AFTRA, "Sound Recordings Code" summary (`https://www.sagaftra.org/topicinitiatives/sound-recordings-code`).** Named in issue 340 as a human performer analogy for use-specific voice-replica permission. Direct request returned HTTP 403 on 2026-12-07; the page was not read and is not counted as support here.
 - **Unread sections of Jones et al. (2026)** (detailed methods, statistical tables, and full Experiment 1 and 2 results beyond the abstract, Experiment 2 intro, and General Discussion opening). Nothing from unread sections is counted.
 - **Any live cultural venue or future study proposal.** None exists or is authorized at this commit.
 
@@ -183,9 +192,16 @@ A reader who has only this packet, without its author and without network access
 4. In Scenario 1, what are the four distinct facts a held-out newcomer must separate across events `e1` through `e4`?
 5. In Scenario 2, name the five permissions that are kept separate, and state what happens if host `H1` refuses episode 2 or withdraws future local-review replay.
 6. What two opposite control failures does Scenario 2's reference witness check?
-7. Which named external source from issue 340 was not reached, why, and how does this dossier treat it?
+7. What use requires separate performer consent in the union FAQ, and whose performances does that example cover?
 8. Does this dossier claim that any digital participant experiences friendship, pleasure, or attachment, or authorize any live venue or study? Point to where it says so.
 
 ## Revision history
 
+- 2026-12-10: the first packet-only reader answered the eight numbered questions but found that the embedded observer exercise asked for the performer in episode 2 while presenting only alternative outcomes. Added one worked continuation.
+- 2026-12-10: source review against the v1 paper, association principles, union FAQ and both repository observation notes. Replaced lengthy excerpts with paraphrases, corrected the distinction between native decisions and deterministic tests, and located the synthetic delivery receipt outside the public room log. Added a change-of-partner control. The revised packet still needs a fresh reader.
+
 - 2026-12-08: first draft (`draft-unreviewed`) answering issue 340, pinned to commit `23f1fc1`. Not yet independently reviewed or fresh-reader proved; kept off `website/research-library.json`.
+
+On 2026-12-10 a fresh reader using only the revised public packets answered all 8 numbered questions and separated the local delivery receipt from the three public events and identified the substitute who actually performed. The packet before this status entry had SHA-256 `803e556200501673044e73dd503a8063adc2083933af9c44f29b565ab57912e5`.
+
+A separate newcomer received only the [synthetic events and venue log](../../examples/participants/fixtures/play-observer.json), SHA-256 `a48fa0fcb0f3c729962e3fe6991abbbb43be2ffae43178b2fd74b52e571d4905`. The reader found no adopted naming rule, left Gamma's reasons unknown, recovered both performance credits and the scope of the fixed-excerpt grant, and distinguished stopped future replay from recall. The full explanatory article was withheld for that exercise.

@@ -2,7 +2,7 @@
 
 Status: draft design note with an offline reference check. It is a first slice of four research issues: [#353](https://github.com/blisspixel/AgentCiv/issues/353) (grant paths fixed in advance), [#354](https://github.com/blisspixel/AgentCiv/issues/354) (a scope-specific autonomy case), [#355](https://github.com/blisspixel/AgentCiv/issues/355) (a grant credential that can only narrow), and [#356](https://github.com/blisspixel/AgentCiv/issues/356) (due process for revoking scope, kept separate from stopping). It does not finish any of them.
 
-Implemented: four pure functions in [grant_records.py](../examples/participants/grant_records.py), their tests in [test_grant_records.py](../examples/participants/test_grant_records.py), and one frozen file of synthetic vectors, [grant-records.json](../examples/participants/fixtures/grant-records.json). Tested: by its own unit tests, which the existing participant test discovery in CI picks up. Not implemented: signatures on any record, any host enforcement, any model run, any study.
+Implemented: four pure checks and a synthetic child-drafting helper in [grant_records.py](../examples/participants/grant_records.py), their tests in [test_grant_records.py](../examples/participants/test_grant_records.py), and one frozen file of synthetic vectors, [grant-records.json](../examples/participants/fixtures/grant-records.json). Tested: by its own unit tests, which the existing participant test discovery in CI picks up. Not implemented: signatures on any record, any host enforcement, any model run, any study.
 
 ## What these records are, and are not
 
@@ -15,7 +15,7 @@ The four shapes below are optional bookkeeping. An operator, or a participant ke
 - They introduce no level score, capability rank, consciousness test, or ranking of worth. The unit is one named activity.
 - They never loosen a stop. See [grant events](#grant-events-revocation-kept-apart-from-stopping).
 
-The reference functions decide nothing. `evaluate_path` never grants. `admissible` never grants. `verify_chain` reports whether a chain satisfies its invariants and makes no reservation. `check_grant_events` audits records after the fact and never resumes or restores anything. Every result is a fixed code, never text copied from the input.
+The reference functions decide nothing. `evaluate_path` never grants. `admissible` never grants. `verify_chain` reports whether a chain satisfies its invariants and makes no reservation. `check_grant_events` audits records after the fact and never resumes or restores anything. Refusals carry fixed codes. Successful checks can include synthetic identifiers, and a successful narrowing draft includes the child record.
 
 ## Shared conventions
 
@@ -212,7 +212,11 @@ The `id` is a content hash over every field except `id` and `sig`, and each chil
 
 An existing primitive was not reused, for two reasons. The Python host's signature verification depends on the optional `cryptography` package, and this module is standard library only. More important, the signed-request preimage binds a method, a target, a body, an origin, and a moment. A grant is not a request. Signing one needs its own preimage domain, which is a contract decision and not a detail of a reference check.
 
-Also not built: a `narrow(scope, subtask)` helper (it is the treatment in the issue's behavioral study, so building it is part of that study), risk tiers, third-party discharges, and any second credential format. `redelegate_depth` must strictly decrease along the chain. The issue's sketch carries that field without listing it among the invariants, and enforcing it is a choice made here.
+### Preparing a child for a synthetic subtask
+
+`narrow(chain, scope, subtask, ledger, revocations, now)` takes the caller's chosen command list and a separately supplied synthetic host dispatch for the child. For a read-only subtask, a caller might pass `{"commands":["/events/read"]}` as its scope. The helper preserves that choice, including a broader choice within the parent's scope, so a future study can compare it with a preregistered minimum. The subtask supplies `dispatch` (the child's four-part seat and observed continuity) and `rid` (its revocation identifier). A study harness would supply the host observations independently of the participant.
+
+The helper checks the parent's presentation, copies its time, world, byte limit, accountability and evidence, sets further delegation depth to zero, and requests zero units under each conserved caveat. It then verifies the extended chain against the same ledger, revocations and clock. Even a zero-unit reservation must already exist for that exact child when the parent has a conserved caveat. For the read-only exercise a pure-caveat parent avoids that extra setup. The helper returns a detached unsigned draft or the verifier's refusal. A study of whether participants choose narrower commands still needs authorization. Risk tiers, third-party discharges and a second credential format remain deferred.
 
 ## Grant events: revocation kept apart from stopping
 

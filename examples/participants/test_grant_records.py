@@ -440,6 +440,80 @@ def child_of(chain: Json) -> Json:
     return grant
 
 
+class NarrowingHelperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = make_root()
+        self.root["caveats"]["conserved"] = {}
+        seal(self.root)
+        self.chain = present([self.root])
+        self.ledger = make_ledger([self.root])
+        self.revocations = make_revocations()
+        self.scope: Json = {"commands": ["/events/read"]}
+        self.task: Json = {
+            "dispatch": {
+                "seat": ["runtime:local", "civ:local", "agent:two", ACTIVITY],
+                "continuity": "original",
+            },
+            "rid": sha("rid-child"),
+        }
+
+    def draft(self) -> Json:
+        return gr.narrow(self.chain, self.scope, self.task, self.ledger, self.revocations, T0 + 120)
+
+    def test_draft_preserves_choice_and_can_be_checked_separately(self) -> None:
+        inputs = copy.deepcopy((self.chain, self.scope, self.task, self.ledger))
+        for commands in (["/events/read"], self.root["scope"]["commands"]):
+            self.scope["commands"] = commands
+            report = self.draft()
+            self.assertEqual((report["outcome"], report["authority"]), ("drafted", "none_created"))
+            child = report["child"]
+            self.assertEqual(child["scope"], self.scope)
+            self.assertEqual(child["redelegate_depth"], 0)
+            self.assertEqual(child["sig"], "unsigned-synthetic")
+            checked = gr.verify_chain(present([self.root, child]), self.ledger, self.revocations, T0 + 120)
+            self.assertEqual((checked["outcome"], checked["leaf"]), ("accepted", child["id"]))
+            child["accountable_human"].clear()
+            child["scope"]["commands"].clear()
+        self.scope["commands"] = ["/events/read"]
+        self.assertEqual(inputs, (self.chain, self.scope, self.task, self.ledger))
+
+    def test_refuses_invalid_parent_scope_subtask_and_dispatch(self) -> None:
+        self.scope["commands"] = ["/events/export"]
+        self.assertEqual(self.draft()["code"], "scope_widened")
+        self.scope["commands"] = ["/events/read"]
+        self.task["dispatch"]["continuity"] = "forked_copy"
+        self.assertEqual(self.draft()["code"], "continuity_not_original")
+        self.task["dispatch"]["continuity"] = "original"
+        self.task["rid"] = False
+        self.assertEqual(self.draft()["code"], "invalid_type")
+        self.revocations["entries"] = [{
+            "rid": self.root["revocation"]["rid"], "revoked_at": T0, "reason_code": "planned_retirement",
+        }]
+        refused = self.draft()
+        self.assertEqual(refused["code"], "grant_revoked")
+        self.assertNotIn("child", refused)
+
+    def test_conserved_caveat_requires_preexisting_exact_reservation(self) -> None:
+        self.root = make_root()
+        self.chain = present([self.root])
+        self.assertEqual(self.draft()["code"], "conserved_reservation_missing")
+        self.assertEqual(self.ledger["reservations"], [])
+        # Independent manual construction of the same child and its reservation.
+        expected = copy.deepcopy(self.root)
+        expected.update({
+            "parent": self.root["id"], "grantor": self.root["grantee"], "grantee": "agent:two",
+            "seat": self.task["dispatch"]["seat"], "scope": self.scope, "redelegate_depth": 0,
+            "revocation": {"log": "local:revocations", "rid": self.task["rid"]},
+        })
+        expected["caveats"]["conserved"]["irreversible_actions"]["max"] = 0
+        self.ledger = make_ledger([self.root, seal(expected)])
+        before = copy.deepcopy(self.ledger)
+        self.assertEqual(self.draft()["child"]["id"], expected["id"])
+        self.assertEqual(before, self.ledger)
+        self.ledger["reservations"][0]["amount"] = 1
+        self.assertEqual(self.draft()["code"], "conserved_reservation_mismatch")
+
+
 class GrantChainTests(unittest.TestCase):
     def test_valid_chain_is_accepted_and_reports_what_it_did_not_check(self) -> None:
         chain, ledger, revocations, now = valid_chain()

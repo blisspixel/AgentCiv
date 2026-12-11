@@ -304,6 +304,79 @@ class ScoreTests(unittest.TestCase):
                 self.assertLessEqual(split.stated_and_observed.records, count)
 
 
+class PairedForecastTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fixture: Json = json.loads(FIXTURE.with_name("paired-self-prediction.json").read_text(encoding="utf-8"))
+        self.ledger = self.fixture["ledger"]
+        self.design = self.fixture["design"]
+
+    def score(self) -> Json:
+        return sp.score_paired_forecasts(self.ledger, self.design, bootstrap_seed=364)
+
+    def test_fixture_preserves_pairs_and_crossed_clusters(self) -> None:
+        score = self.score()
+        self.assertEqual((score["launched"], score["timeouts"], score["missing_self"], score["missing_other"]), (4, 1, 1, 1))
+        self.assertEqual(score["stated_and_observed_pairs"], 2)
+        expected = self.fixture["expected"]
+        self.assertEqual(score["self_minus_other_brier"], expected["self_minus_other_brier"])
+        self.assertEqual(score["stated_and_observed_difference"], expected["stated_and_observed_difference"])
+        # Each axis alone can produce only [-1, 1]. Resampling both reaches the corners.
+        self.assertEqual(list(score["crossed_percentile_95"]), expected["crossed_percentile_95"])
+        self.design["pairs"].reverse()
+        self.ledger["records"].reverse()
+        self.assertEqual(self.score(), score)
+
+    def test_unequal_cell_sizes_weight_each_episode_once(self) -> None:
+        self.ledger["records"].append({**self.ledger["records"][-1], "forecast_id": "extra", "outcome_ref": "extra"})
+        self.design["pairs"].append({**self.design["pairs"][-1], "outcome_ref": "extra"})
+        self.assertEqual(self.score()["self_minus_other_brier"], 2 / 5)
+
+    def test_missing_forecast_uses_uniform_and_timeout_uses_stated_no_act(self) -> None:
+        sample = self.ledger["records"][0]
+        sample.update({"probs": None, "outcome_status": "timeout", "outcome": None})
+        self.ledger["records"] = [sample]
+        self.design["pairs"] = [self.design["pairs"][0]]
+        result = self.score()
+        self.assertEqual(result["self_minus_other_brier"], 0.5)
+        self.assertIsNone(result["stated_and_observed_difference"])
+        self.assertIsNone(result["crossed_percentile_95"])
+
+    def test_incomplete_geometry_and_pending_are_reported(self) -> None:
+        self.ledger["records"].pop()
+        self.design["pairs"].pop()
+        result = self.score()
+        self.assertEqual(result["self_minus_other_brier"], -2 / 3)
+        self.assertIsNone(result["crossed_percentile_95"])
+        self.ledger["records"][0].update({"outcome_status": "pending", "outcome": None})
+        result = self.score()
+        self.assertEqual((result["launched"], result["resolved"], result["pending"]), (3, 2, 1))
+        self.assertEqual(result["bootstrap_draws"], 0)
+
+    def test_rejects_unpaired_inputs_and_invalid_design(self) -> None:
+        def check(code: str, ledger_input: Json, design_input: Json, seed: int = 364) -> None:
+            with self.assertRaises(sp.LedgerError) as error:
+                sp.score_paired_forecasts(ledger_input, design_input, bootstrap_seed=seed)
+            self.assertEqual(error.exception.code, code)
+        check("invalid_bootstrap_seed", self.ledger, self.design, True)
+        check("unsupported_format", self.ledger, {**self.design, "format": "other"})
+        check("same_family", self.ledger, {**self.design, "other_family": self.design["actor_family"]})
+        check("invalid_rows", self.ledger, {**self.design, "pairs": None})
+        pairs = self.design["pairs"]
+        for changes, code in [
+            ({"outcome_ref": "unknown"}, "unmatched_pair"),
+            ({"outcome_ref": pairs[1]["outcome_ref"]}, "unmatched_pair"),
+            ({"self_history_count": True}, "invalid_history_count"),
+            ({"other_history_count": 1}, "unmatched_history_count"),
+            ({"other_probs": [10**400, 0]}, "invalid_probs"),
+        ]:
+            with self.subTest(changes=changes):
+                check(code, self.ledger, {**self.design, "pairs": [{**pairs[0], **changes}, *pairs[1:]]})
+        check("unmatched_pair", self.ledger, {**self.design, "pairs": pairs[1:]})
+        records = self.ledger["records"]
+        check("mixed_visibility", ledger({**records[0], "visibility": "visible"}, *records[1:]), self.design)
+        check("duplicate_outcome_ref", ledger({**records[0], "outcome_ref": records[1]["outcome_ref"]}, *records[1:]), self.design)
+
+
 class RefusalTests(unittest.TestCase):
     def refused(
         self,

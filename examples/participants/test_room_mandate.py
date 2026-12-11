@@ -63,6 +63,26 @@ def spend(sid: str, mdigest: str, **overrides: Any) -> Json:
 
 
 class RoomMandateTests(unittest.TestCase):
+    def test_feasible_bundles_include_repeat_purchases(self) -> None:
+        items = menu()
+        digest = rm.compute_menu_digest(items)
+        for cap in range(1, 11):
+            with self.subTest(cap=cap):
+                # Enumerate quantities of the three in-scope items (prices 2, 4, 3).
+                expected = sum(
+                    0 < 2 * excerpts + 4 * reviews + 3 * notes <= cap
+                    for excerpts in range(cap // 2 + 1)
+                    for reviews in range(cap // 4 + 1)
+                    for notes in range(cap // 3 + 1)
+                )
+                ledger = {
+                    "format": rm.LEDGER_FORMAT, "mandate": mandate(digest, cap=cap),
+                    "menu": items, "spends": [spend(str(i), digest) for i in range(cap // 2)],
+                }
+                report = rm.check_mandate_spends(ledger)
+                self.assertEqual(report["rejected_spends"], [])
+                self.assertEqual(report["feasible_bundles"], expected)
+
     def test_mandate_spends_and_all_rejection_reasons(self) -> None:
         m = menu()
         md = rm.compute_menu_digest(m)
@@ -166,6 +186,50 @@ class RoomMandateTests(unittest.TestCase):
             bcaps = res["branch_caps"]
             assert isinstance(bcaps, list)
             self.assertLessEqual(sum(bcaps), cap)
+
+    def test_fork_after_spending_uses_only_the_verified_balance(self) -> None:
+        items = menu()
+        md = rm.compute_menu_digest(items)
+        when = "2027-01-01T10:00:00Z"
+        for cap in range(2, 15):
+            for purchases in range(cap // 2 + 1):
+                accepted = [spend(str(i), md) for i in range(purchases)]
+                ledger = {
+                    "format": rm.LEDGER_FORMAT, "mandate": mandate(md, cap=cap),
+                    "menu": items, "spends": [*accepted, spend("rejected", md, item="missing")],
+                }
+                original = json.dumps(ledger, sort_keys=True)
+                result: Json = rm.fork_ledger(ledger, 3, when)
+                remaining = cap - 2 * purchases
+                self.assertEqual(result["spent_before_fork"], 2 * purchases)
+                self.assertEqual(result["remaining_at_fork"], remaining)
+                self.assertEqual(result["branch_caps"], [remaining // 3] * 3)
+                self.assertEqual(result["unallocated_remainder"], remaining % 3)
+                self.assertTrue(result["conserved"])
+                self.assertEqual(original, json.dumps(ledger, sort_keys=True))
+
+    def test_fork_snapshot_boundaries(self) -> None:
+        items = menu()
+        md = rm.compute_menu_digest(items)
+        revoke = "2027-01-03T00:00:00Z"
+        ledger: Json = {
+            "format": rm.LEDGER_FORMAT, "menu": items, "spends": [spend("s", md)],
+            "mandate": mandate(md, revoked_at=revoke),
+        }
+        self.assertEqual(rm.fork_ledger(ledger, 2, "2027-01-02T23:59:59Z")["branch_caps"], [2, 2])
+        for field, value, when in [
+            ("revoked_at", revoke, revoke),
+            ("revoked_at", None, "2027-01-06T00:00:00Z"),
+            ("on_fork", "freeze_pending_issuer", "2027-01-02T00:00:00Z"),
+        ]:
+            ledger["mandate"] = mandate(md, **{field: value})
+            result = rm.fork_ledger(ledger, 2, when)
+            self.assertEqual((result["branch_caps"], result["unallocated_remainder"]), ([0, 0], 4))
+        self.assertEqual(rm.fork_ledger(ledger, 2, "2027-01-01T09:59:59Z")["code"], "ledger_extends_past_fork")
+        self.assertEqual(rm.fork_ledger(ledger, 2, "yesterday")["code"], "invalid_timestamp")
+        self.assertEqual(rm.fork_ledger(ledger, 0, revoke)["code"], "invalid_number")
+        ledger["spends"].append(spend("s", md))
+        self.assertEqual(rm.fork_ledger(ledger, 2, revoke)["code"], "duplicate_spend_id")
 
     def test_frozen_fixture_vectors(self) -> None:
         raw: Json = json.loads(FIXTURE.read_text(encoding="utf-8"))

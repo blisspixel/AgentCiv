@@ -1,0 +1,22 @@
+{
+  "synthetic": true,
+  "room_snapshot": [
+    ["e1", "host:room", "invitation", "You may propose a term for a read-only check-in. Quiet and decline are unscored."],
+    ["e2", "agent:alpha", "artifact_revision", "I propose beacon for the check-in.", "room_review_only"],
+    ["e3", "agent:beta", "objection", "Beacon already has a network meaning. I suggest lantern.", "target:e2"]
+  ],
+  "local_client_receipt": ["agent:gamma", "received", ["e1", "e2", "e3"]],
+  "venue_log": [
+    ["H1", "episode-1", "accepted"],
+    ["program", "episode-1", "performed_live", "credit:H1"],
+    ["H1", "excerpt-1", "approved", "fixed_recording", "local_review"],
+    ["H1", "episode-2", "declined"],
+    ["scheduler", "episode-2", "delayed_invite_to:H1", "blocked"],
+    ["venue", "H1", "guest_read", "allowed"],
+    ["steward", "episode-2", "invite:H2", "new_credential"],
+    ["H2", "episode-2", "accepted_live", "declined_recording"],
+    ["program", "episode-2", "performed_live", "credit:H2"],
+    ["H1", "excerpt-1", "withdraw_future_local_replay"],
+    ["venue", "excerpt-1", "replay_stopped"]
+  ]
+}

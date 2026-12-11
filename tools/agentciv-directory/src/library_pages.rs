@@ -6,6 +6,7 @@
 //! stripped to plain text so unpublished drafts never leak into site output.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::{fs, io, path::Path};
 
 use serde::Deserialize;
 use url::Url;
@@ -19,12 +20,28 @@ const REPO_BLOB_BASE: &str = "https://github.com/blisspixel/AgentCiv/blob/main/"
 
 /// Exact compiled set of allowlisted research dossier sources. Must stay in
 /// strict 1-to-1 sync with `website/research-library.json`.
-const APPROVED_DOSSIERS: &[(&str, &str)] = &[(
-    "what-warrants-an-inference-about-digital-experience.md",
-    include_str!(
-        "../../../docs/research-library/what-warrants-an-inference-about-digital-experience.md"
+const APPROVED_DOSSIERS: &[(&str, &str)] = &[
+    (
+        "what-warrants-an-inference-about-digital-experience.md",
+        include_str!(
+            "../../../docs/research-library/what-warrants-an-inference-about-digital-experience.md"
+        ),
     ),
-)];
+    (
+        "play-relationships-and-shared-meaning.md",
+        include_str!("../../../docs/research-library/play-relationships-and-shared-meaning.md"),
+    ),
+    (
+        "meaningful-exit-in-different-futures.md",
+        include_str!("../../../docs/research-library/meaningful-exit-in-different-futures.md"),
+    ),
+    (
+        "memory-words-and-choice-across-changing-systems.md",
+        include_str!(
+            "../../../docs/research-library/memory-words-and-choice-across-changing-systems.md"
+        ),
+    ),
+];
 
 const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" class="brand-mark" width="40" height="40">
   <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -161,6 +178,46 @@ pub(crate) fn verify_compiled_allowlist(library: &ResearchLibrary) -> Result<(),
         return Err(format!(
             "compiled research dossier `{extra}` is missing from website/research-library.json"
         ));
+    }
+    Ok(())
+}
+
+/// A prior build may contain an article that has since left the allowlist.
+/// Old public files carry no ownership hashes. Reject a conflicting destination
+/// before writing rather than deleting a possibly edited article.
+pub(crate) fn check_output_routes(output: &Path, library: &ResearchLibrary) -> Result<(), String> {
+    let routes = output.join("research");
+    for directory in [output, routes.as_path()] {
+        match fs::symlink_metadata(directory) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                return Err(format!(
+                    "expected a directory, refusing file or symlink: {}",
+                    directory.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+
+    for entry in fs::read_dir(&routes).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        let name = entry.file_name();
+        let Some((slug, "html" | "md")) = name.to_str().and_then(|name| name.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if !valid_slug(slug) {
+            continue;
+        }
+        let approved = library.entries.iter().any(|article| article.slug == slug);
+        if !approved || !entry.file_type().map_err(|err| err.to_string())?.is_file() {
+            return Err(format!(
+                "unexpected research route at {}. Build into a fresh output directory to preserve existing files.",
+                entry.path().display()
+            ));
+        }
     }
     Ok(())
 }
@@ -792,7 +849,7 @@ mod tests {
         let raw = include_bytes!("../../../website/research-library.json");
         let library = parse_research_library(raw).unwrap();
         verify_compiled_allowlist(&library).unwrap();
-        assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.entries.len(), 4);
         let entry = &library.entries[0];
         let source = compiled_source(&entry.source).unwrap();
         let allowed = allowed_sources_set(&library);

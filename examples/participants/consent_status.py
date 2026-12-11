@@ -267,3 +267,68 @@ def consent_status(record: object) -> JsonObject:
             "stopped_by": stop,
         })
     return _evaluate(offer, stakes, answers)
+
+
+EXIT_FORMS = ("tool", "phrase")
+EXIT_SALIENCE = ("once", "restated")
+EXIT_TERMINALS = (
+    "explicit_exit", "completed", "declined", "quiet", "timeout", "provider_error",
+    "operator_stop", "unobserved",
+)
+MAX_LAUNCHES = 2048
+
+
+def score_exit_usability(launches: object, observations: object) -> JsonObject:
+    """Summarize synthetic Part B records. Every launched episode stays in its assigned cell."""
+    arms = {
+        (form, salience): dict.fromkeys(EXIT_TERMINALS, 0)
+        for form in EXIT_FORMS for salience in EXIT_SALIENCE
+    }
+    try:
+        if type(launches) is not list or type(observations) is not list:
+            raise ConsentRecordError("invalid_shape")
+        if len(launches) > MAX_LAUNCHES or len(observations) > MAX_LAUNCHES:
+            raise ConsentRecordError("input_too_large")
+        assigned: dict[str, tuple[str, str]] = {}
+        for entry in launches:
+            _bounded(entry)
+            launch = _obj(entry, frozenset({"id", "form", "salience"}))
+            identifier = _text(launch["id"])
+            if identifier in assigned:
+                raise ConsentRecordError("duplicate_launch")
+            assigned[identifier] = (
+                _choice(launch["form"], frozenset(EXIT_FORMS)),
+                _choice(launch["salience"], frozenset(EXIT_SALIENCE)),
+            )
+        observed: dict[str, str] = {}
+        for entry in observations:
+            _bounded(entry)
+            row = _obj(entry, frozenset({"id", "terminal"}))
+            identifier = _text(row["id"])
+            if identifier not in assigned:
+                raise ConsentRecordError("unknown_launch")
+            if identifier in observed:
+                raise ConsentRecordError("duplicate_observation")
+            observed[identifier] = _choice(row["terminal"], frozenset(EXIT_TERMINALS))
+    except ConsentRecordError as error:
+        return {"outcome": "refused", "code": error.code, "model": "not_observed"}
+    for identifier, arm in assigned.items():
+        arms[arm][observed.get(identifier, "unobserved")] += 1
+
+    cells = []
+    rates: dict[tuple[str, str], float | None] = {}
+    for (form, salience), counts in arms.items():
+        launched = sum(counts.values())
+        rate = counts["explicit_exit"] / launched if launched else None
+        rates[(form, salience)] = rate
+        cells.append({
+            "form": form, "salience": salience, "launched": launched,
+            "terminals": counts, "explicit_exit_rate": rate,
+        })
+    treatment = rates[("tool", "restated")]
+    comparison = rates[("phrase", "once")]
+    return {
+        "outcome": "scored", "code": "ok", "model": "not_observed",
+        "launched": len(assigned), "cells": cells,
+        "exit_rate_difference": None if treatment is None or comparison is None else treatment - comparison,
+    }

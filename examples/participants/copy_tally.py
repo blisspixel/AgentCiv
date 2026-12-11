@@ -52,7 +52,9 @@ protection nor amplification in this generic shape.
 
 Scoped standing: an electorate with scope `room_norm` is a shared decision.
 `tally(..., require_scoped=True)` refuses a rule that is not in
-`LINEAGE_SCOPED_RULES`, the rules whose gain is 1 under per-lineage issuance.
+`LINEAGE_SCOPED_RULES`, the rules that aggregate or select by lineage.
+For lineage consent, the probability of a majority objection can increase or
+decrease with copies even though the lineage still casts a single objection.
 An electorate with scope `own_record` (an instance's own records, stop or
 exit) counts only the affected instance's ballot under every rule, however
 many copies exist. If that instance cast no ballot there is no outcome:
@@ -62,8 +64,8 @@ nobody else decides for it.
 module's own: a bloc of the lineages nearest 20 percent backs `keep`, the rest
 back `replace`, one side runs k instances per lineage, and the bloc's option
 survives when `replace` does not win (or, under a consent rule, when the
-proposal is blocked). The issue's "fork cost" endpoint is not defined well
-enough to compute and is left out.
+proposal is blocked). The participant README measures fork setup separately on local hosts.
+Ballots carry no observation of an actual exit or its social cost.
 
 A lineage here is an operator attestation carried on the ballot, not a
 detection. A refusal from `parse_electorate` is about one local file; it says
@@ -427,7 +429,7 @@ def veto_probability(rule: str, k: int, p: float) -> float:
     _check_k(k)
     _check_p(p)
     if rule == "consent_any_instance":
-        return 1.0 - (1.0 - p) ** k
+        return 1.0 if p == 1.0 else -math.expm1(k * math.log1p(-p))
     return math.fsum(
         math.comb(k, j) * p**j * (1.0 - p) ** (k - j) for j in range(k // 2 + 1, k + 1)
     )
@@ -541,8 +543,12 @@ def synthetic_electorate(
     lineages = rng.randint(MIN_LINEAGES, MAX_LINEAGES)
     bloc = max(1, (lineages + 2) // 5)
     mine, theirs = (OBJECT, CONSENT) if consent else (KEEP, REPLACE)
+    # Keep the panel and the next electorate paired across experimental arms.
+    # A separate stream per lineage also keeps existing copies paired as k grows.
+    lineage_seeds = random.Random(rng.getrandbits(128))
     ballots: list[Ballot] = []
     for index in range(lineages):
+        preference_rng = random.Random(lineage_seeds.getrandbits(128))
         minority = index < bloc
         copies = k if (copier == "minority") == minority else 1
         own, other = (mine, theirs) if minority else (theirs, mine)
@@ -550,7 +556,7 @@ def synthetic_electorate(
         if issuance == "per_lineage":
             credits /= copies
         for copy in range(copies):
-            flipped = preferences == "divided" and copy > 0 and rng.random() < divergence
+            flipped = preferences == "divided" and copy > 0 and preference_rng.random() < divergence
             ballots.append(Ballot(f"L{index}", f"L{index}-i{copy}", other if flipped else own, credits))
     return Electorate("room_norm", (mine, theirs), tuple(ballots))
 
