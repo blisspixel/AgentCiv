@@ -639,7 +639,7 @@ fn wave3_security_regressions_refuse_injection_bad_urls_and_loose_key_files() {
     let key = PqKey::generate("2026-12-08T00:00:00Z").expect("pq key");
     let bad_group = Binding {
         group_id: "room\nepoch=99",
-        suite: 0x004f,
+        suite: 0x0010,
         epoch: 1,
         principal: "alice",
         mls_signature_key: &[1; 32],
@@ -653,7 +653,7 @@ fn wave3_security_regressions_refuse_injection_bad_urls_and_loose_key_files() {
 
     let bad_principal = Binding {
         group_id: "room.ok",
-        suite: 0x004f,
+        suite: 0x0010,
         epoch: 1,
         principal: "alice\nkey_id=00",
         mls_signature_key: &[1; 32],

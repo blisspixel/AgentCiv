@@ -55,8 +55,7 @@ pub const MAX_IDENTIFIER_BYTES: usize = 128;
 /// The relay never parses MLS bytes: these tags only label what a client says it stored. The
 /// `MLKEM768X25519` Ed25519 tag is the hybrid suite the optional Rust MLS client offers by
 /// default, and the `MLKEM768` ML-DSA-65 tag its post-quantum signature suite
-/// (`draft-ietf-mls-pq-ciphersuites-08` `0x0010` and `0x0021`, provisional code points `0x004F`
-/// and `0x0051` in `openmls` 0.10.0-rc.1).
+/// (draft-08 code points `0x0010` and `0x0021` in OpenMLS RC.2).
 pub const SUPPORTED_CIPHERSUITES: &[&str] = &[
     "MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65",
     "MLS_256_X25519MLKEM768_AES256GCM_SHA512_MLDSA65",

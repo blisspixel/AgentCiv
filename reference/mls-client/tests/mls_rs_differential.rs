@@ -5,7 +5,7 @@
 //!
 //! Scope honesty: this verifies RFC 9420 classical suite `0x0001` wire parity between two
 //! independent Rust MLS implementations in local tests. It does NOT cover the provisional
-//! post-quantum suites (`0x004F` and `0x0051`) and is not an external deployment result.
+//! post-quantum suites (`0x0010` and `0x0021`) and is not an external deployment result.
 
 use agentciv_mls_client::{Incoming, Member, Suite};
 use mls_rs::client_builder::MlsConfig;

@@ -455,17 +455,17 @@ fn error_codes_and_display_are_stable() {
             "malformed_message: m",
         ),
         (
-            ClientError::UnsupportedCiphersuite(0x10),
+            ClientError::UnsupportedCiphersuite(0xff),
             "unsupported_ciphersuite",
-            "unsupported_ciphersuite: 0x0010",
+            "unsupported_ciphersuite: 0x00ff",
         ),
         (
             ClientError::CiphersuiteMismatch {
-                group: 0x004f,
+                group: 0x0010,
                 key_package: 0x0001,
             },
             "ciphersuite_mismatch",
-            "ciphersuite_mismatch: group 0x004f, key package 0x0001",
+            "ciphersuite_mismatch: group 0x0010, key package 0x0001",
         ),
         (
             ClientError::InvalidKeyPackage("k".into()),

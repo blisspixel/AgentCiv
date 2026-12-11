@@ -178,7 +178,7 @@ pub struct Binding<'a> {
     pub suite: u16,
     pub epoch: u64,
     pub principal: &'a str,
-    /// The sender's MLS leaf signature key (Ed25519, or ML-DSA-65 under `0x0051`).
+    /// The sender's MLS leaf signature key (Ed25519, or ML-DSA-65 under `0x0021`).
     pub mls_signature_key: &'a [u8],
     /// Exported from the epoch's key schedule with [`EXPORTER_LABEL`]; secret to members.
     pub exported: &'a [u8],
@@ -345,7 +345,7 @@ mod tests {
     fn binding<'a>(exported: &'a [u8], signature_key: &'a [u8]) -> Binding<'a> {
         Binding {
             group_id: "room-1",
-            suite: 0x004f,
+            suite: 0x0010,
             epoch: 3,
             principal: "alice",
             mls_signature_key: signature_key,

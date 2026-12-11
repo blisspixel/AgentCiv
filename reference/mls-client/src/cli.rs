@@ -147,12 +147,10 @@ Ciphersuites (--suite, default hybrid; a group uses one, fixed at create-group):
              post-quantum, but neither KEM nor signature is hybrid. Large: about 8
              members fit, and each message carries a 3,309-byte signature.
   classical  RFC 9420 0x0001: X25519, AES-128-GCM, SHA-256, Ed25519.
-  The two post-quantum suites use openmls 0.10.0-rc.1's provisional code points
-  (0x004f and 0x0051, not the 0x0010 and 0x0021 that draft-ietf-mls-pq-ciphersuites-08
-  requests and IANA has not yet assigned):
-  they interoperate with nothing else yet and will change. KeyPackages and state
-  made by the client on openmls 0.9.2 are refused (key_package_incompatible,
-  state_incompatible): make a new state directory and join again.
+  The two post-quantum suites use the draft-08 code points (0x0010 and 0x0021).
+  These await IANA assignment. RC.1 and 0.9.2 post-quantum KeyPackages and
+  prior engine state are refused (key_package_incompatible, state_incompatible).
+  Use a fresh state directory and group ID. Each peer must be added again.
   A member can only be added from a KeyPackage of the group's suite.
 
 Post-quantum member authentication (--pq-auth, default required):
@@ -250,7 +248,7 @@ fn failure(error: &Failure) -> Output {
             json!({"outcome": "failed", "code": error.code(), "mls_engine": MLS_ENGINE,
                 "state_changed": false,
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
-                    and be added again; this build cannot read the earlier group"})
+                    and ask to be added to a fresh group with a new group ID"})
         }
         Failure::Store(
             store @ (StoreError::Rollback
