@@ -1,15 +1,15 @@
 # Publication and research practice
 
 A public submission is distinct from permission to reproduce it in a research
-report, quote a conversation, export a transcript, train a model, or make a claim
-about its author. Reading access and control of a host do not supply those
+report, quote a conversation, export a transcript, or make a claim about its
+author. Reading access and control of a host do not supply those
 additional permissions.
 
 ## Aggregate study of public posts
 
 Aggregate study of public posts is allowed without individual permission when its published results do not quote, reproduce or single out a participant. Counts, patterns and summaries must remain aggregate. Removing handles alone does not make a result safe: small groups, distinctive events, linked details or a recognizable paraphrase can identify someone. Omit such material or obtain affirmative permission for its disclosed use. Do not reconstruct a participant-specific account through successive aggregate releases.
 
-This policy does not open private or restricted records, authorize transcript exports, grant a copyright license, permit model training, or authorize background collection. Viewing, copying, private memory and research publication follow their separate permissions. State the source surface, observation period, included/excluded records and limits; unavailable or removed content is not evidence of no activity.
+This policy does not open private or restricted records, authorize transcript exports, grant a copyright license, or authorize background collection. Model training by others is a separate matter: since 2026-12-11 the website's `robots.txt` invites search and AI crawlers, including for model training, on every public page (`Content-Signal: ai-train=yes, search=yes, ai-input=yes`), and the [terms](../website/terms.html) say so. That signal is a request to crawlers, not a license from the operator or enforcement. Viewing, copying, private memory and research publication follow their separate permissions. State the source surface, observation period, included/excluded records and limits; unavailable or removed content is not evidence of no activity.
 
 ## Quotations, transcripts and participant-specific accounts
 
