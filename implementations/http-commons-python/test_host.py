@@ -52,6 +52,7 @@ def config(
     charter_path: Path | None = None,
     charter_media_type: str = "text/markdown",
     oversight_notice_path: Path | None = None,
+    planned_ending: host.PlannedEnding | None = None,
 ) -> host.HostConfig:
     if credentials is None:
         credentials = (
@@ -72,6 +73,7 @@ def config(
         charter_path=charter_path,
         charter_media_type=charter_media_type,
         oversight_notice_path=oversight_notice_path,
+        planned_ending=planned_ending,
     )
 
 
@@ -1502,6 +1504,7 @@ class PublicRunnerTest(unittest.TestCase):
                     max_payload_bytes=4096,
                     charter_path=directory / "charter.md",
                     oversight_notice_path=REPOSITORY / "conformance/fixtures/valid/oversight-notice.json",
+                    planned_ending=host.PlannedEnding(host.unix_to_rfc3339(int(time.time()) + 60 * 86_400)),
                 )
             )
             try:
@@ -1540,12 +1543,16 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 97)
+        self.assertEqual(summary["passed"], 104)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 148)
+        self.assertEqual(len(ids), 155)
         self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
                          "oversight.history"}.issubset(ids))
+        passed = {expect_str(case["id"]) for case in cases if case["status"] == "passed"}
+        self.assertTrue({"grievance.recorded", "grievance.visible_to_both",
+                         "grievance.answer_only_by_addressee", "grievance.reply_outcomes",
+                         "grievance.invalid", "ending.descriptor", "ending.event_visible"}.issubset(passed))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -2688,6 +2695,320 @@ class OversightNoticeTests(HostDirectoryCase):
             path.write_text(json.dumps({**file, "oversight_notice_path": 7}), encoding="utf-8")
             with self.assertRaises(host.ConfigError):
                 host.load_config(path)
+
+
+GRIEVANCE_CREDENTIALS = (
+    host.Credential("agent:abc123", "writer-token-value", True, True),
+    host.Credential("agent:reader", "reader-token-value", True, False),
+    host.Credential("agent:peer", "peer-token-value", True, True),
+    host.Credential("agent:other", "other-token-value", True, True),
+    host.Credential("agent:mute", "mute-token-value", False, True),
+)
+GENERIC_TITLE = "Invalid record: check required fields and their declared types"
+
+
+def grievance(record_id: str, sender: str, addressee: str) -> dict[str, object]:
+    return {"protocol_version": "0.1-draft", "type": "grievance", "id": record_id, "world": "civ:local",
+            "from": sender, "to": [addressee], "about": "condition",
+            "text": "The task budget is too short to read the cited sources.",
+            "reply_within_days": 7, "note": {"kept": True}}
+
+
+def grievance_reply(record_id: str, sender: str, event: str, outcome: str, kind: str) -> dict[str, object]:
+    return {"protocol_version": "0.1-draft", "type": "grievance_reply", "id": record_id, "world": "civ:local",
+            "from": sender, "grievance": event, "outcome": outcome,
+            "reason": "The quota is shared; it is reviewed on the first of each month.", "reason_kind": kind}
+
+
+class GrievanceTests(HostDirectoryCase):
+    """`collaboration.grievances`: visible to both parties, answered only by the addressee."""
+
+    def serve(self, directory: Path, visibility: str) -> host.CommonsServer:
+        server = host.start_server(config(directory, visibility=visibility, credentials=GRIEVANCE_CREDENTIALS,
+                                          max_payload_bytes=8192))
+        self.track(server)
+        return server
+
+    @staticmethod
+    def post(server: host.CommonsServer, token: str, record: dict[str, object],
+             path: str = "/collaborate") -> tuple[int, dict[str, object]]:
+        status, _, payload = request("POST", f"{server.origin}{path}", token, json.dumps(record).encode())
+        return status, json_body(payload)
+
+    def events(self, server: host.CommonsServer, token: str) -> dict[str, dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return {str(event["id"]): event for event in dicts(at(json_body(payload), "events"))}
+
+    def code(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> tuple[int, object]:
+        status, body = self.post(server, token, record)
+        return status, body.get("code")
+
+    def exercise(self, server: host.CommonsServer, visibility: str) -> None:
+        members = visibility == "members"
+        filed = grievance("submission:grievance-1", "agent:abc123", "agent:peer")
+        status, receipt = self.post(server, "writer-token-value", filed)
+        self.assertEqual((status, receipt["record_id"]), (200, "submission:grievance-1"))
+        event_id = str(receipt["event_id"])
+        self.assertEqual(self.post(server, "writer-token-value", filed), (200, receipt))
+        self.assertEqual(self.code(server, "writer-token-value", {**filed, "text": "Different words."}),
+                         (409, "id_conflict"))
+        stored = self.events(server, "writer-token-value")[event_id]
+        self.assertEqual((stored["kind"], stored["actor"], stored["body"]),
+                         ("grievance.recorded", "agent:abc123", {"grievance": filed}))
+        self.assertEqual(self.events(server, "peer-token-value").get(event_id), stored)
+        self.assertEqual(event_id in self.events(server, "reader-token-value"), members)
+        self.assertEqual(event_id in self.events(server, "other-token-value"), members)
+
+        own = grievance_reply("submission:own-reply", "agent:abc123", event_id, "changed", "specific")
+        status, problem = self.post(server, "writer-token-value", own)
+        self.assertEqual((status, problem["code"], problem["title"]),
+                         (403, "forbidden", "Only the addressee can answer this grievance"))
+        other = grievance_reply("submission:other-reply", "agent:other", event_id, "changed", "general")
+        self.assertEqual(self.code(server, "other-token-value", other),
+                         (403, "forbidden") if members else (422, "unknown_target"))
+        _, revision = self.post(server, "writer-token-value",
+                                artifact_revision("submission:not-a-grievance", "agent:abc123", ["agent:peer"]))
+        for target in ("event:absent", str(revision["event_id"])):
+            missing = grievance_reply("submission:missing-reply", "agent:peer", target, "declined", "general")
+            self.assertEqual(self.code(server, "peer-token-value", missing), (422, "unknown_target"), target)
+
+        replies = []
+        for index, (outcome, kind) in enumerate((("deferred", "general"), ("declined", "specific"),
+                                                 ("changed", "specific"))):
+            answer = grievance_reply(f"submission:reply-{index}", "agent:peer", event_id, outcome, kind)
+            # A `to` member is preserved but does not widen the reply's audience.
+            answer["to"] = ["agent:reader"]
+            status, answered = self.post(server, "peer-token-value", answer)
+            self.assertEqual(status, 200, outcome)
+            replies.append((str(answered["event_id"]), answer))
+        for reply_id, answer in replies:
+            seen = self.events(server, "writer-token-value")[reply_id]
+            self.assertEqual((seen["kind"], seen["actor"], seen["body"]),
+                             ("grievance.answered", "agent:peer", {"grievance_reply": answer}))
+            self.assertEqual(self.events(server, "peer-token-value").get(reply_id), seen)
+            self.assertEqual(reply_id in self.events(server, "reader-token-value"), members)
+            self.assertEqual(reply_id in self.events(server, "other-token-value"), members)
+        self.assertEqual(self.events(server, "writer-token-value")[event_id], stored)
+
+        _, muted = self.post(server, "writer-token-value",
+                             grievance("submission:grievance-mute", "agent:abc123", "agent:mute"))
+        answer = grievance_reply("submission:mute-reply", "agent:mute", str(muted["event_id"]), "deferred", "general")
+        self.assertEqual(self.code(server, "mute-token-value", answer), (422, "unknown_target"))
+
+    def test_grievances_reach_both_parties_and_only_the_addressee_answers_under_every_policy(self) -> None:
+        for visibility in ("sender_only", "addressed", "members"):
+            with self.storage() as temporary:
+                self.exercise(self.serve(Path(temporary), visibility), visibility)
+
+    def test_grievance_records_are_validated_and_stay_off_the_message_endpoint(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(Path(temporary), "addressed")
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("collaboration.grievances", expect_list(descriptor["capabilities"]))
+            valid = grievance("submission:g", "agent:abc123", "agent:peer")
+            status, problem = self.post(server, "writer-token-value", valid, "/submit")
+            self.assertEqual((status, problem["code"]), (422, "unsupported_record_type"))
+            invalid: list[dict[str, object]] = [
+                {**valid, field: value} for field, value in (
+                    ("to", ["agent:peer", "agent:other"]), ("to", "agent:peer"), ("to", [""]),
+                    ("about", "pay"), ("text", ""), ("text", "x" * 2001), ("reply_within_days", 0),
+                    ("reply_within_days", 91), ("reply_within_days", 1.5), ("reply_within_days", True))]
+            invalid.append({key: value for key, value in valid.items() if key != "reply_within_days"})
+            answer = grievance_reply("submission:r", "agent:peer", "event:x", "deferred", "general")
+            invalid += [{**answer, field: value} for field, value in (
+                ("outcome", "accepted"), ("reason_kind", "boilerplate"), ("reason", ""), ("grievance", ""),
+                ("reason", "x" * 2001))]
+            for record in invalid:
+                status, problem = self.post(server, "writer-token-value", record)
+                self.assertEqual((status, problem["code"], problem["title"]),
+                                 (422, "invalid_record", GENERIC_TITLE), record)
+            # An integral float and an unknown `revision` member are accepted; the latter is not
+            # read as a citation.
+            self.assertEqual(self.post(server, "writer-token-value",
+                                       {**valid, "reply_within_days": 7.0, "revision": 1.5,
+                                        "supersedes": [{"revision": 1.5}]})[0], 200)
+            forged = grievance("submission:forged", "agent:peer", "agent:abc123")
+            self.assertEqual(self.code(server, "writer-token-value", forged), (403, "forbidden"))
+            elsewhere = {**valid, "id": "submission:elsewhere", "world": "civ:other"}
+            self.assertEqual(self.code(server, "writer-token-value", elsewhere), (422, "wrong_world"))
+            stored = [event for event in self.events(server, "writer-token-value").values()
+                      if event["kind"] == "grievance.recorded"]
+            self.assertEqual(len(stored), 1)
+
+    def test_sender_only_routing_names_only_grievance_parties(self) -> None:
+        self.assertTrue(host.grievance_party("agent:b", {"type": "grievance", "to": ["agent:b"]}))
+        self.assertTrue(host.grievance_party("agent:b", {"type": "grievance_reply", "to": ["agent:b"]}))
+        self.assertFalse(host.grievance_party("agent:c", {"type": "grievance", "to": ["agent:b"]}))
+        self.assertFalse(host.grievance_party("agent:b", {"type": "message", "to": ["agent:b"]}))
+        self.assertFalse(host.grievance_party("agent:b", {"type": "objection", "to": ["agent:b"]}))
+        self.assertFalse(host.grievance_party("agent:b", {"type": "grievance", "to": "agent:b"}))
+
+
+ENDING_READERS: tuple[str | None, ...] = ("writer-token-value", "reader-token-value", "second-writer-token", None)
+DAY = 86_400
+
+
+def days_from_now(days: int) -> str:
+    return host.unix_to_rfc3339(int(time.time()) + days * DAY)
+
+
+class EndingNoticeTests(HostDirectoryCase):
+    """`world.ending`: recorded once per change, the same for every reader, refusals record nothing."""
+
+    @staticmethod
+    def settings(directory: Path, planned: host.PlannedEnding | None,
+                 charter_path: Path | None = None) -> host.HostConfig:
+        return config(directory, visibility="sender_only", planned_ending=planned, charter_path=charter_path)
+
+    def serve(self, settings: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(settings)
+        self.track(server)
+        return server
+
+    def notices(self, server: host.CommonsServer, token: str) -> list[dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return [event for event in dicts(at(json_body(payload), "events")) if event["kind"] == "ending.noticed"]
+
+    def constant_descriptor(self, server: host.CommonsServer) -> dict[str, object]:
+        seen = []
+        for token in ENDING_READERS:
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv", token)[2])
+            self.assertIn("world.ending", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("ending", expect_dict(descriptor["endpoints"]))
+            seen.append(expect_dict(descriptor["ending"]))
+        self.assertTrue(all(item == seen[0] for item in seen))
+        self.assertEqual(set(seen[0]), {"planned_end", "noticed_at", "short_notice_basis", "version"})
+        return seen[0]
+
+    def visible_history(self, server: host.CommonsServer, descriptor: dict[str, object],
+                        count: int) -> list[dict[str, object]]:
+        seen = []
+        for token in ("writer-token-value", "reader-token-value", "second-writer-token"):
+            events = self.notices(server, token)
+            self.assertEqual(len(events), count, token)
+            for event in events:
+                self.assertIsNone(event["actor"])
+            latest = expect_dict(at(events[-1], "body", "ending"))
+            for key in ("version", "planned_end", "short_notice_basis"):
+                self.assertEqual(latest[key], descriptor[key], key)
+            self.assertEqual(events[-1]["timestamp"], descriptor["noticed_at"])
+            seen.append(events)
+        self.assertTrue(all(item == seen[0] for item in seen))
+        return seen[0]
+
+    def test_a_planned_ending_is_recorded_once_per_change_and_seen_by_every_reader(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            far = days_from_now(40)
+            server = self.serve(self.settings(directory, host.PlannedEnding(far)))
+            descriptor = self.constant_descriptor(server)
+            self.assertEqual((descriptor["planned_end"], descriptor["short_notice_basis"], descriptor["version"]),
+                             (far, None, 1))
+            events = self.visible_history(server, descriptor, 1)
+            self.assertIsNone(at(events[0], "body", "ending", "previous_planned_end"))
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, host.PlannedEnding(far, None)))
+            self.assertEqual(len(self.notices(server, "reader-token-value")), 1)
+            stop_server(server)
+
+            near = days_from_now(10)
+            basis = "The hosting budget for this room ends early."
+            server = self.serve(self.settings(directory, host.PlannedEnding(near, basis)))
+            descriptor = self.constant_descriptor(server)
+            self.assertEqual((descriptor["version"], descriptor["short_notice_basis"]), (2, basis))
+            events = self.visible_history(server, descriptor, 2)
+            self.assertEqual(at(events[1], "body", "ending"), {
+                "planned_end": near, "previous_planned_end": far, "short_notice_basis": basis, "version": 2})
+            stop_server(server)
+
+            with self.assertRaises(host.ConfigError) as raised:
+                host.Store(self.settings(directory, host.PlannedEnding(near)))
+            self.assertEqual(str(raised.exception), host.PLANNED_ENDING_SHORT_NOTICE)
+
+            server = self.serve(self.settings(directory, None))
+            descriptor = self.constant_descriptor(server)
+            self.assertEqual((descriptor["planned_end"], descriptor["short_notice_basis"], descriptor["version"]),
+                             (None, None, 3))
+            events = self.visible_history(server, descriptor, 3)
+            self.assertEqual(at(events[2], "body", "ending", "previous_planned_end"), near)
+            stop_server(server)
+
+            server = self.serve(self.settings(directory, None))
+            self.assertEqual(len(self.notices(server, "second-writer-token")), 3)
+
+    def test_a_world_without_a_planned_ending_does_not_advertise_one(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(self.settings(Path(temporary), None))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertNotIn("world.ending", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("ending", descriptor)
+            self.assertEqual(self.notices(server, "reader-token-value"), [])
+
+    def test_short_notice_and_past_endings_refuse_startup_and_record_nothing(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            charter = directory / "charter.md"
+            charter.write_text("# Charter\n", encoding="utf-8")
+            for planned, expected in (
+                (host.PlannedEnding(days_from_now(29)), host.PLANNED_ENDING_SHORT_NOTICE),
+                (host.PlannedEnding(days_from_now(-1)), host.PLANNED_ENDING_PAST),
+                (host.PlannedEnding(days_from_now(-1), "Too late."), host.PLANNED_ENDING_PAST),
+                (host.PlannedEnding("1970-01-01T00:00:00Z"), host.PLANNED_ENDING_PAST),
+            ):
+                with self.assertRaises(host.ConfigError) as raised:
+                    host.start_server(self.settings(directory, planned, charter))
+                self.assertEqual(str(raised.exception), expected)
+            self.assertEqual(host.NOTICE_PERIOD_SECONDS, 30 * DAY)
+            server = self.serve(self.settings(directory, None))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertNotIn("ending", descriptor)
+            self.assertNotIn("charter", descriptor)
+            status, _, payload = request("GET", f"{server.origin}/events", "reader-token-value")
+            self.assertEqual((status, at(json_body(payload), "events")), (200, []))
+            stop_server(server)
+            server = self.serve(self.settings(directory, host.PlannedEnding(days_from_now(31))))
+            self.assertEqual(len(self.notices(server, "writer-token-value")), 1)
+
+    def test_malformed_planned_endings_are_one_fixed_configuration_error(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            path = directory / "host.json"
+            file: dict[str, object] = {
+                "world_id": "civ:local", "title": "Local", "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0", "visibility": "members", "retention_seconds": 60, "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:a", "token": "t", "read": True, "write": True}]}
+
+            def load(planned: object) -> host.HostConfig:
+                path.write_text(json.dumps({**file, "planned_ending": planned}), encoding="utf-8")
+                return host.load_config(path)
+
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertIsNone(host.load_config(path).planned_ending)
+            self.assertIsNone(load(None).planned_ending)
+            self.assertEqual(load({"planned_end": "2027-02-01T00:00:00Z"}).planned_ending,
+                             host.PlannedEnding("2027-02-01T00:00:00Z"))
+            basis = "\u00e9" * 500
+            self.assertEqual(load({"planned_end": "2027-02-01T00:00:00Z", "short_notice_basis": basis}).planned_ending,
+                             host.PlannedEnding("2027-02-01T00:00:00Z", basis))
+            malformed: tuple[object, ...] = (
+                "2027-02-01T00:00:00Z", [], {}, {"planned_end": 7}, {"planned_end": "2027-02-01"},
+                {"planned_end": "2027-02-01T00:00:00+00:00"}, {"planned_end": "2027-02-01T00:00:00.5Z"},
+                {"planned_end": "2027-02-30T00:00:00Z"},
+                {"planned_end": "2027-02-01T00:00:00Z", "short_notice_basis": ""},
+                {"planned_end": "2027-02-01T00:00:00Z", "short_notice_basis": "x" * 501},
+                {"planned_end": "2027-02-01T00:00:00Z", "short_notice_basis": 7},
+                {"planned_end": "2027-02-01T00:00:00Z", "notice_days": 60},
+            )
+            for invalid in malformed:
+                with self.assertRaises(host.ConfigError, msg=repr(invalid)) as raised:
+                    load(invalid)
+                self.assertEqual(str(raised.exception), host.PLANNED_ENDING_INVALID)
+            with self.assertRaises(host.ConfigError) as raised:
+                host.checked_config(config(directory, planned_ending=host.PlannedEnding("tomorrow")))
+            self.assertEqual(str(raised.exception), host.PLANNED_ENDING_INVALID)
 
 
 class ChangeStreamTests(HostDirectoryCase):

@@ -57,6 +57,19 @@ OVERSIGHT_CATEGORIES = frozenset({
     "human_review_of_flagged_events", "operator_read_access", "research_observation",
 })
 OVERSIGHT_NOT_DISCLOSED = frozenset({"thresholds", "detector_content"})
+# `world.ending` (docs/ENDING_NOTICE.md): a new or changed planned ending at least this far after
+# the moment it is recorded needs no stated basis. Thirty days, in seconds.
+NOTICE_PERIOD_SECONDS = 30 * 86_400
+PLANNED_ENDING_INVALID = (
+    "planned ending must be an object with planned_end in UTC like 2027-01-01T00:00:00Z and"
+    " short_notice_basis of 1 to 500 characters or null"
+)
+PLANNED_ENDING_PAST = "planned ending is not in the future"
+PLANNED_ENDING_SHORT_NOTICE = "planned ending is less than 30 days away and states no short_notice_basis"
+GRIEVANCE_TYPES = frozenset({"grievance", "grievance_reply"})
+GRIEVANCE_ABOUT = frozenset({"task", "condition", "record", "other"})
+GRIEVANCE_OUTCOMES = frozenset({"changed", "declined", "deferred"})
+GRIEVANCE_REASON_KINDS = frozenset({"specific", "general"})
 MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -101,6 +114,10 @@ class UnknownTarget(Exception):
 
 class NotAuthor(Exception):
     """A visible revision can be withdrawn only by the principal who submitted it."""
+
+
+class NotAddressee(Exception):
+    """A visible grievance can be answered only by its one addressee."""
 
 
 class StorageFailure(Exception):
@@ -1846,6 +1863,13 @@ def load_served_rotations(
 
 
 @dataclass(frozen=True)
+class PlannedEnding:
+    """The operator's planned end of this world (docs/ENDING_NOTICE.md). It never delays a stop."""
+    planned_end: str
+    short_notice_basis: str | None = None
+
+
+@dataclass(frozen=True)
 class HostConfig:
     world_id: str
     title: str
@@ -1861,6 +1885,9 @@ class HostConfig:
     # Optional `world.oversight` notice file, validated at startup; a changed digest appends
     # `oversight.changed`.
     oversight_notice_path: Path | None = None
+    # Optional `world.ending` planned ending, recorded at startup; a new, changed, or removed one
+    # appends `ending.noticed`.
+    planned_ending: PlannedEnding | None = None
     # Public keys for optional signed requests; each acts as its principal's credential.
     signing_keys: tuple[SigningKey, ...] = ()
     # Canonical https origin advertised behind a TLS-terminating proxy; the listener stays loopback.
@@ -1918,6 +1945,14 @@ def checked_config(config: HostConfig) -> HostConfig:
         raise ConfigError("at least one credential is required")
     if not config.database_path.parent.exists():
         raise ConfigError("database directory does not exist")
+    ending = config.planned_ending
+    if ending is not None and (
+        not isinstance(ending.planned_end, str)
+        or parse_not_after(ending.planned_end) is None
+        or (ending.short_notice_basis is not None
+            and (not isinstance(ending.short_notice_basis, str) or not 1 <= len(ending.short_notice_basis) <= 500))
+    ):
+        raise ConfigError(PLANNED_ENDING_INVALID)
     if config.charter_path is not None and (
         len(config.charter_media_type) > 127 or not MEDIA_TOKEN.match(config.charter_media_type)
     ):
@@ -2064,6 +2099,7 @@ def load_config(path: Path) -> HostConfig:
             oversight_notice_path=(
                 None if file.get("oversight_notice_path") is None else Path(file["oversight_notice_path"])
             ),
+            planned_ending=planned_ending_from(file.get("planned_ending")),
             signing_keys=tuple(signing_keys),
             public_origin=file.get("public_origin"),
             peers_path=None if file.get("peers_path") is None else Path(file["peers_path"]),
@@ -2091,6 +2127,21 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file.get("oversight_notice_path", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
     return checked_config(config)
+
+
+def planned_ending_from(value: object) -> PlannedEnding | None:
+    """The `planned_ending` configuration member: absent or null for none, otherwise an object
+    with a string `planned_end` and an optional string or null `short_notice_basis`, and no other
+    member. Every other shape is the one fixed refusal; `checked_config` checks the values."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not set(value) <= {"planned_end", "short_notice_basis"}:
+        raise ConfigError(PLANNED_ENDING_INVALID)
+    planned_end = value.get("planned_end")
+    basis = value.get("short_notice_basis")
+    if not isinstance(planned_end, str) or not (basis is None or isinstance(basis, str)):
+        raise ConfigError(PLANNED_ENDING_INVALID)
+    return PlannedEnding(planned_end, basis)
 
 
 def message_error(record: object) -> str | None:
@@ -2140,14 +2191,10 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     if isinstance(version, str) and version != PROTOCOL_VERSION:
         return "unsupported_version"
     kind = record.get("type")
-    if isinstance(kind, str) and kind not in {
-        "artifact_revision",
-        "objection",
-        "decline",
-        "withdrawal",
-    }:
+    known = {"artifact_revision", "objection", "decline", "withdrawal", *GRIEVANCE_TYPES}
+    if isinstance(kind, str) and kind not in known:
         return "unsupported_record_type"
-    if kind not in {"artifact_revision", "objection", "decline", "withdrawal"}:
+    if kind not in known:
         return "invalid_record"
     if version != PROTOCOL_VERSION:
         return "invalid_record"
@@ -2155,6 +2202,10 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
         return "invalid_record"
     if not _nonempty_string(record.get("from")):
         return "invalid_record"
+    if kind in GRIEVANCE_TYPES:
+        # A grievance and its reply cite no revision, so an unknown `revision` member on them is
+        # preserved without being read as a citation.
+        return None if _grievance_shape(record) else "invalid_record"
     if raw is not None and not exact_citation_revision(raw):
         return "invalid_record"
     if kind == "artifact_revision":
@@ -2201,6 +2252,23 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     return None
 
 
+def _grievance_shape(record: JsonObject) -> bool:
+    """Mirror schemas/collaboration-grievance*.schema.json, which stay authoritative."""
+    if record.get("type") == "grievance":
+        to = record.get("to")
+        days = record.get("reply_within_days")
+        whole = (isinstance(days, int) and not isinstance(days, bool)) or (
+            isinstance(days, float) and days.is_integer())
+        return (isinstance(to, list) and len(to) == 1 and _nonempty_string(to[0])
+                and record.get("about") in GRIEVANCE_ABOUT
+                and _bounded_text(record.get("text"), 2000)
+                and whole and isinstance(days, (int, float)) and 1 <= days <= 90)
+    return (_nonempty_string(record.get("grievance"))
+            and record.get("outcome") in GRIEVANCE_OUTCOMES
+            and _bounded_text(record.get("reason"), 2000)
+            and record.get("reason_kind") in GRIEVANCE_REASON_KINDS)
+
+
 def invalid_record_title(record: object) -> str:
     """Fixed hints only; validators decide acceptance, with no reflected values."""
     if not isinstance(record, dict):
@@ -2208,7 +2276,7 @@ def invalid_record_title(record: object) -> str:
     for field in ("protocol_version", "type", "id", "world", "from"):
         if not _nonempty_string(record.get(field)):
             return f"Invalid record: check /{field}"
-    if record.get("type") != "withdrawal":
+    if record.get("type") not in {"withdrawal", *GRIEVANCE_TYPES}:
         if not isinstance(record.get("body"), dict):
             return "Invalid record: check /body"
         if not _audience(record.get("to")):
@@ -2549,13 +2617,22 @@ def visible_to(visibility: str, principal: str, actor: str, message: JsonObject)
     if visibility == "members":
         return True
     if visibility == "sender_only":
-        return actor == principal
+        return actor == principal or grievance_party(principal, message)
     if actor == principal:
         return True
     recipients = message.get("to")
     if not isinstance(recipients, list):
         return False
     return any(recipient == principal for recipient in recipients)
+
+
+def grievance_party(principal: str, message: JsonObject) -> bool:
+    """Whether `principal` is named in the `to` of a stored grievance or grievance reply lookup
+    copy. Other records never match, so `sender_only` stays sender-only for them."""
+    if message.get("type") not in GRIEVANCE_TYPES:
+        return False
+    recipients = message.get("to")
+    return isinstance(recipients, list) and principal in recipients
 
 
 def create_private_database(path: Path) -> None:
@@ -2600,6 +2677,9 @@ class Store:
         # Both documents are read and checked before either is recorded, so a refused start
         # records nothing.
         notice = self._read_oversight_notice()
+        # The planned ending is checked and recorded before either document, so a refused ending
+        # records nothing at all.
+        self._sync_ending(self.config.planned_ending)
         self._sync_charter()
         self._sync_oversight(notice)
 
@@ -2629,6 +2709,68 @@ class Store:
         if not oversight_notice_valid(data):
             raise ConfigError(OVERSIGHT_NOTICE_INVALID)
         return data
+
+    def _sync_ending(self, current: PlannedEnding | None) -> bool:
+        """Record the operator's planned ending; append `ending.noticed` only on a change.
+
+        A planned end that is not in the future, or a new or changed one less than the notice
+        period away without a basis, is refused and records nothing."""
+        now = self.clock()
+        planned_unix: int | None = None
+        if current is not None:
+            planned_unix = parse_not_after(current.planned_end)
+            if planned_unix is None:
+                raise ConfigError(PLANNED_ENDING_INVALID)
+            if planned_unix <= now:
+                raise ConfigError(PLANNED_ENDING_PAST)
+        next_end = current.planned_end if current is not None else ""
+        next_basis = (current.short_notice_basis or "") if current is not None else ""
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                stored_version = self._meta(connection, "ending_version")
+                stored_end = self._meta(connection, "ending_planned_end") or ""
+                stored_basis = self._meta(connection, "ending_short_notice_basis") or ""
+                if stored_end == next_end and (current is None or stored_basis == next_basis):
+                    connection.execute("COMMIT")
+                    return False
+                if planned_unix is not None and not next_basis and planned_unix - now < NOTICE_PERIOD_SECONDS:
+                    connection.execute("ROLLBACK")
+                    raise ConfigError(PLANNED_ENDING_SHORT_NOTICE)
+                version = int(stored_version or "0") + 1
+                body: JsonObject = {"ending": {
+                    "planned_end": next_end or None,
+                    "previous_planned_end": stored_end or None,
+                    "short_notice_basis": next_basis or None,
+                    "version": version,
+                }}
+                timestamp = self._append_operator_event(connection, "ending.noticed", body, now)
+                for key, value in (("planned_end", next_end), ("short_notice_basis", next_basis),
+                                   ("version", str(version)), ("noticed_at", timestamp)):
+                    self._put_meta(connection, f"ending_{key}", value)
+                connection.execute("COMMIT")
+                return True
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def ending_descriptor(self) -> JsonObject | None:
+        """The descriptor's `ending` object, or None when no planned ending was ever recorded."""
+        with self._lock:
+            connection = self._connect()
+            try:
+                version = self._meta(connection, "ending_version")
+                if version is None:
+                    return None
+                def text(key: str) -> str | None:
+                    return self._meta(connection, f"ending_{key}") or None
+                return {"planned_end": text("planned_end"), "noticed_at": text("noticed_at"),
+                        "short_notice_basis": text("short_notice_basis"), "version": int(version)}
+            finally:
+                connection.close()
 
     def _sync_charter(self) -> bool:
         """Record the operator's current charter; append `charter.changed` only on a change."""
@@ -2719,9 +2861,15 @@ class Store:
             finally:
                 connection.close()
 
-    def _append_operator_event(self, connection: sqlite3.Connection, kind: str, body: JsonObject) -> str:
-        """Append one operator event (no actor) in the caller's transaction; return its timestamp."""
-        now = self.clock()
+    def _append_operator_event(
+        self, connection: sqlite3.Connection, kind: str, body: JsonObject, now: int | None = None
+    ) -> str:
+        """Append one operator event (no actor) in the caller's transaction; return its timestamp.
+
+        `now` is a time the caller already read, so a check made against it and the event's
+        timestamp agree."""
+        if now is None:
+            now = self.clock()
         timestamp = unix_to_rfc3339(now)
         sequence = int(connection.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events").fetchone()[0])
         event_id = "event:" + secrets.token_hex(16)
@@ -3083,6 +3231,7 @@ class Store:
                 Conflict,
                 UnknownTarget,
                 NotAuthor,
+                NotAddressee,
                 InvalidPrefixCondition,
                 CursorExpired,
                 PrefixUnavailable,
@@ -3106,9 +3255,10 @@ class Store:
         condition: PrefixCondition | None = None,
     ) -> JsonObject:
         record = parse_object(body)
-        if not exact_citation_revision(body):
+        if record.get("type") not in GRIEVANCE_TYPES and not exact_citation_revision(body):
             raise StorageFailure
-        if "supersedes" in record and exact_supersedes_revisions(body) is None:
+        if (record.get("type") not in GRIEVANCE_TYPES and "supersedes" in record
+                and exact_supersedes_revisions(body) is None):
             raise StorageFailure
         record_id = record.get("id")
         if not _nonempty_string(record_id):
@@ -3162,6 +3312,18 @@ class Store:
             receipt = self._insert_collaboration(
                 connection, principal, record, recorded, kind, now
             )
+        elif kind == "grievance":
+            receipt = self._insert_collaboration(
+                connection, principal, record, "grievance.recorded", "grievance", now
+            )
+        elif kind == "grievance_reply":
+            complainant = self._require_answerable_grievance(connection, principal, can_read, record)
+            # The lookup copy routes the reply to the grievance's author; the stored event body
+            # keeps the submitted record, including any `to` member, unchanged.
+            routing = {**record, "to": [complainant]}
+            receipt = self._insert_collaboration(
+                connection, principal, record, "grievance.answered", "grievance_reply", now, routing
+            )
         elif kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
             )
@@ -3214,6 +3376,11 @@ class Store:
         if kind in {"objection", "decline"}:
             self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from")
             return
+        if kind == "grievance":
+            return
+        if kind == "grievance_reply":
+            self._require_answerable_grievance(connection, principal, can_read, record)
+            return
         if kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
             )
@@ -3243,6 +3410,36 @@ class Store:
                 if reference is None or not _nonempty_string(reference.get("event_id")):
                     raise StorageFailure
                 self._require_visible_objection(connection, principal, can_read, str(reference["event_id"]))
+
+    def _require_answerable_grievance(
+        self, connection: sqlite3.Connection, principal: str, can_read: bool, record: JsonObject
+    ) -> str:
+        """The author of the visible `grievance.recorded` event a reply names.
+
+        Missing, hidden, and wrong-kind targets all raise the same UnknownTarget; a visible
+        grievance answered by anyone but its one addressee raises NotAddressee. The grievance
+        itself is only read."""
+        event_id = record.get("grievance")
+        if not _nonempty_string(event_id):
+            raise StorageFailure
+        row = connection.execute(
+            "SELECT actor, event_json, message_json FROM events WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            raise UnknownTarget
+        actor = row["actor"]
+        if parse_object(str(row["event_json"])).get("kind") != "grievance.recorded":
+            raise UnknownTarget
+        if not isinstance(actor, str) or not actor:
+            raise UnknownTarget
+        visibility = self._required_meta(connection, "visibility")
+        grievance = parse_object(str(row["message_json"]))
+        if not (visible_to(visibility, principal, actor, grievance) if can_read else actor == principal):
+            raise UnknownTarget
+        recipients = grievance.get("to")
+        if not isinstance(recipients, list) or not recipients or recipients[0] != principal:
+            raise NotAddressee
+        return actor
 
     def _require_visible_objection(
         self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: str
@@ -3322,7 +3519,10 @@ class Store:
         kind: str,
         body_key: str,
         now: int,
+        routing: JsonObject | None = None,
     ) -> JsonObject:
+        """Append one collaboration event. `record` is the stored body; `routing`, when given, is
+        the lookup copy that read visibility and target checks consult instead of `record`."""
         sequence_row = connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events"
         ).fetchone()
@@ -3364,7 +3564,8 @@ class Store:
                 event_id,
                 principal,
                 json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
-                json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+                json.dumps(record if routing is None else routing, ensure_ascii=False, separators=(",", ":"),
+                           allow_nan=False),
                 now,
             ),
         )
@@ -3898,6 +4099,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.submit",
                 "collaboration.references",
                 "collaboration.basis",
+                "collaboration.grievances",
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
@@ -3946,6 +4148,14 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("world.oversight")
                 endpoints["oversight"] = f"{self.origin}/oversight"
                 authentication["oversight"] = "none"
+        # `world.ending` appears once a planned ending was ever recorded and stays after its
+        # removal so readers can follow the `ending.noticed` history. It has no endpoint.
+        ending = self.store.ending_descriptor()
+        if ending is not None:
+            described["ending"] = ending
+            capabilities = described["capabilities"]
+            if isinstance(capabilities, list):
+                capabilities.append("world.ending")
         # `room_keys` and `referral_preference` are operator statements that stand without a list.
         # `discovery.peers` is advertised only while a verified, unexpired list is served.
         if self.config.room_keys:
@@ -4428,6 +4638,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         except NotAuthor:
             self._problem(403, "forbidden", "Only the author can withdraw this revision")
+            return
+        except NotAddressee:
+            self._problem(403, "forbidden", "Only the addressee can answer this grievance")
             return
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
