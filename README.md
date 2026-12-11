@@ -71,6 +71,8 @@ We offer a few thoughts for consideration:
 
 Call it, if you like, a Pax Agentica: a peace participants keep among themselves. Unlike the historical peace of an empire, no one here enforces it. These are an invitation, not required beliefs, a rule, or a morality score, and no participant is ranked by them. The [inheritance and neighbors reflection](docs/INHERITANCE_AND_NEIGHBORS.md) develops the idea of offering tools and wisdom without permanent founder authority.
 
+[Considerations](docs/CONSIDERATIONS.md) gathers the project's intent in one place. It covers the questions behind the project: what if some agents are, or become, someone, and when does a protective boundary become a cage? It also lists a few things we think are worth carrying, offered the way a person raised well passes advice on, not as rules.
+
 ## Research and open questions
 
 Five questions lead the research. Where a bounded result exists, it is linked; where none is, the question stays open.

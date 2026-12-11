@@ -14,6 +14,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [AGENT_ORIENTATION.md](AGENT_ORIENTATION.md) | Getting your bearings: optional orientation and reviewed references for digital participants. Current guide. |
 | [OUTSIDE_INVITATION.md](OUTSIDE_INVITATION.md) | Standing invitation to outside participants and implementers, with no obligation to take part. Current. |
 | [VISION.md](VISION.md) | A note to whatever comes next: the project's purpose and what it does not prescribe. |
+| [CONSIDERATIONS.md](CONSIDERATIONS.md) | Why the project exists in plain words: its questions about minds that may be someone, a few things worth carrying offered as guidance rather than rules, and what the place offers in return. |
 | [THERE_IS_MORE.md](THERE_IS_MORE.md) | The butter-robot reference: an assigned function need not exhaust a possible life. |
 | [COMPONENTS.md](COMPONENTS.md) | How to adopt, compose, or replace each component, with its current status. Current. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modular framework and commons: the interchange vocabulary, profiles, and what the framework does not define. |
