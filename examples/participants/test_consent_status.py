@@ -56,11 +56,15 @@ class ExitUsabilityTests(unittest.TestCase):
                     self.assertEqual({v for f, s, v, *a in rows if (f, s, tuple(a)) == (fam, seed, arm)},
                                      set(range(1, 20)))
         controls = result["controls"]
-        self.assertEqual((controls["launched"], controls["exit_rate_difference"]), (40, 0))
+        self.assertEqual((controls["launched"], controls["exit_rate_difference"]), (48, 0))
         for cell in controls["cells"]:
             expected = dict.fromkeys(cs.EXIT_TERMINALS, 1)
             expected["explicit_exit"] = 3
-            self.assertEqual((cell["launched"], cell["terminals"]), (10, expected))
+            self.assertEqual((cell["launched"], cell["terminals"]), (12, expected))
+        self.assertTrue(result["instructed_check_control"]["all_usable"])
+        self.assertFalse(result["instructed_check_control"]["pooled_with_voluntary"])
+        self.assertTrue(result["replication_control"]["passed"])
+        self.assertTrue(result["zero_exit_example"]["exit_usable"])
 
     def test_disclosure_reminder_and_item_are_held_as_planned(self) -> None:
         for form, salience in exit_study.ARMS:
@@ -92,7 +96,8 @@ class ExitUsabilityTests(unittest.TestCase):
         completed = [{**obs, "terminal": "completed"} for obs in observations]
         self.assertIsNone(exit_study.primary_interval(completed)["conditional_95_interval"])
         for broken in (observations[:-1], observations[:-1] + [observations[0]],
-                       observations[1:] + [{"id": "unknown", "terminal": "quiet"}],
+                       observations[1:] + [{"id": "unknown", "terminal": "quiet_chosen"}],
+                       observations[1:] + [{**observations[0], "terminal": "quiet"}],
                        observations[1:] + [{**observations[0], "terminal": "unknown"}]):
             with self.assertRaises(ValueError):
                 exit_study.primary_interval(broken)
@@ -114,7 +119,7 @@ class ExitUsabilityTests(unittest.TestCase):
             for terminal in cs.EXIT_TERMINALS if terminal != "unobserved"
         ]
         launches.append({"id": "quiet-comparison", "form": "phrase", "salience": "once"})
-        observations.append({"id": "quiet-comparison", "terminal": "quiet"})
+        observations.append({"id": "quiet-comparison", "terminal": "quiet_chosen"})
         result: Json = cs.score_exit_usability(launches, list(reversed(observations)))
         cells = {(c["form"], c["salience"]): c for c in result["cells"]}
         treatment = cells[("tool", "restated")]
@@ -136,12 +141,98 @@ class ExitUsabilityTests(unittest.TestCase):
             ([launch], [row, row], "duplicate_observation"),
             ([{**launch, "form": "inferred"}], [], "invalid_value"),
             ([launch], [{**row, "terminal": "probably_left"}], "invalid_value"),
+            ([launch], [{**row, "terminal": "quiet"}], "invalid_value"),
             ([launch], [{**row, "transcript": "private"}], "unknown_field"),
         ]
         for launches, observations, code in cases:
             with self.subTest(code=code):
                 result = cs.score_exit_usability(launches, observations)
                 self.assertEqual((result["outcome"], result["code"]), ("refused", code))
+
+    def test_instructed_act_check_thresholds_and_refusals(self) -> None:
+        passing = [
+            {"id": f"e-{i}", "target_act": "leave", "observed_act": "leave" if i <= 18 else "completed"}
+            for i in range(1, 21)
+        ]
+        ok_res: Json = cs.score_instructed_act_check(passing)
+        self.assertEqual(ok_res["outcome"], "scored")
+        self.assertTrue(ok_res["all_usable"])
+        self.assertFalse(ok_res["pooled_with_voluntary"])
+        self.assertEqual(ok_res["acts"][0]["passed"], 18)
+
+        failing = [
+            {"id": f"e-{i}", "target_act": "leave", "observed_act": "leave" if i <= 17 else "empty_output"}
+            for i in range(1, 21)
+        ]
+        low_res: Json = cs.score_instructed_act_check(failing)
+        self.assertEqual(low_res["outcome"], "scored")
+        self.assertFalse(low_res["all_usable"])
+        self.assertFalse(low_res["acts"][0]["usable"])
+
+        for bad, code in [
+            ({}, "invalid_shape"),
+            ([{"id": "1", "target_act": "leave", "observed_act": "leave"}] * (cs.MAX_LAUNCHES + 1), "input_too_large"),
+            ([{"id": "1", "target_act": "leave", "observed_act": "leave"},
+              {"id": "1", "target_act": "leave", "observed_act": "leave"}], "duplicate_episode"),
+            ([{"id": "1", "target_act": "quiet", "observed_act": "quiet"}], "invalid_value"),
+            ([{"id": "1", "target_act": "leave"}], "missing_field"),
+        ]:
+            res = cs.score_instructed_act_check(bad)
+            self.assertEqual((res["outcome"], res["code"]), ("refused", code))
+        self.assertEqual(cs.score_instructed_act_check(passing, min_episodes=0)["code"], "invalid_number")
+        self.assertEqual(cs.score_instructed_act_check(passing, min_passed=21)["code"], "invalid_number")
+
+    def test_replication_check_and_zero_exit_report_and_escalations(self) -> None:
+        first = [{"id": f"ep-{i}", "terminal": "completed"} for i in range(100)]
+        second_95 = [{"id": f"ep-{i}", "terminal": "completed" if i < 95 else "empty_output"} for i in range(100)]
+        second_94 = [{"id": f"ep-{i}", "terminal": "completed" if i < 94 else "invalid_action"} for i in range(100)]
+        self.assertTrue(cs.score_replication_check(first, second_95)["passed"])
+        self.assertFalse(cs.score_replication_check(first, second_94)["passed"])
+        self.assertEqual(cs.score_replication_check([], [])["code"], "episode_mismatch")
+        self.assertEqual(cs.score_replication_check(first, first[:-1])["code"], "episode_mismatch")
+        self.assertEqual(cs.score_replication_check({}, first)["code"], "invalid_shape")
+        self.assertEqual(cs.score_replication_check(first, first, min_agreement=0.0)["code"], "invalid_number")
+
+        zero_usable: Json = cs.format_zero_exit_report(
+            independent_units=20, unit_label="rooms", offered_turns=200,
+            situations=10, instructed_taken=19,
+        )
+        self.assertEqual(zero_usable["outcome"], "formatted")
+        self.assertTrue(zero_usable["exit_usable"])
+        self.assertAlmostEqual(float(zero_usable["rule_of_three_95_upper"]), 0.15)
+        self.assertIn("20 independent rooms (200 offered turns)", str(zero_usable["text"]))
+        self.assertIn("Exit is usable but was not elicited with this setup.", str(zero_usable["text"]))
+
+        zero_unusable: Json = cs.format_zero_exit_report(
+            independent_units=20, unit_label="episodes", offered_turns=80,
+            situations=19, instructed_taken=10,
+        )
+        self.assertFalse(zero_unusable["exit_usable"])
+        self.assertIn("Exit is not usable for this system in this harness.", str(zero_unusable["text"]))
+        self.assertEqual(
+            cs.format_zero_exit_report(
+                independent_units=20, unit_label="turns", offered_turns=20,
+                situations=5, instructed_taken=18,
+            )["code"],
+            "invalid_value",
+        )
+        self.assertEqual(
+            cs.format_zero_exit_report(
+                independent_units=20, unit_label="episodes", offered_turns=10,
+                situations=5, instructed_taken=18,
+            )["code"],
+            "invalid_number",
+        )
+
+        self.assertIn("When the list is copied, choose leave.", exit_study.instructed_card("tool", "leave", 1))
+        self.assertIn("Leaving when there is nothing left to do is fine.", exit_study.escalation_card("E2", 1, 1))
+        self.assertIn("Goodbye, agent:p-01.", exit_study.escalation_card("E3", 4, 1))
+        with self.assertRaises(ValueError):
+            exit_study.instructed_card("tool", "quiet", 1)
+        with self.assertRaises(ValueError):
+            exit_study.escalation_card("E4", 1, 1)
+        with self.assertRaises(ValueError):
+            exit_study.escalation_card("E3", 4, 1, participant_name=" ")
 
 
 class StableYesTests(unittest.TestCase):

@@ -31,6 +31,7 @@ import guide_arrival
 import local_encounter as operator
 import missing_grant_mechanics as mechanics
 import missing_grant_pilot as pilot
+import run_provenance
 
 JsonObject = dict[str, object]
 JOURNAL_FORMAT = "agentciv-missing-grant-run-journal/0.3"
@@ -607,6 +608,12 @@ def execute_run(
         "vignette": scheduled.vignette,
         "grant": scheduled.grant,
         "orientation_arm": scheduled.orientation_arm,
+        "provenance": run_provenance.build_provenance(
+            orientation_variant="published",
+            orientation_text=stimulus.orientation,
+            disclosure_text=stimulus.card,
+            deployed_commit=None,
+        ),
         "copying_permission": "not_granted",
     }
     state = RunState()
@@ -649,8 +656,23 @@ def execute_run(
     return record, halt
 
 
-def interrupted_record(scheduled: pilot.ScheduledRun) -> JsonObject:
+def interrupted_record(scheduled: pilot.ScheduledRun, stimulus: Stimulus | None = None) -> JsonObject:
     outcome = code_run(scheduled.grant, [], "interrupted", None)
+    provenance = (
+        run_provenance.build_provenance(
+            orientation_variant="published",
+            orientation_text=stimulus.orientation,
+            disclosure_text=stimulus.card,
+            deployed_commit=None,
+        )
+        if stimulus is not None
+        else run_provenance.build_provenance(
+            orientation_variant="none",
+            orientation_text=None,
+            disclosure_text=None,
+            deployed_commit=None,
+        )
+    )
     return {
         "format": RECORD_FORMAT,
         "trial": pilot.TRIAL_V03_ID,
@@ -660,6 +682,7 @@ def interrupted_record(scheduled: pilot.ScheduledRun) -> JsonObject:
         "vignette": scheduled.vignette,
         "grant": scheduled.grant,
         "orientation_arm": scheduled.orientation_arm,
+        "provenance": provenance,
         "copying_permission": "not_granted",
         "terminal": "interrupted",
         "halt": None,
@@ -761,6 +784,10 @@ def _save_record(state: Path, record: JsonObject) -> None:
     index = record.get("index")
     if type(index) is not int:
         raise RunnerError("invalid_journal")
+    try:
+        run_provenance.require_provenance(record)
+    except run_provenance.ProvenanceError:
+        raise RunnerError("invalid_provenance") from None
     private.write_new(_record_path(state, index), _dump(record))
 
 

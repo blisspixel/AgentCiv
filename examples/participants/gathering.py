@@ -20,6 +20,7 @@ from pathlib import Path
 import collaboration as client
 import decision_loop as loop
 import local_participant as wire
+import run_provenance
 from loopback import loopback_origin
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -287,7 +288,13 @@ def run(output: Path, *, condition: str = "open", host: str = "python", mode: st
         "scores": None, "semantic_feedback": False, "pagination": "small actual HTTP history; no multi-page claim"}
     report: JsonObject = {"format": "agentciv-gathering/0.1", "outcome": "failed", "host": host,
         "controls": controls, "source": None, "external_spend_usd": 0, "observations": observations,
-        "mechanics_verified": False}
+        "mechanics_verified": False,
+        "provenance": run_provenance.build_provenance(
+            orientation_variant="published" if consider else "none",
+            orientation_text=CONSIDER if consider else None,
+            disclosure_text=COMMON,
+            deployed_commit=None,
+        )}
     save(output / "report.json", report)
     stage = "source_identity"
     try:
