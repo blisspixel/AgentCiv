@@ -966,6 +966,8 @@ mod ending_tests;
 #[cfg(test)]
 mod grant_event_tests;
 #[cfg(test)]
+mod grant_path_tests;
+#[cfg(test)]
 mod grievance_tests;
 #[cfg(test)]
 mod hardening_tests;

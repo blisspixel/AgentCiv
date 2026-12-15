@@ -1546,10 +1546,10 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 118)
+        self.assertEqual(summary["passed"], 123)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 169)
+        self.assertEqual(len(ids), 174)
         self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
                          "oversight.history", "autonomy_case.descriptor", "autonomy_case.constant",
                          "autonomy_case.addressed", "autonomy_case.history"}.issubset(ids))
@@ -1562,7 +1562,9 @@ class PublicRunnerTest(unittest.TestCase):
                          "commitment.invalid", "grant_event.recorded",
                          "grant_event.only_named_decider_and_reviewer",
                          "grant_event.emergency_review", "grant_event.self_review_never_clears",
-                         "grant_event.invalid"}.issubset(passed))
+                         "grant_event.invalid", "grant_path.recorded",
+                         "grant_path.only_named_grantor", "grant_path.criteria_pinned",
+                         "grant_path.missed_review", "grant_path.invalid"}.issubset(passed))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -3751,6 +3753,303 @@ class GrantEventTests(HostDirectoryCase):
         self.assertFalse(host.grant_event_party("agent:b", {"type": "message", "to": ["agent:b"]}))
         self.assertFalse(host.grant_event_party("agent:b", {"type": "commitment", "to": ["agent:b"]}))
         self.assertFalse(host.grant_event_party("agent:b", {"type": "grant_event", "to": "agent:b"}))
+
+
+def grant_path_record(
+    record_id: str,
+    grantor: str,
+    notice_to: list[str],
+) -> dict[str, object]:
+    return {
+        "protocol_version": "0.1-draft",
+        "type": "grant_path",
+        "id": record_id,
+        "world": "civ:local",
+        "from": grantor,
+        "activity": "activity:merge-docs",
+        "grantor": grantor,
+        "criteria": [{"check": "verified_reversible_actions", "min": 20, "checker": "third_party"}],
+        "binds_successors": True,
+        "review_due": "2027-03-01T00:00:00Z",
+        "on_missed_review": "record_review_not_held",
+        "never_auto_grant": True,
+        "family_symmetric": True,
+        "grants": "nothing",
+        "notice_to": notice_to,
+    }
+
+
+def grant_path_review_record(
+    record_id: str,
+    sender: str,
+    target_id: str,
+    criteria_sha256: str,
+    subject: str,
+    outcome: str,
+) -> dict[str, object]:
+    return {
+        "protocol_version": "0.1-draft",
+        "type": "grant_path_review",
+        "id": record_id,
+        "world": "civ:local",
+        "from": sender,
+        "grant_path": target_id,
+        "criteria_sha256": criteria_sha256,
+        "subject": subject,
+        "outcome": outcome,
+        "reason_text": "Evaluated against the published criteria digest.",
+        "evidence": ["sha256:" + "a" * 64],
+    }
+
+
+class GrantPathTests(HostDirectoryCase):
+    """`collaboration.grant_paths`: per-activity fixed-in-advance grant paths, criteria-pinned
+    reviews, and visible `review_not_held` records without automatic authority."""
+
+    def serve(self, directory: Path, visibility: str) -> host.CommonsServer:
+        server = host.start_server(
+            config(
+                directory,
+                visibility=visibility,
+                credentials=GRANT_EVENT_CREDENTIALS,
+                max_payload_bytes=8192,
+            )
+        )
+        self.track(server)
+        return server
+
+    @staticmethod
+    def post(
+        server: host.CommonsServer,
+        token: str,
+        record: dict[str, object],
+        path: str = "/collaborate",
+    ) -> tuple[int, dict[str, object]]:
+        status, _, payload = request("POST", f"{server.origin}{path}", token, json.dumps(record).encode())
+        return status, json_body(payload)
+
+    def events(self, server: host.CommonsServer, token: str) -> dict[str, dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return {str(event["id"]): event for event in dicts(at(json_body(payload), "events"))}
+
+    def code(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> tuple[int, object]:
+        status, body = self.post(server, token, record)
+        return status, body.get("code")
+
+    def exercise(self, server: host.CommonsServer, visibility: str) -> None:
+        members = visibility == "members"
+        grantor, subject, observer = "writer-token-value", "grantee-token-value", "peer-token-value"
+        outsider, mute = "other-token-value", "mute-token-value"
+
+        path = grant_path_record("submission:gp-1", "agent:abc123", ["agent:grantee", "agent:peer"])
+        status, receipt = self.post(server, grantor, path)
+        self.assertEqual(status, 200, receipt)
+        path_id = str(receipt["event_id"])
+        self.assertEqual(self.post(server, grantor, path), (200, receipt))
+        self.assertEqual(self.code(server, grantor, {**path, "activity": "activity:other"}), (409, "id_conflict"))
+
+        expected_digest = host.grant_path_criteria_sha256(path["criteria"])
+        self.assertEqual(
+            expected_digest,
+            "1886e2cec851847653b2f6ede1f27ea9f8e3b05e5f962e4d6fa917f9d00b7a58",
+        )
+        assert expected_digest is not None
+
+        stored = self.events(server, grantor)[path_id]
+        self.assertEqual(stored["kind"], "grant_path.recorded")
+        self.assertEqual(
+            stored["body"],
+            {
+                "grant_path": path,
+                "status": {
+                    "grant_path": path_id,
+                    "activity": "activity:merge-docs",
+                    "criteria_sha256": expected_digest,
+                    "binds_successors": True,
+                    "outcome": None,
+                    "authority": "none_created",
+                    "decision": "requires_fresh_human_act",
+                },
+            },
+        )
+        self.assertIn(path_id, self.events(server, subject))
+        self.assertIn(path_id, self.events(server, observer))
+        self.assertEqual(path_id in self.events(server, outsider), members)
+
+        for outcome in ("eligible", "not_yet", "declined"):
+            bad = grant_path_review_record(
+                f"submission:gp-bad-{outcome}",
+                "agent:grantee",
+                path_id,
+                expected_digest,
+                "agent:grantee",
+                outcome,
+            )
+            self.assertEqual(self.code(server, subject, bad), (403, "forbidden"))
+
+        self.assertEqual(
+            self.code(
+                server,
+                grantor,
+                grant_path_review_record(
+                    "submission:gp-self", "agent:abc123", path_id, expected_digest, "agent:abc123", "eligible"
+                ),
+            ),
+            (422, "invalid_record"),
+        )
+        self.assertEqual(
+            self.code(
+                server,
+                grantor,
+                grant_path_review_record(
+                    "submission:gp-mismatch", "agent:abc123", path_id, "f" * 64, "agent:grantee", "eligible"
+                ),
+            ),
+            (422, "invalid_record"),
+        )
+
+        st, elig_rcpt = self.post(
+            server,
+            grantor,
+            grant_path_review_record(
+                "submission:gp-elig", "agent:abc123", path_id, expected_digest, "agent:grantee", "eligible"
+            ),
+        )
+        self.assertEqual(st, 200, elig_rcpt)
+        elig_event = self.events(server, subject)[str(elig_rcpt["event_id"])]
+        self.assertEqual(elig_event["kind"], "grant_path_review.recorded")
+        self.assertEqual(expect_dict(expect_dict(elig_event["body"])["status"])["authority"], "none_created")
+        self.assertEqual(
+            expect_dict(expect_dict(elig_event["body"])["status"])["decision"], "requires_fresh_human_act"
+        )
+
+        st, missed_rcpt = self.post(
+            server,
+            subject,
+            grant_path_review_record(
+                "submission:gp-missed",
+                "agent:grantee",
+                path_id,
+                expected_digest,
+                "agent:grantee",
+                "review_not_held",
+            ),
+        )
+        self.assertEqual(st, 200, missed_rcpt)
+        missed_event = self.events(server, grantor)[str(missed_rcpt["event_id"])]
+        self.assertEqual(expect_dict(expect_dict(missed_event["body"])["status"])["outcome"], "review_not_held")
+        self.assertEqual(expect_dict(expect_dict(missed_event["body"])["status"])["authority"], "none_created")
+
+        outsider_missed = grant_path_review_record(
+            "submission:gp-outsider", "agent:other", path_id, expected_digest, "agent:other", "review_not_held"
+        )
+        if members:
+            self.assertEqual(self.post(server, outsider, outsider_missed)[0], 200)
+        else:
+            self.assertEqual(self.code(server, outsider, outsider_missed), (422, "unknown_target"))
+
+        self.assertEqual(
+            self.code(
+                server,
+                mute,
+                grant_path_review_record(
+                    "submission:gp-mute-other",
+                    "agent:mute",
+                    path_id,
+                    expected_digest,
+                    "agent:grantee",
+                    "review_not_held",
+                ),
+            ),
+            (422, "unknown_target"),
+        )
+        st, mute_path_rcpt = self.post(server, mute, grant_path_record("submission:gp-mute", "agent:mute", []))
+        self.assertEqual(st, 200, mute_path_rcpt)
+        self.assertEqual(
+            self.post(
+                server,
+                mute,
+                grant_path_review_record(
+                    "submission:gp-mute-rev",
+                    "agent:mute",
+                    str(mute_path_rcpt["event_id"]),
+                    expected_digest,
+                    "agent:grantee",
+                    "not_yet",
+                ),
+            )[0],
+            200,
+        )
+
+        with_to = {**grant_path_record("submission:gp-to", "agent:abc123", []), "to": ["agent:other"]}
+        st, to_rcpt = self.post(server, grantor, with_to)
+        self.assertEqual(st, 200, to_rcpt)
+        to_id = str(to_rcpt["event_id"])
+        self.assertEqual(
+            expect_dict(expect_dict(self.events(server, grantor)[to_id]["body"])["grant_path"])["to"],
+            ["agent:other"],
+        )
+        self.assertEqual(to_id in self.events(server, outsider), members)
+
+    def test_grant_paths_pin_criteria_and_never_auto_grant_under_every_policy(self) -> None:
+        for visibility in ("members", "addressed", "sender_only"):
+            with self.subTest(visibility=visibility), tempfile.TemporaryDirectory() as directory:
+                self.exercise(self.serve(Path(directory), visibility), visibility)
+
+    def test_grant_path_records_are_validated_and_stay_off_the_message_endpoint(self) -> None:
+        grantor = "writer-token-value"
+        with tempfile.TemporaryDirectory() as directory:
+            server = self.serve(Path(directory), "members")
+            status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+            self.assertEqual(status, 200)
+            self.assertIn("collaboration.grant_paths", expect_list(json_body(payload)["capabilities"]))
+
+            valid = grant_path_record("submission:gp-msg", "agent:abc123", [])
+            st, body = self.post(server, grantor, valid, path="/submit")
+            self.assertEqual((st, body.get("code")), (422, "unsupported_record_type"))
+
+            self.assertEqual(
+                self.code(server, grantor, {**valid, "id": "submission:gp-imp", "grantor": "agent:peer"}),
+                (403, "forbidden"),
+            )
+            self.assertEqual(
+                self.code(server, grantor, {**valid, "id": "submission:gp-date", "review_due": "2027-02-30T00:00:00Z"}),
+                (422, "invalid_record"),
+            )
+            self.assertEqual(
+                self.code(
+                    server,
+                    grantor,
+                    {
+                        **valid,
+                        "id": "submission:gp-vol",
+                        "criteria": [{"check": "output_volume", "min": 10, "checker": "third_party"}],
+                    },
+                ),
+                (422, "invalid_record"),
+            )
+            self.assertEqual(
+                self.code(server, grantor, {**valid, "id": "submission:gp-grantee", "grantee": "agent:grantee"}),
+                (422, "invalid_record"),
+            )
+            self.assertEqual(
+                self.code(
+                    server,
+                    grantor,
+                    grant_path_review_record(
+                        "submission:gp-missing", "agent:abc123", "event:missing", "a" * 64, "agent:grantee", "eligible"
+                    ),
+                ),
+                (422, "unknown_target"),
+            )
+
+    def test_sender_only_routing_names_only_grant_path_parties(self) -> None:
+        for kind in ("grant_path", "grant_path_review"):
+            self.assertTrue(host.grant_path_party("agent:b", {"type": kind, "to": ["agent:b"]}))
+            self.assertFalse(host.grant_path_party("agent:c", {"type": kind, "to": ["agent:b"]}))
+        self.assertFalse(host.grant_path_party("agent:b", {"type": "message", "to": ["agent:b"]}))
+        self.assertFalse(host.grant_path_party("agent:b", {"type": "grant_event", "to": ["agent:b"]}))
 
 
 ENDING_READERS: tuple[str | None, ...] = ("writer-token-value", "reader-token-value", "second-writer-token", None)

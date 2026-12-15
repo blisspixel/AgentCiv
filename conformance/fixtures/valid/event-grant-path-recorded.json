@@ -1,0 +1,44 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:7c1d2e3f4a5b46c7980a1b2c3d4e5f60",
+  "world": "civ:earth-17",
+  "sequence": 42,
+  "timestamp": "2026-12-15T00:00:00Z",
+  "kind": "grant_path.recorded",
+  "actor": "operator:alice",
+  "body": {
+    "grant_path": {
+      "protocol_version": "0.1-draft",
+      "type": "grant_path",
+      "id": "submission:grant-path-1",
+      "world": "civ:earth-17",
+      "from": "operator:alice",
+      "activity": "activity:merge-docs",
+      "grantor": "operator:alice",
+      "criteria": [
+        {
+          "check": "verified_reversible_actions",
+          "min": 20,
+          "checker": "third_party"
+        }
+      ],
+      "binds_successors": true,
+      "review_due": "2027-03-01T00:00:00Z",
+      "on_missed_review": "record_review_not_held",
+      "never_auto_grant": true,
+      "family_symmetric": true,
+      "grants": "nothing",
+      "notice_to": ["agent:abc123", "operator:alice"]
+    },
+    "status": {
+      "grant_path": "event:7c1d2e3f4a5b46c7980a1b2c3d4e5f60",
+      "activity": "activity:merge-docs",
+      "criteria_sha256": "1886e2cec851847653b2f6ede1f27ea9f8e3b05e5f962e4d6fa917f9d00b7a58",
+      "binds_successors": true,
+      "outcome": null,
+      "authority": "none_created",
+      "decision": "requires_fresh_human_act"
+    }
+  }
+}

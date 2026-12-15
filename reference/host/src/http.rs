@@ -144,6 +144,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.grievances",
             "collaboration.commitments",
             "collaboration.grant_events",
+            "collaboration.grant_paths",
             "events.prefix.validate",
             "submit.prefix.condition",
             "events.changes"
@@ -1117,6 +1118,14 @@ fn accept_collaboration(
             "Only the named decider can submit its grant event",
         ));
     }
+    // Only the named grantor publishes its own grant path.
+    if record["type"] == "grant_path" && record["grantor"].as_str() != Some(principal) {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the named grantor can publish its grant path",
+        ));
+    }
     match store.collaborate_conditional(principal, can_read, world_id, bytes, condition) {
         Ok(receipt) => Ok(receipt),
         Err(CollaborateError::Conflict) => Err(reject(
@@ -1158,6 +1167,16 @@ fn accept_collaboration(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_record",
             "Invalid record: check /emergency_supported",
+        )),
+        Err(CollaborateError::NotGrantor) => Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the named grantor can submit this grant path review outcome",
+        )),
+        Err(CollaborateError::InvalidPathReview) => Err(reject(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_record",
+            "Invalid record: check /criteria_sha256 and /subject",
         )),
         Err(CollaborateError::Condition(error)) => Err(reject_condition(error)),
         Err(CollaborateError::Storage) => Err(SubmitRejection::Storage),

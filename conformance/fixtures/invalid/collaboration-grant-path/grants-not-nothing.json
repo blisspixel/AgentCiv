@@ -1,0 +1,26 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "grant_path",
+  "id": "submission:grant-path-1",
+  "world": "civ:earth-17",
+  "from": "operator:alice",
+  "activity": "activity:merge-docs",
+  "grantor": "operator:alice",
+  "criteria": [
+    {
+      "check": "verified_reversible_actions",
+      "min": 20,
+      "checker": "third_party"
+    }
+  ],
+  "binds_successors": true,
+  "review_due": "2027-03-01T00:00:00Z",
+  "on_missed_review": "record_review_not_held",
+  "never_auto_grant": true,
+  "family_symmetric": true,
+  "grants": "write",
+  "notice_to": [
+    "agent:abc123",
+    "operator:alice"
+  ]
+}

@@ -104,8 +104,13 @@ GRANT_EVENT_LESSER_MEASURES = frozenset({
     "not_applicable_emergency",
 })
 GRANT_REVIEW_OUTCOMES = frozenset({"confirmed", "narrowed", "recommend_undo"})
+# `collaboration.grant_paths` (docs/COLLABORATION_PROFILE.md, Grant paths fixed in advance).
+GRANT_PATH_TYPES = frozenset({"grant_path", "grant_path_review"})
+GRANT_PATH_CHECKS = frozenset({"verified_reversible_actions", "third_party_audit_passed"})
+GRANT_PATH_REVIEW_OUTCOMES = frozenset({"eligible", "not_yet", "declined", "review_not_held"})
+GRANT_PATH_FORBIDDEN = frozenset({"grantee", "model_family", "model_version", "review"})
 # Record types that cite no artifact revision and carry no message body or audience.
-UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES | GRANT_EVENT_TYPES
+UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES | GRANT_EVENT_TYPES | GRANT_PATH_TYPES
 MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -166,6 +171,14 @@ class NotReviewer(Exception):
 
 class InvalidReviewEmergency(Exception):
     """A grant review's emergency_supported must match the target grant event's emergency flag."""
+
+
+class NotGrantor(Exception):
+    """A grant path review outcome other than review_not_held can be submitted only by the grantor."""
+
+
+class InvalidPathReview(Exception):
+    """A grant path review's criteria_sha256 must match the target path and subject != grantor."""
 
 
 class StorageFailure(Exception):
@@ -2268,6 +2281,9 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     if kind in GRANT_EVENT_TYPES:
         # Grant events and reviews cite no revision either.
         return None if _grant_event_shape(record) else "invalid_record"
+    if kind in GRANT_PATH_TYPES:
+        # Grant paths and path reviews cite no revision either.
+        return None if _grant_path_shape(record) else "invalid_record"
     if raw is not None and not exact_citation_revision(raw):
         return "invalid_record"
     if kind == "artifact_revision":
@@ -2452,6 +2468,92 @@ def _dedupe_parties(parties: Sequence[str]) -> list[str]:
         if party not in out:
             out.append(party)
     return out
+
+
+def _exact_criteria_min(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and 1 <= value <= 1_000_000:
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer() and 1 <= value <= 1_000_000:
+        return int(value)
+    return None
+
+
+def grant_path_criteria_sha256(criteria: object) -> str | None:
+    """Deterministic SHA-256 over canonical compact sorted-key ASCII JSON of `criteria`."""
+    if not isinstance(criteria, list) or not 1 <= len(criteria) <= 16:
+        return None
+    canonical: list[JsonObject] = []
+    for item in criteria:
+        if not isinstance(item, dict) or set(item) != {"check", "min", "checker"}:
+            return None
+        check = item.get("check")
+        checker = item.get("checker")
+        minimum = _exact_criteria_min(item.get("min"))
+        if check not in GRANT_PATH_CHECKS or checker != "third_party" or minimum is None:
+            return None
+        canonical.append({"check": str(check), "checker": "third_party", "min": minimum})
+    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _grant_path_shape(record: JsonObject) -> bool:
+    """Mirror schemas/collaboration-grant-path.schema.json and
+    schemas/collaboration-grant-path-review.schema.json, which stay authoritative."""
+    if record.get("type") == "grant_path":
+        if any(key in record for key in GRANT_PATH_FORBIDDEN):
+            return False
+        if grant_path_criteria_sha256(record.get("criteria")) is None:
+            return False
+        review_due = record.get("review_due")
+        if not isinstance(review_due, str) or parse_not_after(review_due) is None:
+            return False
+        notice_to = record.get("notice_to")
+        if not isinstance(notice_to, list) or len(notice_to) > 32 or not all(
+            _nonempty_string(item) for item in notice_to
+        ):
+            return False
+        return (
+            _bounded_text(record.get("activity"), 256)
+            and _nonempty_string(record.get("grantor"))
+            and record.get("binds_successors") is True
+            and record.get("on_missed_review") == "record_review_not_held"
+            and record.get("never_auto_grant") is True
+            and record.get("family_symmetric") is True
+            and record.get("grants") == "nothing"
+        )
+    digest = record.get("criteria_sha256")
+    if not isinstance(digest, str) or len(digest) != 64 or not all(ch in "0123456789abcdef" for ch in digest):
+        return False
+    evidence = record.get("evidence")
+    if not isinstance(evidence, list) or len(evidence) > 32 or not all(
+        _bounded_text(item, 256) for item in evidence
+    ):
+        return False
+    return (
+        _nonempty_string(record.get("grant_path"))
+        and _nonempty_string(record.get("subject"))
+        and record.get("outcome") in GRANT_PATH_REVIEW_OUTCOMES
+        and _bounded_text(record.get("reason_text"), 2000)
+    )
+
+
+def grant_path_status(
+    grant_path: str,
+    activity: str,
+    criteria_sha256: str,
+    outcome: str | None,
+) -> JsonObject:
+    return {
+        "grant_path": grant_path,
+        "activity": activity,
+        "criteria_sha256": criteria_sha256,
+        "binds_successors": True,
+        "outcome": outcome,
+        "authority": "none_created",
+        "decision": "requires_fresh_human_act",
+    }
 
 
 def invalid_record_title(record: object) -> str:
@@ -2926,6 +3028,7 @@ def visible_to(visibility: str, principal: str, actor: str, message: JsonObject)
             or grievance_party(principal, message)
             or commitment_party(principal, message)
             or grant_event_party(principal, message)
+            or grant_path_party(principal, message)
         )
     if actor == principal:
         return True
@@ -2958,6 +3061,15 @@ def grant_event_party(principal: str, message: JsonObject) -> bool:
     """Whether `principal` is named in the host-written `to` of a stored grant event or grant
     review lookup copy. Other records never match, so `sender_only` stays sender-only for them."""
     if message.get("type") not in GRANT_EVENT_TYPES:
+        return False
+    recipients = message.get("to")
+    return isinstance(recipients, list) and principal in recipients
+
+
+def grant_path_party(principal: str, message: JsonObject) -> bool:
+    """Whether `principal` is named in the host-written `to` of a stored grant path or grant path
+    review lookup copy. Other records never match, so `sender_only` stays sender-only for them."""
+    if message.get("type") not in GRANT_PATH_TYPES:
         return False
     recipients = message.get("to")
     return isinstance(recipients, list) and principal in recipients
@@ -3597,6 +3709,8 @@ class Store:
                 NotCounterparty,
                 NotReviewer,
                 InvalidReviewEmergency,
+                NotGrantor,
+                InvalidPathReview,
                 InvalidPrefixCondition,
                 CursorExpired,
                 PrefixUnavailable,
@@ -3693,6 +3807,8 @@ class Store:
             receipt = self._record_commitment_act(connection, principal, can_read, record, now)
         elif isinstance(kind, str) and kind in GRANT_EVENT_TYPES:
             receipt = self._record_grant_event_act(connection, principal, can_read, record, now)
+        elif isinstance(kind, str) and kind in GRANT_PATH_TYPES:
+            receipt = self._record_grant_path_act(connection, principal, can_read, record, now)
         elif kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
             )
@@ -3762,6 +3878,11 @@ class Store:
             return
         if kind == "grant_review":
             self._require_reviewable_grant_event(connection, principal, can_read, record)
+            return
+        if kind == "grant_path":
+            return
+        if kind == "grant_path_review":
+            self._require_reviewable_grant_path(connection, principal, can_read, record)
             return
         if kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
@@ -4061,6 +4182,104 @@ class Store:
             raise InvalidReviewEmergency
         return target
 
+    def _record_grant_path_act(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        can_read: bool,
+        record: JsonObject,
+        now: int,
+    ) -> JsonObject:
+        """Record a fixed-in-advance grant path or a criteria-pinned grant path review."""
+        kind = record.get("type")
+        routing = dict(record)
+        if kind == "grant_path":
+            activity = record.get("activity")
+            grantor = record.get("grantor")
+            raw_notice = record.get("notice_to")
+            digest = grant_path_criteria_sha256(record.get("criteria"))
+            if (
+                not isinstance(activity, str)
+                or not isinstance(grantor, str)
+                or not isinstance(raw_notice, list)
+                or not all(isinstance(item, str) for item in raw_notice)
+                or digest is None
+            ):
+                raise StorageFailure
+            notice_to = [item for item in raw_notice if isinstance(item, str)]
+            routing["to"] = _dedupe_parties([grantor, *notice_to])
+            status = grant_path_status("", activity, digest, None)
+            return self._insert_collaboration(
+                connection, principal, record, "grant_path.recorded", "grant_path", now, routing, status
+            )
+        grant_path_id = record.get("grant_path")
+        subject = record.get("subject")
+        outcome = record.get("outcome")
+        if (
+            not isinstance(grant_path_id, str)
+            or not isinstance(subject, str)
+            or not isinstance(outcome, str)
+        ):
+            raise StorageFailure
+        activity, grantor, digest, notice_to = self._require_reviewable_grant_path(
+            connection, principal, can_read, record
+        )
+        routing["to"] = _dedupe_parties([grantor, subject, *notice_to])
+        status = grant_path_status(grant_path_id, activity, digest, outcome)
+        return self._insert_collaboration(
+            connection, principal, record, "grant_path_review.recorded", "grant_path_review", now, routing, status
+        )
+
+    def _require_reviewable_grant_path(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        can_read: bool,
+        record: JsonObject,
+    ) -> tuple[str, str, str, list[str]]:
+        """The visible `grant_path.recorded` target a grant_path_review names."""
+        event_id = record.get("grant_path")
+        if not _nonempty_string(event_id):
+            raise StorageFailure
+        row = connection.execute(
+            "SELECT actor, event_json, message_json FROM events WHERE event_id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            raise UnknownTarget
+        event = parse_object(str(row["event_json"]))
+        if event.get("kind") != "grant_path.recorded":
+            raise UnknownTarget
+        actor = row["actor"]
+        if not isinstance(actor, str) or not actor:
+            raise UnknownTarget
+        visibility = self._required_meta(connection, "visibility")
+        routed = parse_object(str(row["message_json"]))
+        if not (visible_to(visibility, principal, actor, routed) if can_read else actor == principal):
+            raise UnknownTarget
+        activity = routed.get("activity")
+        grantor = routed.get("grantor")
+        raw_notice = routed.get("notice_to")
+        body = as_object(event.get("body"))
+        status = as_object(body.get("status")) if body is not None else None
+        target_digest = status.get("criteria_sha256") if status is not None else None
+        if (
+            not isinstance(activity, str)
+            or not isinstance(grantor, str)
+            or not isinstance(raw_notice, list)
+            or not all(isinstance(item, str) for item in raw_notice)
+            or not isinstance(target_digest, str)
+            or len(target_digest) != 64
+        ):
+            raise StorageFailure
+        outcome = record.get("outcome")
+        if outcome != "review_not_held" and grantor != principal:
+            raise NotGrantor
+        if record.get("subject") == grantor:
+            raise InvalidPathReview
+        if record.get("criteria_sha256") != target_digest:
+            raise InvalidPathReview
+        return activity, grantor, target_digest, [item for item in raw_notice if isinstance(item, str)]
+
     def _require_visible_objection(
         self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: str
     ) -> None:
@@ -4158,6 +4377,8 @@ class Store:
             raise StorageFailure from error
         if kind == "grant_event.recorded" and status is not None:
             status = {**status, "grant_event": event_id}
+        elif kind == "grant_path.recorded" and status is not None:
+            status = {**status, "grant_path": event_id}
         event: JsonObject = {
             "protocol_version": PROTOCOL_VERSION,
             "type": "event",
@@ -4726,6 +4947,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.grievances",
                 "collaboration.commitments",
                 "collaboration.grant_events",
+                "collaboration.grant_paths",
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
@@ -5287,6 +5509,10 @@ class Handler(BaseHTTPRequestHandler):
             if record.get("type") == "grant_event" and record.get("decided_by") != credential.principal:
                 self._problem(403, "forbidden", "Only the named decider can submit its grant event")
                 return
+            # Only the named grantor publishes its own grant path.
+            if record.get("type") == "grant_path" and record.get("grantor") != credential.principal:
+                self._problem(403, "forbidden", "Only the named grantor can publish its grant path")
+                return
         try:
             receipt = server.store.collaborate(
                 credential.principal, body, can_read=credential.read, condition=condition
@@ -5311,6 +5537,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         except InvalidReviewEmergency:
             self._problem(422, "invalid_record", "Invalid record: check /emergency_supported")
+            return
+        except NotGrantor:
+            self._problem(403, "forbidden", "Only the named grantor can submit this grant path review outcome")
+            return
+        except InvalidPathReview:
+            self._problem(422, "invalid_record", "Invalid record: check /criteria_sha256 and /subject")
             return
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")

@@ -107,6 +107,13 @@ GRANT_EVENT_CASES = {
     "grant_event.emergency_review", "grant_event.self_review_never_clears",
     "grant_event.invalid",
 }
+# The optional collaboration.grant_paths cases (docs/COLLABORATION_PROFILE.md#grant-paths-fixed-in-advance);
+# both hosts advertise them.
+GRANT_PATH_CASES = {
+    "grant_path.recorded", "grant_path.only_named_grantor",
+    "grant_path.criteria_pinned", "grant_path.missed_review",
+    "grant_path.invalid",
+}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -188,7 +195,14 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES | OVERSIGHT_CASES
-    expected |= AUTONOMY_CASE_CASES | GRIEVANCE_CASES | ENDING_CASES | COMMITMENT_CASES | GRANT_EVENT_CASES
+    expected |= (
+        AUTONOMY_CASE_CASES
+        | GRIEVANCE_CASES
+        | ENDING_CASES
+        | COMMITMENT_CASES
+        | GRANT_EVENT_CASES
+        | GRANT_PATH_CASES
+    )
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:

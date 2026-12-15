@@ -13,6 +13,7 @@
     "conformance/requirements/ending-notice.json",
     "conformance/requirements/collaboration-commitments.json",
     "conformance/requirements/collaboration-grant-events.json",
+    "conformance/requirements/collaboration-grant-paths.json",
     "conformance/requirements/observations.json"
   ],
   "references": [

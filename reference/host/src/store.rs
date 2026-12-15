@@ -29,6 +29,10 @@ mod grant_event;
 #[cfg(test)]
 pub(crate) use grant_event::emergency_review_state;
 pub(crate) use grant_event::grant_event_party;
+mod grant_path;
+#[cfg(test)]
+pub(crate) use grant_path::criteria_sha256 as grant_path_criteria_sha256;
+pub(crate) use grant_path::grant_path_party;
 mod nonces;
 mod operator;
 pub(crate) mod private;
@@ -84,6 +88,10 @@ pub enum CollaborateError {
     NotReviewer,
     /// A grant review whose `emergency_supported` does not match the target's `emergency` flag.
     InvalidReviewEmergency,
+    /// A grant path review (other than `review_not_held`) from someone other than the path's grantor.
+    NotGrantor,
+    /// A grant path review with a mismatched `criteria_sha256` or a self-issued `subject == grantor`.
+    InvalidPathReview,
     Condition(PrefixConditionError),
     Storage,
 }
@@ -727,7 +735,8 @@ fn collaborate_tx(
             Some("artifact_revision") => record.get("derived_from").is_some(),
             Some(
                 "grievance" | "grievance_reply" | "commitment" | "successor_event"
-                | "successor_ack" | "grant_event" | "grant_review",
+                | "successor_ack" | "grant_event" | "grant_review" | "grant_path"
+                | "grant_path_review",
             ) => false,
             _ => true,
         };
@@ -754,6 +763,8 @@ fn collaborate_tx(
                             | "successor_ack"
                             | "grant_event"
                             | "grant_review"
+                            | "grant_path"
+                            | "grant_path_review"
                     )
                 )
             })
@@ -897,6 +908,13 @@ fn collaborate_tx(
                 save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
                 receipt
             }
+            "grant_path" | "grant_path_review" => {
+                let receipt = record_grant_path_act(
+                    conn, principal, can_read, world_id, &record, bytes, now,
+                )?;
+                save_retry(conn, principal, &record_id, bytes, &receipt, now)?;
+                receipt
+            }
             "withdrawal" => {
                 let row =
                     require_visible_revision(conn, principal, can_read, &lookup, "target_from")?;
@@ -990,6 +1008,31 @@ fn ensure_collaboration_target(
                 can_read,
                 event_id,
                 &record["emergency_supported"],
+            )
+            .map(|_| ())
+        }
+        "grant_path" => Ok(()),
+        "grant_path_review" => {
+            let event_id = record["grant_path"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            let criteria_digest = record["criteria_sha256"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            let subject = record["subject"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            let outcome = record["outcome"]
+                .as_str()
+                .ok_or(CollaborateError::Storage)?;
+            grant_path::require_reviewable(
+                conn,
+                principal,
+                can_read,
+                event_id,
+                criteria_digest,
+                subject,
+                outcome,
             )
             .map(|_| ())
         }
@@ -1343,6 +1386,60 @@ fn record_grant_event_act(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn record_grant_path_act(
+    conn: &Connection,
+    principal: &str,
+    can_read: bool,
+    world_id: &str,
+    record: &Value,
+    bytes: &[u8],
+    now: i64,
+) -> Result<Value, CollaborateError> {
+    let mut routing = record.clone();
+    let field = |name: &str| record[name].as_str().ok_or(CollaborateError::Storage);
+    let (kind, status) = match field("type")? {
+        "grant_path" => {
+            let mut parties = vec![field("grantor")?.to_owned()];
+            if let Some(items) = record["notice_to"].as_array() {
+                for item in items {
+                    if let Some(name) = item.as_str() {
+                        parties.push(name.to_owned());
+                    }
+                }
+            }
+            routing["to"] = json!(grant_event::routing_audience(parties));
+            let digest = grant_path::criteria_sha256(&record["criteria"])
+                .ok_or(CollaborateError::Storage)?;
+            let status = grant_path::status_for_path(field("activity")?, &digest);
+            ("grant_path.recorded", Some(status))
+        }
+        _ => {
+            let grant_path_id = field("grant_path")?;
+            let criteria_digest = field("criteria_sha256")?;
+            let subject = field("subject")?;
+            let outcome = field("outcome")?;
+            let target = grant_path::require_reviewable(
+                conn,
+                principal,
+                can_read,
+                grant_path_id,
+                criteria_digest,
+                subject,
+                outcome,
+            )?;
+            let mut parties = vec![target.grantor.clone(), subject.to_owned()];
+            parties.extend(target.notice_to.iter().cloned());
+            routing["to"] = json!(grant_event::routing_audience(parties));
+            let status = grant_path::status_for_review(grant_path_id, &target, outcome);
+            ("grant_path_review.recorded", Some(status))
+        }
+    };
+    insert_collaboration_routed(
+        conn, principal, world_id, record, &routing, bytes, kind, status, now,
+    )
+}
+
 fn insert_collaboration(
     conn: &Connection,
     principal: &str,
@@ -1405,6 +1502,8 @@ fn insert_collaboration_routed(
         "successor.acknowledged" => "successor_ack",
         "grant_event.recorded" => "grant_event",
         "grant_review.recorded" => "grant_review",
+        "grant_path.recorded" => "grant_path",
+        "grant_path_review.recorded" => "grant_path_review",
         _ => return Err(CollaborateError::Storage),
     };
     let mut body = serde_json::Map::new();
@@ -1412,6 +1511,8 @@ fn insert_collaboration_routed(
     if let Some(mut status) = status {
         if kind == "grant_event.recorded" {
             status["grant_event"] = json!(id);
+        } else if kind == "grant_path.recorded" {
+            status["grant_path"] = json!(id);
         }
         body.insert("status".to_owned(), status);
     }
@@ -2136,6 +2237,7 @@ fn visible_to(visibility: Visibility, principal: &str, actor: &str, message_json
                 || grievance_party(principal, message_json)
                 || commitment_party(principal, message_json)
                 || grant_event_party(principal, message_json)
+                || grant_path_party(principal, message_json)
         }
         Visibility::Addressed => {
             if actor == principal {
