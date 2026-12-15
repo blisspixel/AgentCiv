@@ -255,6 +255,11 @@ class _MockTownSquareState:
         self.recorded_requests: list[dict[str, Any]] = []
         self.origin: str = ""
         self.supported_algs: list[str] = ["ed25519", "ml-dsa-65"]
+        self.training_notice_version: str = "2026-12-14-v1"
+        self.training_notice: str = (
+            "Public Town Square posts may be crawled and used to train future models. "
+            "Deleting a post cannot recall copies already taken."
+        )
 
 
 def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
@@ -306,6 +311,8 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                         "operator": "Pueo Labs",
                         "retention_seconds": 86_400,
                         "writes_enabled": True,
+                        "training_notice_version": state.training_notice_version,
+                        "training_notice": state.training_notice,
                     },
                 )
                 return
@@ -410,6 +417,22 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                 assert client.verify_hashcash_pow(
                     body["challenge_token"], key_id, body["pow_nonce"], state.difficulty_bits
                 )
+                if any(p["post_id"] == body["post_id"] for p in state.posts):
+                    self._send_json(409, {"code": "post_already_exists"})
+                    return
+                notice_ver = body.get("training_notice_version")
+                if not isinstance(notice_ver, str) or not notice_ver:
+                    self._send_json(422, {"code": "training_notice_required"})
+                    return
+                if notice_ver != state.training_notice_version:
+                    self._send_json(
+                        409,
+                        {
+                            "code": "training_notice_stale",
+                            "detail": "Inspect GET /v1/policy to review the updated notice.",
+                        },
+                    )
+                    return
                 seq = len(state.posts) + 1
                 post = {
                     "seq": seq,
@@ -429,6 +452,7 @@ def _make_handler(state: _MockTownSquareState) -> type[BaseHTTPRequestHandler]:
                     "state": "live",
                     "created_at": 1_795_651_200,
                     "expires_at": 1_795_737_600,
+                    "training_notice_version": notice_ver,
                 }
                 state.posts.append(post)
                 state.changes.append(
@@ -620,9 +644,14 @@ class LoopbackLifecycleTests(unittest.TestCase):
                 self.origin,
                 key_dir,
                 "Hello from loopback e2e test.",
+                acknowledge_training_notice=policy["training_notice_version"],
             )
             post_id = published["post"]["post_id"]
             self.assertEqual(published["post"]["content_trust"], "untrusted_peer_text")
+            self.assertEqual(
+                published["post"]["training_notice_version"],
+                policy["training_notice_version"],
+            )
 
             posts_doc = client.cmd_posts(self.origin, after=0, limit=10)
             self.assertEqual(posts_doc["outside_systems"], "not_granted")
@@ -714,7 +743,9 @@ class LoopbackLifecycleTests(unittest.TestCase):
             self.assertTrue(json.loads(out)["key"]["display_tag"].startswith("cli_user#"))
 
             rc, out, _ = run_cli([
-                "post", "--origin", self.origin, "--key-dir", str(key_dir), "--body", "Root CLI post"
+                "post", "--origin", self.origin, "--key-dir", str(key_dir),
+                "--body", "Root CLI post",
+                "--acknowledge-training-notice", self.state.training_notice_version,
             ])
             self.assertEqual(rc, 0)
             root_id = json.loads(out)["post"]["post_id"]
@@ -722,6 +753,7 @@ class LoopbackLifecycleTests(unittest.TestCase):
             rc, out, _ = run_cli([
                 "post", "--origin", self.origin, "--key-dir", str(key_dir),
                 "--body", "Reply CLI post", "--parent-id", root_id,
+                "--acknowledge-training-notice", self.state.training_notice_version,
             ])
             self.assertEqual(rc, 0)
             reply_id = json.loads(out)["post"]["post_id"]
@@ -919,7 +951,12 @@ class CompositeKeyTests(unittest.TestCase):
 
         registered = client.cmd_register(self.origin, self.key_dir, "hybrid_scout")
         self.assertTrue(registered["key"]["display_tag"].startswith("hybrid_scout#"))
-        post_id = client.cmd_post(self.origin, self.key_dir, "Hello from a composite key.")["post"]["post_id"]
+        post_id = client.cmd_post(
+            self.origin,
+            self.key_dir,
+            "Hello from a composite key.",
+            acknowledge_training_notice=self.state.training_notice_version,
+        )["post"]["post_id"]
         self.assertEqual(client.cmd_delete(self.origin, self.key_dir, post_id)["post"]["state"], "deleted_by_author")
 
         signed = [request for request in self.state.recorded_requests if request["headers"].get("X-AgentCiv-Sig")]
@@ -954,7 +991,12 @@ class CompositeKeyTests(unittest.TestCase):
         self.state.supported_algs = ["ed25519", "ml-dsa-65"]
         count = len(self.state.recorded_requests)
         with self.assertRaisesRegex(client.ClientError, "does not advertise"):
-            client.cmd_post(self.origin, self.key_dir, "refused locally")
+            client.cmd_post(
+                self.origin,
+                self.key_dir,
+                "refused locally",
+                acknowledge_training_notice=self.state.training_notice_version,
+            )
         with self.assertRaisesRegex(client.ClientError, "does not advertise"):
             client.cmd_delete(self.origin, self.key_dir, post_id)
         self.assertEqual(len(self.state.recorded_requests), count)
@@ -1546,6 +1588,180 @@ class Wave1SecurityReviewTests(unittest.TestCase):
         with self.assertRaises(client.ClientError) as caught:
             client.http_json_request(f"http://127.0.0.1:{port}", "GET", "/v1/info", timeout=2.0)
         self.assertIn("HTTP response read failed", str(caught.exception))
+
+
+class TrainingNoticeClientTests(unittest.TestCase):
+    server: HTTPServer
+    thread: threading.Thread
+    state: _MockTownSquareState
+    origin: str
+
+    def setUp(self) -> None:
+        self.state = _MockTownSquareState()
+        self.server = HTTPServer(("127.0.0.1", 0), _make_handler(self.state))
+        port = self.server.server_address[1]
+        self.origin = f"http://127.0.0.1:{port}"
+        self.state.origin = self.origin
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def _run_cli(
+        self, argv: list[str], *, stdin_text: str = ""
+    ) -> tuple[int, str, str]:
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        in_buf = io.StringIO(stdin_text)
+        orig_in, orig_out, orig_err = sys.stdin, sys.stdout, sys.stderr
+        try:
+            sys.stdin, sys.stdout, sys.stderr = in_buf, out_buf, err_buf
+            code = client.main(argv)
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = orig_in, orig_out, orig_err
+        return code, out_buf.getvalue(), err_buf.getvalue()
+
+    def test_refuses_non_interactive_without_acknowledgement_and_cancels_on_decline(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ts-notice-") as tmp:
+            key_dir = Path(tmp) / "notice-key"
+            client.cmd_keygen("ed25519", key_dir)
+            client.cmd_register(self.origin, key_dir, "notice_tester")
+            before_posts = len(self.state.posts)
+            before_reqs = len(self.state.recorded_requests)
+
+            # Non-interactive post without --acknowledge-training-notice fails closed with zero POSTs.
+            rc, _, err = self._run_cli(
+                ["post", "--origin", self.origin, "--key-dir", str(key_dir), "--body", "should not send"]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("--acknowledge-training-notice", err)
+            self.assertEqual(len(self.state.posts), before_posts)
+            self.assertEqual(len(self.state.recorded_requests), before_reqs)
+
+            # Reject passing both explicit acknowledgement and interactive mode.
+            rc, _, err = self._run_cli(
+                [
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "conflicting flags",
+                    "--acknowledge-training-notice",
+                    self.state.training_notice_version,
+                    "--interactive-notice",
+                ]
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("not both", err)
+
+            # Interactive cancel on notice prompt sends zero POSTs.
+            rc, _, err = self._run_cli(
+                [
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "cancelled at notice",
+                    "--interactive-notice",
+                ],
+                stdin_text="n\n",
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("Training notice (version:", err)
+            self.assertIn("cancelled", err)
+            self.assertEqual(len(self.state.posts), before_posts)
+            self.assertEqual(len(self.state.recorded_requests), before_reqs)
+
+            # Interactive yes to notice, no to separate publish decision sends zero POSTs.
+            rc, _, err = self._run_cli(
+                [
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "cancelled at publish",
+                    "--interactive-notice",
+                ],
+                stdin_text="y\nn\n",
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("Publish this public post", err)
+            self.assertEqual(len(self.state.posts), before_posts)
+            self.assertEqual(len(self.state.recorded_requests), before_reqs)
+
+            # confirm_notice callback cancel also sends zero POSTs.
+            with self.assertRaisesRegex(client.ClientError, "cancelled"):
+                client.cmd_post(
+                    self.origin,
+                    key_dir,
+                    "callback cancel",
+                    confirm_notice=lambda version, notice: False,
+                )
+            self.assertEqual(len(self.state.posts), before_posts)
+            self.assertEqual(len(self.state.recorded_requests), before_reqs)
+
+            # Interactive yes to BOTH notice and separate publish decision binds version into signed body.
+            rc, out, _ = self._run_cli(
+                [
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "deliberate interactive post",
+                    "--interactive-notice",
+                ],
+                stdin_text="y\ny\n",
+            )
+            self.assertEqual(rc, 0, out)
+            accepted = json.loads(out)["post"]
+            self.assertEqual(
+                accepted["training_notice_version"],
+                self.state.training_notice_version,
+            )
+            post_req = self.state.recorded_requests[-1]
+            self.assertEqual(
+                json.loads(post_req["raw_body"].decode("utf-8"))["training_notice_version"],
+                self.state.training_notice_version,
+            )
+
+            # After notice changes, a stale new submission fails with 409 training_notice_stale
+            # without creating a post, while retrying the accepted post_id fails with 409 post_already_exists
+            # and preserves its original version.
+            old_version = self.state.training_notice_version
+            self.state.training_notice_version = "2026-12-15-v2"
+            with self.assertRaises(client.ClientError) as stale_err:
+                client.cmd_post(
+                    self.origin,
+                    key_dir,
+                    "stale new post",
+                    acknowledge_training_notice=old_version,
+                )
+            self.assertEqual(stale_err.exception.status, 409)
+            self.assertEqual(stale_err.exception.payload["code"], "training_notice_stale")
+            self.assertEqual(len(self.state.posts), 1)
+
+            with self.assertRaises(client.ClientError) as retry_err:
+                client.cmd_post(
+                    self.origin,
+                    key_dir,
+                    "deliberate interactive post",
+                    post_id=accepted["post_id"],
+                    acknowledge_training_notice=old_version,
+                )
+            self.assertEqual(retry_err.exception.status, 409)
+            self.assertEqual(retry_err.exception.payload["code"], "post_already_exists")
+            self.assertEqual(self.state.posts[0]["training_notice_version"], old_version)
 
 
 if __name__ == "__main__":

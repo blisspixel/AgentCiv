@@ -1071,6 +1071,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(2),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1095,6 +1097,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(2),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1118,6 +1122,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(10),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1143,6 +1149,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(11),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1167,6 +1175,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(10),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1191,6 +1201,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                     challenge_salt_hex: salt_hex(10 + idx),
                     challenge_expires_at: now + 120,
                     challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
                 },
                 now,
             )
@@ -1215,6 +1227,8 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 challenge_salt_hex: salt_hex(99),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1276,6 +1290,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                             challenge_salt_hex: salt_hex(10_000 + post_idx),
                             challenge_expires_at: now + 120,
                             challenge_difficulty_bits: 18,
+                            training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                            expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
                         },
                         now,
                     ),
@@ -1301,6 +1317,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                         challenge_salt_hex: salt_hex(20_000 + post_idx),
                         challenge_expires_at: now + 120,
                         challenge_difficulty_bits: needed,
+                        training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                        expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
                     },
                     now,
                 )
@@ -1325,6 +1343,8 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                 challenge_salt_hex: salt_hex(99_999),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 22,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1381,6 +1401,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_salt_hex: salt_hex(10),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1400,6 +1422,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_salt_hex: salt_hex(11),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1581,6 +1605,8 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 challenge_salt_hex: salt_hex(3_000),
                 challenge_expires_at: after_30d + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             after_30d,
         )
@@ -1630,6 +1656,8 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
                 challenge_salt_hex: salt_hex(2),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1748,6 +1776,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_salt_hex: salt_hex(2),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1770,6 +1800,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_salt_hex: salt_hex(3),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         ),
@@ -1798,6 +1830,8 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 challenge_salt_hex: salt_hex(3),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -1955,6 +1989,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_salt_hex: salt_hex(10),
                 challenge_expires_at: t0 + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             t0,
         )
@@ -1978,6 +2014,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                     challenge_salt_hex: salt_hex(10 + idx),
                     challenge_expires_at: t_burst + 120,
                     challenge_difficulty_bits: 18,
+                    training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                    expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
                 },
                 t_burst,
             )
@@ -2001,6 +2039,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_salt_hex: salt_hex(20),
                 challenge_expires_at: t_next + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             t_next,
         )
@@ -2023,6 +2063,8 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 challenge_salt_hex: salt_hex(21),
                 challenge_expires_at: t_next + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             t_next,
         ),
@@ -2212,6 +2254,8 @@ fn publish_test_post(
                 challenge_salt_hex: salt_hex(80_000 + n),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -2970,6 +3014,8 @@ fn quota_refusals_report_retry_after_from_the_oldest_counted_event_without_write
                 challenge_salt_hex: salt_hex(80_600),
                 challenge_expires_at: now + 220,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now + 100,
         )
@@ -3367,6 +3413,8 @@ fn publish_fixture(
                 challenge_salt_hex: salt_hex(100 + n),
                 challenge_expires_at: now + 120,
                 challenge_difficulty_bits: 18,
+                training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+                expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
             },
             now,
         )
@@ -3782,6 +3830,8 @@ fn post_input(
         challenge_salt_hex: salt_hex(60_000 + n),
         challenge_expires_at: now + 120,
         challenge_difficulty_bits: 18,
+        training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+        expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
     }
 }
 
@@ -4019,6 +4069,8 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         challenge_salt_hex: salt_hex(n),
         challenge_expires_at: now + 120,
         challenge_difficulty_bits: 18,
+        training_notice_version: Some(TRAINING_NOTICE_VERSION.into()),
+        expected_training_notice_version: TRAINING_NOTICE_VERSION.into(),
     };
     let root = post(10, None);
     assert_all_or_nothing(&db, "publish_post", 5, &|| {
@@ -4205,4 +4257,299 @@ fn a_failed_prune_always_schedules_the_next_alarm() {
     assert!(alarm_rearm_needed(true, true));
     assert!(alarm_rearm_needed(false, true));
     assert!(alarm_rearm_needed(false, false));
+}
+
+#[test]
+fn training_notice_version_validation_resolution_and_problem_details() {
+    assert_eq!(
+        validate_training_notice_version(TRAINING_NOTICE_VERSION),
+        Ok(())
+    );
+    assert_eq!(validate_training_notice_version("2026-12-15-v2"), Ok(()));
+    assert_eq!(validate_training_notice_version("v1.2_beta-0"), Ok(()));
+    for invalid in [
+        "",
+        " ",
+        "-starts-with-dash",
+        ".starts-with-dot",
+        "2026-12-14-V1",
+        "2026/12/14",
+        "2026-12-14 v1",
+        &"a".repeat(MAX_TRAINING_NOTICE_VERSION_BYTES + 1),
+    ] {
+        assert_eq!(
+            validate_training_notice_version(invalid),
+            Err(TownSquareError::TrainingNoticeRequired),
+            "should reject {invalid:?}"
+        );
+    }
+
+    assert_eq!(
+        resolve_training_notice_version(None),
+        TRAINING_NOTICE_VERSION
+    );
+    assert_eq!(
+        resolve_training_notice_version(Some("")),
+        TRAINING_NOTICE_VERSION
+    );
+    assert_eq!(
+        resolve_training_notice_version(Some("INVALID")),
+        TRAINING_NOTICE_VERSION
+    );
+    assert_eq!(
+        resolve_training_notice_version(Some(" 2026-12-15-v2 ")),
+        "2026-12-15-v2"
+    );
+
+    let required = Problem::from(TownSquareError::TrainingNoticeRequired).json();
+    assert_eq!(required["status"], 422);
+    assert_eq!(required["code"], "training_notice_required");
+    assert!(
+        required["detail"]
+            .as_str()
+            .unwrap()
+            .contains("GET /v1/policy")
+    );
+
+    let stale = Problem::from(TownSquareError::TrainingNoticeStale).json();
+    assert_eq!(stale["status"], 409);
+    assert_eq!(stale["code"], "training_notice_stale");
+    assert!(stale["detail"].as_str().unwrap().contains("GET /v1/policy"));
+}
+
+#[test]
+fn publish_post_binds_training_notice_refuses_missing_or_stale_with_zero_writes_and_preserves_original_on_retry()
+ {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let author = register_test_key(&store, 1, now);
+    let initial_version = TRAINING_NOTICE_VERSION.to_owned();
+    let updated_version = "2026-12-15-v2".to_owned();
+
+    let make_input = |n: u64, submitted: Option<String>, expected: String| PublishPostInput {
+        post_id: uuid_v7(n),
+        parent_id: None,
+        key_id: author.clone(),
+        alg: Algorithm::Ed25519,
+        body_text: format!("notice test post {n}"),
+        raw_body_sha256: sha256_hex(b"raw-body"),
+        signed_ts: now,
+        signed_nonce: nonce_hex(n),
+        sig_b64: fake_sig_b64(Algorithm::Ed25519, 7),
+        challenge_salt_hex: salt_hex(n),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: 18,
+        training_notice_version: submitted,
+        expected_training_notice_version: expected,
+    };
+
+    // Missing or malformed training_notice_version fails with 422 and zero writes.
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(&make_input(1, None, initial_version.clone()), now),
+        Err(TownSquareError::TrainingNoticeRequired)
+    );
+    assert_eq!(
+        store.publish_post(
+            &make_input(1, Some("BAD VERSION".into()), initial_version.clone()),
+            now
+        ),
+        Err(TownSquareError::TrainingNoticeRequired)
+    );
+    assert_eq!(db.write_count(), 0);
+
+    // Matching version succeeds and is recorded on the post and public JSON.
+    let accepted = store
+        .publish_post(
+            &make_input(1, Some(initial_version.clone()), initial_version.clone()),
+            now,
+        )
+        .expect("matching notice version succeeds");
+    assert_eq!(
+        accepted.training_notice_version.as_deref(),
+        Some(initial_version.as_str())
+    );
+    assert_eq!(
+        accepted.public_json()["training_notice_version"],
+        initial_version
+    );
+
+    // After the notice changes, a stale NEW submission fails with 409 training_notice_stale
+    // and writes zero rows (creating no post and spending no nonce or salt).
+    let snapshot_before_stale = store_snapshot(&db);
+    db.reset_writes();
+    assert_eq!(
+        store.publish_post(
+            &make_input(2, Some(initial_version.clone()), updated_version.clone()),
+            now
+        ),
+        Err(TownSquareError::TrainingNoticeStale)
+    );
+    assert_eq!(db.write_count(), 0);
+    assert_eq!(store_snapshot(&db), snapshot_before_stale);
+
+    // Retrying an ALREADY ACCEPTED post_id after the notice changes returns
+    // 409 post_already_exists with zero writes and preserves its original recorded version,
+    // whether the retry carries the old version, the new version, or None.
+    for retry_version in [
+        Some(initial_version.clone()),
+        Some(updated_version.clone()),
+        None,
+    ] {
+        let mut retry = make_input(1, retry_version, updated_version.clone());
+        retry.signed_nonce = nonce_hex(900);
+        retry.challenge_salt_hex = salt_hex(900);
+        db.reset_writes();
+        assert_eq!(
+            store.publish_post(&retry, now),
+            Err(TownSquareError::PostAlreadyExists)
+        );
+        assert_eq!(db.write_count(), 0);
+        assert_eq!(store_snapshot(&db), snapshot_before_stale);
+    }
+
+    // A new post acknowledging the updated notice succeeds; the earlier post keeps its
+    // original version untouched.
+    let second = store
+        .publish_post(
+            &make_input(2, Some(updated_version.clone()), updated_version.clone()),
+            now,
+        )
+        .expect("updated notice version succeeds");
+    assert_eq!(
+        second.training_notice_version.as_deref(),
+        Some(updated_version.as_str())
+    );
+    let listed = store.list_live_posts(0, 10, now).expect("list live posts");
+    assert_eq!(listed.posts.len(), 2);
+    assert_eq!(
+        listed.posts[0].training_notice_version.as_deref(),
+        Some(initial_version.as_str())
+    );
+    assert_eq!(
+        listed.posts[1].training_notice_version.as_deref(),
+        Some(updated_version.as_str())
+    );
+
+    // Author deletion preserves the recorded training_notice_version on the tombstone.
+    let deleted = store
+        .delete_post_by_author(
+            &AuthorDeleteInput {
+                post_id: accepted.post_id.clone(),
+                key_id: author,
+                alg: Algorithm::Ed25519,
+                signed_ts: now,
+                signed_nonce: nonce_hex(901),
+            },
+            now,
+        )
+        .expect("author delete");
+    assert_eq!(deleted.state, "deleted_by_author");
+    assert_eq!(
+        deleted.training_notice_version.as_deref(),
+        Some(initial_version.as_str())
+    );
+}
+
+#[test]
+fn initialize_migrates_legacy_posts_table_without_manufacturing_notice_version() {
+    let db = CountingSql::in_memory();
+    let now = 1_795_651_200;
+    let (key_id, pubkey_b64) = ed25519_pubkey_b64(42);
+    // Simulate a pre-#431 database whose ts_posts has no training_notice_version column
+    // and whose ts_keys has the older 2-algorithm CHECK constraint.
+    db.query(
+        "CREATE TABLE ts_keys (
+            key_id TEXT PRIMARY KEY,
+            alg TEXT NOT NULL CHECK (alg IN ('ed25519', 'ml-dsa-65')),
+            pubkey_b64 TEXT NOT NULL,
+            handle TEXT NOT NULL,
+            short_fp TEXT NOT NULL,
+            registered_at INTEGER NOT NULL,
+            last_active_at INTEGER NOT NULL,
+            last_post_at INTEGER NOT NULL DEFAULT 0,
+            posts_24h_count INTEGER NOT NULL DEFAULT 0,
+            window_start INTEGER NOT NULL DEFAULT 0,
+            deletes_24h_count INTEGER NOT NULL DEFAULT 0,
+            delete_window_start INTEGER NOT NULL DEFAULT 0
+        )",
+        vec![],
+    )
+    .unwrap();
+    db.query(
+        "CREATE TABLE ts_posts (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            post_id TEXT NOT NULL UNIQUE,
+            parent_id TEXT,
+            key_id TEXT NOT NULL REFERENCES ts_keys(key_id),
+            display_tag TEXT NOT NULL,
+            alg TEXT NOT NULL,
+            body_text TEXT,
+            body_sha256 TEXT NOT NULL,
+            raw_body_sha256 TEXT NOT NULL,
+            signed_ts INTEGER NOT NULL,
+            signed_nonce TEXT NOT NULL,
+            sig_b64 TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            tombstoned_at INTEGER
+        )",
+        vec![],
+    )
+    .unwrap();
+    db.query(
+        "INSERT INTO ts_keys (key_id, alg, pubkey_b64, handle, short_fp, registered_at, last_active_at)
+         VALUES (?1, 'ed25519', ?2, 'legacy_author', 'abcdefghijkl', ?3, ?3)",
+        vec![
+            Binding::Text(key_id.clone()),
+            Binding::Text(pubkey_b64),
+            Binding::Integer(now),
+        ],
+    )
+    .unwrap();
+    let legacy_post_id = uuid_v7(500);
+    db.query(
+        "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at)
+         VALUES (?1, NULL, ?2, 'legacy_author#abcdefghijkl', 'ed25519', 'restored legacy post', ?3, ?3, ?4, ?5, ?6, 'live', ?4, ?7)",
+        vec![
+            Binding::Text(legacy_post_id.clone()),
+            Binding::Text(key_id.clone()),
+            Binding::Text(sha256_hex(b"restored legacy post")),
+            Binding::Integer(now),
+            Binding::Text(nonce_hex(500)),
+            Binding::Text(fake_sig_b64(Algorithm::Ed25519, 9)),
+            Binding::Integer(now + RETENTION_SECONDS),
+        ],
+    )
+    .unwrap();
+
+    let store = TownSquareStore::new(&db);
+    store.initialize().expect("initialize adds missing column");
+    if let Some(statements) = store.keys_alg_migration().expect("migration plan") {
+        db.atomically(&mut || {
+            for stmt in &statements {
+                db.query(stmt, vec![])?;
+            }
+            Ok(())
+        })
+        .expect("run keys_alg_migration");
+        store.initialize().expect("re-initialize indexes");
+    }
+
+    // Second initialize performs zero writes on already-migrated schema.
+    db.reset_writes();
+    store.initialize().expect("idempotent initialize");
+    assert_eq!(db.write_count(), 0);
+
+    // Pre-existing row keeps training_notice_version == None (never manufactured).
+    let listed = store.list_live_posts(0, 10, now).expect("list posts");
+    assert_eq!(listed.posts.len(), 1);
+    assert_eq!(listed.posts[0].post_id, legacy_post_id);
+    assert_eq!(listed.posts[0].training_notice_version, None);
+    assert_eq!(
+        listed.posts[0].public_json()["training_notice_version"],
+        Value::Null
+    );
 }
