@@ -3,7 +3,7 @@
   "status": "reviewed_complete",
   "source_lock_sha256": "be244ae31e36c5df5afbe0009d3a7746ec92f3d827fef012ce76e614be8ee161",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "f9ad458607093841e16da6bdd2c436c0e8bdc28ed1a477a3f2ecd025f3380786",
+  "notices_sha256": "8bd832c2f30ec79c74064d6a132422319dd8814ecfd39ce290ac50c54eae8176",
   "scope": "All 451 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -18,12 +18,12 @@
   "counts": {
     "locked_registry_packages": 451,
     "available_crate_sources": 451,
-    "crate_source_notice_files": 751,
+    "crate_source_notice_files": 753,
     "compiler_notice_files": 21,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1530,
+    "total_embedded_source_sections": 1532,
     "additional_original_source_headers": 704,
-    "source_notice_sections_including_headers": 1507,
+    "source_notice_sections_including_headers": 1509,
     "non_crate_notice_sections": 1
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -11119,9 +11119,33 @@
           "byte_offset": 22337766,
           "byte_length": 164,
           "kind": "original_source_header"
+        },
+        {
+          "filename": "LICENSE-apache",
+          "sha256": "d551fe3f3458b1427b7cfdf5a62692f2889c4fc12e189239927f9b48abcf9a21",
+          "byte_offset": 22363977,
+          "byte_length": 10172,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/awslabs/mls-rs/d7f86c7caf214c4fd2042352ff6d841821f81cee/LICENSE-apache",
+          "vcs_commit": "d7f86c7caf214c4fd2042352ff6d841821f81cee",
+          "source_path": "LICENSE-apache",
+          "published_crate_member": false
+        },
+        {
+          "filename": "LICENSE-mit",
+          "sha256": "b48721bb3ba9bb06d6706c041f59c04175ca4df541e635beb124b2dad3ae7743",
+          "byte_offset": 22374230,
+          "byte_length": 1108,
+          "kind": "license_text",
+          "source_kind": "supplemental_upstream_repository",
+          "source_url": "https://raw.githubusercontent.com/awslabs/mls-rs/d7f86c7caf214c4fd2042352ff6d841821f81cee/LICENSE-mit",
+          "vcs_commit": "d7f86c7caf214c4fd2042352ff6d841821f81cee",
+          "source_path": "LICENSE-mit",
+          "published_crate_member": false
         }
       ],
-      "notice_status": "no_notice_file_in_archive",
+      "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
@@ -21870,12 +21894,7 @@
       }
     ]
   },
-  "release_blockers": [
-    {
-      "package": "mls-rs:0.58.1",
-      "reason": "The locked archive has no license or notice file. Supplement original notice bytes from the exact upstream source by hand, then remove this blocker."
-    }
-  ],
+  "release_blockers": [],
   "source_review_date": "2026-12-15",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
@@ -27129,5 +27148,11 @@
     ],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "mls_rs_0_58_1_supplement": {
+    "commit": "d7f86c7caf214c4fd2042352ff6d841821f81cee",
+    "source": "Locked .cargo_vcs_info.json and both upstream license files. SHA-256 matches the corresponding 0.58.0 license text.",
+    "previous_notices_sha256": "f9ad458607093841e16da6bdd2c436c0e8bdc28ed1a477a3f2ecd025f3380786",
+    "current_notices_bytes": 22375339
   }
 }
