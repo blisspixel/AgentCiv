@@ -10,9 +10,14 @@
 //! 3. Every later key names a transition statement (`transitions/<stem>.json`, action `add`)
 //!    that repeats the key's public fields. The statement must carry a valid file seal from the
 //!    new key itself and from at least one key listed earlier that is not revoked.
-//! 4. A revoked key may name a revocation statement (`revocations/<stem>.json`, action
+//! 4. A retired key may name a retirement statement (`transitions/<stem>.json`, action `retire`)
+//!    whose `created_at` matches `status_changed_at` while retired. When named, the statement
+//!    must carry a valid file seal from the retired key itself.
+//! 5. A revoked key may name a revocation statement (`revocations/<stem>.json`, action
 //!    `revoke`). When it does, the statement must carry a valid file seal from the revoked key
-//!    itself or from another key in the set that is not revoked.
+//!    itself or from another key in the set that is not revoked. Key-set succession
+//!    (`release_trust`) requires a verified retirement or revocation statement sealed by the
+//!    affected key itself for every status change.
 //!
 //! A file seal set over a subject is satisfied only when every `active` key in the key set has
 //! a valid seal over it. Seals from keys that are not active in the key set are reported and
@@ -72,6 +77,8 @@ pub struct ReleaseKey {
     pub introduced_by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_changed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retirement: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation: Option<String>,
 }
@@ -188,6 +195,16 @@ pub fn parse_release_key_set(input: &str) -> Result<ReleaseKeySet, FileSealError
             if !statements.insert(key.introduced_by.as_str()) {
                 return Err(INVALID);
             }
+        }
+        if let Some(retirement) = key.retirement.as_deref()
+            && !statements.insert(retirement)
+        {
+            return Err(INVALID);
+        }
+        if let Some(revocation) = key.revocation.as_deref()
+            && !statements.insert(revocation)
+        {
+            return Err(INVALID);
         }
     }
     if set
@@ -354,6 +371,9 @@ pub fn verify_file_seal_set<V: SealVerifier + ?Sized>(
 
 pub const INTRODUCTION_GENESIS: &str = "genesis_trust_on_first_use";
 pub const INTRODUCTION_VERIFIED: &str = "transition_verified";
+pub const RETIREMENT_NOT_RETIRED: &str = "not_retired";
+pub const RETIREMENT_WITHOUT_STATEMENT: &str = "retired_without_statement";
+pub const RETIREMENT_VERIFIED: &str = "statement_verified";
 pub const REVOCATION_NOT_REVOKED: &str = "not_revoked";
 pub const REVOCATION_WITHOUT_STATEMENT: &str = "revoked_without_statement";
 pub const REVOCATION_VERIFIED: &str = "statement_verified";
@@ -371,11 +391,18 @@ pub struct ReleaseKeyReport {
     pub introduction: String,
     /// Earlier keys, not revoked, whose seal over the transition statement verified.
     pub introducer_key_ids: Vec<String>,
+    /// `not_retired`, `retired_without_statement`, `statement_verified`, or `failed`.
+    pub retirement: String,
+    /// Keys whose seal over the retirement statement verified (always includes the retired key
+    /// itself when verified).
+    pub retirement_signer_key_ids: Vec<String>,
     /// `not_revoked`, `revoked_without_statement`, `statement_verified`, or `failed`.
     pub revocation: String,
     /// The `reason` of a verified revocation statement (`key_compromise`, `key_loss`,
     /// `superseded`, or `unspecified`), otherwise `null`.
     pub revocation_reason: Option<String>,
+    /// Keys whose seal over the revocation statement verified.
+    pub revocation_signer_key_ids: Vec<String>,
     pub error: Option<String>,
 }
 
@@ -484,8 +511,48 @@ fn check_transition<V: SealVerifier + ?Sized>(
     Ok(introducers)
 }
 
-/// A revocation outcome and, for a verified statement, its reason.
-type Revocation = (&'static str, Option<String>);
+/// A retirement outcome and the verified signers over its statement.
+type Retirement = (&'static str, Vec<String>);
+
+fn check_retirement<V: SealVerifier + ?Sized>(
+    key: &ReleaseKey,
+    all: &[ReleaseKey],
+    load: &dyn Fn(&str) -> Option<String>,
+    verifier: &V,
+) -> Result<Retirement, &'static str> {
+    let Some(path) = key.retirement.as_deref() else {
+        let outcome = if key.status == ReleaseKeyStatus::Retired {
+            RETIREMENT_WITHOUT_STATEMENT
+        } else {
+            RETIREMENT_NOT_RETIRED
+        };
+        return Ok((outcome, Vec::new()));
+    };
+    let text = load(path).ok_or("retirement_statement_missing")?;
+    let statement = parse_statement(&text, "retire")?;
+    let matches_key = statement.key.alg == key.alg && statement.key.key_id == key.key_id;
+    let matches_time = key.status != ReleaseKeyStatus::Retired
+        || key.status_changed_at.as_deref() == Some(statement.created_at.as_str());
+    if !matches_key || !matches_time {
+        return Err("retirement_statement_mismatch");
+    }
+    if !statement_seal(path, &text, key, load, verifier)? {
+        return Err("retirement_self_seal_missing");
+    }
+    let mut signers = vec![key.key_id.clone()];
+    for signer in all
+        .iter()
+        .filter(|signer| signer.key_id != key.key_id && signer.status != ReleaseKeyStatus::Revoked)
+    {
+        if statement_seal(path, &text, signer, load, verifier)? {
+            signers.push(signer.key_id.clone());
+        }
+    }
+    Ok((RETIREMENT_VERIFIED, signers))
+}
+
+/// A revocation outcome, its reason, and the verified signers over its statement.
+type Revocation = (&'static str, Option<String>, Vec<String>);
 
 fn check_revocation<V: SealVerifier + ?Sized>(
     key: &ReleaseKey,
@@ -494,27 +561,29 @@ fn check_revocation<V: SealVerifier + ?Sized>(
     verifier: &V,
 ) -> Result<Revocation, &'static str> {
     if key.status != ReleaseKeyStatus::Revoked {
-        return Ok((REVOCATION_NOT_REVOKED, None));
+        return Ok((REVOCATION_NOT_REVOKED, None, Vec::new()));
     }
     let Some(path) = key.revocation.as_deref() else {
-        return Ok((REVOCATION_WITHOUT_STATEMENT, None));
+        return Ok((REVOCATION_WITHOUT_STATEMENT, None, Vec::new()));
     };
     let text = load(path).ok_or("revocation_statement_missing")?;
     let statement = parse_statement(&text, "revoke")?;
     if statement.key.alg != key.alg || statement.key.key_id != key.key_id {
         return Err("revocation_statement_mismatch");
     }
-    let mut sealed = false;
+    let mut signers = Vec::new();
     for signer in all
         .iter()
         .filter(|signer| signer.key_id == key.key_id || signer.status != ReleaseKeyStatus::Revoked)
     {
-        sealed |= statement_seal(path, &text, signer, load, verifier)?;
+        if statement_seal(path, &text, signer, load, verifier)? {
+            signers.push(signer.key_id.clone());
+        }
     }
-    if !sealed {
+    if signers.is_empty() {
         return Err("revocation_statement_not_sealed");
     }
-    Ok((REVOCATION_VERIFIED, statement.reason))
+    Ok((REVOCATION_VERIFIED, statement.reason, signers))
 }
 
 /// Verify a release key set and the statements it names. `load` returns the text of a file
@@ -536,12 +605,22 @@ pub fn verify_release_key_set<V: SealVerifier + ?Sized>(
         } else {
             check_transition(key, &set.keys[..index], load, verifier)
         };
+        let retirement = check_retirement(key, &set.keys, load, verifier);
         let revocation = check_revocation(key, &set.keys, load, verifier);
         let error = introduction
             .as_ref()
             .err()
+            .or(retirement.as_ref().err())
             .or(revocation.as_ref().err())
             .map(|code| (*code).to_owned());
+        let (retirement_status, retirement_signer_key_ids) = match retirement {
+            Ok((outcome, signers)) => (outcome, signers),
+            Err(_) => (CHECK_FAILED, Vec::new()),
+        };
+        let (revocation_status, revocation_reason, revocation_signer_key_ids) = match revocation {
+            Ok((outcome, reason, signers)) => (outcome, reason, signers),
+            Err(_) => (CHECK_FAILED, None, Vec::new()),
+        };
         reports.push(ReleaseKeyReport {
             name: key.name.clone(),
             alg: key.alg,
@@ -556,13 +635,11 @@ pub fn verify_release_key_set<V: SealVerifier + ?Sized>(
             }
             .to_owned(),
             introducer_key_ids: introduction.unwrap_or_default(),
-            revocation_reason: revocation
-                .as_ref()
-                .ok()
-                .and_then(|(_, reason)| reason.clone()),
-            revocation: revocation
-                .map_or(CHECK_FAILED, |(outcome, _)| outcome)
-                .to_owned(),
+            retirement: retirement_status.to_owned(),
+            retirement_signer_key_ids,
+            revocation_reason,
+            revocation: revocation_status.to_owned(),
+            revocation_signer_key_ids,
             error,
         });
     }

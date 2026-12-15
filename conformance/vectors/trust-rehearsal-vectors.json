@@ -5,6 +5,15 @@
     "compromised": {
       "keyset.json": "{\n  \"keys\": [\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n      \"name\": \"release-a\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n      \"revocation\": \"revocations/0001-revoke-release-a.json\",\n      \"status\": \"revoked\",\n      \"status_changed_at\": \"2027-05-01T00:00:00Z\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n      \"name\": \"release-b\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n      \"status\": \"active\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"transitions/0001-add-release-e.json\",\n      \"key_id\": \"c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e\",\n      \"name\": \"release-e\",\n      \"not_before\": \"2027-05-01T00:00:00Z\",\n      \"pubkey_b64\": \"nVhBKpQclEgmQPOUDM66ttWSGTWTzIeJd6qBmG4Z9iQ=\",\n      \"status\": \"active\"\n    }\n  ],\n  \"keyset_version\": \"agentciv-release-keys/0.1-draft\",\n  \"state\": \"keys_published\"\n}\n",
       "revocations/0001-revoke-release-a.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-revoke-release-a.json\",\n  \"subject_bytes\": 281,\n  \"subject_sha256\": \"0105601c0f7d4fff937e279c834b8323d6240d4328ae85e49edf8b5480e4af71\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"AVCM1UVCG42HAZx16WQlxhGEaUjCrMLV5bU8+dwsteSkacjXCzFdlp4WgCpm/mNEKbObkNaKjAmA7TCFA9QJBw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "revocations/0001-revoke-release-a.cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-revoke-release-a.json\",\n  \"subject_bytes\": 281,\n  \"subject_sha256\": \"0105601c0f7d4fff937e279c834b8323d6240d4328ae85e49edf8b5480e4af71\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n  \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n  \"signature_b64\": \"HbOwkeKOw4sxeafSORDSgRA6V+laA1gS/DrJqeAspEeBgsb3M488IjwVNGAVB24p7AFy4dS1NxF+9a73BvD+Aw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "revocations/0001-revoke-release-a.json": "{\n  \"action\": \"revoke\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\"\n  },\n  \"reason\": \"key_compromise\",\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n",
+      "transitions/0001-add-release-e.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-e.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"b68bd2371e4f672b79f6545c569a243e56e572db0a99db3ebff0381cfd870f52\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"WcK+CluTYWXOgCJkT3SvrKtV2Ttf16SixWhMAa/C4O3nKd/2KY7u6Rbl8nBrs10/Sz9vfv4I76FPu20yEmXRDg==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0001-add-release-e.c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-e.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"b68bd2371e4f672b79f6545c569a243e56e572db0a99db3ebff0381cfd870f52\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e\",\n  \"pubkey_b64\": \"nVhBKpQclEgmQPOUDM66ttWSGTWTzIeJd6qBmG4Z9iQ=\",\n  \"signature_b64\": \"d6ZvSGJMpGYUapgRSnIlHUMAQoNtKp8k9DSbFFW0l2RH2yn8j+ywrJeqbx1eCn608ZHXzrURPUO8+y2t270EDQ==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0001-add-release-e.json": "{\n  \"action\": \"add\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e\",\n    \"name\": \"release-e\",\n    \"not_before\": \"2027-05-01T00:00:00Z\",\n    \"pubkey_b64\": \"nVhBKpQclEgmQPOUDM66ttWSGTWTzIeJd6qBmG4Z9iQ=\"\n  },\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n"
+    },
+    "compromised-sibling-only": {
+      "keyset.json": "{\n  \"keys\": [\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n      \"name\": \"release-a\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n      \"revocation\": \"revocations/0001-revoke-release-a.json\",\n      \"status\": \"revoked\",\n      \"status_changed_at\": \"2027-05-01T00:00:00Z\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n      \"name\": \"release-b\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n      \"status\": \"active\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"transitions/0001-add-release-e.json\",\n      \"key_id\": \"c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e\",\n      \"name\": \"release-e\",\n      \"not_before\": \"2027-05-01T00:00:00Z\",\n      \"pubkey_b64\": \"nVhBKpQclEgmQPOUDM66ttWSGTWTzIeJd6qBmG4Z9iQ=\",\n      \"status\": \"active\"\n    }\n  ],\n  \"keyset_version\": \"agentciv-release-keys/0.1-draft\",\n  \"state\": \"keys_published\"\n}\n",
+      "revocations/0001-revoke-release-a.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-revoke-release-a.json\",\n  \"subject_bytes\": 281,\n  \"subject_sha256\": \"0105601c0f7d4fff937e279c834b8323d6240d4328ae85e49edf8b5480e4af71\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"AVCM1UVCG42HAZx16WQlxhGEaUjCrMLV5bU8+dwsteSkacjXCzFdlp4WgCpm/mNEKbObkNaKjAmA7TCFA9QJBw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
       "revocations/0001-revoke-release-a.json": "{\n  \"action\": \"revoke\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\"\n  },\n  \"reason\": \"key_compromise\",\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n",
       "transitions/0001-add-release-e.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-e.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"b68bd2371e4f672b79f6545c569a243e56e572db0a99db3ebff0381cfd870f52\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"WcK+CluTYWXOgCJkT3SvrKtV2Ttf16SixWhMAa/C4O3nKd/2KY7u6Rbl8nBrs10/Sz9vfv4I76FPu20yEmXRDg==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
       "transitions/0001-add-release-e.c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-e.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"b68bd2371e4f672b79f6545c569a243e56e572db0a99db3ebff0381cfd870f52\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"c438a2b16fd108577afdc02aea186b3ec762e84f0e361a8eb011702c657e4e5e\",\n  \"pubkey_b64\": \"nVhBKpQclEgmQPOUDM66ttWSGTWTzIeJd6qBmG4Z9iQ=\",\n  \"signature_b64\": \"d6ZvSGJMpGYUapgRSnIlHUMAQoNtKp8k9DSbFFW0l2RH2yn8j+ywrJeqbx1eCn608ZHXzrURPUO8+y2t270EDQ==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
@@ -23,6 +32,16 @@
       "transitions/0001-add-release-d.json": "{\n  \"action\": \"add\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"f8107ebf8d8e5ecc0efb29fe929060616ed727d05736f98bacdfe9941401265b\",\n    \"name\": \"release-d\",\n    \"not_before\": \"2027-05-01T00:00:00Z\",\n    \"pubkey_b64\": \"cP5pegYMP5WfLiOkFPjWo9tTCn9wE8S8OQV+9kmn1Y0=\"\n  },\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n"
     },
     "rotated": {
+      "keyset.json": "{\n  \"keys\": [\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n      \"name\": \"release-a\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n      \"retirement\": \"transitions/0002-retire-release-a.json\",\n      \"status\": \"retired\",\n      \"status_changed_at\": \"2027-05-01T00:00:00Z\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n      \"name\": \"release-b\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n      \"status\": \"active\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"transitions/0001-add-release-c.json\",\n      \"key_id\": \"cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da\",\n      \"name\": \"release-c\",\n      \"not_before\": \"2027-05-01T00:00:00Z\",\n      \"pubkey_b64\": \"QyeXv+IKFx7tyrqAGnkpuNM79+tw+MPEMlWtt8AyWCc=\",\n      \"status\": \"active\"\n    }\n  ],\n  \"keyset_version\": \"agentciv-release-keys/0.1-draft\",\n  \"state\": \"keys_published\"\n}\n",
+      "transitions/0001-add-release-c.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-c.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"342fc2d19a505fcf10c03f211f1d1ddc8777ca52173bb894440202ebefe8d7d5\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"9a/Gkv+XLflgT1OhyAJQrfr3fixg/pYzkgcLKncv087yUqkjL4OFx8KM/B9VU6W5E6iTGV2grmJ6EwD/vwr5Aw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0001-add-release-c.cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-c.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"342fc2d19a505fcf10c03f211f1d1ddc8777ca52173bb894440202ebefe8d7d5\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da\",\n  \"pubkey_b64\": \"QyeXv+IKFx7tyrqAGnkpuNM79+tw+MPEMlWtt8AyWCc=\",\n  \"signature_b64\": \"GL6PWFLBLSncHnHkNhci4DnKuGOeGOWxYQVlB28UoPVy/OurbjCTrFFlSX0AIZfBCu/uZlxf8VfwXjaujdjSBQ==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0001-add-release-c.cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-c.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"342fc2d19a505fcf10c03f211f1d1ddc8777ca52173bb894440202ebefe8d7d5\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n  \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n  \"signature_b64\": \"Ed+5LnVk7LQzsWD1kA/sjoI60oPdDuA8p7yd4FDG8gukyiQko7u4J3uY0IbdLQjFzqShIhdF8S9bHZFSRlC/Dw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0001-add-release-c.json": "{\n  \"action\": \"add\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da\",\n    \"name\": \"release-c\",\n    \"not_before\": \"2027-05-01T00:00:00Z\",\n    \"pubkey_b64\": \"QyeXv+IKFx7tyrqAGnkpuNM79+tw+MPEMlWtt8AyWCc=\"\n  },\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n",
+      "transitions/0002-retire-release-a.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0002-retire-release-a.json\",\n  \"subject_bytes\": 251,\n  \"subject_sha256\": \"9863629371933d686b1f3a34644b99399ce3cd80ada3bfd48a32853d9b243846\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"zBY+BmaVBOZmV+8/7bhi0jKlpIx8roGlkeSEu7fVTZHQE30/UMQrf1njCNpualQoLjHHPODBuS4qowoCbddBDg==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0002-retire-release-a.cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0002-retire-release-a.json\",\n  \"subject_bytes\": 251,\n  \"subject_sha256\": \"9863629371933d686b1f3a34644b99399ce3cd80ada3bfd48a32853d9b243846\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n  \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n  \"signature_b64\": \"cT1kVh14FncP5ymk7nBIReY5b+92km1yqeCqIhx5ZiRvzpTt9TA95+8jmdCChCqrnWhkdQoA6RdMwhiOsP/TAQ==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
+      "transitions/0002-retire-release-a.json": "{\n  \"action\": \"retire\",\n  \"created_at\": \"2027-05-01T00:00:00Z\",\n  \"key\": {\n    \"alg\": \"ed25519\",\n    \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\"\n  },\n  \"statement_version\": \"agentciv-release-key-statement/0.1-draft\"\n}\n"
+    },
+    "rotated-unsigned": {
       "keyset.json": "{\n  \"keys\": [\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"cb47d72e0192259bca8442cb412850057eb4c247659a887b6e682a38c9cfe9e5\",\n      \"name\": \"release-a\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"iVuOGM+CY6/wqX6Bo+kliD/ZJpevIEoDnzm31tKswAw=\",\n      \"status\": \"retired\",\n      \"status_changed_at\": \"2027-05-01T00:00:00Z\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"genesis\",\n      \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n      \"name\": \"release-b\",\n      \"not_before\": \"2027-01-01T00:00:00Z\",\n      \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n      \"status\": \"active\"\n    },\n    {\n      \"alg\": \"ed25519\",\n      \"introduced_by\": \"transitions/0001-add-release-c.json\",\n      \"key_id\": \"cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da\",\n      \"name\": \"release-c\",\n      \"not_before\": \"2027-05-01T00:00:00Z\",\n      \"pubkey_b64\": \"QyeXv+IKFx7tyrqAGnkpuNM79+tw+MPEMlWtt8AyWCc=\",\n      \"status\": \"active\"\n    }\n  ],\n  \"keyset_version\": \"agentciv-release-keys/0.1-draft\",\n  \"state\": \"keys_published\"\n}\n",
       "transitions/0001-add-release-c.3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-c.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"342fc2d19a505fcf10c03f211f1d1ddc8777ca52173bb894440202ebefe8d7d5\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"3e0df2ed2f281345ede67599eaee3da515a3737590a64f8ff79221f91c1a0f60\",\n  \"pubkey_b64\": \"fIqYm5/v3XCsvYD5y0c4dQFFHq5CuRny7KVncIHeKSg=\",\n  \"signature_b64\": \"9a/Gkv+XLflgT1OhyAJQrfr3fixg/pYzkgcLKncv087yUqkjL4OFx8KM/B9VU6W5E6iTGV2grmJ6EwD/vwr5Aw==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
       "transitions/0001-add-release-c.cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da.seal.json": "{\n  \"file_seal_version\": \"agentciv-file-seal/0.1-draft\",\n  \"preimage_version\": \"agentciv-file-seal-v1\",\n  \"purpose\": \"agentciv-release-key-statement\",\n  \"subject_name\": \"0001-add-release-c.json\",\n  \"subject_bytes\": 381,\n  \"subject_sha256\": \"342fc2d19a505fcf10c03f211f1d1ddc8777ca52173bb894440202ebefe8d7d5\",\n  \"alg\": \"ed25519\",\n  \"key_id\": \"cb130702fd2d555331a68b5947aa83a118a9255726e217ec049d6a422dc9d3da\",\n  \"pubkey_b64\": \"QyeXv+IKFx7tyrqAGnkpuNM79+tw+MPEMlWtt8AyWCc=\",\n  \"signature_b64\": \"GL6PWFLBLSncHnHkNhci4DnKuGOeGOWxYQVlB28UoPVy/OurbjCTrFFlSX0AIZfBCu/uZlxf8VfwXjaujdjSBQ==\",\n  \"sealed_at\": \"2027-05-01T00:00:00Z\",\n  \"signer_note\": \"Test-only key for the trust rehearsal; not a project key.\"\n}\n",
@@ -426,6 +445,86 @@
       "now": "2027-07-01T00:00:00Z",
       "previous_key_set": "rotated",
       "scenario": "refused key set refresh",
+      "subject": "v2",
+      "trusted_time": null
+    },
+    {
+      "description": "The verifier refreshes from genesis to the compromised copy, where release-a's revocation carries release-a's own seal, and accepts v2.",
+      "expected": {
+        "current_authorization": "authorized",
+        "exit_success": true,
+        "historical_verification": "not_evaluated_no_trusted_time",
+        "result": "valid_unanchored",
+        "succession": "successor_verified"
+      },
+      "id": "fresh-copy-after-compromise",
+      "key_set": "compromised",
+      "keys_valid_until": "2027-10-01T00:00:00Z",
+      "members": [
+        "v2.release-b",
+        "v2.release-e"
+      ],
+      "now": "2027-07-01T00:00:00Z",
+      "previous_key_set": "genesis",
+      "scenario": "fresh verifier after compromise",
+      "subject": "v2",
+      "trusted_time": null
+    },
+    {
+      "description": "The verifier refreshes from genesis to the lost copy, where release-a's pre-made revocation carries release-a's own seal, and accepts v2.",
+      "expected": {
+        "current_authorization": "authorized",
+        "exit_success": true,
+        "historical_verification": "not_evaluated_no_trusted_time",
+        "result": "recovered_after_loss",
+        "succession": "successor_verified"
+      },
+      "id": "fresh-copy-after-loss",
+      "key_set": "lost",
+      "keys_valid_until": "2027-10-01T00:00:00Z",
+      "members": [
+        "v2.release-b",
+        "v2.release-d"
+      ],
+      "now": "2027-07-01T00:00:00Z",
+      "previous_key_set": "genesis",
+      "scenario": "fresh verifier after loss",
+      "subject": "v2",
+      "trusted_time": null
+    },
+    {
+      "description": "A verifier holding genesis is offered a copy that retires release-a with no signed retirement statement. Succession refuses it.",
+      "expected": {
+        "error": "release_key_set_not_a_successor"
+      },
+      "id": "unsigned-retirement-refused",
+      "key_set": "rotated-unsigned",
+      "keys_valid_until": null,
+      "members": [
+        "v2.release-b",
+        "v2.release-c"
+      ],
+      "now": "2027-07-01T00:00:00Z",
+      "previous_key_set": "genesis",
+      "scenario": "refused unsigned retirement",
+      "subject": "v2",
+      "trusted_time": null
+    },
+    {
+      "description": "A verifier holding genesis is offered a copy where only release-b sealed a revocation of release-a. Succession refuses it so one compromised key cannot drop another required key.",
+      "expected": {
+        "error": "release_key_set_not_a_successor"
+      },
+      "id": "sibling-only-revocation-refused",
+      "key_set": "compromised-sibling-only",
+      "keys_valid_until": null,
+      "members": [
+        "v2.release-b",
+        "v2.release-e"
+      ],
+      "now": "2027-07-01T00:00:00Z",
+      "previous_key_set": "genesis",
+      "scenario": "refused sibling-only revocation",
       "subject": "v2",
       "trusted_time": null
     }

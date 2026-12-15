@@ -12,7 +12,8 @@ use agentciv_archive::file_seal::{MAX_SUBJECT_NAME_BYTES, valid_subject_name};
 use agentciv_archive::issue::{MlDsaRandomness, SealKey, parse_algorithm};
 use agentciv_archive::release_keys::{
     CHECK_FAILED, INTRODUCTION_GENESIS, INTRODUCTION_VERIFIED, MAX_RELEASE_KEY_SET_BYTES,
-    NO_RELEASE_KEY_SUMMARY, REVOCATION_NOT_REVOKED, REVOCATION_VERIFIED,
+    NO_RELEASE_KEY_SUMMARY, RETIREMENT_NOT_RETIRED, RETIREMENT_VERIFIED,
+    RETIREMENT_WITHOUT_STATEMENT, REVOCATION_NOT_REVOKED, REVOCATION_VERIFIED,
     REVOCATION_WITHOUT_STATEMENT,
 };
 use agentciv_archive::{
@@ -43,6 +44,7 @@ const PQ: &str = "pq-seal";
 const MANIFEST: FileSealPurpose = FileSealPurpose::ReleaseManifest;
 const STATEMENT: FileSealPurpose = FileSealPurpose::ReleaseKeyStatement;
 const TRANSITION: &str = "transitions/0001-add-second-test-key.json";
+const RETIREMENT: &str = "transitions/0002-retire-second-test-key.json";
 const REVOCATION: &str = "revocations/0001-revoke-second-test-key.json";
 
 type Tree = BTreeMap<String, String>;
@@ -153,6 +155,15 @@ fn add_statement(label: &str, key: &SealKey) -> String {
     )
 }
 
+fn retire_statement(key: &SealKey) -> String {
+    pretty(
+        &json!({"statement_version": KEY_STATEMENT_VERSION, "action": "retire",
+        "key": {"alg": key.alg().as_str(), "key_id": key.key_id()},
+        "created_at": SEALED_AT,
+        "note": "Synthetic test statement; these are public test keys."}),
+    )
+}
+
 fn revoke_statement(key: &SealKey) -> String {
     pretty(
         &json!({"statement_version": KEY_STATEMENT_VERSION, "action": "revoke",
@@ -192,6 +203,20 @@ fn added_tree(first: &SealKey, second: &SealKey) -> Tree {
     );
     seal_statement(&mut tree, TRANSITION, first);
     seal_statement(&mut tree, TRANSITION, second);
+    tree
+}
+
+/// The added tree with `second` retired by a statement sealed by both keys.
+fn retired_tree(first: &SealKey, second: &SealKey) -> Tree {
+    let mut tree = added_tree(first, second);
+    edit_keys(&mut tree, |keys| {
+        keys[1]["status"] = json!("retired");
+        keys[1]["status_changed_at"] = json!(SEALED_AT);
+        keys[1]["retirement"] = json!(RETIREMENT);
+    });
+    tree.insert(RETIREMENT.to_owned(), retire_statement(second));
+    seal_statement(&mut tree, RETIREMENT, first);
+    seal_statement(&mut tree, RETIREMENT, second);
     tree
 }
 
@@ -290,6 +315,13 @@ fn generate() -> (Vec<Value>, Vec<Value>) {
             added_tree(&a, &b),
         ),
         key_set_vector(
+            "ed25519-second-retired",
+            "The same set after the second key was retired by a statement sealed by both keys.",
+            false,
+            1,
+            retired_tree(&a, &b),
+        ),
+        key_set_vector(
             "ed25519-second-revoked",
             "The same set after the second key was revoked by a statement it sealed itself.",
             false,
@@ -365,7 +397,8 @@ fn fixtures(seals: &[Value], sets: &[Value]) -> Vec<(String, String)> {
     let seal = seals[0]["file_utf8"].as_str().unwrap();
     let keyset = sets[0]["files"]["keyset.json"].as_str().unwrap();
     let add = sets[0]["files"][TRANSITION].as_str().unwrap();
-    let revoke = sets[1]["files"][REVOCATION].as_str().unwrap();
+    let retire = sets[1]["files"][RETIREMENT].as_str().unwrap();
+    let revoke = sets[2]["files"][REVOCATION].as_str().unwrap();
     let keys = |edit: &dyn Fn(&mut Value)| {
         let mut value: Value = serde_json::from_str(keyset).unwrap();
         edit(&mut value);
@@ -435,8 +468,22 @@ fn fixtures(seals: &[Value], sets: &[Value]) -> Vec<(String, String)> {
     );
     bad(
         "release-keys",
+        "active-key-with-retirement",
+        keys(&|set| set["keys"][0]["retirement"] = json!(RETIREMENT)),
+    );
+    bad(
+        "release-keys",
         "active-key-with-revocation",
         keys(&|set| set["keys"][0]["revocation"] = json!(REVOCATION)),
+    );
+    bad(
+        "release-keys",
+        "retirement-outside-the-directory",
+        keys(&|set| {
+            set["keys"][0]["status"] = json!("retired");
+            set["keys"][0]["status_changed_at"] = json!(SEALED_AT);
+            set["keys"][0]["retirement"] = json!("revocations/0002-retire.json");
+        }),
     );
     bad(
         "release-keys",
@@ -463,6 +510,20 @@ fn fixtures(seals: &[Value], sets: &[Value]) -> Vec<(String, String)> {
                 .as_object_mut()
                 .unwrap()
                 .remove("pubkey_b64");
+        }),
+    );
+    bad(
+        "release-key-statement",
+        "retire-with-reason",
+        mutated(retire, |statement| {
+            statement.insert("reason".into(), json!("superseded"));
+        }),
+    );
+    bad(
+        "release-key-statement",
+        "retire-with-public-key",
+        mutated(retire, |statement| {
+            statement["key"]["pubkey_b64"] = json!(encode_base64(key("ed25519_b").pubkey()));
         }),
     );
     bad(
@@ -507,7 +568,7 @@ fn recorded_vectors_and_fixtures_regenerate_byte_for_byte_from_public_test_keys(
     assert_eq!(filtered(&file["seals"]), seals);
     assert_eq!(filtered(&file["key_sets"]), sets);
     assert_eq!(file["seals"].as_array().unwrap().len(), 4);
-    assert_eq!(file["key_sets"].as_array().unwrap().len(), 4);
+    assert_eq!(file["key_sets"].as_array().unwrap().len(), 5);
     for (path, text) in fixtures(&seals, &sets) {
         let path = format!("{ROOT}/{path}");
         if write {
@@ -1125,10 +1186,24 @@ fn recorded_key_sets_verify_and_report_how_each_key_was_introduced() {
         added.keys[1].introducer_key_ids,
         [added.keys[0].key_id.clone()]
     );
+    assert_eq!(added.keys[1].retirement, RETIREMENT_NOT_RETIRED);
     assert_eq!(added.keys[1].revocation, REVOCATION_NOT_REVOKED);
     assert_eq!(added.summary, "2 keys listed, 2 active");
+    let retired = verify_tree(&recorded_tree("ed25519-second-retired"));
+    assert_eq!(retired.keys[1].retirement, RETIREMENT_VERIFIED);
+    assert_eq!(
+        retired.keys[1].retirement_signer_key_ids,
+        [
+            retired.keys[1].key_id.clone(),
+            retired.keys[0].key_id.clone()
+        ]
+    );
     let revoked = verify_tree(&recorded_tree("ed25519-second-revoked"));
     assert_eq!(revoked.keys[1].revocation, REVOCATION_VERIFIED);
+    assert_eq!(
+        revoked.keys[1].revocation_signer_key_ids,
+        [revoked.keys[1].key_id.clone()]
+    );
 }
 
 #[test]
@@ -1246,6 +1321,101 @@ fn a_key_cannot_be_added_without_seals_from_itself_and_an_existing_key() {
     // A retired key still can.
     edit_keys(&mut tree, |keys| keys[0]["status"] = json!("retired"));
     assert!(verify_tree(&tree).valid);
+}
+
+#[test]
+fn a_published_retirement_statement_must_match_and_be_self_sealed() {
+    let (a, b) = (key("ed25519_a"), key("ed25519_b"));
+    let good = retired_tree(&a, &b);
+    let report = verify_tree(&good);
+    assert!(report.valid);
+    assert_eq!(report.keys[1].retirement, RETIREMENT_VERIFIED);
+    assert_eq!(
+        report.keys[1].retirement_signer_key_ids,
+        [b.key_id(), a.key_id()]
+    );
+    let by_a = seal_name(RETIREMENT, &a);
+    let by_b = seal_name(RETIREMENT, &b);
+
+    let mut tree = good.clone();
+    tree.remove(RETIREMENT);
+    assert_eq!(tree_error(&tree, 1), "retirement_statement_missing");
+
+    // A retirement sealed only by another key (without the retired key itself) is refused.
+    let mut tree = good.clone();
+    tree.remove(&by_b);
+    assert_eq!(tree_error(&tree, 1), "retirement_self_seal_missing");
+
+    // A retirement sealed only by the retired key itself verifies.
+    let mut tree = good.clone();
+    tree.remove(&by_a);
+    let report = verify_tree(&tree);
+    assert!(report.valid);
+    assert_eq!(report.keys[1].retirement_signer_key_ids, [b.key_id()]);
+
+    // Mismatched key_id or status_changed_at fails.
+    let mut tree = good.clone();
+    tree.insert(RETIREMENT.to_owned(), retire_statement(&a));
+    assert_eq!(tree_error(&tree, 1), "retirement_statement_mismatch");
+
+    let mut tree = good.clone();
+    edit_keys(&mut tree, |keys| {
+        keys[1]["status_changed_at"] = json!("2026-12-03T00:00:00Z");
+    });
+    assert_eq!(tree_error(&tree, 1), "retirement_statement_mismatch");
+
+    // Wrong action fails as invalid statement.
+    let mut tree = good.clone();
+    tree.insert(RETIREMENT.to_owned(), revoke_statement(&b));
+    assert_eq!(tree_error(&tree, 1), "key_statement_invalid");
+
+    // Damaged self-seal or damaged cosigner seal fails.
+    let mut tree = good.clone();
+    let damaged = mutated(&good[&by_b], |seal| {
+        seal["signature_b64"] = json!(encode_base64(&[3u8; 64]));
+    });
+    tree.insert(by_b, damaged);
+    assert_eq!(tree_error(&tree, 1), "cryptographic_verification_failed");
+
+    let mut tree = good.clone();
+    let damaged = mutated(&good[&by_a], |seal| {
+        seal["signature_b64"] = json!(encode_base64(&[5u8; 64]));
+    });
+    tree.insert(by_a, damaged);
+    assert_eq!(tree_error(&tree, 1), "cryptographic_verification_failed");
+
+    // Standalone retired key without a statement reports retired_without_statement.
+    let mut tree = good.clone();
+    edit_keys(&mut tree, |keys| {
+        keys[1].as_object_mut().unwrap().remove("retirement");
+    });
+    let report = verify_tree(&tree);
+    assert!(report.valid);
+    assert_eq!(report.keys[1].retirement, RETIREMENT_WITHOUT_STATEMENT);
+
+    // A retired key later revoked keeps its verified retirement even when status_changed_at moves.
+    let mut tree = good.clone();
+    edit_keys(&mut tree, |keys| {
+        keys[1]["status"] = json!("revoked");
+        keys[1]["status_changed_at"] = json!("2026-12-05T00:00:00Z");
+        keys[1]["revocation"] = json!(REVOCATION);
+    });
+    tree.insert(REVOCATION.to_owned(), revoke_statement(&b));
+    seal_statement(&mut tree, REVOCATION, &b);
+    let report = verify_tree(&tree);
+    assert!(report.valid);
+    assert_eq!(report.keys[1].retirement, RETIREMENT_VERIFIED);
+    assert_eq!(report.keys[1].revocation, REVOCATION_VERIFIED);
+
+    // Reusing a transition path as a retirement path is malformed.
+    let mut tree = good.clone();
+    edit_keys(&mut tree, |keys| {
+        keys[1]["retirement"] = json!(TRANSITION);
+    });
+    assert_eq!(
+        parse_release_key_set(&tree["keyset.json"]),
+        Err(FileSealError::InvalidReleaseKeySet)
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ This directory is where the public halves of the offline release signing keys wi
 | Path | Content |
 | --- | --- |
 | `keyset.json` | The release key set, `agentciv-release-keys/0.1-draft` ([schema](../../schemas/release-keys.schema.json)). Public keys, key ids, algorithms, `not_before`, and status. |
-| `transitions/<name>.json` | A release key statement with action `add` ([schema](../../schemas/release-key-statement.schema.json)) for each key added after the first ones. |
+| `transitions/<name>.json` | A release key statement with action `add` or `retire` ([schema](../../schemas/release-key-statement.schema.json)) for each key added after the first ones or retired in a planned rotation. |
 | `transitions/<name>.<key id>.seal.json` | A file seal ([schema](../../schemas/file-seal.schema.json)) over that statement, one per signing key. |
 | `revocations/<name>.json` | A release key statement with action `revoke`, published only when a key is revoked. |
 | `revocations/<name>.<key id>.seal.json` | A file seal over that statement. |
@@ -21,8 +21,8 @@ Secret key files, passphrases, and encrypted key backups never belong here or an
 1. Each `key_id` is `SHA-256(alg || ":" || public key bytes)` in lowercase hex, the same value a seal carries.
 2. Keys introduced as `genesis` come first. They are trusted on first use through this repository's history. Nothing in the file can prove them, so a verifier should read the key set at a commit it has reason to trust.
 3. A key added later must name a transition statement that repeats its public fields. That statement must carry a valid file seal from the new key (it shows the new key exists and agrees) and from at least one key listed earlier that is not revoked (it shows a holder of an existing key approved the addition).
-4. `status` is `active`, `retired`, or `revoked`. A release manifest needs a valid seal from every `active` key. A `retired` key is no longer required and may still seal a statement that adds a key. A `revoked` key counts for nothing, including seals it made before it was revoked, because `sealed_at` is only the signer's claim.
-5. A revoked key may name a revocation statement. When it does, the statement must carry a valid file seal from the revoked key itself or from another key in the set that is not revoked. A key may also be marked revoked without a statement, by a reviewed change to `keyset.json`.
+4. `status` is `active`, `retired`, or `revoked`. A release manifest needs a valid seal from every `active` key. A `retired` key is no longer required and may still seal a statement that adds a key; retiring a key in `release/keys` requires a `retire` statement under `transitions/` whose `created_at` matches `status_changed_at` and that carries a valid file seal from the retired key itself. A `revoked` key counts for nothing, including seals it made before it was revoked, because `sealed_at` is only the signer's claim.
+5. A revoked key in `release/keys` must name a revocation statement under `revocations/` carrying a valid file seal from the revoked key itself (either made when revoking or pre-made at key creation per section 2.5 of `docs/RELEASE_SIGNING.md`). Verifier succession (`decide-release-trust --previous-keys`) refuses unsigned status changes and revocations sealed only by a sibling key so one compromised key cannot drop another required key.
 
 ## What checks this directory
 

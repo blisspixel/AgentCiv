@@ -437,7 +437,11 @@ fn verify_release_keys_checks_a_directory() {
     assert_eq!(report["active_keys"], 0);
 
     let ws = Workspace::new();
-    let mut sets = vec!["ed25519-genesis-adds-second", "ed25519-second-revoked"];
+    let mut sets = vec![
+        "ed25519-genesis-adds-second",
+        "ed25519-second-retired",
+        "ed25519-second-revoked",
+    ];
     if PQ_SEAL_ENABLED {
         sets.push("hybrid-adds-slh-dsa");
     }
@@ -447,6 +451,9 @@ fn verify_release_keys_checks_a_directory() {
         let report = json_out(&cli(&["verify-release-keys", text(&directory)]));
         assert_eq!(report["valid"], true, "{id}");
         assert_eq!(report["keys"][1]["introduction"], "transition_verified");
+        if id == "ed25519-second-retired" {
+            assert_eq!(report["keys"][1]["retirement"], "statement_verified");
+        }
     }
 
     let directory = ws.path("ed25519-genesis-adds-second");
