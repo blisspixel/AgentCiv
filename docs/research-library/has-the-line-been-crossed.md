@@ -91,6 +91,33 @@ Entries here record changes, retractions, walk-backs, or factual corrections wit
 | --- | --- | --- |
 | 2026-12-15 | Initial draft created | Created `draft-unreviewed` record from [issue 440](https://github.com/blisspixel/AgentCiv/issues/440) seed material, checked against 2026-12-15 web search summaries. Held back four uncorroborated items (Altman Feb. 2026 / "spiritual statement" walk-back, Huang Sep. 2026 remark, Hinton Oct. 2026 *Telegraph* quote, and Musk 2026-11-22 X post) pending direct primary-source verification. |
 | 2026-12-15 | Pass 1 fresh-reader tightening (still `draft-unreviewed`) | Added confirmed DOI for Chen et al. (*Nature* 650, 36-40), added Narayanan and Kapoor (2025-04-15) as `superintelligence` dissent so all three categories have dissent rows, tightened Rule 3 vs. Rule 7 wording, replaced uninspected secondary quotes/timestamps with paraphrases, narrowed claims on unread essays to what metadata supports, and separated unread primary texts from uncounted held-back items. |
+| 2026-12-15 | Cowen, 2025-04-16 | Correction to the provisional reading above. The post answers its own question affirmatively. The author bases this on trying the system, and expects adoption to take time. |
+| 2026-12-15 | Jensen Huang, March 2026 | The host's transcript contrasts a short-lived service with building NVIDIA. The phrase about sustaining a company for decades in the original row is a paraphrase from secondary reporting. Do not attribute that duration to Huang on this evidence. |
+| 2026-12-15 | Eight essays and one interview | The [direct reading notes](#direct-reading-notes) supplement the original search summaries. The original verification labels record the first pass. No entry has completed the independent publication review. |
+
+### Direct reading notes
+
+Checked 2026-12-15. Each locator identifies the text inspected, with the
+author's claim separated from the conclusion a reader might draw. Only the
+Cowen post was checked in full here. No recording was played.
+
+| Source and locator | What the passage supports | Limit |
+| --- | --- | --- |
+| [Agüera y Arcas and Norvig](https://www.noemamag.com/artificial-general-intelligence-is-already-here/), opening and *What Is General Intelligence?* | Performance on unfamiliar tasks marks a change in generality. The authors also propose assessing several dimensions. | A threshold on breadth does not entail equal performance at every task. |
+| [Cowen](https://marginalrevolution.com/marginalrevolution/2025/04/o3-and-agi-is-april-16th-agi-day.html), full post excluding comments and linked material | He classifies o3 as AGI based on his own judgment and separates that judgment from the timing of adoption. | He supplies no reproducible cutoff for a second evaluator. |
+| [Altman](https://blog.samaltman.com/reflections), paragraph predicting the arrival of agents in the workforce | Confidence in a way to build AGI. | Knowing a route and having completed it are different claims. |
+| [Altman](https://blog.samaltman.com/the-gentle-singularity), opening paragraph | He places the start of takeoff in the past and describes digital superintelligence as near. | Two different events. The first claim does not date completion of the second. |
+| [Grady and Sonya Huang](https://www.sequoiacap.com/article/2026-this-is-agi/), introduction and *A Functional Definition of AGI* | They emphasize combining knowledge, reasoning and repeated attempts over longer tasks. | A functional definition leaves open which tasks and how much help count. |
+| [Jensen Huang interviewed by Fridman](https://lexfridman.com/jensen-huang-transcript/), podcast 494, transcript 01:55:06 to 01:58:28 | At 01:56:31 he answers affirmatively. From 01:56:37 he allows a short-lived, high-value web service. In the turn starting at 01:57:38 he rejects extrapolation to building NVIDIA. | The example is hypothetical. The transcript supplies no observed company outcome. |
+| [Narayanan and Kapoor](https://knightcolumbia.org/content/ai-as-normal-technology), introduction and Part I on diffusion and economic impacts | They reject rapid takeoff and distinguish technical capability from adoption constrained by institutions. | Slow uptake alone cannot refute a claim about present task performance. |
+| [Suleyman](https://mustafa-suleyman.ai/seemingly-conscious-ai-is-coming), *Summary* and *Seemingly conscious AI* | A design could convincingly imitate a conscious interlocutor. He opposes engineering that impression. | A design warning does not establish the inner state of a particular model. |
+| [Seth](https://www.noemamag.com/the-mythology-of-conscious-ai/), *3: Life Matters*, opening paragraphs | He treats biological properties as plausible prerequisites and acknowledges uncertainty. | A proposed necessary condition does not establish sufficiency. |
+
+One useful comparison is Cowen with Narayanan and Kapoor. Confidence about
+current capability can coexist with a forecast of slow adoption. Treating
+those positions as opposite votes would manufacture a disagreement. For
+future entries, ask which task, duration and level of outside help the
+speaker allows before comparing thresholds.
 
 ## What would change this record
 
@@ -123,9 +150,9 @@ The following four items are excluded from the main tables and not counted in th
 
 - All four items listed in [Held back until primary source verification](#held-back-until-primary-source-verification) (Altman Feb. 2026 / "spiritual statement" walk-back, Huang Sep. 2026 remark, Hinton Oct. 2026 *Telegraph* quote, and Musk 2026-11-22 X post).
 
-### Primary texts not yet read in full (required for Step 2 review)
+### Primary texts awaiting independent review
 
-Every external entry counted in the main tables above still requires direct primary inspection before moving from `draft-unreviewed` to `reviewed`:
+The [direct reading notes](#direct-reading-notes) add targeted checks after the first draft. Every external entry still requires independent review of the primary material before moving from `draft-unreviewed` to `reviewed`:
 
 - Open web essays listed as `primary-url-confirmed` (Aguera y Arcas and Norvig, Altman, Narayanan and Kapoor, Cowen, Suleyman, Seth, Grady and Sonya Huang).
 - Paywalled journal and press texts (*Nature* Chen et al. 2026 and Sun 2026; *The New York Times* Fish 2025; *Forbes* and *Forbes Australia*; *Anadolu Agency* and *BusinessWorld*).
