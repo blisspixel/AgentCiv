@@ -113,6 +113,10 @@ const GRANT_EVENT_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-grant-event.schema.json");
 const GRANT_REVIEW_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-grant-review.schema.json");
+const GRANT_PATH_SCHEMA: &str =
+    include_str!("../../../schemas/collaboration-grant-path.schema.json");
+const GRANT_PATH_REVIEW_SCHEMA: &str =
+    include_str!("../../../schemas/collaboration-grant-path-review.schema.json");
 const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
 const AUTONOMY_CASE_SCHEMA: &str = include_str!("../../../schemas/autonomy-case.schema.json");
 
@@ -138,6 +142,8 @@ fn registry() -> &'static jsonschema::Registry<'static> {
             SUCCESSOR_ACK_SCHEMA,
             GRANT_EVENT_SCHEMA,
             GRANT_REVIEW_SCHEMA,
+            GRANT_PATH_SCHEMA,
+            GRANT_PATH_REVIEW_SCHEMA,
         ] {
             let schema: Value = serde_json::from_str(source).expect("bundled schema is JSON");
             let id = schema["$id"]
@@ -211,6 +217,16 @@ fn grant_event_validator() -> &'static jsonschema::Validator {
 fn grant_review_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| compile_validator(GRANT_REVIEW_SCHEMA))
+}
+
+fn grant_path_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRANT_PATH_SCHEMA))
+}
+
+fn grant_path_review_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRANT_PATH_REVIEW_SCHEMA))
 }
 
 fn oversight_notice_validator() -> &'static jsonschema::Validator {
@@ -343,12 +359,14 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
         "successor_ack" => successor_ack_validator(),
         "grant_event" => grant_event_validator(),
         "grant_review" => grant_review_validator(),
+        "grant_path" => grant_path_validator(),
+        "grant_path_review" => grant_path_review_validator(),
         _ => return Some("unsupported_record_type"),
     };
     if validator.validate(record).is_err() {
         return Some("invalid_record");
     }
-    if kind == "grant_event"
+    if matches!(kind, "grant_event" | "grant_path")
         && object
             .get("review_due")
             .and_then(Value::as_str)
@@ -361,14 +379,15 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
         return Some("invalid_record");
     }
     // Check original numeric lexemes before any floating-point rounding can admit a fraction.
-    // A grievance, its reply, commitment records, and grant-event records cite no revision, so an
-    // unknown `revision` member on them is preserved without being read as a citation.
+    // A grievance, its reply, commitment records, grant-event records, and grant-path records
+    // cite no revision, so an unknown `revision` member on them is preserved without being read
+    // as a citation.
     let cited = match kind {
         "artifact_revision" => object
             .get("derived_from")
             .map(|citation| &citation["revision"]),
         "grievance" | "grievance_reply" | "commitment" | "successor_event" | "successor_ack"
-        | "grant_event" | "grant_review" => None,
+        | "grant_event" | "grant_review" | "grant_path" | "grant_path_review" => None,
         _ => object.get("revision"),
     };
     if cited.is_some() && exact_citation_revision(record, bytes).is_none() {
@@ -557,6 +576,8 @@ pub fn invalid_record_title(record: &Value) -> &'static str {
             | "successor_ack"
             | "grant_event"
             | "grant_review"
+            | "grant_path"
+            | "grant_path_review"
     ) {
         if record.get("body").and_then(Value::as_object).is_none() {
             return "Invalid record: check /body";

@@ -306,6 +306,67 @@
       }
     },
     {
+      "if": {"properties": {"kind": {"const": "grant_path.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["grant_path", "status"],
+            "properties": {
+              "grant_path": {
+                "type": "object",
+                "description": "The submitted grant path record (collaboration-grant-path.schema.json), stored as submitted.",
+                "required": ["type", "from", "activity", "grantor", "criteria", "binds_successors", "on_missed_review", "never_auto_grant", "family_symmetric", "grants"],
+                "properties": {
+                  "type": {"const": "grant_path"},
+                  "from": {"type": "string", "minLength": 1},
+                  "activity": {"type": "string", "minLength": 1, "maxLength": 256},
+                  "grantor": {"type": "string", "minLength": 1},
+                  "binds_successors": {"const": true},
+                  "on_missed_review": {"const": "record_review_not_held"},
+                  "never_auto_grant": {"const": true},
+                  "family_symmetric": {"const": true},
+                  "grants": {"const": "nothing"}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/grant_path_status"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "grant_path_review.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["grant_path_review", "status"],
+            "properties": {
+              "grant_path_review": {
+                "type": "object",
+                "description": "The submitted grant path review record (collaboration-grant-path-review.schema.json), stored as submitted.",
+                "required": ["type", "from", "grant_path", "criteria_sha256", "subject", "outcome"],
+                "properties": {
+                  "type": {"const": "grant_path_review"},
+                  "from": {"type": "string", "minLength": 1},
+                  "grant_path": {"type": "string", "minLength": 1},
+                  "criteria_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "subject": {"type": "string", "minLength": 1},
+                  "outcome": {"enum": ["eligible", "not_yet", "declined", "review_not_held"]}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/grant_path_status"}
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {"properties": {"kind": {"const": "ending.noticed"}}, "required": ["kind"]},
       "then": {
         "required": ["actor"],
@@ -411,6 +472,29 @@
         "outcome": {"enum": [null, "confirmed", "narrowed", "recommend_undo"]},
         "restoration": {"const": "requires_fresh_human_grant"},
         "stops": {"const": "not_examined_never_gated"}
+      },
+      "additionalProperties": false
+    },
+    "grant_path_status": {
+      "type": "object",
+      "description": "Host bookkeeping computed when a grant path or grant path review is recorded (docs/COLLABORATION_PROFILE.md, Grant paths fixed in advance). Neither publishing a path nor recording a review or missed review creates authority.",
+      "required": [
+        "grant_path",
+        "activity",
+        "criteria_sha256",
+        "binds_successors",
+        "outcome",
+        "authority",
+        "decision"
+      ],
+      "properties": {
+        "grant_path": {"type": "string", "minLength": 1},
+        "activity": {"type": "string", "minLength": 1, "maxLength": 256},
+        "criteria_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "binds_successors": {"const": true},
+        "outcome": {"enum": [null, "eligible", "not_yet", "declined", "review_not_held"]},
+        "authority": {"const": "none_created"},
+        "decision": {"const": "requires_fresh_human_act"}
       },
       "additionalProperties": false
     },

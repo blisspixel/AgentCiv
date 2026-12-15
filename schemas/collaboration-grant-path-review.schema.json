@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-grant-path-review.schema.json",
+  "title": "AgentCiv collaboration grant path review, draft 0.1",
+  "description": "A review or missed-review record referencing one grant_path.recorded event and pinning its exact host-computed criteria_sha256 (docs/COLLABORATION_PROFILE.md, Grant paths fixed in advance). Neither eligible nor review_not_held creates authority automatically.",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "type",
+    "id",
+    "world",
+    "from",
+    "grant_path",
+    "criteria_sha256",
+    "subject",
+    "outcome",
+    "reason_text",
+    "evidence"
+  ],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "grant_path_review"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "grant_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The event id of the grant_path.recorded event being evaluated."
+    },
+    "criteria_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Must match the target grant_path.recorded event's host-computed status.criteria_sha256."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The principal evaluated against the path; must not equal the path's grantor."
+    },
+    "outcome": {
+      "enum": ["eligible", "not_yet", "declined", "review_not_held"],
+      "description": "Only the path's grantor may submit eligible, not_yet, or declined; any permitted reader may record review_not_held. None creates authority."
+    },
+    "reason_text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "evidence": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"type": "string", "minLength": 1, "maxLength": 256}
+    }
+  },
+  "additionalProperties": true
+}
