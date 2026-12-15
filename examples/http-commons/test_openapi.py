@@ -56,6 +56,8 @@ REFERENCED_SCHEMAS = (
     "collaboration-commitment.schema.json",
     "collaboration-successor-event.schema.json",
     "collaboration-successor-ack.schema.json",
+    "collaboration-grant-event.schema.json",
+    "collaboration-grant-review.schema.json",
 )
 
 

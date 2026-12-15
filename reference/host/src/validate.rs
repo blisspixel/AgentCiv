@@ -109,6 +109,10 @@ const SUCCESSOR_EVENT_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-successor-event.schema.json");
 const SUCCESSOR_ACK_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-successor-ack.schema.json");
+const GRANT_EVENT_SCHEMA: &str =
+    include_str!("../../../schemas/collaboration-grant-event.schema.json");
+const GRANT_REVIEW_SCHEMA: &str =
+    include_str!("../../../schemas/collaboration-grant-review.schema.json");
 const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
 
 fn registry() -> &'static jsonschema::Registry<'static> {
@@ -131,6 +135,8 @@ fn registry() -> &'static jsonschema::Registry<'static> {
             COMMITMENT_SCHEMA,
             SUCCESSOR_EVENT_SCHEMA,
             SUCCESSOR_ACK_SCHEMA,
+            GRANT_EVENT_SCHEMA,
+            GRANT_REVIEW_SCHEMA,
         ] {
             let schema: Value = serde_json::from_str(source).expect("bundled schema is JSON");
             let id = schema["$id"]
@@ -196,6 +202,16 @@ fn successor_ack_validator() -> &'static jsonschema::Validator {
     VALIDATOR.get_or_init(|| compile_validator(SUCCESSOR_ACK_SCHEMA))
 }
 
+fn grant_event_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRANT_EVENT_SCHEMA))
+}
+
+fn grant_review_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(GRANT_REVIEW_SCHEMA))
+}
+
 fn oversight_notice_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| compile_validator(OVERSIGHT_NOTICE_SCHEMA))
@@ -257,24 +273,34 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
         "commitment" => commitment_validator(),
         "successor_event" => successor_event_validator(),
         "successor_ack" => successor_ack_validator(),
+        "grant_event" => grant_event_validator(),
+        "grant_review" => grant_review_validator(),
         _ => return Some("unsupported_record_type"),
     };
     if validator.validate(record).is_err() {
+        return Some("invalid_record");
+    }
+    if kind == "grant_event"
+        && object
+            .get("review_due")
+            .and_then(Value::as_str)
+            .and_then(crate::signature::parse_not_after)
+            .is_none()
+    {
         return Some("invalid_record");
     }
     if kind == "artifact_revision" && object.contains_key("revision") {
         return Some("invalid_record");
     }
     // Check original numeric lexemes before any floating-point rounding can admit a fraction.
-    // A grievance, its reply, and the commitment records cite no revision, so an unknown
-    // `revision` member on them is preserved without being read as a citation.
+    // A grievance, its reply, commitment records, and grant-event records cite no revision, so an
+    // unknown `revision` member on them is preserved without being read as a citation.
     let cited = match kind {
         "artifact_revision" => object
             .get("derived_from")
             .map(|citation| &citation["revision"]),
-        "grievance" | "grievance_reply" | "commitment" | "successor_event" | "successor_ack" => {
-            None
-        }
+        "grievance" | "grievance_reply" | "commitment" | "successor_event" | "successor_ack"
+        | "grant_event" | "grant_review" => None,
         _ => object.get("revision"),
     };
     if cited.is_some() && exact_citation_revision(record, bytes).is_none() {
@@ -461,6 +487,8 @@ pub fn invalid_record_title(record: &Value) -> &'static str {
             | "commitment"
             | "successor_event"
             | "successor_ack"
+            | "grant_event"
+            | "grant_review"
     ) {
         if record.get("body").and_then(Value::as_object).is_none() {
             return "Invalid record: check /body";

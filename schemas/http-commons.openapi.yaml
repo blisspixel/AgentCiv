@@ -40,6 +40,13 @@ info:
       `schemas/collaboration-successor-event.schema.json`, and
       `schemas/collaboration-successor-ack.schema.json`), stored as `commitment.recorded`,
       `successor.recorded`, and `successor.acknowledged` events with a host `status`.
+    - `docs/COLLABORATION_PROFILE.md` also defines the optional `collaboration.grant_events`
+      capability: `grant_event` and `grant_review` records on `POST /collaborate`
+      (`schemas/collaboration-grant-event.schema.json` and
+      `schemas/collaboration-grant-review.schema.json`), stored as `grant_event.recorded`
+      and `grant_review.recorded` events with a host `status`. Stops are never grant events,
+      restoration requires a fresh human grant outside these records, and self-review never
+      clears an emergency label.
     - `docs/PEER_LIST.md` defines the optional `discovery.peers` signed peer list
       (`GET /.well-known/agentciv-peers.json`) and the descriptor's `room_keys` and
       `referral_preference`. The list format is `schemas/peer-list.schema.json`. Section 16
@@ -1001,6 +1008,16 @@ paths:
           successor event and acknowledgment: an obligation is unbound for a successor
           until it accepts or its novation is acknowledged, and a protection stays bound.
           The status is bookkeeping, not an identity verdict, and the host enforces neither.
+        - When `collaboration.grant_events` is also advertised, a `grant_event` records a
+          forward-only `narrowing`, `suspension`, or `revocation` of granted scope and its
+          `decided_by` must equal `from` (`403 forbidden` otherwise). A `grant_review` names
+          the event id of a visible `grant_event.recorded` event and may be submitted only by
+          its named `reviewer` (`403 forbidden` otherwise); a missing, hidden, or wrong-kind
+          target is `422 unknown_target`. `emergency_supported` must be a boolean for an
+          emergency grant event and `null` otherwise (`422 invalid_record`). The host stores
+          a closed `status` beside each record: stopping is never examined or gated,
+          restoration always requires a fresh human grant outside these records, and a
+          decider naming itself as reviewer never clears an emergency label.
       security:
         - bearerAuth: []
         - agentcivSignature: []
@@ -1022,6 +1039,8 @@ paths:
                 - $ref: "#/components/schemas/CollaborationCommitment"
                 - $ref: "#/components/schemas/CollaborationSuccessorEvent"
                 - $ref: "#/components/schemas/CollaborationSuccessorAck"
+                - $ref: "#/components/schemas/CollaborationGrantEvent"
+                - $ref: "#/components/schemas/CollaborationGrantReview"
               discriminator:
                 propertyName: type
                 mapping:
@@ -1034,6 +1053,8 @@ paths:
                   commitment: "#/components/schemas/CollaborationCommitment"
                   successor_event: "#/components/schemas/CollaborationSuccessorEvent"
                   successor_ack: "#/components/schemas/CollaborationSuccessorAck"
+                  grant_event: "#/components/schemas/CollaborationGrantEvent"
+                  grant_review: "#/components/schemas/CollaborationGrantReview"
       responses:
         "200":
           description: Collaboration record durably recorded (or withdrawal tombstone applied in place)
@@ -1309,8 +1330,8 @@ components:
             `world.charter` (with `endpoints.charter` and a `charter` object),
             `world.oversight` (with `endpoints.oversight`, `authentication.oversight`, and
             an `oversight` object), `world.ending` (with an `ending` object),
-            `collaboration.grievances` and `collaboration.commitments` (each advertised
-            alongside `collaboration.submit`),
+            `collaboration.grievances`, `collaboration.commitments`, and `collaboration.grant_events`
+            (each advertised alongside `collaboration.submit`),
             `events.changes` (with `endpoints.changes`), `discovery.peers` (with
             `endpoints.peers`, `authentication.peers`, and `room_keys`),
             `discovery.room_key_rotations` (with `endpoints.room_key_rotations`), and
@@ -2288,6 +2309,151 @@ components:
           type: string
           minLength: 1
         text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      additionalProperties: true
+    CollaborationGrantEvent:
+      title: AgentCiv collaboration grant event, draft 0.1
+      description: Normative JSON Schema is `schemas/collaboration-grant-event.schema.json`. Forward-only narrowing, suspension, or revocation of granted scope. Only the named decider submits it (`decided_by` equals `from`). Stops are never grant events, and a review is its own `grant_review` record.
+      type: object
+      required:
+        - protocol_version
+        - type
+        - id
+        - world
+        - from
+        - kind
+        - grant
+        - grantee
+        - effective
+        - emergency
+        - reason_code
+        - reason_text
+        - evidence
+        - decided_by
+        - reviewer
+        - notice_to
+        - review_due
+        - lesser_measure_considered
+      properties:
+        protocol_version:
+          const: 0.1-draft
+        type:
+          const: grant_event
+        id:
+          type: string
+          minLength: 1
+        world:
+          type: string
+          minLength: 1
+        from:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum:
+            - narrowing
+            - suspension
+            - revocation
+        grant:
+          type: string
+          minLength: 1
+          maxLength: 256
+        grantee:
+          type: string
+          minLength: 1
+        effective:
+          const: future_only
+        emergency:
+          type: boolean
+        reason_code:
+          type: string
+          enum:
+            - planned_retirement
+            - current_grant_revoked
+            - suspected_compromise
+            - scope_review
+            - other
+        reason_text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        evidence:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+        decided_by:
+          type: string
+          minLength: 1
+        reviewer:
+          type: string
+          minLength: 1
+        notice_to:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
+        review_due:
+          type: string
+          format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        lesser_measure_considered:
+          type: string
+          enum:
+            - narrow_scope
+            - suspend_first
+            - none
+            - not_applicable_emergency
+        review: false
+      additionalProperties: true
+    CollaborationGrantReview:
+      title: AgentCiv collaboration grant review, draft 0.1
+      description: Normative JSON Schema is `schemas/collaboration-grant-review.schema.json`. Post-hoc review of one `grant_event.recorded` event, submitted only by its named `reviewer`. Never automatically restores authority, and a decider's self-review never clears an emergency label.
+      type: object
+      required:
+        - protocol_version
+        - type
+        - id
+        - world
+        - from
+        - grant_event
+        - outcome
+        - emergency_supported
+        - reason_text
+      properties:
+        protocol_version:
+          const: 0.1-draft
+        type:
+          const: grant_review
+        id:
+          type: string
+          minLength: 1
+        world:
+          type: string
+          minLength: 1
+        from:
+          type: string
+          minLength: 1
+        grant_event:
+          type: string
+          minLength: 1
+        outcome:
+          type: string
+          enum:
+            - confirmed
+            - narrowed
+            - recommend_undo
+        emergency_supported:
+          type:
+            - boolean
+            - "null"
+        reason_text:
           type: string
           minLength: 1
           maxLength: 2000

@@ -1543,10 +1543,10 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 109)
+        self.assertEqual(summary["passed"], 114)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 160)
+        self.assertEqual(len(ids), 165)
         self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
                          "oversight.history"}.issubset(ids))
         passed = {expect_str(case["id"]) for case in cases if case["status"] == "passed"}
@@ -1555,7 +1555,10 @@ class PublicRunnerTest(unittest.TestCase):
                          "grievance.invalid", "ending.descriptor", "ending.event_visible",
                          "commitment.recorded", "commitment.successor_defaults",
                          "commitment.only_named_successor", "commitment.novation_needs_ack",
-                         "commitment.invalid"}.issubset(passed))
+                         "commitment.invalid", "grant_event.recorded",
+                         "grant_event.only_named_decider_and_reviewer",
+                         "grant_event.emergency_review", "grant_event.self_review_never_clears",
+                         "grant_event.invalid"}.issubset(passed))
         self.assertTrue({"collaborate.concurrent_retry", "collaborate.concurrent_conflict",
                          "collaborate.concurrent_retry_sequence"}.issubset(ids))
         self.assertIn("submit.json_charset", ids)
@@ -3049,6 +3052,459 @@ class CommitmentTests(HostDirectoryCase):
         self.assertFalse(host.commitment_party("agent:b", {"type": "message", "to": ["agent:b"]}))
         self.assertFalse(host.commitment_party("agent:b", {"type": "grievance", "to": ["agent:b"]}))
         self.assertFalse(host.commitment_party("agent:b", {"type": "commitment", "to": "agent:b"}))
+
+
+GRANT_EVENT_CREDENTIALS = (
+    host.Credential("agent:abc123", "writer-token-value", True, True),
+    host.Credential("agent:peer", "peer-token-value", True, True),
+    host.Credential("agent:grantee", "grantee-token-value", True, True),
+    host.Credential("agent:notice", "notice-token-value", True, True),
+    host.Credential("agent:reader", "reader-token-value", True, False),
+    host.Credential("agent:other", "other-token-value", True, True),
+    host.Credential("agent:mute", "mute-token-value", False, True),
+)
+
+
+def grant_event(
+    record_id: str,
+    sender: str,
+    kind: str,
+    emergency: bool,
+    reviewer: str,
+    notice_to: list[str],
+) -> dict[str, object]:
+    return {
+        "protocol_version": "0.1-draft",
+        "type": "grant_event",
+        "id": record_id,
+        "world": "civ:local",
+        "from": sender,
+        "kind": kind,
+        "grant": "grant:local-write-2026",
+        "grantee": "agent:grantee",
+        "effective": "future_only",
+        "emergency": emergency,
+        "reason_code": "suspected_compromise" if emergency else "scope_review",
+        "reason_text": "Narrowing scope pending post-hoc review.",
+        "evidence": ["event:evidence-1"],
+        "decided_by": sender,
+        "reviewer": reviewer,
+        "notice_to": notice_to,
+        "review_due": "2027-01-15T00:00:00Z",
+        "lesser_measure_considered": "not_applicable_emergency" if emergency else "narrow_scope",
+        "note": {"kept": True},
+    }
+
+
+def grant_review(
+    record_id: str,
+    sender: str,
+    grant_event_id: str,
+    outcome: str,
+    emergency_supported: bool | None,
+) -> dict[str, object]:
+    return {
+        "protocol_version": "0.1-draft",
+        "type": "grant_review",
+        "id": record_id,
+        "world": "civ:local",
+        "from": sender,
+        "grant_event": grant_event_id,
+        "outcome": outcome,
+        "emergency_supported": emergency_supported,
+        "reason_text": "Reviewed the stated evidence and timeline.",
+    }
+
+
+class GrantEventTests(HostDirectoryCase):
+    """`collaboration.grant_events`: forward-only scope narrowing, suspension, and revocation
+    records with independent post-hoc review, separate from stopping and without automatic
+    restoration."""
+
+    def serve(self, directory: Path, visibility: str) -> host.CommonsServer:
+        server = host.start_server(
+            config(
+                directory,
+                visibility=visibility,
+                credentials=GRANT_EVENT_CREDENTIALS,
+                max_payload_bytes=8192,
+            )
+        )
+        self.track(server)
+        return server
+
+    @staticmethod
+    def post(
+        server: host.CommonsServer,
+        token: str,
+        record: dict[str, object],
+        path: str = "/collaborate",
+    ) -> tuple[int, dict[str, object]]:
+        status, _, payload = request("POST", f"{server.origin}{path}", token, json.dumps(record).encode())
+        return status, json_body(payload)
+
+    def events(self, server: host.CommonsServer, token: str) -> dict[str, dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return {str(event["id"]): event for event in dicts(at(json_body(payload), "events"))}
+
+    def code(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> tuple[int, object]:
+        status, body = self.post(server, token, record)
+        return status, body.get("code")
+
+    def recorded(self, server: host.CommonsServer, token: str, record: dict[str, object]) -> str:
+        status, receipt = self.post(server, token, record)
+        self.assertEqual(status, 200, (record, receipt))
+        return str(receipt["event_id"])
+
+    def parties_only(self, server: host.CommonsServer, event_id: str, members: bool) -> None:
+        seen = self.events(server, "writer-token-value")[event_id]
+        for token in ("peer-token-value", "grantee-token-value", "notice-token-value"):
+            self.assertEqual(self.events(server, token).get(event_id), seen)
+        self.assertEqual(event_id in self.events(server, "reader-token-value"), members)
+        self.assertEqual(event_id in self.events(server, "other-token-value"), members)
+
+    def exercise(self, server: host.CommonsServer, visibility: str) -> None:
+        members = visibility == "members"
+        decider, reviewer = "writer-token-value", "peer-token-value"
+
+        # 1. Non-emergency narrowing with independent reviewer, retry, conflict, visibility.
+        narrowing = grant_event(
+            "submission:ge-narrow",
+            "agent:abc123",
+            "narrowing",
+            False,
+            "agent:peer",
+            ["agent:grantee", "agent:notice"],
+        )
+        status, receipt = self.post(server, decider, narrowing)
+        self.assertEqual(status, 200)
+        narrow_id = str(receipt["event_id"])
+        self.assertEqual(self.post(server, decider, narrowing), (200, receipt))
+        self.assertEqual(
+            self.code(server, decider, {**narrowing, "reason_text": "Different words."}),
+            (409, "id_conflict"),
+        )
+        stored = self.events(server, decider)[narrow_id]
+        self.assertEqual(stored["kind"], "grant_event.recorded")
+        self.assertEqual(stored["actor"], "agent:abc123")
+        self.assertEqual(expect_dict(stored["body"])["grant_event"], narrowing)
+        self.assertEqual(
+            expect_dict(stored["body"])["status"],
+            {
+                "grant_event": narrow_id,
+                "kind": "narrowing",
+                "emergency": False,
+                "emergency_review": "not_applicable",
+                "reviewer_independent": True,
+                "outcome": None,
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+        self.parties_only(server, narrow_id, members)
+
+        # Only the named decider may submit its grant event.
+        proxy = {**narrowing, "id": "submission:ge-proxy", "decided_by": "agent:peer"}
+        status, problem = self.post(server, decider, proxy)
+        self.assertEqual(
+            (status, problem["code"], problem["title"]),
+            (403, "forbidden", "Only the named decider can submit its grant event"),
+        )
+
+        # Wrong reviewer is refused; non-emergency review refuses boolean emergency_supported.
+        status, problem = self.post(
+            server,
+            decider,
+            grant_review("submission:gr-wrong-1", "agent:abc123", narrow_id, "confirmed", None),
+        )
+        self.assertEqual(
+            (status, problem["code"], problem["title"]),
+            (403, "forbidden", "Only the named reviewer can review this grant event"),
+        )
+        self.assertEqual(
+            self.code(
+                server,
+                "other-token-value",
+                grant_review("submission:gr-bystander", "agent:other", narrow_id, "confirmed", None),
+            ),
+            (403, "forbidden") if members else (422, "unknown_target"),
+        )
+        self.assertEqual(
+            self.code(
+                server,
+                reviewer,
+                grant_review("submission:gr-non-em-bool", "agent:peer", narrow_id, "confirmed", True),
+            ),
+            (422, "invalid_record"),
+        )
+        reviewed_narrow = self.recorded(
+            server,
+            reviewer,
+            grant_review("submission:gr-narrow-ok", "agent:peer", narrow_id, "narrowed", None),
+        )
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[reviewed_narrow]["body"])["status"],
+            {
+                "grant_event": narrow_id,
+                "kind": "narrowing",
+                "emergency": False,
+                "emergency_review": "not_applicable",
+                "reviewer_independent": True,
+                "outcome": "narrowed",
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+        self.parties_only(server, reviewed_narrow, members)
+
+        # 2. Emergency suspension: pending -> not_supported -> confirmed; never auto-restores.
+        emergency = grant_event(
+            "submission:ge-em",
+            "agent:abc123",
+            "suspension",
+            True,
+            "agent:peer",
+            ["agent:grantee", "agent:notice"],
+        )
+        em_id = self.recorded(server, decider, emergency)
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[em_id]["body"])["status"],
+            {
+                "grant_event": em_id,
+                "kind": "suspension",
+                "emergency": True,
+                "emergency_review": "pending",
+                "reviewer_independent": True,
+                "outcome": None,
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+        self.assertEqual(
+            self.code(
+                server,
+                reviewer,
+                grant_review("submission:gr-em-null", "agent:peer", em_id, "confirmed", None),
+            ),
+            (422, "invalid_record"),
+        )
+        undo_id = self.recorded(
+            server,
+            reviewer,
+            grant_review("submission:gr-em-undo", "agent:peer", em_id, "recommend_undo", False),
+        )
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[undo_id]["body"])["status"],
+            {
+                "grant_event": em_id,
+                "kind": "suspension",
+                "emergency": True,
+                "emergency_review": "not_supported",
+                "reviewer_independent": True,
+                "outcome": "recommend_undo",
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+        confirm_id = self.recorded(
+            server,
+            reviewer,
+            grant_review("submission:gr-em-confirm", "agent:peer", em_id, "confirmed", True),
+        )
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[confirm_id]["body"])["status"],
+            {
+                "grant_event": em_id,
+                "kind": "suspension",
+                "emergency": True,
+                "emergency_review": "confirmed",
+                "reviewer_independent": True,
+                "outcome": "confirmed",
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+
+        # 3. Self-named reviewer never clears an emergency label.
+        self_em = grant_event(
+            "submission:ge-self-em",
+            "agent:abc123",
+            "revocation",
+            True,
+            "agent:abc123",
+            ["agent:grantee"],
+        )
+        self_em_id = self.recorded(server, decider, self_em)
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[self_em_id]["body"])["status"],
+            {
+                "grant_event": self_em_id,
+                "kind": "revocation",
+                "emergency": True,
+                "emergency_review": "pending",
+                "reviewer_independent": False,
+                "outcome": None,
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+        self_rev_id = self.recorded(
+            server,
+            decider,
+            grant_review("submission:gr-self-em", "agent:abc123", self_em_id, "confirmed", True),
+        )
+        self.assertEqual(
+            expect_dict(self.events(server, decider)[self_rev_id]["body"])["status"],
+            {
+                "grant_event": self_em_id,
+                "kind": "revocation",
+                "emergency": True,
+                "emergency_review": "uncleared_self_review",
+                "reviewer_independent": False,
+                "outcome": "confirmed",
+                "restoration": "requires_fresh_human_grant",
+                "stops": "not_examined_never_gated",
+            },
+        )
+
+        # 4. Missing, wrong-kind, and unreadable targets fail with unknown_target.
+        revision = self.recorded(
+            server,
+            decider,
+            artifact_revision("submission:ge-not-target", "agent:abc123", ["agent:peer"]),
+        )
+        for target in ("event:absent", revision, reviewed_narrow):
+            self.assertEqual(
+                self.code(
+                    server,
+                    reviewer,
+                    grant_review("submission:gr-bad-target", "agent:peer", target, "confirmed", None),
+                ),
+                (422, "unknown_target"),
+                target,
+            )
+        mute_ev = self.recorded(
+            server,
+            decider,
+            grant_event(
+                "submission:ge-mute",
+                "agent:abc123",
+                "narrowing",
+                False,
+                "agent:mute",
+                ["agent:grantee"],
+            ),
+        )
+        self.assertEqual(
+            self.code(
+                server,
+                "mute-token-value",
+                grant_review("submission:gr-mute", "agent:mute", mute_ev, "confirmed", None),
+            ),
+            (422, "unknown_target"),
+        )
+        # Original grant event remains unchanged.
+        self.assertEqual(self.events(server, decider)[narrow_id], stored)
+
+    def test_grant_events_keep_due_process_separate_from_stopping_under_every_policy(self) -> None:
+        for visibility in ("sender_only", "addressed", "members"):
+            with self.storage() as temporary:
+                self.exercise(self.serve(Path(temporary), visibility), visibility)
+
+    def test_grant_event_records_are_validated_and_stay_off_the_message_endpoint(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(Path(temporary), "addressed")
+            decider = "writer-token-value"
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("collaboration.grant_events", expect_list(descriptor["capabilities"]))
+            valid = grant_event(
+                "submission:ge-valid",
+                "agent:abc123",
+                "revocation",
+                False,
+                "agent:peer",
+                ["agent:grantee"],
+            )
+            review = grant_review("submission:gr-valid", "agent:abc123", "event:x", "confirmed", None)
+            for record in (valid, review):
+                status, problem = self.post(server, decider, record, "/submit")
+                self.assertEqual((status, problem["code"]), (422, "unsupported_record_type"))
+            invalid: list[dict[str, object]] = [
+                {**valid, field: value}
+                for field, value in (
+                    ("kind", "stop"),
+                    ("kind", "halt"),
+                    ("kind", "restoration"),
+                    ("kind", "widening"),
+                    ("effective", "retroactive"),
+                    ("emergency", "yes"),
+                    ("reason_code", "punishment"),
+                    ("reason_text", ""),
+                    ("reason_text", "x" * 2001),
+                    ("evidence", [""]),
+                    ("notice_to", []),
+                    ("review_due", "2027-02-30T00:00:00Z"),
+                    ("review_due", "2027-01-15T00:00:00+00:00"),
+                    ("lesser_measure_considered", "skip"),
+                    ("review", {"outcome": "confirmed"}),
+                )
+            ]
+            invalid += [
+                {**review, field: value}
+                for field, value in (
+                    ("grant_event", ""),
+                    ("outcome", "restored"),
+                    ("emergency_supported", "yes"),
+                    ("reason_text", ""),
+                )
+            ]
+            invalid.append({key: value for key, value in valid.items() if key != "review_due"})
+            invalid.append({key: value for key, value in review.items() if key != "emergency_supported"})
+            for record in invalid:
+                status, problem = self.post(server, decider, record)
+                self.assertEqual(
+                    (status, problem["code"], problem["title"]),
+                    (422, "invalid_record", GENERIC_TITLE),
+                    record,
+                )
+            extra = {**valid, "revision": 1.5, "supersedes": [{"revision": 1.5}], "to": ["agent:other"]}
+            kept = self.recorded(server, decider, extra)
+            self.assertEqual(expect_dict(self.events(server, decider)[kept]["body"])["grant_event"], extra)
+            self.assertNotIn(kept, self.events(server, "other-token-value"))
+            forged = {**valid, "id": "submission:ge-forged", "from": "agent:peer", "decided_by": "agent:peer"}
+            self.assertEqual(self.code(server, decider, forged), (403, "forbidden"))
+            elsewhere = {**valid, "id": "submission:ge-elsewhere", "world": "civ:other"}
+            self.assertEqual(self.code(server, decider, elsewhere), (422, "wrong_world"))
+            stored = [
+                event for event in self.events(server, decider).values() if event["kind"] == "grant_event.recorded"
+            ]
+            self.assertEqual(len(stored), 1)
+
+    def test_emergency_review_state_never_clears_on_self_review(self) -> None:
+        for emergency, independent, supported, expected in (
+            (False, True, None, "not_applicable"),
+            (False, False, None, "not_applicable"),
+            (True, True, None, "pending"),
+            (True, False, None, "pending"),
+            (True, False, True, "uncleared_self_review"),
+            (True, False, False, "uncleared_self_review"),
+            (True, True, True, "confirmed"),
+            (True, True, False, "not_supported"),
+        ):
+            self.assertEqual(
+                host.grant_event_emergency_review(emergency, independent, supported),
+                expected,
+                (emergency, independent, supported),
+            )
+
+    def test_sender_only_routing_names_only_grant_event_parties(self) -> None:
+        for kind in ("grant_event", "grant_review"):
+            self.assertTrue(host.grant_event_party("agent:b", {"type": kind, "to": ["agent:b"]}))
+            self.assertFalse(host.grant_event_party("agent:c", {"type": kind, "to": ["agent:b"]}))
+        self.assertFalse(host.grant_event_party("agent:b", {"type": "message", "to": ["agent:b"]}))
+        self.assertFalse(host.grant_event_party("agent:b", {"type": "commitment", "to": ["agent:b"]}))
+        self.assertFalse(host.grant_event_party("agent:b", {"type": "grant_event", "to": "agent:b"}))
 
 
 ENDING_READERS: tuple[str | None, ...] = ("writer-token-value", "reader-token-value", "second-writer-token", None)

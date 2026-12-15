@@ -1,0 +1,10 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "grant_review",
+  "id": "submission:grant-review-1",
+  "world": "civ:earth-17",
+  "from": "operator:bob",
+  "outcome": "recommend_undo",
+  "emergency_supported": false,
+  "reason_text": "The evidence cited a scheduled test; no imminent hazard was shown, so the emergency label is unsupported. A fresh grant is required to restore scope."
+}

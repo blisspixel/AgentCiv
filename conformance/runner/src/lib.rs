@@ -1558,6 +1558,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     references::run(input.world, &ctx, cases);
     grievance::run(input.world, &ctx, cases);
     commitment::run(input.world, &ctx, cases);
+    grant_event::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
     oversight::run(input.world, input.discovery, &ctx, cases);
     ending::run(input.world, input.discovery, &ctx, cases);
@@ -2554,6 +2555,7 @@ mod concurrent_revisions;
 mod conditional_submit;
 mod crash_recovery;
 mod ending;
+mod grant_event;
 mod grievance;
 mod lifecycle;
 mod oversight;
@@ -2566,6 +2568,7 @@ mod signature;
 pub use checkpoint::CHECKPOINT_SIGNED_HEAD_CASES;
 pub use commitment::COMMITMENT_CASES;
 pub use ending::ENDING_CASES;
+pub use grant_event::GRANT_EVENT_CASES;
 pub use grievance::GRIEVANCE_CASES;
 pub use oversight::OVERSIGHT_CASES;
 pub use peers::{

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-grant-review.schema.json",
+  "title": "AgentCiv collaboration grant review, draft 0.1",
+  "description": "A post-hoc review of one grant_event.recorded event, submitted only by that grant event's named reviewer (docs/COLLABORATION_PROFILE.md, Grant events and independent review). A review never automatically restores authority, and a decider's own review never clears an emergency label.",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "type",
+    "id",
+    "world",
+    "from",
+    "grant_event",
+    "outcome",
+    "emergency_supported",
+    "reason_text"
+  ],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "grant_review"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "grant_event": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The event id of the grant_event.recorded event being reviewed."
+    },
+    "outcome": {"enum": ["confirmed", "narrowed", "recommend_undo"]},
+    "emergency_supported": {
+      "type": ["boolean", "null"],
+      "description": "Boolean when reviewing an emergency grant event; null when reviewing a non-emergency grant event."
+    },
+    "reason_text": {"type": "string", "minLength": 1, "maxLength": 2000}
+  },
+  "additionalProperties": true
+}

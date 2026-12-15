@@ -76,8 +76,25 @@ COMMITMENT_BINDS = frozenset({"instance", "lineage", "principal"})
 COMMITMENT_KINDS = frozenset({"obligation", "protection"})
 SUCCESSION_TRIGGERS = frozenset({"fork", "restore", "model_change", "host_move"})
 SUCCESSION_ACTIONS = frozenset({"accept", "novate", "decline"})
+# `collaboration.grant_events` (docs/COLLABORATION_PROFILE.md, Grant events and independent review).
+GRANT_EVENT_TYPES = frozenset({"grant_event", "grant_review"})
+GRANT_EVENT_KINDS = frozenset({"narrowing", "suspension", "revocation"})
+GRANT_EVENT_REASON_CODES = frozenset({
+    "planned_retirement",
+    "current_grant_revoked",
+    "suspected_compromise",
+    "scope_review",
+    "other",
+})
+GRANT_EVENT_LESSER_MEASURES = frozenset({
+    "narrow_scope",
+    "suspend_first",
+    "none",
+    "not_applicable_emergency",
+})
+GRANT_REVIEW_OUTCOMES = frozenset({"confirmed", "narrowed", "recommend_undo"})
 # Record types that cite no artifact revision and carry no message body or audience.
-UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES
+UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES | GRANT_EVENT_TYPES
 MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -130,6 +147,14 @@ class NotAddressee(Exception):
 
 class NotCounterparty(Exception):
     """A visible novation can be acknowledged only by its commitment's counterparty."""
+
+
+class NotReviewer(Exception):
+    """A visible grant event can be reviewed only by its named reviewer."""
+
+
+class InvalidReviewEmergency(Exception):
+    """A grant review's emergency_supported must match the target grant event's emergency flag."""
 
 
 class StorageFailure(Exception):
@@ -2221,6 +2246,9 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     if kind in COMMITMENT_TYPES:
         # The commitment records cite no revision either.
         return None if _commitment_shape(record) else "invalid_record"
+    if kind in GRANT_EVENT_TYPES:
+        # Grant events and reviews cite no revision either.
+        return None if _grant_event_shape(record) else "invalid_record"
     if raw is not None and not exact_citation_revision(raw):
         return "invalid_record"
     if kind == "artifact_revision":
@@ -2319,6 +2347,92 @@ def succession_status(commitment: str, successor: str, kind: str, action: str,
     binding, novation = succession_binding(kind, action, acknowledged)
     return {"commitment": commitment, "successor": successor, "kind": kind, "binding": binding,
             "novation": novation}
+
+
+def _grant_event_shape(record: JsonObject) -> bool:
+    """Mirror schemas/collaboration-grant-event.schema.json and
+    schemas/collaboration-grant-review.schema.json, which stay authoritative."""
+    if record.get("type") == "grant_event":
+        if "review" in record:
+            return False
+        evidence = record.get("evidence")
+        if not isinstance(evidence, list) or len(evidence) > 32 or not all(
+            _bounded_text(item, 256) for item in evidence
+        ):
+            return False
+        notice_to = record.get("notice_to")
+        if not isinstance(notice_to, list) or not 1 <= len(notice_to) <= 32 or not all(
+            _nonempty_string(item) for item in notice_to
+        ):
+            return False
+        review_due = record.get("review_due")
+        if not isinstance(review_due, str) or parse_not_after(review_due) is None:
+            return False
+        return (
+            record.get("kind") in GRANT_EVENT_KINDS
+            and _bounded_text(record.get("grant"), 256)
+            and _nonempty_string(record.get("grantee"))
+            and record.get("effective") == "future_only"
+            and isinstance(record.get("emergency"), bool)
+            and record.get("reason_code") in GRANT_EVENT_REASON_CODES
+            and _bounded_text(record.get("reason_text"), 2000)
+            and _nonempty_string(record.get("decided_by"))
+            and _nonempty_string(record.get("reviewer"))
+            and record.get("lesser_measure_considered") in GRANT_EVENT_LESSER_MEASURES
+        )
+    if "emergency_supported" not in record:
+        return False
+    supported = record.get("emergency_supported")
+    return (
+        _nonempty_string(record.get("grant_event"))
+        and record.get("outcome") in GRANT_REVIEW_OUTCOMES
+        and (supported is None or isinstance(supported, bool))
+        and _bounded_text(record.get("reason_text"), 2000)
+    )
+
+
+def grant_event_emergency_review(
+    emergency: bool, reviewer_independent: bool, emergency_supported: bool | None
+) -> str:
+    """Host bookkeeping rule for `emergency_review`. A decider's own review never clears an
+    emergency label."""
+    if not emergency:
+        return "not_applicable"
+    if emergency_supported is None:
+        return "pending"
+    if not reviewer_independent:
+        return "uncleared_self_review"
+    return "confirmed" if emergency_supported else "not_supported"
+
+
+def grant_event_status(
+    grant_event: str,
+    kind: str,
+    emergency: bool,
+    reviewer_independent: bool,
+    outcome: str | None,
+    emergency_supported: bool | None,
+) -> JsonObject:
+    return {
+        "grant_event": grant_event,
+        "kind": kind,
+        "emergency": emergency,
+        "emergency_review": grant_event_emergency_review(
+            emergency, reviewer_independent, emergency_supported
+        ),
+        "reviewer_independent": reviewer_independent,
+        "outcome": outcome,
+        "restoration": "requires_fresh_human_grant",
+        "stops": "not_examined_never_gated",
+    }
+
+
+def _dedupe_parties(parties: Sequence[str]) -> list[str]:
+    out: list[str] = []
+    for party in parties:
+        if party not in out:
+            out.append(party)
+    return out
 
 
 def invalid_record_title(record: object) -> str:
@@ -2669,7 +2783,12 @@ def visible_to(visibility: str, principal: str, actor: str, message: JsonObject)
     if visibility == "members":
         return True
     if visibility == "sender_only":
-        return actor == principal or grievance_party(principal, message) or commitment_party(principal, message)
+        return (
+            actor == principal
+            or grievance_party(principal, message)
+            or commitment_party(principal, message)
+            or grant_event_party(principal, message)
+        )
     if actor == principal:
         return True
     recipients = message.get("to")
@@ -2692,6 +2811,15 @@ def commitment_party(principal: str, message: JsonObject) -> bool:
     event, or acknowledgment lookup copy. Other records never match, so `sender_only` stays
     sender-only for them."""
     if message.get("type") not in COMMITMENT_TYPES:
+        return False
+    recipients = message.get("to")
+    return isinstance(recipients, list) and principal in recipients
+
+
+def grant_event_party(principal: str, message: JsonObject) -> bool:
+    """Whether `principal` is named in the host-written `to` of a stored grant event or grant
+    review lookup copy. Other records never match, so `sender_only` stays sender-only for them."""
+    if message.get("type") not in GRANT_EVENT_TYPES:
         return False
     recipients = message.get("to")
     return isinstance(recipients, list) and principal in recipients
@@ -3295,6 +3423,8 @@ class Store:
                 NotAuthor,
                 NotAddressee,
                 NotCounterparty,
+                NotReviewer,
+                InvalidReviewEmergency,
                 InvalidPrefixCondition,
                 CursorExpired,
                 PrefixUnavailable,
@@ -3389,6 +3519,8 @@ class Store:
             )
         elif isinstance(kind, str) and kind in COMMITMENT_TYPES:
             receipt = self._record_commitment_act(connection, principal, can_read, record, now)
+        elif isinstance(kind, str) and kind in GRANT_EVENT_TYPES:
+            receipt = self._record_grant_event_act(connection, principal, can_read, record, now)
         elif kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
             )
@@ -3453,6 +3585,11 @@ class Store:
             return
         if kind == "successor_ack":
             self._require_acknowledgeable(connection, principal, can_read, record.get("successor_event"))
+            return
+        if kind == "grant_event":
+            return
+        if kind == "grant_review":
+            self._require_reviewable_grant_event(connection, principal, can_read, record)
             return
         if kind == "withdrawal":
             row = self._require_visible_revision(connection, principal, can_read, record, cited_by="target_from"
@@ -3634,6 +3771,124 @@ class Store:
         ).fetchone() is not None
         return str(row["event_id"]), str(row["action"]), acknowledged
 
+    def _record_grant_event_act(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        can_read: bool,
+        record: JsonObject,
+        now: int,
+    ) -> JsonObject:
+        """Record a grant event or an independent post-hoc grant review.
+
+        The stored event body keeps the submitted record unchanged; the lookup copy's host-written
+        `to` names the parties who can read it under every visibility policy. Both event kinds also
+        carry the host's closed `status` object."""
+        kind = record.get("type")
+        routing = dict(record)
+        if kind == "grant_event":
+            event_kind = record.get("kind")
+            emergency = record.get("emergency")
+            decided_by = record.get("decided_by")
+            grantee = record.get("grantee")
+            reviewer = record.get("reviewer")
+            raw_notice = record.get("notice_to")
+            if (
+                not isinstance(event_kind, str)
+                or not isinstance(emergency, bool)
+                or not isinstance(decided_by, str)
+                or not isinstance(grantee, str)
+                or not isinstance(reviewer, str)
+                or not isinstance(raw_notice, list)
+                or not all(isinstance(item, str) for item in raw_notice)
+            ):
+                raise StorageFailure
+            notice_to = [item for item in raw_notice if isinstance(item, str)]
+            routing["to"] = _dedupe_parties([grantee, reviewer, *notice_to])
+            status = grant_event_status("", event_kind, emergency, decided_by != reviewer, None, None)
+            return self._insert_collaboration(
+                connection, principal, record, "grant_event.recorded", "grant_event", now, routing, status
+            )
+        grant_event_id = record.get("grant_event")
+        outcome = record.get("outcome")
+        raw_supported = record.get("emergency_supported")
+        if (
+            not isinstance(grant_event_id, str)
+            or not isinstance(outcome, str)
+            or (raw_supported is not None and not isinstance(raw_supported, bool))
+        ):
+            raise StorageFailure
+        event_kind, emergency, decided_by, grantee, _reviewer, notice_to = (
+            self._require_reviewable_grant_event(connection, principal, can_read, record)
+        )
+        routing["to"] = _dedupe_parties([decided_by, grantee, *notice_to])
+        status = grant_event_status(
+            grant_event_id,
+            event_kind,
+            emergency,
+            decided_by != principal,
+            outcome,
+            raw_supported,
+        )
+        return self._insert_collaboration(
+            connection, principal, record, "grant_review.recorded", "grant_review", now, routing, status
+        )
+
+    @staticmethod
+    def _grant_event_of(routed: JsonObject) -> tuple[str, bool, str, str, str, list[str]]:
+        event_kind = routed.get("kind")
+        emergency = routed.get("emergency")
+        decided_by = routed.get("decided_by")
+        grantee = routed.get("grantee")
+        reviewer = routed.get("reviewer")
+        raw_notice = routed.get("notice_to")
+        if (
+            not isinstance(event_kind, str)
+            or not isinstance(emergency, bool)
+            or not isinstance(decided_by, str)
+            or not isinstance(grantee, str)
+            or not isinstance(reviewer, str)
+            or not isinstance(raw_notice, list)
+            or not all(isinstance(item, str) for item in raw_notice)
+        ):
+            raise StorageFailure
+        return (
+            event_kind,
+            emergency,
+            decided_by,
+            grantee,
+            reviewer,
+            [item for item in raw_notice if isinstance(item, str)],
+        )
+
+    def _require_reviewable_grant_event(
+        self,
+        connection: sqlite3.Connection,
+        principal: str,
+        can_read: bool,
+        record: JsonObject,
+    ) -> tuple[str, bool, str, str, str, list[str]]:
+        """The visible `grant_event.recorded` target a review names.
+
+        Missing, hidden, and wrong-kind targets raise UnknownTarget. A visible grant event reviewed
+        by anyone other than its named reviewer raises NotReviewer. A review whose
+        `emergency_supported` does not match the target's `emergency` flag raises
+        InvalidReviewEmergency."""
+        _actor, routed = self._visible_row(
+            connection, principal, can_read, record.get("grant_event"), "grant_event.recorded"
+        )
+        target = self._grant_event_of(routed)
+        _event_kind, emergency, _decided_by, _grantee, reviewer, _notice_to = target
+        if reviewer != principal:
+            raise NotReviewer
+        supported = record.get("emergency_supported")
+        if emergency:
+            if not isinstance(supported, bool):
+                raise InvalidReviewEmergency
+        elif supported is not None:
+            raise InvalidReviewEmergency
+        return target
+
     def _require_visible_objection(
         self, connection: sqlite3.Connection, principal: str, can_read: bool, event_id: str
     ) -> None:
@@ -3729,6 +3984,8 @@ class Store:
             timestamp = unix_to_rfc3339(now)
         except (OverflowError, OSError, ValueError) as error:
             raise StorageFailure from error
+        if kind == "grant_event.recorded" and status is not None:
+            status = {**status, "grant_event": event_id}
         event: JsonObject = {
             "protocol_version": PROTOCOL_VERSION,
             "type": "event",
@@ -4296,6 +4553,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.basis",
                 "collaboration.grievances",
                 "collaboration.commitments",
+                "collaboration.grant_events",
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
@@ -4827,6 +5085,10 @@ class Handler(BaseHTTPRequestHandler):
             if record.get("type") == "successor_event" and record.get("successor") != credential.principal:
                 self._problem(403, "forbidden", "Only the named successor can submit its successor event")
                 return
+            # Only the named decider submits its own grant event.
+            if record.get("type") == "grant_event" and record.get("decided_by") != credential.principal:
+                self._problem(403, "forbidden", "Only the named decider can submit its grant event")
+                return
         try:
             receipt = server.store.collaborate(
                 credential.principal, body, can_read=credential.read, condition=condition
@@ -4845,6 +5107,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         except NotCounterparty:
             self._problem(403, "forbidden", "Only the commitment's counterparty can acknowledge this novation")
+            return
+        except NotReviewer:
+            self._problem(403, "forbidden", "Only the named reviewer can review this grant event")
+            return
+        except InvalidReviewEmergency:
+            self._problem(422, "invalid_record", "Invalid record: check /emergency_supported")
             return
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")

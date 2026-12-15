@@ -796,6 +796,61 @@ mod tests {
     }
 
     #[test]
+    fn grant_event_fixtures_are_valid_and_their_status_is_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = [
+            "event",
+            "message",
+            "collaboration-grant-event",
+            "collaboration-grant-review",
+        ];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let schemas = paths
+            .iter()
+            .map(|path| read_json(path).unwrap())
+            .collect::<Vec<_>>();
+        let fixture = |name: &str| {
+            read_json(&root.join(format!("conformance/fixtures/valid/{name}.json"))).unwrap()
+        };
+        let grant_event = fixture("collaboration-grant-event");
+        validate_with_registry(&schemas[2], &grant_event, &registry).unwrap();
+        // A grant event cannot smuggle its own review.
+        for value in [Value::Null, Value::Bool(true), serde_json::json!({})] {
+            let mut forged = grant_event.clone();
+            forged["review"] = value;
+            assert!(validate_with_registry(&schemas[2], &forged, &registry).is_err());
+        }
+        validate_with_registry(
+            &schemas[3],
+            &fixture("collaboration-grant-review"),
+            &registry,
+        )
+        .unwrap();
+        for kind in ["event-grant-event-recorded", "event-grant-review-recorded"] {
+            let event = fixture(kind);
+            validate_with_registry(&schemas[0], &event, &registry).unwrap();
+            for (field, value) in [
+                ("emergency_review", Value::from("waived")),
+                ("restoration", Value::from("automatic")),
+                ("stops", Value::from("gated")),
+                ("kind", Value::from("stop")),
+                ("extra", Value::Bool(true)),
+            ] {
+                let mut bad = event.clone();
+                bad["body"]["status"][field] = value;
+                assert!(
+                    validate_with_registry(&schemas[0], &bad, &registry).is_err(),
+                    "{kind} {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn room_key_changed_fixture_is_valid_and_its_body_is_bounded() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let paths = ["event", "message"]
