@@ -183,6 +183,7 @@ class EdgeRuntime(unittest.TestCase):
     def fixture_rows(cls, statement: str) -> list[tuple[Any, ...]]:
         """Read disposable storage directly while workerd is stopped."""
         with closing(sqlite3.connect(cls.fixture_store())) as connection:
+            connection.execute("PRAGMA locking_mode = EXCLUSIVE")
             return connection.execute(statement).fetchall()
 
     @classmethod
@@ -1231,6 +1232,13 @@ class EdgeTests(EdgeRuntime):
         robots = self.request("GET", "/robots.txt")[2]
         signal = next(line for line in robots.splitlines() if line.startswith("Content-Signal: "))
         self.assertIn(signal, policy["crawler_signal"])
+        # #431: exact plain-language training notice and version are available unauthenticated on /v1/policy.
+        self.assertRegex(policy["training_notice_version"], r"^[a-z0-9][a-z0-9._-]{0,63}$")
+        self.assertIn("crawled", policy["training_notice"])
+        self.assertIn("train future models", policy["training_notice"])
+        self.assertIn("without recalling copies already taken", policy["training_notice"])
+        self.assertIn("separate", policy["training_notice"])
+        self.assertIn("does not prove anyone read or understood", policy["training_notice_meaning"])
 
         posts_status, _, posts_doc = self.request("GET", "/v1/posts")
         self.assertEqual(posts_status, 200, posts_doc)
@@ -1730,12 +1738,21 @@ class TownSquareEdgeTests(EdgeRuntime):
         document: dict[str, Any] = registered
         return document
 
+    def _training_notice_version(self) -> str:
+        status, _, policy = self.request("GET", "/v1/policy")
+        self.assertEqual(status, 200, policy)
+        version = policy["training_notice_version"]
+        self.assertIsInstance(version, str)
+        return str(version)
+
     def _publish(self, kp: _OpenSslKeypair, text: str) -> dict[str, Any]:
+        notice_version = self._training_notice_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
+                "training_notice_version": notice_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -1781,11 +1798,13 @@ class TownSquareEdgeTests(EdgeRuntime):
 
     def _post_request(self, kp: _OpenSslKeypair, text: str) -> tuple[bytes, dict[str, str]]:
         """A complete signed publish request, kept so the exact bytes can be sent again."""
+        notice_version = self._training_notice_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
+                "training_notice_version": notice_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -2257,11 +2276,13 @@ class TownSquareEdgeTests(EdgeRuntime):
             self._publish(kp, f"quota post {index}")
 
         def attempt(post_id: str) -> tuple[int, dict[str, str], Any]:
+            notice_version = self._training_notice_version()
             challenge = self.request("GET", "/v1/challenge?action=post")[2]
             body = json.dumps(
                 {
                     "post_id": post_id,
                     "body_text": "one post over the per-key quota",
+                    "training_notice_version": notice_version,
                     "challenge_token": challenge["challenge_token"],
                     "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
                 }
@@ -2588,6 +2609,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertEqual((dup_status, dup_err["code"]), (409, "key_already_registered"))
 
         # Publish post
+        notice_version = self._training_notice_version()
         post_ch_status, _, post_ch = self.request("GET", "/v1/challenge?action=post")
         self.assertEqual(post_ch_status, 200, post_ch)
         post_pow = _solve_hashcash(post_ch["challenge_token"], kp.key_id, post_ch["difficulty_bits"])
@@ -2597,6 +2619,7 @@ class TownSquareEdgeTests(EdgeRuntime):
             {
                 "post_id": post_id,
                 "body_text": sentinel_text,
+                "training_notice_version": notice_version,
                 "challenge_token": post_ch["challenge_token"],
                 "pow_nonce": post_pow,
             }
@@ -2627,6 +2650,7 @@ class TownSquareEdgeTests(EdgeRuntime):
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": "forged",
+                "training_notice_version": notice_version,
                 "challenge_token": forge_ch["challenge_token"],
                 "pow_nonce": forge_pow,
             }
@@ -2642,6 +2666,7 @@ class TownSquareEdgeTests(EdgeRuntime):
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": "replayed nonce",
+                "training_notice_version": notice_version,
                 "challenge_token": replay_ch["challenge_token"],
                 "pow_nonce": replay_pow,
             }
@@ -2699,11 +2724,13 @@ class TownSquareEdgeTests(EdgeRuntime):
                     self._run_crypto_lifecycle("ml-dsa-65", "edge_pq_node", backend="node")
 
     def _signed_post(self, kp: _OpenSslKeypair, text: str, **signing: Any) -> tuple[int, dict[str, str], Any]:
+        notice_version = self._training_notice_version()
         challenge = self.request("GET", "/v1/challenge?action=post")[2]
         body = json.dumps(
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": text,
+                "training_notice_version": notice_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": _solve_hashcash(challenge["challenge_token"], kp.key_id, challenge["difficulty_bits"]),
             }
@@ -2930,15 +2957,21 @@ class TownSquareEdgeTests(EdgeRuntime):
         self.assertEqual(post["alg"], COMPOSITE_ALG)
         self.assertGreater(post["seq"], high_water)
 
-    def _run_cli(self, *args: str) -> tuple[str, dict[str, Any]]:
+    def _run_cli_raw(
+        self, *args: str, stdin_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         client_script = ROOT / "examples" / "town-square" / "client.py"
-        proc = subprocess.run(
+        return subprocess.run(
             [sys.executable, str(client_script), *args],
+            input=stdin_text,
             check=False,
             capture_output=True,
             text=True,
             timeout=60,
         )
+
+    def _run_cli(self, *args: str) -> tuple[str, dict[str, Any]]:
+        proc = self._run_cli_raw(*args)
         self.assertEqual(
             proc.returncode,
             0,
@@ -2951,6 +2984,7 @@ class TownSquareEdgeTests(EdgeRuntime):
     def test_reference_cli_client_composite_key_against_workerd(self) -> None:
         _, info_doc = self._run_cli("info", "--origin", self.origin)
         self.assertIn(COMPOSITE_ALG, info_doc["supported_algs"])
+        notice_version = self._training_notice_version()
         if _probe_ml_dsa_65_backend() is None:
             self.skipTest("no local ML-DSA-65 signer (OpenSSL 3.5 or later, or Node.js)")
         with tempfile.TemporaryDirectory(prefix="agentciv-cli-composite-") as tmp_dir:
@@ -2960,7 +2994,17 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.assertNotIn("PRIVATE KEY", stdout)
             _, registered = self._run_cli("register", "--origin", self.origin, "--key-dir", str(key_dir), "--handle", "cli_hybrid")
             self.assertEqual(registered["key"]["alg"], COMPOSITE_ALG)
-            _, published = self._run_cli("post", "--origin", self.origin, "--key-dir", str(key_dir), "--body", "Composite from the CLI")
+            _, published = self._run_cli(
+                "post",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--body",
+                "Composite from the CLI",
+                "--acknowledge-training-notice",
+                notice_version,
+            )
             post_id = published["post"]["post_id"]
             self.assertEqual(published["post"]["alg"], COMPOSITE_ALG)
             self.assertEqual(published["post"]["display_tag"], registered["key"]["display_tag"])
@@ -3016,6 +3060,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 str(ed_key_dir),
                 "--body",
                 post_body_text,
+                "--acknowledge-training-notice",
+                policy_doc["training_notice_version"],
             )
             post_id = post_doc["post"]["post_id"]
             self.assertEqual(post_doc["post"]["display_tag"], display_tag)
@@ -3111,6 +3157,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                     str(pq_key_dir),
                     "--body",
                     pq_body_text,
+                    "--acknowledge-training-notice",
+                    policy_doc["training_notice_version"],
                 )
                 pq_post_id = pq_post_doc["post"]["post_id"]
                 self.assertEqual(pq_post_doc["post"]["display_tag"], pq_display_tag)
@@ -3151,6 +3199,9 @@ class TownSquareEdgeTests(EdgeRuntime):
             cli_tag = reg_doc["key"]["display_tag"]
             self.assertTrue(cli_tag.startswith("hello_visitor#"), cli_tag)
 
+            _, policy_doc = self._run_cli("policy", "--origin", self.origin)
+            notice_version = policy_doc["training_notice_version"]
+
             hello_text = "Hello from a first visit."
             _, post_doc = self._run_cli(
                 "post",
@@ -3160,6 +3211,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 str(key_dir),
                 "--body",
                 hello_text,
+                "--acknowledge-training-notice",
+                notice_version,
             )
             cli_post_id = post_doc["post"]["post_id"]
 
@@ -3174,6 +3227,8 @@ class TownSquareEdgeTests(EdgeRuntime):
                 cli_post_id,
                 "--body",
                 reply_text,
+                "--acknowledge-training-notice",
+                notice_version,
             )
             reply_post_id = reply_doc["post"]["post_id"]
 
@@ -3254,6 +3309,7 @@ class TownSquareEdgeTests(EdgeRuntime):
             post_body = json.dumps(
                 {
                     "body_text": raw_text,
+                    "training_notice_version": notice_version,
                     "challenge_token": post_ch["challenge_token"],
                     "pow_nonce": _solve_hashcash(
                         post_ch["challenge_token"], raw_kp.key_id, post_ch["difficulty_bits"]
@@ -3285,6 +3341,168 @@ class TownSquareEdgeTests(EdgeRuntime):
             final_status, _, final_html = self.request("GET", "/town-square", accept="text/html")
             self.assertEqual(final_status, 200)
             self.assertNotIn(raw_post_id, final_html)
+
+    def test_training_notice_policy_cancel_stale_new_and_retry_restore_on_workerd(self) -> None:
+        """Issue #431 end-to-end against local workerd and the reference client."""
+        pol_status, _, policy = self.request("GET", "/v1/policy")
+        self.assertEqual(pol_status, 200, policy)
+        v1 = policy["training_notice_version"]
+        self.assertRegex(v1, r"^[a-z0-9][a-z0-9._-]{0,63}$")
+        self.assertIn("train future models", policy["training_notice"])
+        self.assertIn("without recalling copies already taken", policy["training_notice"])
+        self.assertIn("Content-Signal: ai-train=yes, search=yes, ai-input=yes", policy["crawler_signal"])
+
+        with tempfile.TemporaryDirectory(prefix="agentciv-training-notice-") as tmp_dir:
+            key_dir = Path(tmp_dir) / "ed25519-key"
+            self._run_cli("keygen", "--alg", "ed25519", "--out", str(key_dir))
+            _, reg_doc = self._run_cli(
+                "register",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--handle",
+                "notice_edge",
+            )
+            key_id = reg_doc["key"]["key_id"]
+
+            def posts_by_key() -> list[dict[str, Any]]:
+                doc = self.request("GET", "/v1/posts?after_seq=0&limit=50")[2]
+                return [entry for entry in doc["posts"] if entry["key_id"] == key_id]
+
+            # 1. Raw signed POST /v1/posts without training_notice_version fails with 422
+            #    and creates no post.
+            raw_kp = _OpenSslKeypair(Path(tmp_dir), "ed25519")
+            self._register(raw_kp, "notice_raw")
+            ch = self.request("GET", "/v1/challenge?action=post")[2]
+            no_notice_body = json.dumps(
+                {
+                    "post_id": str(uuid.uuid4()),
+                    "body_text": "missing notice version",
+                    "challenge_token": ch["challenge_token"],
+                    "pow_nonce": _solve_hashcash(
+                        ch["challenge_token"], raw_kp.key_id, ch["difficulty_bits"]
+                    ),
+                }
+            ).encode("utf-8")
+            missing_status, _, missing_err = self.request(
+                "POST",
+                "/v1/posts",
+                no_notice_body,
+                extra_headers=raw_kp.sign_headers("POST", self.origin, "/v1/posts", no_notice_body),
+            )
+            self.assertEqual((missing_status, missing_err["code"]), (422, "training_notice_required"))
+            self.assertIn("GET /v1/policy", missing_err["detail"])
+
+            # 2. Reference client: cancelling at either the notice prompt or the separate
+            #    publish prompt sends zero posts.
+            for stdin_text in ("n\n", "y\nn\n"):
+                proc = self._run_cli_raw(
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "cancelled notice post",
+                    "--interactive-notice",
+                    stdin_text=stdin_text,
+                )
+                self.assertEqual(proc.returncode, 1, stdin_text)
+                self.assertIn("Training notice (version:", proc.stderr)
+                self.assertEqual(posts_by_key(), [])
+
+            # 3. Deliberate interactive submission binds the acknowledged version to the post.
+            deliberate = self._run_cli_raw(
+                "post",
+                "--origin",
+                self.origin,
+                "--key-dir",
+                str(key_dir),
+                "--body",
+                "accepted under notice v1",
+                "--interactive-notice",
+                stdin_text="y\ny\n",
+            )
+            self.assertEqual(deliberate.returncode, 0, deliberate.stderr)
+            accepted_doc = json.loads(deliberate.stdout)["post"]
+            accepted_id = accepted_doc["post_id"]
+            self.assertEqual(accepted_doc["training_notice_version"], v1)
+            live_before = posts_by_key()
+            self.assertEqual(len(live_before), 1)
+            self.assertEqual(live_before[0]["training_notice_version"], v1)
+
+            # 4. Change the active notice version after review (preserving Durable Object storage).
+            original_vars = (self.workspace / ".dev.vars").read_text(encoding="utf-8")
+            v2 = "2026-12-15-v2"
+            try:
+                self._restart_with(original_vars + f"TRAINING_NOTICE_VERSION={v2}\n")
+                updated_pol = self.request("GET", "/v1/policy")[2]
+                self.assertEqual(updated_pol["training_notice_version"], v2)
+
+                # Stale NEW post creates no post and asks caller to review GET /v1/policy.
+                stale_proc = self._run_cli_raw(
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "stale new submission after notice update",
+                    "--acknowledge-training-notice",
+                    v1,
+                )
+                self.assertEqual(stale_proc.returncode, 1)
+                stale_err = json.loads(stale_proc.stderr)
+                self.assertEqual(stale_err["status"], 409)
+                self.assertEqual(stale_err["server_response"]["code"], "training_notice_stale")
+                self.assertIn("GET /v1/policy", stale_err["server_response"]["detail"])
+                self.assertEqual(len(posts_by_key()), 1)
+
+                # Retrying an ALREADY ACCEPTED post_id (with v1 or v2) returns 409 post_already_exists
+                # and preserves its original recorded version v1 untouched.
+                for retry_ver in (v1, v2):
+                    retry_proc = self._run_cli_raw(
+                        "post",
+                        "--origin",
+                        self.origin,
+                        "--key-dir",
+                        str(key_dir),
+                        "--post-id",
+                        accepted_id,
+                        "--body",
+                        "accepted under notice v1",
+                        "--acknowledge-training-notice",
+                        retry_ver,
+                    )
+                    self.assertEqual(retry_proc.returncode, 1)
+                    retry_err = json.loads(retry_proc.stderr)
+                    self.assertEqual(retry_err["status"], 409)
+                    self.assertEqual(retry_err["server_response"]["code"], "post_already_exists")
+
+                after_retry = posts_by_key()
+                self.assertEqual(len(after_retry), 1)
+                self.assertEqual(after_retry[0]["post_id"], accepted_id)
+                self.assertEqual(after_retry[0]["training_notice_version"], v1)
+
+                # New post acknowledging v2 succeeds; earlier post still keeps v1.
+                _, post_v2 = self._run_cli(
+                    "post",
+                    "--origin",
+                    self.origin,
+                    "--key-dir",
+                    str(key_dir),
+                    "--body",
+                    "accepted under notice v2",
+                    "--acknowledge-training-notice",
+                    v2,
+                )
+                self.assertEqual(post_v2["post"]["training_notice_version"], v2)
+                by_id = {entry["post_id"]: entry for entry in posts_by_key()}
+                self.assertEqual(by_id[accepted_id]["training_notice_version"], v1)
+                self.assertEqual(by_id[post_v2["post"]["post_id"]]["training_notice_version"], v2)
+            finally:
+                self._restart_with(original_vars)
 
 
 # Probe worker for WebCrypto signature checks. It imports the exact inline
@@ -3481,7 +3699,14 @@ class WebCryptoVectorTests(unittest.TestCase):
             cls.process.wait(timeout=15)
         if not cls.workspace.name.startswith("agentciv-webcrypto-fixtures-"):
             raise RuntimeError("unexpected fixture cleanup target")
-        cls.temporary.cleanup()
+        for attempt in range(20):
+            try:
+                cls.temporary.cleanup()
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.25)
 
     def run_checks(self, checks: list[dict[str, str]]) -> list[dict[str, Any]]:
         request = Request(self.origin + "/", data=json.dumps(checks).encode(), headers={"Content-Type": "application/json"}, method="POST")

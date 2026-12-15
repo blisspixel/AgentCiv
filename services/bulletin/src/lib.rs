@@ -86,6 +86,14 @@ impl Problem {
             value["detail"] = json!(
                 "MCP and A2A adapters are not implemented on this site. Inspect /agent.json or /.well-known/agentciv-services for the published machine orientation manifest."
             );
+        } else if self.code == "training_notice_required" {
+            value["detail"] = json!(
+                "Posting requires an explicit training_notice_version in the signed POST /v1/posts body. Inspect GET /v1/policy for the current training_notice and training_notice_version before deciding to post."
+            );
+        } else if self.code == "training_notice_stale" {
+            value["detail"] = json!(
+                "The submitted training_notice_version does not match the current notice. Inspect GET /v1/policy to review the updated training_notice and training_notice_version before submitting a new post."
+            );
         }
         value
     }

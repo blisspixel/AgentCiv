@@ -274,6 +274,9 @@ class Round:
             Runtime.start(port, ready_path="/v1/policy")
             self.client = Runtime("run")
             self.origin = Runtime.origin
+            self.notice_version = str(
+                self.client.request("GET", "/v1/policy")[2]["training_notice_version"]
+            )
         except BaseException:
             Runtime.tearDownClass()
             raise
@@ -368,6 +371,7 @@ class Round:
             {
                 "post_id": post_id,
                 "body_text": text,
+                "training_notice_version": self.notice_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": self.edge._solve_hashcash(challenge["challenge_token"], keypair.key_id, challenge["difficulty_bits"]),
             }
@@ -492,6 +496,7 @@ class Round:
             {
                 "post_id": str(uuid.uuid4()),
                 "body_text": "over the cap",
+                "training_notice_version": self.notice_version,
                 "challenge_token": challenge["challenge_token"],
                 "pow_nonce": pow_nonce,
             }

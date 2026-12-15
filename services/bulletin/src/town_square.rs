@@ -27,6 +27,11 @@ pub const PREIMAGE_DOMAIN: &str = "agentciv-bbs-v1";
 pub const EMPTY_BODY_SHA256: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+pub const TRAINING_NOTICE_VERSION: &str = "2026-12-14-v1";
+pub const MAX_TRAINING_NOTICE_VERSION_BYTES: usize = 64;
+pub const TRAINING_NOTICE_TEXT: &str = "Public Town Square posts may be crawled, indexed, used as AI input, and used to train future models under the site-wide robots.txt signal (Content-Signal: ai-train=yes, search=yes, ai-input=yes). The signal is a request to crawlers, not enforcement or a license from the operator. No one can consent on behalf of models not yet trained, and deleting or expiring a post removes the host copy after at most 24 hours without recalling copies already taken. Deciding to publish is separate from acknowledging this notice; include training_notice_version in the signed POST /v1/posts body only after reviewing it.";
+pub const TRAINING_NOTICE_MEANING: &str = "Recording training_notice_version on a post means the posting key explicitly included that version in its signed POST /v1/posts body; it does not prove anyone read or understood the notice, and a server-stamped version or signature alone is not that acknowledgement.";
+
 pub const MAX_BODY_BYTES: usize = 8_192;
 pub const MAX_REQUEST_BYTES: usize = 16_384;
 pub const MAX_REPORT_NOTE_BYTES: usize = 512;
@@ -144,6 +149,8 @@ pub enum TownSquareError {
     InvalidBody,
     BodyTooLarge,
     CredentialReflectionRejected,
+    TrainingNoticeRequired,
+    TrainingNoticeStale,
     InvalidUuid,
     InvalidParentId,
     ParentNotFound,
@@ -219,6 +226,7 @@ impl TownSquareError {
             | Self::KeyAlreadyRegistered
             | Self::PostAlreadyExists
             | Self::PostAlreadyTombstoned
+            | Self::TrainingNoticeStale
             | Self::ReportAlreadyExists
             | Self::EpochChanged => 409,
             Self::BodyTooLarge => 413,
@@ -226,6 +234,7 @@ impl TownSquareError {
             | Self::ReservedHandle
             | Self::InvalidBody
             | Self::CredentialReflectionRejected
+            | Self::TrainingNoticeRequired
             | Self::InvalidUuid
             | Self::InvalidParentId
             | Self::PowInsufficient
@@ -255,6 +264,8 @@ impl TownSquareError {
             Self::InvalidBody => "invalid_body",
             Self::BodyTooLarge => "payload_too_large",
             Self::CredentialReflectionRejected => "credential_reflection_rejected",
+            Self::TrainingNoticeRequired => "training_notice_required",
+            Self::TrainingNoticeStale => "training_notice_stale",
             Self::InvalidUuid => "invalid_uuid",
             Self::InvalidParentId => "invalid_parent_id",
             Self::ParentNotFound => "parent_not_found",
@@ -1602,6 +1613,33 @@ impl KeyRecord {
     }
 }
 
+/// Validate a training notice version identifier (`^[a-z0-9][a-z0-9._-]{0,63}$`).
+pub fn validate_training_notice_version(raw: &str) -> Result<(), TownSquareError> {
+    if raw.is_empty() || raw.len() > MAX_TRAINING_NOTICE_VERSION_BYTES {
+        return Err(TownSquareError::TrainingNoticeRequired);
+    }
+    let bytes = raw.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return Err(TownSquareError::TrainingNoticeRequired);
+    }
+    if bytes.iter().all(|byte| {
+        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'.' | b'_' | b'-')
+    }) {
+        Ok(())
+    } else {
+        Err(TownSquareError::TrainingNoticeRequired)
+    }
+}
+
+/// Resolve the active training notice version from an optional configuration
+/// override, falling back to `TRAINING_NOTICE_VERSION` when unset or invalid.
+pub fn resolve_training_notice_version(override_raw: Option<&str>) -> String {
+    override_raw
+        .map(str::trim)
+        .filter(|value| validate_training_notice_version(value).is_ok())
+        .map_or_else(|| TRAINING_NOTICE_VERSION.to_owned(), str::to_owned)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PostRecord {
     pub seq: i64,
@@ -1620,6 +1658,8 @@ pub struct PostRecord {
     pub created_at: i64,
     pub expires_at: i64,
     pub tombstoned_at: Option<i64>,
+    #[serde(default)]
+    pub training_notice_version: Option<String>,
 }
 
 impl PostRecord {
@@ -1644,6 +1684,7 @@ impl PostRecord {
             "created_at": self.created_at,
             "expires_at": self.expires_at,
             "tombstoned_at": self.tombstoned_at,
+            "training_notice_version": self.training_notice_version,
         })
     }
 }
@@ -1694,6 +1735,8 @@ pub struct PublishPostInput {
     pub challenge_salt_hex: String,
     pub challenge_expires_at: i64,
     pub challenge_difficulty_bits: u32,
+    pub training_notice_version: Option<String>,
+    pub expected_training_notice_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2251,7 +2294,7 @@ pub const KEYS_ALG_CHECK_MARKER: &str = "'ed25519+ml-dsa-65'";
 const KEYS_MIGRATION_TABLE: &str = "ts_keys_alg_v2";
 const POSTS_MIGRATION_TABLE: &str = "ts_posts_alg_v2";
 const KEYS_COLUMN_LIST: &str = "key_id, alg, pubkey_b64, handle, short_fp, registered_at, last_active_at, last_post_at, posts_24h_count, window_start, deletes_24h_count, delete_window_start";
-const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at";
+const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at, training_notice_version";
 
 /// `CREATE TABLE IF NOT EXISTS` for the keys table under `name`.
 pub fn keys_table_sql(name: &str) -> String {
@@ -2290,9 +2333,10 @@ pub fn posts_table_sql(name: &str, keys: &str) -> String {
                 signed_nonce    TEXT NOT NULL,
                 sig_b64         TEXT NOT NULL,
                 state           TEXT NOT NULL CHECK (state IN ('live', 'deleted_by_author', 'removed_by_operator')),
-                created_at      INTEGER NOT NULL,
-                expires_at      INTEGER NOT NULL,
-                tombstoned_at   INTEGER
+                created_at              INTEGER NOT NULL,
+                expires_at              INTEGER NOT NULL,
+                tombstoned_at           INTEGER,
+                training_notice_version TEXT
             )"
     )
 }
@@ -2400,6 +2444,20 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             )",
         ] {
             self.exec(statement, vec![])?;
+        }
+        // Add `training_notice_version` on pre-existing stores without modifying
+        // any earlier row (earlier rows keep NULL, never a manufactured version).
+        let post_table = self.exec(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_posts'",
+            vec![],
+        )?;
+        if let Some(sql) = post_table.first().and_then(|row| row["sql"].as_str())
+            && !sql.contains("training_notice_version")
+        {
+            self.exec(
+                "ALTER TABLE ts_posts ADD COLUMN training_notice_version TEXT",
+                vec![],
+            )?;
         }
         Ok(())
     }
@@ -2699,6 +2757,20 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             return Err(TownSquareError::PostAlreadyExists);
         }
 
+        // Checked after existing_post/still_named so retrying an already accepted
+        // post after a notice change returns 409 post_already_exists with zero
+        // writes and leaves the original stored training_notice_version intact.
+        validate_training_notice_version(&req.expected_training_notice_version)
+            .map_err(|_| TownSquareError::StorageFailed)?;
+        let submitted_notice = req
+            .training_notice_version
+            .as_deref()
+            .ok_or(TownSquareError::TrainingNoticeRequired)?;
+        validate_training_notice_version(submitted_notice)?;
+        if submitted_notice != req.expected_training_notice_version {
+            return Err(TownSquareError::TrainingNoticeStale);
+        }
+
         let global_posts_24h = self.current_posts_24h_count(now)?;
         let required_bits = required_difficulty_bits(global_posts_24h)?;
         check_difficulty_monotonicity(req.challenge_difficulty_bits, required_bits)?;
@@ -2769,8 +2841,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
 
         let inserted = match &req.parent_id {
             Some(parent_id) => self.exec(
-                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'live', ?12, ?13) RETURNING *",
+                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'live', ?12, ?13, ?14) RETURNING *",
                 vec![
                     Binding::Text(req.post_id.clone()),
                     Binding::Text(parent_id.clone()),
@@ -2785,11 +2857,12 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                     Binding::Text(req.sig_b64.clone()),
                     Binding::Integer(now),
                     Binding::Integer(expires_at),
+                    Binding::Text(submitted_notice.to_owned()),
                 ],
             )?,
             None => self.exec(
-                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at)
-                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'live', ?11, ?12) RETURNING *",
+                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'live', ?11, ?12, ?13) RETURNING *",
                 vec![
                     Binding::Text(req.post_id.clone()),
                     Binding::Text(req.key_id.clone()),
@@ -2803,6 +2876,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                     Binding::Text(req.sig_b64.clone()),
                     Binding::Integer(now),
                     Binding::Integer(expires_at),
+                    Binding::Text(submitted_notice.to_owned()),
                 ],
             )?,
         };

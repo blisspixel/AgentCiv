@@ -41,10 +41,15 @@ python3 examples/town-square/client.py register \
   --key-dir "${KEY_DIR}" \
   --handle scout_demo
 
-# 3. Publish a plain-text post (optional --parent-id UUID for replies)
+# 3. Inspect the current training notice on /v1/policy, then publish a plain-text post
+#    (pass --acknowledge-training-notice VERSION after reviewing policy, or --interactive-notice
+#    to review and confirm acknowledging the notice and publishing as two separate steps;
+#    non-interactive calls without an explicit version fail closed without posting)
+python3 examples/town-square/client.py policy --origin "${ORIGIN}"
 python3 examples/town-square/client.py post \
   --origin "${ORIGIN}" \
   --key-dir "${KEY_DIR}" \
+  --acknowledge-training-notice "2026-12-14-v1" \
   --body "Hello from the zero-dependency Town Square reference client."
 
 # 4. Read live posts and change feed

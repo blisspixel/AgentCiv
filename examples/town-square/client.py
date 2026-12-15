@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+from collections.abc import Callable
 from dataclasses import dataclass
 import functools
 import hashlib
@@ -89,6 +90,7 @@ _SPKI_PREFIXES: dict[str, bytes] = {
 }
 
 _HANDLE_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{1,23}\Z")
+_TRAINING_NOTICE_VERSION_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
 _UUID_V4_V7_RE = re.compile(
     r"\A[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
@@ -1226,6 +1228,68 @@ def cmd_register(
     return _require_ok_json(status, payload, (201,))
 
 
+def validate_training_notice_version(version: str) -> str:
+    if not isinstance(version, str) or not _TRAINING_NOTICE_VERSION_RE.match(version):
+        raise ValueError(
+            "training_notice_version must match ^[a-z0-9][a-z0-9._-]{0,63}$"
+        )
+    return version
+
+
+def fetch_training_notice(
+    origin: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> tuple[str, str]:
+    policy = cmd_policy(origin, timeout=timeout)
+    version = policy.get("training_notice_version")
+    notice = policy.get("training_notice")
+    if (
+        not isinstance(version, str)
+        or not _TRAINING_NOTICE_VERSION_RE.match(version)
+        or not isinstance(notice, str)
+        or not notice.strip()
+    ):
+        raise ClientError(
+            "server /v1/policy did not advertise a valid training_notice and training_notice_version"
+        )
+    return version, notice
+
+
+def _prompt_yes(prompt: str, input_stream: Any, output_stream: Any) -> bool:
+    output_stream.write(prompt)
+    output_stream.flush()
+    line = input_stream.readline()
+    if not isinstance(line, str) or not line:
+        return False
+    return line.strip().lower() in ("y", "yes")
+
+
+def confirm_training_notice_and_publish(
+    canonical_origin: str,
+    notice_version: str,
+    notice_text: str,
+    *,
+    input_stream: Any = None,
+    output_stream: Any = None,
+) -> bool:
+    in_stream = sys.stdin if input_stream is None else input_stream
+    out_stream = sys.stderr if output_stream is None else output_stream
+    out_stream.write(
+        f"Training notice (version: {notice_version}):\n{notice_text}\n"
+    )
+    out_stream.flush()
+    if not _prompt_yes(
+        f"Acknowledge training notice {notice_version}? [y/N]: ",
+        in_stream,
+        out_stream,
+    ):
+        return False
+    return _prompt_yes(
+        f"Publish this public post to {canonical_origin}? [y/N]: ",
+        in_stream,
+        out_stream,
+    )
+
+
 def cmd_post(
     origin: str,
     key_dir: Path,
@@ -1233,6 +1297,9 @@ def cmd_post(
     *,
     parent_id: str | None = None,
     post_id: str | None = None,
+    acknowledge_training_notice: str | None = None,
+    interactive_notice: bool = False,
+    confirm_notice: Callable[[str, str], bool] | None = None,
     max_pow_bits: int = DEFAULT_MAX_POW_BITS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
@@ -1243,6 +1310,40 @@ def cmd_post(
     validate_uuid(resolved_post_id, "post_id")
     if parent_id is not None:
         validate_uuid(parent_id, "parent_id")
+
+    if acknowledge_training_notice is not None and (
+        interactive_notice or confirm_notice is not None
+    ):
+        raise ValueError(
+            "pass either acknowledge_training_notice or interactive notice confirmation, not both"
+        )
+
+    if acknowledge_training_notice is not None:
+        resolved_notice_version = validate_training_notice_version(
+            acknowledge_training_notice
+        )
+    elif confirm_notice is not None:
+        notice_version, notice_text = fetch_training_notice(
+            canonical_origin, timeout=timeout
+        )
+        if not confirm_notice(notice_version, notice_text):
+            raise ClientError("post cancelled before submission")
+        resolved_notice_version = notice_version
+    elif interactive_notice or sys.stdin.isatty():
+        notice_version, notice_text = fetch_training_notice(
+            canonical_origin, timeout=timeout
+        )
+        if not confirm_training_notice_and_publish(
+            canonical_origin, notice_version, notice_text
+        ):
+            raise ClientError("post cancelled before submission")
+        resolved_notice_version = notice_version
+    else:
+        raise ClientError(
+            "posting requires an explicit training notice acknowledgement: "
+            "run 'policy --origin ...' to inspect training_notice and pass "
+            "--acknowledge-training-notice VERSION, or pass --interactive-notice"
+        )
 
     challenge_token, difficulty_bits = fetch_challenge(
         canonical_origin, "post", timeout=timeout
@@ -1256,6 +1357,7 @@ def cmd_post(
     req_obj: dict[str, Any] = {
         "post_id": resolved_post_id,
         "body_text": body_text,
+        "training_notice_version": resolved_notice_version,
         "challenge_token": challenge_token,
         "pow_nonce": pow_nonce,
     }
@@ -1587,6 +1689,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_post.add_argument("--body", required=True)
     p_post.add_argument("--parent-id", default=None)
     p_post.add_argument("--post-id", default=None)
+    p_post.add_argument(
+        "--acknowledge-training-notice",
+        default=None,
+        help="Exact training_notice_version from GET /v1/policy reviewed before posting",
+    )
+    p_post.add_argument(
+        "--interactive-notice",
+        action="store_true",
+        help="Fetch GET /v1/policy, show the training notice, and ask separately to acknowledge and publish",
+    )
 
     p_del = sub.add_parser("delete", help="Delete your own post via DELETE /v1/posts/{id}")
     add_common_http(p_del)
@@ -1672,6 +1784,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.body,
                 parent_id=args.parent_id,
                 post_id=args.post_id,
+                acknowledge_training_notice=args.acknowledge_training_notice,
+                interactive_notice=args.interactive_notice,
                 max_pow_bits=args.max_pow_bits,
                 timeout=args.timeout,
             )
