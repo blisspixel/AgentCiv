@@ -467,12 +467,38 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
     )
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_system_root_symlink(path: &Path) -> bool {
+    let expected = match path.to_str() {
+        Some("/var") => Path::new("private/var"),
+        Some("/tmp") => Path::new("private/tmp"),
+        _ => return false,
+    };
+    fs::read_link(path).is_ok_and(|target| target == expected)
+        && fs::metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_root_symlink(_path: &Path) -> bool {
+    false
+}
+
 fn ensure_real_dir(path: &Path) -> Result<(), String> {
+    let components: Vec<_> = path.components().collect();
     let mut current = std::path::PathBuf::new();
-    for component in path.components() {
+    for (index, component) in components.iter().enumerate() {
         current.push(component);
+        let is_ancestor = index + 1 < components.len();
         match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_dir() => {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if !(is_ancestor && is_macos_system_root_symlink(&current)) {
+                    return Err(format!(
+                        "refusing symlink or non-directory output path: {}",
+                        current.display()
+                    ));
+                }
+            }
+            Ok(meta) if !meta.file_type().is_dir() => {
                 return Err(format!(
                     "refusing symlink or non-directory output path: {}",
                     current.display()
@@ -1049,5 +1075,13 @@ mod tests {
         let err = build(&directory, &out).unwrap_err();
         assert!(err.contains("symlink"), "{err}");
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep-me");
+
+        // A symlinked ancestor directory under temp must also be refused.
+        let real_dir = temp.path().join("real-dir");
+        fs::create_dir(&real_dir).unwrap();
+        let link_dir = temp.path().join("link-dir");
+        symlink(&real_dir, &link_dir).unwrap();
+        let nested_err = build(&directory, &link_dir.join("nested")).unwrap_err();
+        assert!(nested_err.contains("symlink"), "{nested_err}");
     }
 }
