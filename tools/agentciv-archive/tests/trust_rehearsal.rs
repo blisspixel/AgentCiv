@@ -232,6 +232,16 @@ impl Builder<'_> {
         self.entry(name, path, CHANGE)
     }
 
+    fn retire(&self, tree: &mut Tree, name: &str, signers: &[&str], made: &str) -> &'static str {
+        let path = "transitions/0002-retire-release-a.json";
+        let key = self.key(name);
+        let statement = json!({"statement_version": KEY_STATEMENT_VERSION, "action": "retire",
+            "key": {"alg": key.alg().as_str(), "key_id": key.key_id()},
+            "created_at": made});
+        self.statement(tree, path, &statement, signers, made);
+        path
+    }
+
     fn revoke(
         &self,
         tree: &mut Tree,
@@ -256,7 +266,7 @@ impl Builder<'_> {
         tree
     }
 
-    /// The five key set copies a verifier may hold.
+    /// The key set copies a verifier may hold or be offered during refresh.
     fn key_sets(&self) -> BTreeMap<&'static str, Tree> {
         let genesis = || {
             vec![
@@ -267,7 +277,23 @@ impl Builder<'_> {
         let mut sets = BTreeMap::new();
         sets.insert("genesis", Self::finish(Tree::new(), genesis()));
 
-        // Planned rotation: release-c replaces release-a, which is retired.
+        // Planned rotation: release-c replaces release-a, which retires with its own signed statement.
+        let mut tree = Tree::new();
+        let mut keys = genesis();
+        let added = self.add(
+            &mut tree,
+            "release-c",
+            "transitions/0001-add-release-c.json",
+            &["release-c", "release-a", "release-b"],
+        );
+        let retirement = self.retire(&mut tree, "release-a", &["release-a", "release-b"], CHANGE);
+        keys[0]["status"] = json!("retired");
+        keys[0]["status_changed_at"] = json!(CHANGE);
+        keys[0]["retirement"] = json!(retirement);
+        keys.push(added);
+        sets.insert("rotated", Self::finish(tree, keys));
+
+        // The same rotation without a signed retirement statement (refused on succession).
         let mut tree = Tree::new();
         let mut keys = genesis();
         let added = self.add(
@@ -279,7 +305,7 @@ impl Builder<'_> {
         keys[0]["status"] = json!("retired");
         keys[0]["status_changed_at"] = json!(CHANGE);
         keys.push(added);
-        sets.insert("rotated", Self::finish(tree, keys));
+        sets.insert("rotated-unsigned", Self::finish(tree, keys));
 
         // The same rotation, but release-a's write grant is revoked as superseded.
         let mut tree = Tree::new();
@@ -303,7 +329,30 @@ impl Builder<'_> {
         keys.push(added);
         sets.insert("superseded", Self::finish(tree, keys));
 
-        // release-a may be compromised: revoked by release-b, replaced by release-e.
+        // release-a may be compromised: revoked with release-a's own seal (plus release-b), replaced by release-e.
+        let mut tree = Tree::new();
+        let mut keys = genesis();
+        let added = self.add(
+            &mut tree,
+            "release-e",
+            "transitions/0001-add-release-e.json",
+            &["release-e", "release-b"],
+        );
+        let revocation = self.revoke(
+            &mut tree,
+            "release-a",
+            "key_compromise",
+            &["release-a", "release-b"],
+            CHANGE,
+        );
+        keys[0]["status"] = json!("revoked");
+        keys[0]["status_changed_at"] = json!(CHANGE);
+        keys[0]["revocation"] = json!(revocation);
+        keys.push(added);
+        sets.insert("compromised", Self::finish(tree, keys));
+
+        // Hostile substitution: only release-b (one sibling key) seals a revocation of release-a.
+        // Refused on succession so one compromised key cannot drop another required key.
         let mut tree = Tree::new();
         let mut keys = genesis();
         let added = self.add(
@@ -323,7 +372,7 @@ impl Builder<'_> {
         keys[0]["status_changed_at"] = json!(CHANGE);
         keys[0]["revocation"] = json!(revocation);
         keys.push(added);
-        sets.insert("compromised", Self::finish(tree, keys));
+        sets.insert("compromised-sibling-only", Self::finish(tree, keys));
 
         // release-a was lost: its revocation statement was made and sealed at genesis, as the
         // runbook asks, and release-d is added by release-b.
@@ -662,6 +711,72 @@ fn scenarios() -> Vec<Scenario> {
                 (Unsigned, "", "", ""),
             )
         },
+        Scenario {
+            previous_key_set: Some("genesis"),
+            keys_valid_until: Some(FRESH_COPY_REFRESH),
+            ..s(
+                "fresh-copy-after-compromise",
+                "fresh verifier after compromise",
+                "The verifier refreshes from genesis to the compromised copy, where release-a's revocation carries release-a's own seal, and accepts v2.",
+                "v2",
+                "compromised",
+                &["v2.release-b", "v2.release-e"],
+                None,
+                (
+                    ValidUnanchored,
+                    AUTHORIZED,
+                    NOT_EVALUATED_NO_TRUSTED_TIME,
+                    SUCCESSION_VERIFIED,
+                ),
+            )
+        },
+        Scenario {
+            previous_key_set: Some("genesis"),
+            keys_valid_until: Some(FRESH_COPY_REFRESH),
+            ..s(
+                "fresh-copy-after-loss",
+                "fresh verifier after loss",
+                "The verifier refreshes from genesis to the lost copy, where release-a's pre-made revocation carries release-a's own seal, and accepts v2.",
+                "v2",
+                "lost",
+                &["v2.release-b", "v2.release-d"],
+                None,
+                (
+                    RecoveredAfterLoss,
+                    AUTHORIZED,
+                    NOT_EVALUATED_NO_TRUSTED_TIME,
+                    SUCCESSION_VERIFIED,
+                ),
+            )
+        },
+        Scenario {
+            previous_key_set: Some("genesis"),
+            expected: Err("release_key_set_not_a_successor"),
+            ..s(
+                "unsigned-retirement-refused",
+                "refused unsigned retirement",
+                "A verifier holding genesis is offered a copy that retires release-a with no signed retirement statement. Succession refuses it.",
+                "v2",
+                "rotated-unsigned",
+                &["v2.release-b", "v2.release-c"],
+                None,
+                (Unsigned, "", "", ""),
+            )
+        },
+        Scenario {
+            previous_key_set: Some("genesis"),
+            expected: Err("release_key_set_not_a_successor"),
+            ..s(
+                "sibling-only-revocation-refused",
+                "refused sibling-only revocation",
+                "A verifier holding genesis is offered a copy where only release-b sealed a revocation of release-a. Succession refuses it so one compromised key cannot drop another required key.",
+                "v2",
+                "compromised-sibling-only",
+                &["v2.release-b", "v2.release-e"],
+                None,
+                (Unsigned, "", "", ""),
+            )
+        },
     ]
 }
 
@@ -979,7 +1094,7 @@ fn originals_are_kept_byte_for_byte_across_every_key_set_change() {
     let rotated = sets["rotated"].as_object().unwrap();
     let superseded = sets["superseded"].as_object().unwrap();
     for (path, text) in rotated {
-        if path.starts_with("transitions/") {
+        if path.starts_with("transitions/0001-add-release-c") {
             assert_eq!(superseded[path], *text, "{path}");
         }
     }
@@ -1428,6 +1543,254 @@ fn a_revocation_without_a_statement_is_treated_as_suspected_compromise() {
     assert_eq!(
         report.historical_verification.status,
         NOT_VERIFIED_AT_TRUSTED_TIME
+    );
+}
+
+#[test]
+fn unsigned_or_unauthorized_status_changes_are_refused_by_succession() {
+    let vectors = recorded();
+    let now = seconds(NOW);
+    let genesis = vectors["key_sets"]["genesis"]["keyset.json"]
+        .as_str()
+        .unwrap();
+    let rotated = vectors["key_sets"]["rotated"]["keyset.json"]
+        .as_str()
+        .unwrap();
+    let error = |result: Result<_, FileSealError>| result.unwrap_err().code();
+
+    // 1. Unsigned active -> retired is refused by succession.
+    assert_eq!(
+        error(decide(
+            &vectors,
+            "rotated-unsigned",
+            &["v2.release-b", "v2.release-c"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // 2. Active -> retired sealed only by the sibling key is refused as unverified.
+    let mut sibling_retire = vectors.clone();
+    let release_a_id = vectors["keys"]["release-a"]["key_id"].as_str().unwrap();
+    let self_retire_seal = format!("transitions/0002-retire-release-a.{release_a_id}.seal.json");
+    sibling_retire["key_sets"]["rotated"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&self_retire_seal);
+    assert_eq!(
+        error(decide(
+            &sibling_retire,
+            "rotated",
+            &["v2.release-b", "v2.release-c"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_unverified"
+    );
+
+    // 3. Unsigned active -> revoked (revocation field removed) is refused by succession.
+    let mut unsigned_revoke = vectors.clone();
+    let mut set: Value = serde_json::from_str(
+        vectors["key_sets"]["superseded"]["keyset.json"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    set["keys"][0].as_object_mut().unwrap().remove("revocation");
+    unsigned_revoke["key_sets"]["superseded"]["keyset.json"] = json!(pretty(&set));
+    assert_eq!(
+        error(decide(
+            &unsigned_revoke,
+            "superseded",
+            &["v2.release-b", "v2.release-c"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // 4. Sibling-only active -> revoked is refused by succession.
+    assert_eq!(
+        error(decide(
+            &vectors,
+            "compromised-sibling-only",
+            &["v2.release-b", "v2.release-e"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // 5. Backdating status_changed_at on a retired key breaks the signed retirement binding.
+    let mut backdated = vectors.clone();
+    let mut set: Value = serde_json::from_str(rotated).unwrap();
+    set["keys"][0]["status_changed_at"] = json!(GENESIS);
+    backdated["key_sets"]["rotated"]["keyset.json"] = json!(pretty(&set));
+    assert_eq!(
+        error(decide(
+            &backdated,
+            "rotated",
+            &["v2.release-b", "v2.release-c"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_unverified"
+    );
+
+    // 6. retired -> revoked succeeds when revocation is self-sealed and prior retirement is kept,
+    //    and fails if the prior retirement is dropped or if revocation lacks the key's own seal.
+    let mut retired_then_revoked = vectors.clone();
+    let compromised_files = vectors["key_sets"]["compromised"].as_object().unwrap();
+    let rotated_files = retired_then_revoked["key_sets"]["rotated"]
+        .as_object_mut()
+        .unwrap();
+    for (path, text) in compromised_files {
+        if path.starts_with("revocations/") {
+            rotated_files.insert(path.clone(), text.clone());
+        }
+    }
+    let mut set: Value = serde_json::from_str(rotated).unwrap();
+    set["keys"][0]["status"] = json!("revoked");
+    set["keys"][0]["status_changed_at"] = json!("2027-05-15T00:00:00Z");
+    set["keys"][0]["revocation"] = json!("revocations/0001-revoke-release-a.json");
+    rotated_files.insert("keyset.json".to_owned(), json!(pretty(&set)));
+    let report = decide(
+        &retired_then_revoked,
+        "rotated",
+        &["v1.release-a", "v1.release-b"],
+        Some(rotated),
+        now,
+        Some(seconds(TRUSTED)),
+    )
+    .unwrap();
+    assert_eq!(report.trust_inputs.succession, SUCCESSION_VERIFIED);
+    assert_eq!(report.result, TrustResult::SuspectedCompromise);
+
+    // Dropping the prior retirement path on retired -> revoked is refused.
+    let mut dropped_retirement = retired_then_revoked.clone();
+    let mut set: Value = serde_json::from_str(
+        retired_then_revoked["key_sets"]["rotated"]["keyset.json"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    set["keys"][0].as_object_mut().unwrap().remove("retirement");
+    dropped_retirement["key_sets"]["rotated"]["keyset.json"] = json!(pretty(&set));
+    assert_eq!(
+        error(decide(
+            &dropped_retirement,
+            "rotated",
+            &["v1.release-a", "v1.release-b"],
+            Some(rotated),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // Sibling-only revocation on retired -> revoked is refused.
+    let mut sibling_retired_revoke = retired_then_revoked.clone();
+    let self_revoke_seal = format!("revocations/0001-revoke-release-a.{release_a_id}.seal.json");
+    sibling_retired_revoke["key_sets"]["rotated"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&self_revoke_seal);
+    assert_eq!(
+        error(decide(
+            &sibling_retired_revoke,
+            "rotated",
+            &["v1.release-a", "v1.release-b"],
+            Some(rotated),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // 7. A newly added key that is already retired or revoked without a signed statement is refused.
+    let mut skipped_snapshot = vectors.clone();
+    let mut set: Value = serde_json::from_str(rotated).unwrap();
+    set["keys"][2]["status"] = json!("retired");
+    set["keys"][2]["status_changed_at"] = json!(CHANGE);
+    skipped_snapshot["key_sets"]["rotated"]["keyset.json"] = json!(pretty(&set));
+    assert_eq!(
+        error(decide(
+            &skipped_snapshot,
+            "rotated",
+            &["v2.release-b"],
+            Some(genesis),
+            now,
+            None,
+        )),
+        "release_key_set_not_a_successor"
+    );
+
+    // 8. Two-step collusion attack: one compromised key (release-b) adds attacker key (release-e),
+    //    then both release-b and release-e cosign a revocation of honest release-a.
+    //    Step 1 still requires release-a, and Step 2 is refused because release-a never signed.
+    let keys = recorded_keys();
+    let builder = Builder {
+        keys: &keys,
+        randomness: MlDsaRandomness::ZeroForTestVectors,
+    };
+    let mut step1_tree = Tree::new();
+    let mut step1_keys = vec![
+        builder.entry("release-a", "genesis", GENESIS),
+        builder.entry("release-b", "genesis", GENESIS),
+    ];
+    let added = builder.add(
+        &mut step1_tree,
+        "release-e",
+        "transitions/0001-add-release-e.json",
+        &["release-e", "release-b"],
+    );
+    step1_keys.push(added);
+    let step1_tree = Builder::finish(step1_tree, step1_keys.clone());
+    let step1_keyset = step1_tree["keyset.json"].clone();
+
+    let mut step2_tree = step1_tree;
+    let revocation = builder.revoke(
+        &mut step2_tree,
+        "release-a",
+        "key_compromise",
+        &["release-b", "release-e"],
+        CHANGE,
+    );
+    let mut step2_keys = step1_keys;
+    step2_keys[0]["status"] = json!("revoked");
+    step2_keys[0]["status_changed_at"] = json!(CHANGE);
+    step2_keys[0]["revocation"] = json!(revocation);
+    let step2_tree = Builder::finish(step2_tree, step2_keys);
+    let step2_keyset = step2_tree["keyset.json"].clone();
+    let load_step2 = move |path: &str| step2_tree.get(path).cloned();
+    assert_eq!(
+        error(decide_release_trust(
+            vectors["subjects"]["v2"].as_str().unwrap().as_bytes(),
+            &[
+                vectors["seals"]["v2.release-b"].as_str().unwrap(),
+                vectors["seals"]["v2.release-e"].as_str().unwrap(),
+            ],
+            &FileSealExpectation {
+                purpose: FileSealPurpose::ReleaseManifest,
+                subject_name: SUBJECT_NAME,
+            },
+            &ReleaseTrustInputs {
+                keyset: &step2_keyset,
+                load: &load_step2,
+                previous_keyset: Some(&step1_keyset),
+                now,
+                trusted_time: None,
+                keys_valid_until: None,
+            },
+            &DefaultSealVerifier,
+        )),
+        "release_key_set_not_a_successor"
     );
 }
 

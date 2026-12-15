@@ -19,9 +19,10 @@
 //!   copy must be refreshed. At or after that time no decision is made
 //!   (`stale_trust_policy`), as in the expiry check of TUF root metadata.
 //! - **Succession**: when the verifier holds an earlier copy, a newer copy is accepted only if
-//!   it keeps every earlier key unchanged apart from a forward status change, and each added
-//!   key was introduced by a key the earlier copy already listed (or by a key so introduced).
-//!   This mirrors the old and new root check of TUF; TUF itself is not used.
+//!   it keeps every earlier key unchanged apart from a signed forward status change (a verified
+//!   retirement or revocation statement sealed by the affected key itself), and each added key
+//!   was introduced by a non-revoked key the earlier copy already listed (or by a key so
+//!   introduced). This mirrors the old and new root check of TUF; TUF itself is not used.
 //!
 //! None of this establishes signing time beyond what the verifier states, the truth of the
 //! sealed bytes, consent to publish them, or how they were built. A valid seal over a manifest
@@ -30,8 +31,8 @@
 use crate::file_seal::{FileSealError, FileSealExpectation, check_file_seal, sha256_hex};
 use crate::issue::canonical_utc;
 use crate::release_keys::{
-    ReleaseKey, ReleaseKeySet, ReleaseKeySetReport, ReleaseKeyStatus, parse_release_key_set,
-    verify_release_key_set,
+    RETIREMENT_VERIFIED, REVOCATION_VERIFIED, ReleaseKey, ReleaseKeyReport, ReleaseKeySet,
+    ReleaseKeySetReport, ReleaseKeyStatus, parse_release_key_set, verify_release_key_set,
 };
 use crate::seal::SealAlgorithm;
 use crate::seal_crypto::PQ_SEAL_ENABLED;
@@ -231,9 +232,30 @@ fn status_rank(status: ReleaseKeyStatus) -> u8 {
     }
 }
 
+fn status_change_signed(key: &ReleaseKey, entry: &ReleaseKeyReport) -> bool {
+    match key.status {
+        ReleaseKeyStatus::Active => true,
+        ReleaseKeyStatus::Retired => {
+            entry.retirement == RETIREMENT_VERIFIED
+                && entry
+                    .retirement_signer_key_ids
+                    .iter()
+                    .any(|signer| signer == &key.key_id)
+        }
+        ReleaseKeyStatus::Revoked => {
+            entry.revocation == REVOCATION_VERIFIED
+                && entry
+                    .revocation_signer_key_ids
+                    .iter()
+                    .any(|signer| signer == &key.key_id)
+        }
+    }
+}
+
 /// The TUF-style old and new check: `current` keeps every key of `previous` in place with the
-/// same public fields, changes a status only forward (active, retired, revoked), and adds keys
-/// only through transitions sealed by a key `previous` listed or a key added that way.
+/// same public fields, changes a status only forward (active, retired, revoked) with a verified
+/// retirement or revocation statement sealed by the affected key itself, and adds keys only
+/// through transitions sealed by a non-revoked key `previous` listed or a key added that way.
 fn check_succession(
     previous: &ReleaseKeySet,
     current: &ReleaseKeySet,
@@ -242,25 +264,38 @@ fn check_succession(
     if previous.keys.is_empty() || current.keys.len() < previous.keys.len() {
         return false;
     }
-    let kept = previous.keys.iter().zip(&current.keys).all(|(old, new)| {
-        let same = old.name == new.name
-            && old.alg == new.alg
-            && old.key_id == new.key_id
-            && old.pubkey_b64 == new.pubkey_b64
-            && old.not_before == new.not_before
-            && old.introduced_by == new.introduced_by;
-        let forward = status_rank(new.status) > status_rank(old.status)
-            || (new.status == old.status
-                && new.status_changed_at == old.status_changed_at
-                && new.revocation == old.revocation);
-        same && forward
-    });
+    let kept = previous
+        .keys
+        .iter()
+        .zip(current.keys.iter().zip(&report.keys))
+        .all(|(old, (new, entry))| {
+            let same = old.name == new.name
+                && old.alg == new.alg
+                && old.key_id == new.key_id
+                && old.pubkey_b64 == new.pubkey_b64
+                && old.not_before == new.not_before
+                && old.introduced_by == new.introduced_by;
+            let forward = if status_rank(new.status) > status_rank(old.status) {
+                let retirement_kept = old
+                    .retirement
+                    .as_deref()
+                    .is_none_or(|path| new.retirement.as_deref() == Some(path));
+                retirement_kept && status_change_signed(new, entry)
+            } else {
+                new.status == old.status
+                    && new.status_changed_at == old.status_changed_at
+                    && new.retirement == old.retirement
+                    && new.revocation == old.revocation
+            };
+            same && forward
+        });
     if !kept {
         return false;
     }
     let mut trusted: Vec<&str> = previous
         .keys
         .iter()
+        .filter(|key| key.status != ReleaseKeyStatus::Revoked)
         .map(|key| key.key_id.as_str())
         .collect();
     for (key, entry) in current
@@ -273,10 +308,12 @@ fn check_succession(
             .introducer_key_ids
             .iter()
             .any(|introducer| trusted.contains(&introducer.as_str()));
-        if !introduced {
+        if !introduced || !status_change_signed(key, entry) {
             return false;
         }
-        trusted.push(key.key_id.as_str());
+        if key.status != ReleaseKeyStatus::Revoked {
+            trusted.push(key.key_id.as_str());
+        }
     }
     true
 }

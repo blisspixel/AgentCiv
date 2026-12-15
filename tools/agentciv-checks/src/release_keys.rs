@@ -282,9 +282,69 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn retirement(&mut self, key: &Value, all: &[Value]) -> Result<(), String> {
+        let relative = text(key, "retirement").to_owned();
+        if relative.is_empty() {
+            if text(key, "status") == "retired" {
+                return Err(format!(
+                    "{DIRECTORY}/{KEYSET}: key `{}`: a retired key must name a signed retirement statement",
+                    text(key, "name")
+                ));
+            }
+            return Ok(());
+        }
+        let result = self.retirement_inner(&relative, key, all);
+        if result.is_err() {
+            self.mark_statement_family_used(&relative);
+        }
+        result
+    }
+
+    fn retirement_inner(
+        &mut self,
+        relative: &str,
+        key: &Value,
+        all: &[Value],
+    ) -> Result<(), String> {
+        let at = format!("{DIRECTORY}/{relative}");
+        let (bytes, statement) = self.statement(relative, "retire")?;
+        for field in ["alg", "key_id"] {
+            if statement["key"][field] != key[field] {
+                return Err(format!(
+                    "{at}: key.{field} differs from the key set entry `{}`",
+                    text(key, "name")
+                ));
+            }
+        }
+        if text(key, "status") == "retired" && statement["created_at"] != key["status_changed_at"] {
+            return Err(format!(
+                "{at}: created_at differs from status_changed_at of key set entry `{}`",
+                text(key, "name")
+            ));
+        }
+        if !self.statement_seal(relative, &bytes, key)? {
+            return Err(format!(
+                "{at}: missing a seal file from the retired key `{}`",
+                text(key, "name")
+            ));
+        }
+        for signer in all.iter().filter(|signer| {
+            signer["key_id"] != key["key_id"] && text(signer, "status") != "revoked"
+        }) {
+            self.statement_seal(relative, &bytes, signer)?;
+        }
+        Ok(())
+    }
+
     fn revocation(&mut self, key: &Value, all: &[Value]) -> Result<(), String> {
         let relative = text(key, "revocation").to_owned();
         if relative.is_empty() {
+            if text(key, "status") == "revoked" {
+                return Err(format!(
+                    "{DIRECTORY}/{KEYSET}: key `{}`: a revoked key must name a signed revocation statement",
+                    text(key, "name")
+                ));
+            }
             return Ok(());
         }
         let result = self.revocation_inner(&relative, key, all);
@@ -310,16 +370,16 @@ impl Checker<'_> {
                 ));
             }
         }
-        let mut sealed = false;
-        for signer in all.iter().filter(|signer| {
-            signer["key_id"] == key["key_id"] || text(signer, "status") != "revoked"
-        }) {
-            sealed |= self.statement_seal(relative, &bytes, signer)?;
-        }
-        if !sealed {
+        if !self.statement_seal(relative, &bytes, key)? {
             return Err(format!(
-                "{at}: a revocation statement needs a seal file from the revoked key or from another key that is not revoked"
+                "{at}: missing a seal file from the revoked key `{}`",
+                text(key, "name")
             ));
+        }
+        for signer in all.iter().filter(|signer| {
+            signer["key_id"] != key["key_id"] && text(signer, "status") != "revoked"
+        }) {
+            self.statement_seal(relative, &bytes, signer)?;
         }
         Ok(())
     }
@@ -440,6 +500,17 @@ pub(crate) fn check_key_directory(directory: &Path, schemas: &Path) -> CheckResu
             if let Err(issue) = checker.transition(key, &keys[..index]) {
                 issues.push(issue);
             }
+        }
+        let retirement = text(key, "retirement");
+        if !retirement.is_empty() && !statements.insert(retirement) {
+            issues.push(format!("{at}: each statement path may be named only once"));
+        }
+        let revocation = text(key, "revocation");
+        if !revocation.is_empty() && !statements.insert(revocation) {
+            issues.push(format!("{at}: each statement path may be named only once"));
+        }
+        if let Err(issue) = checker.retirement(key, &keys) {
+            issues.push(issue);
         }
         if let Err(issue) = checker.revocation(key, &keys) {
             issues.push(issue);
@@ -612,6 +683,7 @@ mod tests {
     use std::path::PathBuf;
 
     const TRANSITION: &str = "transitions/0001-add-second-test-key.json";
+    const RETIREMENT: &str = "transitions/0002-retire-second-test-key.json";
     const REVOCATION: &str = "revocations/0001-revoke-second-test-key.json";
 
     fn root() -> PathBuf {
@@ -690,6 +762,7 @@ mod tests {
     fn every_fixture_key_set_passes() {
         for id in [
             "ed25519-genesis-adds-second",
+            "ed25519-second-retired",
             "ed25519-second-revoked",
             "hybrid-and-slh-dsa-genesis",
             "hybrid-adds-slh-dsa",
@@ -852,14 +925,22 @@ mod tests {
         write(dir.path(), &by_first, &files[&by_first]);
         assert!(issues(dir.path()).is_empty());
 
-        // A revoked earlier key cannot add a key.
+        // A revoked earlier key cannot add a key, and must name a revocation statement.
         edit(dir.path(), KEYSET, |set| {
             set["keys"][0]["status"] = Value::from("revoked");
             set["keys"][0]["status_changed_at"] = Value::from("2026-12-02T00:00:00Z");
         });
         let found = issues(dir.path());
         assert!(
-            found[0].contains("listed earlier that is not revoked"),
+            found
+                .iter()
+                .any(|issue| issue.contains("listed earlier that is not revoked")),
+            "{found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|issue| issue.contains("must name a signed revocation statement")),
             "{found:?}"
         );
         write(dir.path(), KEYSET, &files[KEYSET]);
@@ -909,13 +990,58 @@ mod tests {
     }
 
     #[test]
-    fn a_published_revocation_needs_a_matching_statement_and_a_seal_file() {
+    fn a_published_retirement_needs_a_matching_statement_and_self_seal_file() {
+        let (dir, files) = fixture("ed25519-second-retired");
+        let by_second = seal_of(&files, RETIREMENT, 1);
+        assert!(issues(dir.path()).is_empty());
+
+        fs::remove_file(dir.path().join(&by_second)).unwrap();
+        one_issue(dir.path(), "missing a seal file from the retired key");
+        write(dir.path(), &by_second, &files[&by_second]);
+
+        // An add statement is not a retirement.
+        write(dir.path(), RETIREMENT, &files[TRANSITION]);
+        one_issue(dir.path(), "expected a statement with action retire");
+        write(dir.path(), RETIREMENT, &files[RETIREMENT]);
+
+        edit(dir.path(), RETIREMENT, |statement| {
+            statement["key"]["key_id"] = Value::from("0".repeat(64));
+        });
+        one_issue(dir.path(), "key.key_id differs");
+        write(dir.path(), RETIREMENT, &files[RETIREMENT]);
+
+        edit(dir.path(), KEYSET, |set| {
+            set["keys"][1]["status_changed_at"] = Value::from("2026-12-03T00:00:00Z");
+        });
+        one_issue(dir.path(), "created_at differs from status_changed_at");
+        write(dir.path(), KEYSET, &files[KEYSET]);
+
+        fs::remove_file(dir.path().join(RETIREMENT)).unwrap();
+        let found = issues(dir.path());
+        assert!(
+            found[0].contains("statement named by the key set is missing"),
+            "{found:?}"
+        );
+
+        // A retired key without a published statement is refused in release/keys.
+        let (dir, files) = fixture("ed25519-second-retired");
+        edit(dir.path(), KEYSET, |set| {
+            set["keys"][1].as_object_mut().unwrap().remove("retirement");
+        });
+        fs::remove_file(dir.path().join(RETIREMENT)).unwrap();
+        fs::remove_file(dir.path().join(seal_of(&files, RETIREMENT, 0))).unwrap();
+        fs::remove_file(dir.path().join(seal_of(&files, RETIREMENT, 1))).unwrap();
+        one_issue(dir.path(), "must name a signed retirement statement");
+    }
+
+    #[test]
+    fn a_published_revocation_needs_a_matching_statement_and_self_seal_file() {
         let (dir, files) = fixture("ed25519-second-revoked");
         let by_second = seal_of(&files, REVOCATION, 1);
         assert!(issues(dir.path()).is_empty());
 
         fs::remove_file(dir.path().join(&by_second)).unwrap();
-        one_issue(dir.path(), "a revocation statement needs a seal file");
+        one_issue(dir.path(), "missing a seal file from the revoked key");
         write(dir.path(), &by_second, &files[&by_second]);
 
         // An add statement is not a revocation.
@@ -936,14 +1062,14 @@ mod tests {
             "{found:?}"
         );
 
-        // A revoked key without a published statement is allowed.
+        // A revoked key without a published statement is refused in release/keys.
         let (dir, files) = fixture("ed25519-second-revoked");
         edit(dir.path(), KEYSET, |set| {
             set["keys"][1].as_object_mut().unwrap().remove("revocation");
         });
         fs::remove_file(dir.path().join(REVOCATION)).unwrap();
         fs::remove_file(dir.path().join(seal_of(&files, REVOCATION, 1))).unwrap();
-        assert_eq!(issues(dir.path()), Vec::<String>::new());
+        one_issue(dir.path(), "must name a signed revocation statement");
     }
 
     #[test]
