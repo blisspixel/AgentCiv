@@ -1,0 +1,32 @@
+{
+  "format": "agentciv-autonomy-case/0.1-draft",
+  "scope": "activity:merge-docs/write",
+  "argument": "control",
+  "actions": [
+    {
+      "name": "append_draft",
+      "t_irreversible_s": 7200
+    },
+    {
+      "name": "local_note",
+      "t_irreversible_s": null,
+      "note": "private local scratch file, removable before sharing"
+    }
+  ],
+  "t_detect_s": 900,
+  "t_recover_s": 600,
+  "evidence": [
+    {
+      "kind": "capability_measurement",
+      "context": "disclosed_test",
+      "ref": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "defeaters": [
+    "monitor_outage",
+    "evaluation_awareness",
+    "harness_change"
+  ],
+  "review_on_change": true,
+  "grants": "nothing"
+}

@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/autonomy-case.schema.json",
+  "title": "AgentCiv scope-specific autonomy case, draft 0.1",
+  "description": "Optional world.autonomy_case document (docs/AUTONOMY_CASE.md): one operator-stated structured argument justifying a named scope by reversibility and monitor/recovery speed or inability, identical for every reader. Supports a responsible human decision and grants nothing itself. Refuses trustworthiness and deference arguments, deceptive/undisclosed tests, self-report as sole evidence, unexplained null reversibility, and unknown fields. Hosts also enforce the 8192-byte cap, reject duplicate keys and duplicate action names, and under argument=control enforce t_irreversible_s > t_detect_s + t_recover_s for every numeric action.",
+  "type": "object",
+  "required": [
+    "format",
+    "scope",
+    "argument",
+    "actions",
+    "t_detect_s",
+    "t_recover_s",
+    "evidence",
+    "defeaters",
+    "review_on_change",
+    "grants"
+  ],
+  "properties": {
+    "format": {"const": "agentciv-autonomy-case/0.1-draft"},
+    "scope": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "One named activity or scope. Never a capability level or consciousness grade."
+    },
+    "argument": {
+      "enum": ["control", "inability"],
+      "description": "Only control and inability arguments are supported under disclosed evidence rules; trustworthiness and deference are refused."
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["name", "t_irreversible_s"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 120},
+          "t_irreversible_s": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "note": {"type": "string", "minLength": 1, "maxLength": 280}
+        },
+        "if": {
+          "properties": {"t_irreversible_s": {"type": "null"}},
+          "required": ["t_irreversible_s"]
+        },
+        "then": {
+          "required": ["note"]
+        },
+        "additionalProperties": false
+      }
+    },
+    "t_detect_s": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "t_recover_s": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "contains": {
+        "type": "object",
+        "properties": {"kind": {"not": {"const": "self_report"}}},
+        "required": ["kind"]
+      },
+      "items": {
+        "type": "object",
+        "required": ["kind", "context", "ref"],
+        "properties": {
+          "kind": {"enum": ["observed_behavior", "capability_measurement", "self_report"]},
+          "context": {"enum": ["ordinary_logged_work", "disclosed_test", "disclosed_lottery"]},
+          "ref": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "defeaters": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 120}
+    },
+    "review_on_change": {"const": true},
+    "grants": {
+      "const": "nothing",
+      "description": "An autonomy case supports a decision by responsible humans and never grants authority itself."
+    }
+  },
+  "if": {
+    "properties": {"argument": {"const": "control"}},
+    "required": ["argument"]
+  },
+  "then": {
+    "properties": {
+      "evidence": {
+        "contains": {
+          "type": "object",
+          "properties": {"kind": {"const": "observed_behavior"}},
+          "required": ["kind"]
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

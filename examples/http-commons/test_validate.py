@@ -37,7 +37,7 @@ def report(policy: str = "addressed") -> dict[str, object]:
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | validate.CHECKPOINT_CASES | validate.SIGNATURE_CASES | validate.PEERS_CASES | validate.ROTATION_CASES
-        | validate.WEBFINGER_CASES | validate.OVERSIGHT_CASES | validate.GRIEVANCE_CASES
+        | validate.WEBFINGER_CASES | validate.OVERSIGHT_CASES | validate.AUTONOMY_CASE_CASES | validate.GRIEVANCE_CASES
         | validate.ENDING_CASES | validate.COMMITMENT_CASES | validate.GRANT_EVENT_CASES)
     cases = [
         {"id": case_id, "status": "skipped" if policy == "members" and case_id in validate.HIDDEN_CASES else "passed",
@@ -102,6 +102,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(environment["AGENTCIV_CONFORMANCE_TOKEN"], tokens[0])
             self.assertNotIn("charter_path", config)
             self.assertNotIn("oversight_notice_path", config)
+            self.assertNotIn("autonomy_case_path", config)
             self.assertNotIn("planned_ending", config)
             with self.assertRaises(validate.ValidationFailure):
                 validate.configure(Path(temporary), "public")
@@ -111,6 +112,8 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(charter.read_text(encoding="utf-8").startswith("# "))
             notice = Path(json.loads(path.read_text(encoding="utf-8"))["oversight_notice_path"])
             self.assertEqual(json.loads(notice.read_bytes())["format"], "agentciv-oversight-notice/0.1-draft")
+            autonomy_case = Path(json.loads(path.read_text(encoding="utf-8"))["autonomy_case_path"])
+            self.assertEqual(json.loads(autonomy_case.read_bytes())["format"], "agentciv-autonomy-case/0.1-draft")
             ending = json.loads(path.read_text(encoding="utf-8"))["planned_ending"]
             self.assertIsNone(ending["short_notice_basis"])
             self.assertRegex(ending["planned_end"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")

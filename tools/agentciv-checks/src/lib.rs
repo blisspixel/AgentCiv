@@ -235,6 +235,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "postcard.schema.json"
                         | "webfinger-jrd.schema.json"
                         | "oversight-notice.schema.json"
+                        | "autonomy-case.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -683,6 +684,68 @@ mod tests {
             bad[field] = value;
             assert!(
                 validate_with_registry(&notice, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn autonomy_case_descriptor_event_and_case_fixtures_are_valid_and_bounded() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = ["world", "event", "message", "autonomy-case"];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let world = read_json(&paths[0]).unwrap();
+        let event = read_json(&paths[1]).unwrap();
+        let case_schema = read_json(&paths[3]).unwrap();
+        let descriptor =
+            read_json(&root.join("conformance/fixtures/valid/world-autonomy-case.json")).unwrap();
+        validate_with_registry(&world, &descriptor, &registry).unwrap();
+        let mut removed = descriptor.clone();
+        removed["autonomy_case"]["sha256"] = Value::Null;
+        validate_with_registry(&world, &removed, &registry).unwrap();
+        let mut unauthenticated = descriptor.clone();
+        unauthenticated["authentication"]
+            .as_object_mut()
+            .unwrap()
+            .remove("autonomy_case");
+        assert!(validate_with_registry(&world, &unauthenticated, &registry).is_err());
+        let change =
+            read_json(&root.join("conformance/fixtures/valid/event-autonomy-case-changed.json"))
+                .unwrap();
+        validate_with_registry(&event, &change, &registry).unwrap();
+        let mut first = change.clone();
+        first["body"]["autonomy_case"]["previous_sha256"] = Value::Null;
+        validate_with_registry(&event, &first, &registry).unwrap();
+        for (field, value) in [
+            ("version", Value::from(0)),
+            ("byte_length", Value::from(0)),
+            ("byte_length", Value::from(8_193)),
+            ("sha256", Value::from("ABC")),
+        ] {
+            let mut bad = change.clone();
+            bad["body"]["autonomy_case"][field] = value;
+            assert!(
+                validate_with_registry(&event, &bad, &registry).is_err(),
+                "{field}"
+            );
+        }
+        let valid = read_json(&root.join("conformance/fixtures/valid/autonomy-case.json")).unwrap();
+        validate_with_registry(&case_schema, &valid, &registry).unwrap();
+        for (field, value) in [
+            ("argument", Value::from("trustworthiness")),
+            ("argument", Value::from("deference")),
+            ("grants", Value::from("write")),
+            ("review_on_change", Value::Bool(false)),
+            ("defeaters", serde_json::json!([])),
+        ] {
+            let mut bad = valid.clone();
+            bad[field] = value;
+            assert!(
+                validate_with_registry(&case_schema, &bad, &registry).is_err(),
                 "{field}"
             );
         }
@@ -1163,6 +1226,7 @@ mod tests {
                 "checkpoint-head.schema.json" => Some("head_version"),
                 "peer-referral-revocation.schema.json" => Some("revocation_version"),
                 "oversight-notice.schema.json" => Some("format"),
+                "autonomy-case.schema.json" => Some("format"),
                 _ => None,
             } {
                 let mut wrong_version = record.clone();

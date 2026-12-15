@@ -34,6 +34,7 @@ pub(crate) fn config_in(dir: &std::path::Path) -> HostConfig {
         ],
         charter: None,
         oversight_notice: None,
+        autonomy_case: None,
         planned_ending: None,
         discovery: Default::default(),
         checkpoint_signing_key: None,

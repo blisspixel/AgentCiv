@@ -102,6 +102,8 @@ pub fn router(app: App) -> Router {
         .route("/charter/sha256/{digest}", get(charter_version))
         .route("/oversight", get(current_oversight))
         .route("/oversight/sha256/{digest}", get(oversight_version))
+        .route("/autonomy-case", get(current_autonomy_case))
+        .route("/autonomy-case/sha256/{digest}", get(autonomy_case_version))
         .route("/changes", get(changes))
         .route("/checkpoint", get(checkpoint))
         .fallback(not_found)
@@ -186,6 +188,21 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         descriptor["oversight"] = oversight;
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
             capabilities.push(json!("world.oversight"));
+        }
+    }
+    // `world.autonomy_case` follows the same rule as `world.oversight`. Discovery is the same for
+    // every reader; no credential is consulted here.
+    let autonomy_store = app.store.clone();
+    if let Ok(Ok(Some(autonomy_case))) =
+        tokio::task::spawn_blocking(move || autonomy_store.autonomy_case_descriptor()).await
+    {
+        endpoints["autonomy_case"] = json!(format!("{}/autonomy-case", app.origin));
+        authentication["autonomy_case"] = json!("none");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        descriptor["autonomy_case"] = autonomy_case;
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("world.autonomy_case"));
         }
     }
     // `world.ending` appears once a planned ending was ever recorded, and stays after its removal
@@ -443,6 +460,7 @@ async fn webfinger(State(app): State<Arc<App>>, uri: Uri) -> Response {
 enum Document {
     Charter,
     Oversight,
+    AutonomyCase,
 }
 
 /// `GET /charter`: the current charter bytes, unauthenticated, with a digest `ETag`.
@@ -464,6 +482,20 @@ async fn current_oversight(State(app): State<Arc<App>>) -> Response {
 /// `GET /oversight/sha256/{digest}`: any recorded oversight notice, by its digest.
 async fn oversight_version(State(app): State<Arc<App>>, Path(digest): Path<String>) -> Response {
     document_version(&app, Document::Oversight, digest).await
+}
+
+/// `GET /autonomy-case`: the current autonomy case bytes. The handler takes no headers, so every
+/// reader, with or without a credential, receives the same bytes.
+async fn current_autonomy_case(State(app): State<Arc<App>>) -> Response {
+    document_response(&app, Document::AutonomyCase, None, "no-cache").await
+}
+
+/// `GET /autonomy-case/sha256/{digest}`: any recorded autonomy case, by its digest.
+async fn autonomy_case_version(
+    State(app): State<Arc<App>>,
+    Path(digest): Path<String>,
+) -> Response {
+    document_version(&app, Document::AutonomyCase, digest).await
 }
 
 async fn document_version(app: &App, document: Document, digest: String) -> Response {
@@ -493,6 +525,7 @@ async fn document_response(
     let found = tokio::task::spawn_blocking(move || match document {
         Document::Charter => store.charter_bytes(digest.as_deref()),
         Document::Oversight => store.oversight_bytes(digest.as_deref()),
+        Document::AutonomyCase => store.autonomy_case_bytes(digest.as_deref()),
     })
     .await;
     match found {
@@ -515,6 +548,7 @@ async fn document_response(
             match document {
                 Document::Charter => "Charter could not be read",
                 Document::Oversight => "Oversight notice could not be read",
+                Document::AutonomyCase => "Autonomy case could not be read",
             },
         ),
     }
