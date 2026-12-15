@@ -1550,9 +1550,16 @@ impl Bulletin {
                     Err(problem) => failure(problem),
                 };
             }
-            let page = query("after").and_then(|after| {
-                query("before").and_then(|before| crate::page_at(&self.db, after, before, &now))
-            });
+            let page = if url
+                .query_pairs()
+                .any(|(name, _)| name != "after" && name != "before")
+            {
+                Err(Problem::new(400, "invalid_page"))
+            } else {
+                query("after").and_then(|after| {
+                    query("before").and_then(|before| crate::page_at(&self.db, after, before, &now))
+                })
+            };
             return match page {
                 Ok(page) if path == "/api/board/posts" => response(&page, 200),
                 Ok(page) => html(crate::board_html_with_state(
@@ -2938,16 +2945,21 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
         } else {
             request
         };
-        // The JSON read API is the same for every reader, so it shares the
-        // public read cache. HTML pages carry a per-request form token and
-        // stay uncached.
+        // The JSON read API is the same for every reader, so validate and
+        // canonicalize its path and query at the edge before touching the
+        // public read cache or Durable Object. HTML pages carry a per-request
+        // form token and stay uncached.
         let cacheable_read = matches!(method, Method::Get | Method::Head)
             && (path == "/api/board/posts"
                 || path == "/api/board/changes"
                 || path.starts_with("/api/board/conversations/"));
         let origin = url.origin().ascii_serialization();
         let result = if cacheable_read {
-            cached_public_read(&env, &origin, &target, forwarded).await?
+            let key_path = match crate::canonical_legacy_read_key(&path, url.query_pairs()) {
+                Ok(key_path) => key_path,
+                Err(problem) => return strip_head_body(failure(problem)?, head),
+            };
+            cached_public_read(&env, &origin, &key_path, forwarded).await?
         } else {
             town_square_stub(&env)?
                 .fetch_with_request(forwarded)

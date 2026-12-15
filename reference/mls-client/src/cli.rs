@@ -496,17 +496,91 @@ impl<'a> Flags<'a> {
     }
 }
 
-fn read_bounded(path: &str) -> Result<Vec<u8>, Output> {
-    let unavailable = || Output {
-        exit: 1,
-        document: json!({"outcome": "failed", "code": "input_unavailable"}),
+/// Open an existing regular non-symlink file and verify descriptor identity (and Unix
+/// owner-only mode when `require_private` is true) on the opened file handle itself to
+/// close check-then-open symlink and permission TOCTOU windows.
+fn open_regular_checked(
+    path: &Path,
+    require_private: bool,
+    unavailable_code: &'static str,
+) -> Result<File, Output> {
+    let pre = fs::symlink_metadata(path).map_err(|_| failed(unavailable_code))?;
+    if pre.file_type().is_symlink() || !pre.is_file() {
+        return Err(failed(unavailable_code));
+    }
+    let file = File::open(path).map_err(|_| failed(unavailable_code))?;
+    let post = file.metadata().map_err(|_| failed(unavailable_code))?;
+    if !post.is_file() {
+        return Err(failed(unavailable_code));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if pre.dev() != post.dev() || pre.ino() != post.ino() {
+            return Err(failed(unavailable_code));
+        }
+        if require_private && (post.mode() & 0o077 != 0) {
+            return Err(failed("passphrase_permissions_invalid"));
+        }
+    }
+    #[cfg(not(unix))]
+    if require_private && !is_private(path) {
+        return Err(failed("passphrase_permissions_invalid"));
+    }
+    Ok(file)
+}
+
+fn path_lies_inside_dir(candidate: &Path, dir: &Path) -> bool {
+    let resolve_abs = |p: &Path| -> std::path::PathBuf {
+        let joined = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(p))
+                .unwrap_or_else(|_| p.to_path_buf())
+        };
+        let mut normalized = std::path::PathBuf::new();
+        for comp in joined.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        let mut tail = Vec::new();
+        let mut cursor = normalized.as_path();
+        loop {
+            if cursor.exists()
+                && let Ok(mut canonical) = fs::canonicalize(cursor)
+            {
+                for part in tail.into_iter().rev() {
+                    canonical.push(part);
+                }
+                return canonical;
+            }
+            let Some(name) = cursor.file_name() else {
+                return normalized;
+            };
+            tail.push(name.to_os_string());
+            let Some(parent) = cursor.parent() else {
+                return normalized;
+            };
+            cursor = parent;
+        }
     };
+    let resolved_dir = resolve_abs(dir);
+    let resolved_candidate = resolve_abs(candidate);
+    resolved_candidate.starts_with(&resolved_dir)
+}
+
+fn read_bounded(path: &str) -> Result<Vec<u8>, Output> {
     let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|_| unavailable())?
+    open_regular_checked(Path::new(path), false, "input_unavailable")?
         .take(MAX_PLAINTEXT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
+        .map_err(|_| failed("input_unavailable"))?;
     if bytes.len() > MAX_PLAINTEXT_BYTES {
         return Err(failure(&Failure::InputTooLarge));
     }
@@ -540,14 +614,8 @@ fn requires_pq(view: &GroupView) -> bool {
 }
 
 fn read_regular_text(path: &str, limit: usize) -> Result<String, Output> {
-    let p = Path::new(path);
-    match fs::symlink_metadata(p) {
-        Ok(meta) if meta.is_file() => {}
-        _ => return Err(failed("input_unavailable")),
-    }
     let mut bytes = Vec::new();
-    File::open(p)
-        .map_err(|_| failed("input_unavailable"))?
+    open_regular_checked(Path::new(path), false, "input_unavailable")?
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| failed("input_unavailable"))?;
@@ -634,15 +702,16 @@ fn read_passphrase(path: &Path) -> Result<Passphrase, Output> {
 }
 
 fn passphrase_file(path: &str) -> Result<Passphrase, Output> {
-    let path = Path::new(path);
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => {}
-        _ => return Err(failed("passphrase_unavailable")),
+    let file = open_regular_checked(Path::new(path), true, "passphrase_unavailable")?;
+    let mut bytes =
+        read_secret(file, PASSPHRASE_READ_LIMIT).map_err(|_| failed("passphrase_unavailable"))?;
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
     }
-    if !is_private(path) {
-        return Err(failed("passphrase_permissions_invalid"));
-    }
-    read_passphrase(path)
+    Passphrase::new(std::mem::take(&mut *bytes)).map_err(|_| failed("passphrase_invalid"))
 }
 
 /// Read a passphrase from an open descriptor. Only Unix exposes descriptors as `/dev/fd/N`.
@@ -768,16 +837,8 @@ fn dispatch(
         validate_account(account).map_err(|err: CustodyError| failed(err.code()))?;
         let raw = match (file, fd) {
             (Some(path), None) => {
-                let p = Path::new(path);
-                match fs::symlink_metadata(p) {
-                    Ok(meta) if meta.is_file() => {}
-                    _ => return Err(failed("passphrase_unavailable")),
-                }
-                if !is_private(p) {
-                    return Err(failed("passphrase_permissions_invalid"));
-                }
-                let mut bytes = File::open(p)
-                    .and_then(|f| read_secret(f, PASSPHRASE_READ_LIMIT))
+                let file = open_regular_checked(Path::new(path), true, "passphrase_unavailable")?;
+                let mut bytes = read_secret(file, PASSPHRASE_READ_LIMIT)
                     .map_err(|_| failed("passphrase_unavailable"))?;
                 if bytes.last() == Some(&b'\n') {
                     bytes.pop();
@@ -917,6 +978,14 @@ fn dispatch(
         "export-tier2" => {
             let bundle_path = required("--bundle")?;
             let out_path = required("--out")?;
+            let out_target = Path::new(out_path);
+            if out_target
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+                || path_lies_inside_dir(out_target, state_dir)
+            {
+                return Err(failed("state_path_invalid"));
+            }
             let note = flags.get("--note");
             let bundle_raw = read_regular_text(bundle_path, agentciv_archive::MAX_INPUT_BYTES)?;
             open().and_then(|participant| {

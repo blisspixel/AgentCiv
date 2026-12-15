@@ -8,11 +8,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+mod corpus;
 mod library_pages;
 mod markdown;
 mod package;
 mod pages;
 mod problems;
+pub use corpus::{CorpusFileEntry, CorpusHashReport, compute_corpus_hash};
 pub use library_pages::{ResearchDossier, ResearchLibrary, parse_research_library};
 pub use package::{checked_prebuilt_config, package};
 
@@ -20,7 +22,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website");
 const SCHEMA: &str = include_str!("../../../website/directory.schema.json");
 const RESOURCE_SCHEMA: &str = include_str!("../../../website/resources.schema.json");
 const TEMPLATE: &str = include_str!("../../../website/index.template.html");
-const USAGE: &str = "Usage: agentciv-directory check [--input FILE]\n       agentciv-directory build --output DIRECTORY [--input FILE]\n       agentciv-directory package --output FRESH_DIRECTORY [--input FILE]";
+const USAGE: &str = "Usage: agentciv-directory check [--input FILE]\n       agentciv-directory build --output DIRECTORY [--input FILE]\n       agentciv-directory package --output FRESH_DIRECTORY [--input FILE]\n       agentciv-directory corpus-hash --dir DIRECTORY";
 const MAX_CATALOG_BYTES: usize = 65_536;
 
 /// Public catalog data, separate from every AgentCiv wire profile.
@@ -850,14 +852,21 @@ fn read_config(reader: impl Read) -> Result<String, String> {
         .map_err(|_| "bulletin source configuration could not be read".to_owned())
 }
 
-/// Run the bounded check, static build, or prebuilt package without network requests.
+/// Run the bounded check, static build, prebuilt package, or corpus hash without network requests.
 pub fn run(args: &[String]) -> Result<String, String> {
     let Some(command) = args
         .first()
-        .filter(|command| ["check", "build", "package"].contains(&command.as_str()))
+        .filter(|command| ["check", "build", "package", "corpus-hash"].contains(&command.as_str()))
     else {
         return Err(USAGE.into());
     };
+    if command == "corpus-hash" {
+        if args.len() != 3 || args[1] != "--dir" || args[2].is_empty() {
+            return Err(USAGE.into());
+        }
+        let report = compute_corpus_hash(Path::new(&args[2]))?;
+        return serde_json::to_string_pretty(&report).map_err(|error| error.to_string());
+    }
     let mut input = format!("{ROOT}/directory.json");
     let mut output = None;
     let mut seen = HashSet::new();

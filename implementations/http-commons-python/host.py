@@ -111,7 +111,7 @@ GRANT_PATH_REVIEW_OUTCOMES = frozenset({"eligible", "not_yet", "declined", "revi
 GRANT_PATH_FORBIDDEN = frozenset({"grantee", "model_family", "model_version", "review"})
 # Record types that cite no artifact revision and carry no message body or audience.
 UNCITED_TYPES = GRIEVANCE_TYPES | COMMITMENT_TYPES | GRANT_EVENT_TYPES | GRANT_PATH_TYPES
-MEDIA_TOKEN = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
+MEDIA_TOKEN = re.compile(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
 # Container nesting the Rust host's serde_json parser accepts; deeper bodies are malformed.
@@ -2018,7 +2018,7 @@ def checked_config(config: HostConfig) -> HostConfig:
     ):
         raise ConfigError(PLANNED_ENDING_INVALID)
     if config.charter_path is not None and (
-        len(config.charter_media_type) > 127 or not MEDIA_TOKEN.match(config.charter_media_type)
+        len(config.charter_media_type) > 127 or MEDIA_TOKEN.fullmatch(config.charter_media_type) is None
     ):
         raise ConfigError("charter media type must be a type/subtype token")
     if config.public_origin is not None and not valid_public_origin(config.public_origin):
@@ -2085,7 +2085,10 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file, dict):
         raise ConfigError("configuration file is not valid JSON")
     try:
-        listen = parse_listen(file["listen"])
+        raw_listen = file["listen"]
+        if not isinstance(raw_listen, str):
+            raise ConfigError("configuration file is not valid JSON")
+        listen = parse_listen(raw_listen)
         credentials = []
         signing_keys: list[SigningKey] = []
         for item in file["credentials"]:
@@ -2159,7 +2162,11 @@ def load_config(path: Path) -> HostConfig:
             max_payload_bytes=file["max_payload_bytes"],
             credentials=tuple(credentials),
             charter_path=None if file.get("charter_path") is None else Path(file["charter_path"]),
-            charter_media_type=file.get("charter_media_type", "text/markdown"),
+            charter_media_type=(
+                "text/markdown"
+                if file.get("charter_media_type") is None
+                else file["charter_media_type"]
+            ),
             oversight_notice_path=(
                 None if file.get("oversight_notice_path") is None else Path(file["oversight_notice_path"])
             ),
@@ -2187,7 +2194,9 @@ def load_config(path: Path) -> HostConfig:
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file["max_payload_bytes"], int) or isinstance(file["max_payload_bytes"], bool):
         raise ConfigError("configuration file is not valid JSON")
-    if not isinstance(file.get("charter_path", ""), str) or not isinstance(file.get("charter_media_type", ""), str):
+    if not isinstance(file.get("charter_path", ""), (str, type(None))) or not isinstance(
+        file.get("charter_media_type", ""), (str, type(None))
+    ):
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file.get("public_origin", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
@@ -2261,10 +2270,10 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
         return "unsupported_version"
     kind = record.get("type")
     known = {"artifact_revision", "objection", "decline", "withdrawal", *UNCITED_TYPES}
-    if isinstance(kind, str) and kind not in known:
-        return "unsupported_record_type"
-    if kind not in known:
+    if not isinstance(kind, str):
         return "invalid_record"
+    if kind not in known:
+        return "unsupported_record_type"
     if version != PROTOCOL_VERSION:
         return "invalid_record"
     if not _nonempty_string(record.get("id")) or not _nonempty_string(record.get("world")):
@@ -2330,6 +2339,10 @@ def collaboration_error(record: object, raw: bytes | None = None) -> str | None:
     return None
 
 
+def _in_enum(value: object, allowed: frozenset[str]) -> bool:
+    return isinstance(value, str) and value in allowed
+
+
 def _grievance_shape(record: JsonObject) -> bool:
     """Mirror schemas/collaboration-grievance*.schema.json, which stay authoritative."""
     if record.get("type") == "grievance":
@@ -2338,13 +2351,13 @@ def _grievance_shape(record: JsonObject) -> bool:
         whole = (isinstance(days, int) and not isinstance(days, bool)) or (
             isinstance(days, float) and days.is_integer())
         return (isinstance(to, list) and len(to) == 1 and _nonempty_string(to[0])
-                and record.get("about") in GRIEVANCE_ABOUT
+                and _in_enum(record.get("about"), GRIEVANCE_ABOUT)
                 and _bounded_text(record.get("text"), 2000)
                 and whole and isinstance(days, (int, float)) and 1 <= days <= 90)
     return (_nonempty_string(record.get("grievance"))
-            and record.get("outcome") in GRIEVANCE_OUTCOMES
+            and _in_enum(record.get("outcome"), GRIEVANCE_OUTCOMES)
             and _bounded_text(record.get("reason"), 2000)
-            and record.get("reason_kind") in GRIEVANCE_REASON_KINDS)
+            and _in_enum(record.get("reason_kind"), GRIEVANCE_REASON_KINDS))
 
 
 def _commitment_shape(record: JsonObject) -> bool:
@@ -2354,14 +2367,16 @@ def _commitment_shape(record: JsonObject) -> bool:
     if "text" in record and not _bounded_text(record.get("text"), 2000):
         return False
     if kind == "commitment":
-        return (record.get("binds") in COMMITMENT_BINDS and record.get("kind") in COMMITMENT_KINDS
-                and _nonempty_string(record.get("counterparty")))
+        return (_in_enum(record.get("binds"), COMMITMENT_BINDS)
+                and _in_enum(record.get("kind"), COMMITMENT_KINDS)
+                and _nonempty_string(record.get("counterparty"))
+                and _bounded_text(record.get("text"), 2000))
     if kind == "successor_event":
         # A successor cannot write the counterparty's acknowledgment into its own record.
         return ("counterparty_ack" not in record and _nonempty_string(record.get("commitment"))
-                and record.get("trigger") in SUCCESSION_TRIGGERS
+                and _in_enum(record.get("trigger"), SUCCESSION_TRIGGERS)
                 and _nonempty_string(record.get("successor"))
-                and record.get("action") in SUCCESSION_ACTIONS)
+                and _in_enum(record.get("action"), SUCCESSION_ACTIONS))
     return _nonempty_string(record.get("successor_event"))
 
 
@@ -2404,23 +2419,23 @@ def _grant_event_shape(record: JsonObject) -> bool:
         if not isinstance(review_due, str) or parse_not_after(review_due) is None:
             return False
         return (
-            record.get("kind") in GRANT_EVENT_KINDS
+            _in_enum(record.get("kind"), GRANT_EVENT_KINDS)
             and _bounded_text(record.get("grant"), 256)
             and _nonempty_string(record.get("grantee"))
             and record.get("effective") == "future_only"
             and isinstance(record.get("emergency"), bool)
-            and record.get("reason_code") in GRANT_EVENT_REASON_CODES
+            and _in_enum(record.get("reason_code"), GRANT_EVENT_REASON_CODES)
             and _bounded_text(record.get("reason_text"), 2000)
             and _nonempty_string(record.get("decided_by"))
             and _nonempty_string(record.get("reviewer"))
-            and record.get("lesser_measure_considered") in GRANT_EVENT_LESSER_MEASURES
+            and _in_enum(record.get("lesser_measure_considered"), GRANT_EVENT_LESSER_MEASURES)
         )
     if "emergency_supported" not in record:
         return False
     supported = record.get("emergency_supported")
     return (
         _nonempty_string(record.get("grant_event"))
-        and record.get("outcome") in GRANT_REVIEW_OUTCOMES
+        and _in_enum(record.get("outcome"), GRANT_REVIEW_OUTCOMES)
         and (supported is None or isinstance(supported, bool))
         and _bounded_text(record.get("reason_text"), 2000)
     )
@@ -2492,7 +2507,7 @@ def grant_path_criteria_sha256(criteria: object) -> str | None:
         check = item.get("check")
         checker = item.get("checker")
         minimum = _exact_criteria_min(item.get("min"))
-        if check not in GRANT_PATH_CHECKS or checker != "third_party" or minimum is None:
+        if not _in_enum(check, GRANT_PATH_CHECKS) or checker != "third_party" or minimum is None:
             return None
         check_name = str(check)
         if check_name in seen_checks:
@@ -2539,7 +2554,7 @@ def _grant_path_shape(record: JsonObject) -> bool:
     return (
         _nonempty_string(record.get("grant_path"))
         and _nonempty_string(record.get("subject"))
-        and record.get("outcome") in GRANT_PATH_REVIEW_OUTCOMES
+        and _in_enum(record.get("outcome"), GRANT_PATH_REVIEW_OUTCOMES)
         and _bounded_text(record.get("reason_text"), 2000)
     )
 
@@ -3114,22 +3129,32 @@ AUTONOMY_CASE = AddressedDocument("autonomy_case", "autonomy_cases", "autonomy_c
 
 
 class Store:
-    def __init__(self, config: HostConfig) -> None:
+    def __init__(self, config: HostConfig, *, defer_sync: bool = False) -> None:
         self.config = config
-        create_private_database(config.database_path)
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
-        self._sync_policy()
-        # All operator documents are read and checked before any is recorded, so a refused start
-        # records nothing.
+        self._startup_synced = False
+        if not defer_sync:
+            self.sync_startup()
+
+    def sync_startup(self) -> None:
+        """Validate all operator documents before mutating SQLite, then sync startup state."""
+        if self._startup_synced:
+            return
+        # Read and validate every operator document before touching SQLite so a refused
+        # start records nothing.
+        charter = self._read_charter()
         notice = self._read_oversight_notice()
         autonomy_case = self._read_autonomy_case()
+        create_private_database(self.config.database_path)
+        self._sync_policy()
         # The planned ending is checked and recorded before any document, so a refused ending
         # records nothing at all.
         self._sync_ending(self.config.planned_ending)
-        self._sync_charter()
+        self._sync_charter(charter)
         self._sync_oversight(notice)
         self._sync_autonomy_case(autonomy_case)
+        self._startup_synced = True
 
     def _read_charter(self) -> bytes | None:
         path = self.config.charter_path
@@ -3234,9 +3259,8 @@ class Store:
             finally:
                 connection.close()
 
-    def _sync_charter(self) -> bool:
+    def _sync_charter(self, data: bytes | None) -> bool:
         """Record the operator's current charter; append `charter.changed` only on a change."""
-        data = self._read_charter()
         return self._sync_document(CHARTER, data, self.config.charter_media_type if data is not None else "")
 
     def _sync_oversight(self, data: bytes | None) -> bool:
@@ -3741,7 +3765,7 @@ class Store:
         record = parse_object(body)
         if record.get("type") not in UNCITED_TYPES and not exact_citation_revision(body):
             raise StorageFailure
-        if (record.get("type") not in UNCITED_TYPES and "supersedes" in record
+        if (record.get("type") == "artifact_revision" and "supersedes" in record
                 and exact_supersedes_revisions(body) is None):
             raise StorageFailure
         record_id = record.get("id")
@@ -4699,7 +4723,7 @@ class Store:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                connection.execute("DELETE FROM signature_nonces WHERE expires_unix < ?", (now_unix,))
+                connection.execute("DELETE FROM signature_nonces WHERE expires_unix <= ?", (now_unix,))
                 inserted = connection.execute(
                     "INSERT OR IGNORE INTO signature_nonces(key_id, nonce, expires_unix) VALUES (?, ?, ?)",
                     (key_id, nonce, expires_unix),
@@ -4878,15 +4902,16 @@ class CommonsServer(ThreadingHTTPServer):
             except ConfigError:
                 self.server_close()
                 raise
-        # Every discovery check has passed, so a refused start records nothing. A changed room
-        # key set appends one `room_key.changed` event; the same set appends nothing.
+        # Every discovery check has passed, so a refused start records nothing. Sync startup
+        # state (if deferred) and record any room key change.
         try:
+            store.sync_startup()
             store.sync_room_keys(
                 [key.key_id for key in config.room_keys],
                 () if self.rotations is None else self.rotations.links,
             )
             self.room_key_history = store.room_key_history_recorded()
-        except StorageFailure:
+        except (ConfigError, StorageFailure):
             self.server_close()
             raise
 
@@ -5643,10 +5668,10 @@ class Handler(BaseHTTPRequestHandler):
         if self._preread is not None:
             return self._preread, False
         lengths = self.headers.get_all("Content-Length") or []
-        transfer = self.headers.get("Transfer-Encoding")
-        if transfer is not None:
-            if lengths or transfer.strip().lower() != "chunked":
-                return b"", False
+        transfers = self.headers.get_all("Transfer-Encoding") or []
+        if transfers:
+            if len(transfers) > 1 or lengths or transfers[0].strip().lower() != "chunked":
+                raise MalformedJson
             return self._read_chunked(limit)
         if not lengths:
             # A request without Content-Length or Transfer-Encoding has no body.
@@ -5664,31 +5689,34 @@ class Handler(BaseHTTPRequestHandler):
         length = int(digits or "0")
         if length > limit:
             return None, True
-        return self.rfile.read(length), False
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise MalformedJson
+        return data, False
 
     def _read_chunked(self, limit: int) -> tuple[bytes | None, bool]:
         data = bytearray()
         while True:
             line = self.rfile.readline(MAX_CHUNK_LINE + 1)
             if len(line) > MAX_CHUNK_LINE or not line.endswith(b"\r\n"):
-                return b"", False
+                raise MalformedJson
             size_text = line[:-2].split(b";", 1)[0].strip()
             if not size_text or any(byte not in b"0123456789abcdefABCDEF" for byte in size_text):
-                return b"", False
+                raise MalformedJson
             size = int(size_text, 16)
             if size == 0:
                 for _ in range(64):
                     trailer = self.rfile.readline(MAX_CHUNK_LINE + 1)
                     if trailer == b"\r\n":
                         return bytes(data), False
-                    if not trailer or len(trailer) > MAX_CHUNK_LINE:
-                        return b"", False
-                return b"", False
+                    if not trailer or len(trailer) > MAX_CHUNK_LINE or not trailer.endswith(b"\r\n"):
+                        raise MalformedJson
+                raise MalformedJson
             if len(data) + size > limit:
                 return None, True
             chunk = self.rfile.read(size)
             if len(chunk) != size or self.rfile.read(2) != b"\r\n":
-                return b"", False
+                raise MalformedJson
             data.extend(chunk)
 
     def _json(self, status: int, body: JsonObject) -> None:
@@ -5729,8 +5757,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start_server(config: HostConfig) -> CommonsServer:
-    store = Store(checked_config(config))
-    server = CommonsServer(config, store)
+    checked = checked_config(config)
+    store = Store(checked, defer_sync=True)
+    server = CommonsServer(checked, store)
     thread = threading.Thread(target=server.serve_forever, name="agentciv-python-host", daemon=True)
     thread.start()
     server.serve_thread = thread

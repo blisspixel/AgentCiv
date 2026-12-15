@@ -178,13 +178,16 @@ pub fn parse_release_key_set(input: &str) -> Result<ReleaseKeySet, FileSealError
         if pubkey.len() != key.alg.pubkey_len() || key.key_id != compute_key_id(key.alg, &pubkey) {
             return Err(INVALID);
         }
-        let times_valid = canonical_utc(&key.not_before).is_some()
-            && key
-                .status_changed_at
-                .as_deref()
-                .is_none_or(|time| canonical_utc(time).is_some());
-        if !times_valid {
+        let Some(nb) = canonical_utc(&key.not_before) else {
             return Err(INVALID);
+        };
+        if let Some(changed) = key.status_changed_at.as_deref() {
+            let Some(sc) = canonical_utc(changed) else {
+                return Err(INVALID);
+            };
+            if sc < nb {
+                return Err(INVALID);
+            }
         }
         if key.introduced_by == GENESIS {
             if later {
@@ -569,6 +572,21 @@ fn check_revocation<V: SealVerifier + ?Sized>(
     let text = load(path).ok_or("revocation_statement_missing")?;
     let statement = parse_statement(&text, "revoke")?;
     if statement.key.alg != key.alg || statement.key.key_id != key.key_id {
+        return Err("revocation_statement_mismatch");
+    }
+    let Some(stmt_created) = canonical_utc(&statement.created_at) else {
+        return Err("revocation_statement_invalid");
+    };
+    let Some(changed_str) = key.status_changed_at.as_deref() else {
+        return Err("revocation_statement_mismatch");
+    };
+    let Some(changed_at) = canonical_utc(changed_str) else {
+        return Err("revocation_statement_mismatch");
+    };
+    // `status_changed_at` cannot be backdated before the signed revocation statement's
+    // `created_at`, preventing an unsigned edit to `keyset.json` from pushing a revoked or
+    // compromised key before an earlier `trusted_time` to drop it from historical verification.
+    if changed_at < stmt_created {
         return Err("revocation_statement_mismatch");
     }
     let mut signers = Vec::new();

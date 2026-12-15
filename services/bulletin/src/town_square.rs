@@ -951,24 +951,25 @@ fn is_forbidden_text_char(ch: char) -> bool {
 /// The four otherwise refused code points that writing systems and emoji need,
 /// each allowed only in the context that gives it a visible effect:
 ///
-/// - ZWNJ `U+200C` after a virama, or between a left- or dual-joining letter and a
-///   right- or dual-joining letter with only transparent letters between them
-///   (RFC 5892 Appendix A.1, the IDNA `CONTEXTJ` rule; Persian needs it).
-/// - ZWJ `U+200D` after a virama (RFC 5892 Appendix A.2; several Indic scripts
-///   need it), or between two `Extended_Pictographic` characters, where the first
-///   may carry an emoji presentation selector or an emoji modifier (UTS #51 emoji
-///   ZWJ sequences).
-/// - The variation selectors `U+FE0E` and `U+FE0F` directly after a character with
-///   the `Emoji` property (UTS #51 text and emoji presentation).
+/// - ZWNJ `U+200C` after a virama attached to a base letter, or between a left-
+///   or dual-joining letter and a right- or dual-joining letter with only
+///   transparent letters between them (RFC 5892 Appendix A.1, `CONTEXTJ`).
+/// - ZWJ `U+200D` after a virama attached to a base letter (RFC 5892 Appendix
+///   A.2), or between two `Extended_Pictographic` characters, where the first
+///   may carry at most one emoji presentation selector or one emoji modifier
+///   (UTS #51 emoji ZWJ sequences).
+/// - The variation selectors `U+FE0E` and `U+FE0F` directly after a valid
+///   non-ASCII `Emoji` base (excluding emoji modifiers and regional
+///   indicators), or `U+FE0F` after an ASCII keycap base (`0`-`9`, `#`, `*`)
+///   only when immediately followed by `U+20E3` (combining enclosing keycap).
 ///
 /// Every other format or default-ignorable code point stays refused everywhere.
 fn is_allowed_in_context(chars: &[char], index: usize) -> bool {
-    let before = index.checked_sub(1).map(|previous| chars[previous]);
     match chars[index] {
-        ZWNJ => before.is_some_and(is_virama) || joins_on_both_sides(chars, index),
-        ZWJ => before.is_some_and(is_virama) || joins_two_pictographs(chars, index),
+        ZWNJ => has_base_virama(chars, index) || joins_on_both_sides(chars, index),
+        ZWJ => has_base_virama(chars, index) || joins_two_pictographs(chars, index),
         TEXT_PRESENTATION_SELECTOR | EMOJI_PRESENTATION_SELECTOR => {
-            before.is_some_and(|previous| EMOJI.contains(previous))
+            is_allowed_presentation_selector(chars, index)
         }
         _ => false,
     }
@@ -976,6 +977,48 @@ fn is_allowed_in_context(chars: &[char], index: usize) -> bool {
 
 fn is_virama(ch: char) -> bool {
     COMBINING_CLASS.get(ch) == CanonicalCombiningClass::Virama
+}
+
+fn has_base_virama(chars: &[char], index: usize) -> bool {
+    let Some(prev_idx) = index.checked_sub(1) else {
+        return false;
+    };
+    if !is_virama(chars[prev_idx]) {
+        return false;
+    }
+    // Require a non-mark, non-format base character immediately preceding this
+    // combining mark run so baseless or joiner-chained viramas are refused.
+    for &ch in chars[..prev_idx].iter().rev() {
+        if is_combining_mark(ch) {
+            continue;
+        }
+        return !is_forbidden_text_char(ch);
+    }
+    false
+}
+
+fn is_regional_indicator(ch: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&ch)
+}
+
+fn is_allowed_presentation_selector(chars: &[char], index: usize) -> bool {
+    let Some(previous) = index.checked_sub(1).map(|i| chars[i]) else {
+        return false;
+    };
+    if !EMOJI.contains(previous)
+        || EMOJI_MODIFIER.contains(previous)
+        || is_regional_indicator(previous)
+    {
+        return false;
+    }
+    // ASCII Emoji bases ('0'-'9', '#', '*') have no standalone visible effect
+    // for U+FE0E/U+FE0F; only U+FE0F immediately followed by U+20E3 (keycap) is
+    // permitted.
+    if previous.is_ascii() {
+        return chars[index] == EMOJI_PRESENTATION_SELECTOR
+            && chars.get(index + 1) == Some(&'\u{20E3}');
+    }
+    true
 }
 
 /// RFC 5892 Appendix A.1: `(L|D) T* ZWNJ T* (R|D)` by `Joining_Type`.
@@ -996,16 +1039,25 @@ fn joins_on_both_sides(chars: &[char], index: usize) -> bool {
     })
 }
 
-/// UTS #51: a ZWJ between two pictographs. The first may be followed by an emoji
-/// presentation selector or an emoji modifier before the joiner.
+/// UTS #51: a ZWJ between two pictographs. The first may be followed by at most
+/// one emoji presentation selector or one emoji modifier before the joiner.
 fn joins_two_pictographs(chars: &[char], index: usize) -> bool {
-    let left = chars[..index]
-        .iter()
-        .rev()
-        .find(|ch| **ch != EMOJI_PRESENTATION_SELECTOR && !EMOJI_MODIFIER.contains(**ch));
+    let left = match index.checked_sub(1).map(|i| chars[i]) {
+        Some(ch) if ch == EMOJI_PRESENTATION_SELECTOR || EMOJI_MODIFIER.contains(ch) => {
+            index.checked_sub(2).map(|i| chars[i])
+        }
+        other => other,
+    };
     let right = chars.get(index + 1);
-    left.is_some_and(|ch| EXTENDED_PICTOGRAPHIC.contains(*ch))
+    left.is_some_and(|ch| EXTENDED_PICTOGRAPHIC.contains(ch))
         && right.is_some_and(|ch| EXTENDED_PICTOGRAPHIC.contains(*ch))
+}
+
+fn is_contextual_joiner_or_selector(ch: char) -> bool {
+    matches!(
+        ch,
+        ZWNJ | ZWJ | TEXT_PRESENTATION_SELECTOR | EMOJI_PRESENTATION_SELECTOR
+    )
 }
 
 /// A combining mark: general category `Mn`, `Mc` or `Me`.
@@ -1088,7 +1140,7 @@ pub fn validate_plain_text(text: &str, max_bytes: usize) -> Result<(), TownSquar
             if consecutive_combining > MAX_CONSECUTIVE_COMBINING_MARKS {
                 return Err(TownSquareError::InvalidBody);
             }
-        } else {
+        } else if !is_contextual_joiner_or_selector(ch) {
             consecutive_combining = 0;
         }
     }

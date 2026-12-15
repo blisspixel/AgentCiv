@@ -13,8 +13,8 @@
 
 use crate::checkpoint::{
     HeadPolicy, HeadRelation, MAX_SIGNED_HEAD_BYTES, SignedHead, SignedHeadError,
-    compare_signed_heads, encode_sha256_hex, parse_sha256_hex, parse_signed_head,
-    verify_signed_head_with_default_verifier,
+    SplitViewEvidence, SplitViewKind, compare_signed_heads, encode_sha256_hex, parse_sha256_hex,
+    parse_signed_head, verify_consistency, verify_signed_head_with_default_verifier,
 };
 use crate::peers::loopback_origin;
 use crate::{Error, Result};
@@ -22,7 +22,7 @@ use agentciv_archive::checkpoint_head::{HeadScope, valid_world_id};
 use agentciv_archive::timestamp::{format_utc_seconds, parse_utc_seconds};
 use agentciv_archive::{DefaultSealVerifier, PQ_SEAL_ENABLED};
 use reqwest::blocking::Client;
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::Read as _;
@@ -376,6 +376,25 @@ pub fn fetch_checkpoint_command(
         403 => return Err(Error::Forbidden),
         _ => return Err(Error::Http),
     }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next());
+    if !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json")) {
+        return Err(Error::ContentType);
+    }
+    if config.token.is_some()
+        && !response
+            .headers()
+            .get_all(CACHE_CONTROL)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|value| value.trim().eq_ignore_ascii_case("no-store"))
+    {
+        return Err(Error::CacheControl);
+    }
 
     let mut bytes = Vec::new();
     response
@@ -387,6 +406,9 @@ pub fn fetch_checkpoint_command(
     }
     let body_text = String::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?;
     let body = agentciv_archive::parse_unique(&body_text).map_err(|_| Error::InvalidJson)?;
+    if crate::reflected(&body_text, &body, config.token.as_deref()) {
+        return Err(Error::CredentialReflection);
+    }
 
     let Some(signed_head_value) = body.get("signed_head") else {
         return Ok(refusal_report(SignedHeadError::HostSignatureMissing));
@@ -425,36 +447,68 @@ pub fn fetch_checkpoint_command(
 
     let mut relation = None;
     if let Some(prev) = &previous {
-        let proof_hashes = match body.get("consistency_proof") {
-            Some(Value::Array(items)) => {
-                let mut hashes = Vec::with_capacity(items.len());
-                for item in items {
-                    let Some(hex) = item.as_str() else {
-                        return Ok(refusal_report(SignedHeadError::InvalidDocument));
-                    };
-                    if hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                        return Ok(refusal_report(SignedHeadError::InvalidDocument));
-                    }
-                    let Ok(parsed) = parse_sha256_hex(hex) else {
-                        return Ok(refusal_report(SignedHeadError::InvalidDocument));
-                    };
-                    hashes.push(parsed);
-                }
-                Some(hashes)
-            }
-            None if prev.tree_size == 0 || prev.tree_size == head.tree_size => Some(Vec::new()),
-            _ => None,
+        // Verify the previously saved head against the same pinned keys without applying
+        // the fresh head's max_age_seconds window, then enforce strictly directional
+        // append-only growth: any rollback (head.tree_size < prev.tree_size) or missing
+        // consistency proof is reported as split_view.
+        let prev_policy = HeadPolicy {
+            max_age_seconds: None,
+            ..policy
         };
-        match compare_signed_heads(
-            prev,
-            &head,
-            proof_hashes.as_deref(),
-            &policy,
-            &DefaultSealVerifier,
-        ) {
-            Ok(HeadRelation::Same) => relation = Some("same"),
-            Ok(HeadRelation::Extends) => relation = Some("extends"),
+        let prev_verified = match verify_signed_head_with_default_verifier(prev, &prev_policy) {
+            Ok(verified) => verified,
             Err(error) => return Ok(refusal_report(error)),
+        };
+        let split = |kind| {
+            SignedHeadError::SplitView(Box::new(SplitViewEvidence {
+                kind,
+                world_id: prev.world_id.clone(),
+                first: prev.clone(),
+                second: head.clone(),
+            }))
+        };
+        if head.tree_size < prev.tree_size {
+            return Ok(refusal_report(split(
+                SplitViewKind::NoValidConsistencyProof,
+            )));
+        }
+        if head.tree_size == prev.tree_size {
+            if verified.checkpoint.root_hash == prev_verified.checkpoint.root_hash {
+                relation = Some("same");
+            } else {
+                return Ok(refusal_report(split(SplitViewKind::SameSizeDifferentRoots)));
+            }
+        } else {
+            let proof_hashes = match body.get("consistency_proof") {
+                Some(Value::Array(items)) => {
+                    let mut hashes = Vec::with_capacity(items.len());
+                    for item in items {
+                        let Some(hex) = item.as_str() else {
+                            return Ok(refusal_report(SignedHeadError::InvalidDocument));
+                        };
+                        if hex.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                            return Ok(refusal_report(SignedHeadError::InvalidDocument));
+                        }
+                        let Ok(parsed) = parse_sha256_hex(hex) else {
+                            return Ok(refusal_report(SignedHeadError::InvalidDocument));
+                        };
+                        hashes.push(parsed);
+                    }
+                    Some(hashes)
+                }
+                None if prev.tree_size == 0 => Some(Vec::new()),
+                _ => None,
+            };
+            match proof_hashes.as_deref().map(|proof| {
+                verify_consistency(&prev_verified.checkpoint, &verified.checkpoint, proof)
+            }) {
+                Some(Ok(())) => relation = Some("extends"),
+                _ => {
+                    return Ok(refusal_report(split(
+                        SplitViewKind::NoValidConsistencyProof,
+                    )));
+                }
+            }
         }
     }
 

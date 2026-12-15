@@ -618,29 +618,12 @@ async fn bind(
             )
         })
         .collect::<Vec<_>>();
-    let store = Store::open(
-        &config.database_path,
-        &config.world_id,
-        config.visibility,
-        config.retention_seconds,
-        &grants,
-    )
-    .map_err(|error| match error {
-        StoreError::WorldMismatch => {
-            HostError::Config("database belongs to a different world".to_owned())
-        }
-        StoreError::CursorOwnersFull => HostError::Config(
-            "Persistent cursor owner capacity is exhausted or an owner exceeds 1024 bytes"
-                .to_owned(),
-        ),
-        StoreError::Storage => HostError::Storage,
-    })?;
     let charter = match &config.charter {
         Some(charter) => Some(read_charter(&charter.path)?),
         None => None,
     };
-    // All operator documents are read and checked before any is recorded, so a refused start
-    // records nothing.
+    // All operator documents and discovery files are read and checked before touching
+    // SQLite, so a refused start records nothing.
     let oversight = match &config.oversight_notice {
         Some(path) => Some(read_oversight_notice(path)?),
         None => None,
@@ -649,32 +632,6 @@ async fn bind(
         Some(path) => Some(read_autonomy_case(path)?),
         None => None,
     };
-    // The planned ending is checked and recorded before either document, so a refused ending
-    // records nothing at all.
-    store
-        .sync_ending(&config.world_id, config.planned_ending.as_ref())
-        .map_err(|error| match error {
-            EndingError::Past => HostError::Config(PLANNED_ENDING_PAST.to_owned()),
-            EndingError::ShortNotice => HostError::Config(PLANNED_ENDING_SHORT_NOTICE.to_owned()),
-            EndingError::Storage => HostError::Storage,
-        })?;
-    store
-        .sync_charter(
-            &config.world_id,
-            charter.as_deref().zip(
-                config
-                    .charter
-                    .as_ref()
-                    .map(|charter| charter.media_type.as_str()),
-            ),
-        )
-        .map_err(|_| HostError::Storage)?;
-    store
-        .sync_oversight(&config.world_id, oversight.as_deref())
-        .map_err(|_| HostError::Storage)?;
-    store
-        .sync_autonomy_case(&config.world_id, autonomy_case.as_deref())
-        .map_err(|_| HostError::Storage)?;
     let listener = TcpListener::bind(config.listen)
         .await
         .map_err(|error| HostError::Bind(error.to_string()))?;
@@ -758,8 +715,50 @@ async fn bind(
         ),
         None => None,
     };
-    // Every discovery check has passed, so a refused start records nothing. A changed room key
-    // set appends one `room_key.changed` event; the same set appends nothing.
+    // Every operator-file and discovery check has passed, so a refused start records nothing.
+    let store = Store::open(
+        &config.database_path,
+        &config.world_id,
+        config.visibility,
+        config.retention_seconds,
+        &grants,
+    )
+    .map_err(|error| match error {
+        StoreError::WorldMismatch => {
+            HostError::Config("database belongs to a different world".to_owned())
+        }
+        StoreError::CursorOwnersFull => HostError::Config(
+            "Persistent cursor owner capacity is exhausted or an owner exceeds 1024 bytes"
+                .to_owned(),
+        ),
+        StoreError::Storage => HostError::Storage,
+    })?;
+    // The planned ending is checked and recorded before any document, so a refused ending
+    // records nothing at all.
+    store
+        .sync_ending(&config.world_id, config.planned_ending.as_ref())
+        .map_err(|error| match error {
+            EndingError::Past => HostError::Config(PLANNED_ENDING_PAST.to_owned()),
+            EndingError::ShortNotice => HostError::Config(PLANNED_ENDING_SHORT_NOTICE.to_owned()),
+            EndingError::Storage => HostError::Storage,
+        })?;
+    store
+        .sync_charter(
+            &config.world_id,
+            charter.as_deref().zip(
+                config
+                    .charter
+                    .as_ref()
+                    .map(|charter| charter.media_type.as_str()),
+            ),
+        )
+        .map_err(|_| HostError::Storage)?;
+    store
+        .sync_oversight(&config.world_id, oversight.as_deref())
+        .map_err(|_| HostError::Storage)?;
+    store
+        .sync_autonomy_case(&config.world_id, autonomy_case.as_deref())
+        .map_err(|_| HostError::Storage)?;
     let links = served_rotations
         .as_ref()
         .map_or(&[][..], |served| served.links.as_slice());

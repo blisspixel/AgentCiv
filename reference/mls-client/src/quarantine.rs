@@ -162,6 +162,9 @@ pub fn project_received(
     })
 }
 
+/// Maximum number of events accepted in a single offline saved `receive` projection.
+pub const MAX_QUARANTINE_EVENTS: usize = 2_000;
+
 /// Revalidate a saved `agentciv-mls receive` JSON document offline and project it into a
 /// CaMeL-Lite provenance quarantine view. Fails closed on duplicate keys, oversized input, or
 /// malformed structure without echoing input bytes.
@@ -178,16 +181,22 @@ pub fn project_saved_receive_json(raw: &str) -> Result<Value, &'static str> {
         .get("events")
         .and_then(Value::as_array)
         .ok_or("invalid_quarantine_view")?;
+    if raw_events.len() > MAX_QUARANTINE_EVENTS {
+        return Err("input_too_large");
+    }
     let more = obj
         .get("more")
         .and_then(Value::as_bool)
         .ok_or("invalid_quarantine_view")?;
-    let group_id = obj
-        .get("group")
-        .and_then(Value::as_object)
-        .and_then(|g| g.get("group_id"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let group_id = match obj.get("group") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(group_obj)) => match group_obj.get("group_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) if crate::engine::is_valid_group_id(id) => Some(id.clone()),
+            _ => return Err("invalid_quarantine_view"),
+        },
+        _ => return Err("invalid_quarantine_view"),
+    };
 
     let mut events = Vec::with_capacity(raw_events.len());
     for item in raw_events {
@@ -296,5 +305,54 @@ mod tests {
             ),
             Err("invalid_quarantine_view")
         );
+    }
+
+    #[test]
+    fn quarantine_rejects_excessive_event_count_and_malformed_group() {
+        // Exceeding MAX_QUARANTINE_EVENTS is refused cleanly without unbounded allocation.
+        let events: Vec<Value> = (1..=(MAX_QUARANTINE_EVENTS + 1))
+            .map(|seq| {
+                json!({
+                    "seq": seq,
+                    "kind": "application",
+                    "sender": "bob",
+                    "epoch": 1,
+                    "text": "hi"
+                })
+            })
+            .collect();
+        let oversized = json!({
+            "outcome": "received",
+            "more": false,
+            "events": events
+        })
+        .to_string();
+        assert!(oversized.len() <= MAX_QUARANTINE_INPUT_BYTES);
+        assert_eq!(
+            project_saved_receive_json(&oversized),
+            Err("input_too_large")
+        );
+
+        // Non-object group or invalid group_id is refused.
+        assert_eq!(
+            project_saved_receive_json(
+                r#"{"outcome":"received","more":false,"group":42,"events":[]}"#
+            ),
+            Err("invalid_quarantine_view")
+        );
+        for bad_id in ["", "../escape", "bad\nid", &"a".repeat(200)] {
+            let doc = json!({
+                "outcome": "received",
+                "more": false,
+                "group": {"group_id": bad_id},
+                "events": []
+            })
+            .to_string();
+            assert_eq!(
+                project_saved_receive_json(&doc),
+                Err("invalid_quarantine_view"),
+                "accepted bad group_id: {bad_id}"
+            );
+        }
     }
 }
