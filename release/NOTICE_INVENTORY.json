@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "c202206c0fb709e48cc96baa406238a42de41823fdca2ae42b7bebed0a3c0eff",
+  "source_lock_sha256": "e3e3488fd5b9e6cb4e7c7757a8b61bbb9fab922ca6b1831ecb8d1ac1154f72cd",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "e08ae6a862a99abbb2e8b4baf7e256d40fe8b6d32562a4a9010f0268911a54ff",
+  "notices_sha256": "9a9c3fda77ace56f33f0271c7e14518ef94b753e8d9259c6646832c0cabdcb43",
   "scope": "All 451 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -21,9 +21,9 @@
     "crate_source_notice_files": 753,
     "compiler_notice_files": 21,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1254,
-    "additional_original_source_headers": 426,
-    "source_notice_sections_including_headers": 1231,
+    "total_embedded_source_sections": 1532,
+    "additional_original_source_headers": 704,
+    "source_notice_sections_including_headers": 1509,
     "non_crate_notice_sections": 1
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -9126,29 +9126,1271 @@
     },
     {
       "name": "libsqlite3-sys",
-      "version": "0.40.0",
+      "version": "0.41.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215",
+      "registry_archive_sha256": "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "4d652f24e5f1caefc2a5a2a24c05937462501c87f792af974a8f8873101cd204"
+        "sha256": "0756398086ad11e66aaa6c428b36a4f31401f68eef81be303d9511092d95bb9d"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f",
-          "byte_offset": 957103,
+          "byte_offset": 22011577,
           "byte_length": 1067,
           "kind": "license_text"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1601,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "49cf7bcb103eb3244150a23bb23d840370a4762914faf1b450072a4b03c14670",
+          "byte_offset": 22012722,
+          "byte_length": 427,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3917,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "ba195962068a30ef6a3502cb227c145c63a9766a92416800ee2c0bd727b77c51",
+          "byte_offset": 22013227,
+          "byte_length": 437,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5638,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "27cebbcb760d796d5047e5ca783e966164ef90815b9a72db94b00e684a0469e0",
+          "byte_offset": 22013742,
+          "byte_length": 447,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 12149,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "85806d613cfda5901f848b3b5b4b04396c8c64e89c97c0af3706c42b0c44bb47",
+          "byte_offset": 22014268,
+          "byte_length": 1485,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 578300,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bf5e7b3e58f583ebbac14e25bf81206e28d10ee0ce2665381905bdc3ef0f21f0",
+          "byte_offset": 22015833,
+          "byte_length": 375,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 678605,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3becd9d781afd1886ca053fd12dc564d28c89c0347e665dcff36935ec128cca7",
+          "byte_offset": 22016288,
+          "byte_length": 555,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 712673,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "184c340cc4ff7435a23920e70f10398f74b884302c834e40885857c277026daa",
+          "byte_offset": 22016923,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 739229,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "102c2416f47022775e3ef2937ac1678c09f7011615248a2c1b3fb6e8d000cfbf",
+          "byte_offset": 22017441,
+          "byte_length": 466,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 778620,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "f0d654f47bd96538bcb4387bdc03a9eee7dac4214089161b3eed266868090983",
+          "byte_offset": 22017987,
+          "byte_length": 701,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 779644,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0485c6e785f5a5883bc9957f9691d884866756a76f139c0ef139f4b1b4ec72af",
+          "byte_offset": 22018768,
+          "byte_length": 487,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 791726,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "77579e0fe2c6d65d64b454b3e924864222fedff61a01b2ca4c4282211fee29d8",
+          "byte_offset": 22019335,
+          "byte_length": 568,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 802660,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "b3f6b765ec08430c1e2c7b964376ddb1c4b9e1b66be387d8e550f2d545e9a9e6",
+          "byte_offset": 22019983,
+          "byte_length": 562,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 821741,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "d74cebc269031510bbd61f41c6f48c63eaad55f72b6cdf59e01acc144f68d4f5",
+          "byte_offset": 22020625,
+          "byte_length": 632,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 856344,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "e3a7ec9bf072c0d1350fa38dc566d970f950cc77c5b77bfaa62af4c2af9dd913",
+          "byte_offset": 22021337,
+          "byte_length": 458,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 864163,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "02c3ca892d0217e43bf33c20de76a2d19c5c71d8b56b8dda87aa3e57d9f586b9",
+          "byte_offset": 22021875,
+          "byte_length": 789,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1092363,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "72cf230b627fc8446efe1d2a364328696b0b160d10ce024e849077a8a1483981",
+          "byte_offset": 22022745,
+          "byte_length": 644,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1095890,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a602365700c914ae4ab4a01446ed83cd643bb1044c26189bc25d23d351ea843c",
+          "byte_offset": 22023470,
+          "byte_length": 480,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1115889,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3a64385a9c3e58a4328eb8fd3e6d86b68affaa34ce0016baed3a371fa51cc549",
+          "byte_offset": 22024031,
+          "byte_length": 445,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1134885,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "36e3fe34e4470ee67e3b44030a9226214aeeb52f663a67797b23a47cba77d317",
+          "byte_offset": 22024557,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1135537,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c27601a07d8a8b56337e90fd6c5780637facc002058362f31991a5bb9a595368",
+          "byte_offset": 22025101,
+          "byte_length": 689,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1184538,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "017ab4ab15fdbc9d5705d674371d7c1afb053429079bb35f3140be3afdd6437e",
+          "byte_offset": 22025871,
+          "byte_length": 1715,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1237405,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "79df540d012e22013ca982fae22f0b6b6f71d04dbad2c9df60a573a6b4e6ea43",
+          "byte_offset": 22027667,
+          "byte_length": 465,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1252503,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "d45bb9d3b7f4b1d750d2f8d90ccc6fe14fa2b1e9e41b79ee13a9290b45a9c158",
+          "byte_offset": 22028213,
+          "byte_length": 1072,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1255403,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "736d0a983a840004e864f03837c49a68781584cac755ab6050c4b4be9b3e0b28",
+          "byte_offset": 22029366,
+          "byte_length": 707,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1257514,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bbd5ed7d902698b29245981ae791a37ff2a79d80c25aaf34c06dfa077e88cb3b",
+          "byte_offset": 22030154,
+          "byte_length": 2005,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1266791,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a0516a0b5c0f2d9c303037d9b96210915047a79d42a9b2a55b0ca8dae251f77c",
+          "byte_offset": 22032240,
+          "byte_length": 832,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1281805,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "e4368dcdb81261dfa5b8d9c0760560ade50fccfed4846e53f34bcfb50b185351",
+          "byte_offset": 22033153,
+          "byte_length": 993,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1302173,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "7c121916279709c6061eae03a989953b34010f2a62f7694d542b659282136071",
+          "byte_offset": 22034227,
+          "byte_length": 2162,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1319737,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c09c43ed7519f405d09659031ba06ea5169bc4fe1ae5cef0a0af4208483bce94",
+          "byte_offset": 22036470,
+          "byte_length": 516,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1330947,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bff3168390e877195a5428334b851e533100a816af492ab9fd26b0bf6d83bd33",
+          "byte_offset": 22037067,
+          "byte_length": 961,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1337331,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "4dcc7a7dd8e51666992402b756beb227ba1c6dd7703a72839f85abe1a5d3fc29",
+          "byte_offset": 22038109,
+          "byte_length": 449,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1350900,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a36c0261a5195284538f16c103fa16b560ec8204e8f4aeedbe96c6792e934b7f",
+          "byte_offset": 22038639,
+          "byte_length": 447,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1351696,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "8c460cec50e9c974e4294dbfc866fc6bae34292f2b67948e52196f732538ae7e",
+          "byte_offset": 22039167,
+          "byte_length": 441,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1363822,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "15f9d82c2b87d612ed00493b69521cc2ad35b064eec30149efd53cf5fb4dfdf2",
+          "byte_offset": 22039689,
+          "byte_length": 436,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1447631,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "1510a42f8518f0d9acee2649de12ee77e4c9a7581387ce468808c4f6f3a0f7bc",
+          "byte_offset": 22040206,
+          "byte_length": 625,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1520481,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "99efb9214ab6425b0fa1f06f4f86ef55485cb96e70ecdc762c7239db0304d72f",
+          "byte_offset": 22040912,
+          "byte_length": 612,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1525108,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "fef60acc02d117c55e3b5a3b345169080b0b07decfc8330c76fc2302da4d52d2",
+          "byte_offset": 22041605,
+          "byte_length": 1136,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1533623,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "37407f602864eed45b010f4b6d1fd49e323cd5949d3833ae9a0efc74dfd9e1f1",
+          "byte_offset": 22042822,
+          "byte_length": 1212,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1552293,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "082df359f7511090fe6451c8c15bb65f9f9717be6411e3c2a28ab4f1b528863f",
+          "byte_offset": 22044115,
+          "byte_length": 527,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1618391,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "05d1d04f71f0db900d8b5af872cd097d66b0398430af12ef9ec2da7dfa2b5009",
+          "byte_offset": 22044723,
+          "byte_length": 450,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1638315,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0021dc52cf2da738fb1b771159fa44910255b8a83bf82952625c33aa1411cb60",
+          "byte_offset": 22045254,
+          "byte_length": 1074,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1674785,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "f315f11053ffb1a98679c7009d9fdfa66089770dddb7b79c2b6c3dbefb686c68",
+          "byte_offset": 22046409,
+          "byte_length": 2033,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1971613,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "53f2ba9827ae5f469b72cf6e65549f96d2ed63d32ce76278514c1218083c6b8f",
+          "byte_offset": 22048523,
+          "byte_length": 436,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2148186,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "25d3bc35d0c52d618c9dce35aa37856ac45085c0a5ee2f4c45ab9da389b96ee5",
+          "byte_offset": 22049040,
+          "byte_length": 568,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2175868,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "6383e082f151ab3f7b1bd78684c6d4ed3f76b51a1a525acc98d6548d03721952",
+          "byte_offset": 22049689,
+          "byte_length": 1680,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2191960,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a4a6e18db2deb107d7c989b98283b7199a5400fca046e851c6c7be731c566c24",
+          "byte_offset": 22051450,
+          "byte_length": 416,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2224033,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c3525db20b636ccdf288d3e2ed6c3041aac241947441a69e1eb6237ae1ab9324",
+          "byte_offset": 22051947,
+          "byte_length": 4033,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2270926,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "06fb9512966f7df410e199018ebf4f419e7c77547fdd6b62fa1502c6e4d4c5db",
+          "byte_offset": 22056061,
+          "byte_length": 2634,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2287045,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c1e1894daee1dc33b60bc54670cc0fb8f43d5c5dffdebb9f39ea3273d02d1ef4",
+          "byte_offset": 22058776,
+          "byte_length": 820,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2288081,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2b0eb6b1cf0bfde8b0496313eecdfafe3e5df53a01ef1b74d1ba090e9b570cde",
+          "byte_offset": 22059677,
+          "byte_length": 588,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2602011,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3c854180059b560ae95b7bb1b3529964f27fc02561a946331a2fd89b1b802732",
+          "byte_offset": 22060346,
+          "byte_length": 12739,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2788261,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a5f9bdd695e510df19210f679c3c808ae9428eb5431869ccec85d17a32af01f5",
+          "byte_offset": 22073166,
+          "byte_length": 606,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2789027,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "afd94804feca83457b60f5cfd0cc326511dc0350a522d78f7ed60786bb5a4005",
+          "byte_offset": 22073853,
+          "byte_length": 10274,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2832647,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "33e272ac08fc185892bf3f3cfeec201f3709ad5633b24f985b828a3b6654f3bb",
+          "byte_offset": 22084208,
+          "byte_length": 587,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3243956,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "e86c2294eb25ae8e499bfba6f23c6409aec6c3b7a15e9716a28e41258a5e2898",
+          "byte_offset": 22084876,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3272489,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2377f24164ef94b126f7ebdef5f52c037587f1f275ae953286e54c9b6e650377",
+          "byte_offset": 22085445,
+          "byte_length": 611,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3349919,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3572695bda7d1eb0497d4ffd504959117fac3db980debf84cf6eec954101f53f",
+          "byte_offset": 22086137,
+          "byte_length": 520,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3542070,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "f84bc69f2393e37ae15511a76709132d8df177b53ffe2477310d5aea1fe80228",
+          "byte_offset": 22086738,
+          "byte_length": 454,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3628999,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2d9fbab0b787139b678c87d8d2d5ebb5e24f0a40bff0a179513de2adcd824dcf",
+          "byte_offset": 22087273,
+          "byte_length": 574,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3636068,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "59af784f6a79f55c2a6fb5afdfe8a8a0540aeb635b3ec90db2336fda020d2d35",
+          "byte_offset": 22087928,
+          "byte_length": 837,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3637311,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0b0c261dde4f102d7df2f5119102d33f4ed0a650fa22ac07af0ec14915b4b17f",
+          "byte_offset": 22088846,
+          "byte_length": 495,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3971221,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "d020e9f4d21b6ab2e887433a192ade0050943c920f9fd9b67b8a98ff5f0095cf",
+          "byte_offset": 22089422,
+          "byte_length": 441,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3991781,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "daf4997646a9ab9deebce1cf7450ec23fc9ecdad3d2c4cdd44c1cb34c43c4369",
+          "byte_offset": 22089944,
+          "byte_length": 6924,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4095728,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3c51a877b217c36ecd7839ae1b47000e4578ee86b413f33c121b72ff8d07f8eb",
+          "byte_offset": 22096949,
+          "byte_length": 476,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4109391,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c12b04f620aa26e6eb1103eaa04d84f0166c6c5e9d0eebd64b4728fce7040dc8",
+          "byte_offset": 22097506,
+          "byte_length": 1099,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4123572,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "64397c90175e57630cc1a558509815bfae9b09a8957ac5be1bcfa927a05a06b9",
+          "byte_offset": 22098686,
+          "byte_length": 464,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4132643,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "6dd6da4427e0dbb2b47631fc36f6107d52da09faa84d490b44c3433896ca10d7",
+          "byte_offset": 22099231,
+          "byte_length": 532,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4223385,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "ce47ecdca475dd4de6e2b8a5238392fbb9c27028c067552c8c31e6006eb9e0c4",
+          "byte_offset": 22099844,
+          "byte_length": 510,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4513392,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "de07e261326f793e60c85fbf965cd2338a4e9bea93e1b867b29af12dcb3ba99d",
+          "byte_offset": 22100435,
+          "byte_length": 491,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4624337,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a7aba90121ff971acb8c12dcc002dee8dbbe61700c70f726b6ce7dbccc15a852",
+          "byte_offset": 22101007,
+          "byte_length": 7196,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4695041,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "620eba981b6ed678a0ae2fc605b9b9bfda3393a04684ee69f8e66b7589e658c9",
+          "byte_offset": 22108284,
+          "byte_length": 450,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4714961,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "87e18c179c312bcc2d848ba8a54e28dee6abfcb2fad11fb8a5d71305ccc73d12",
+          "byte_offset": 22108815,
+          "byte_length": 641,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4724526,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "07272f86c1b9d9a7150d2dc9e7f06c22f39192e5f78bbb9f355b79d5db00091e",
+          "byte_offset": 22109537,
+          "byte_length": 718,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4927495,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "88bec6434b0942bd2c15b282cc1c56012ab7979ad5d0c748d0c09e840b5b1a83",
+          "byte_offset": 22110336,
+          "byte_length": 501,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4946441,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "63ddc50df8038175c49de92872d003896767b1c897c2bbaaf29ca42081e1f1e9",
+          "byte_offset": 22110918,
+          "byte_length": 503,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4986732,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "730247e73f94f8b289ddecb36e6b6db109ebb1e5bfcb549ee2b3a983446bf53b",
+          "byte_offset": 22111502,
+          "byte_length": 570,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5102960,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "eff938dab493ae55bd01d53cb035c3021ffc545959f7cce04e32584787304c10",
+          "byte_offset": 22112153,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5170920,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "511ad9bf2745ae11d75ebae38e5668fd7fc31d5c4abf8751e35d96d5782f86c5",
+          "byte_offset": 22112697,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5306954,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "71c9d370765c4e00aaf89d43bdb57cef6d2404aa3121a1f29931778c0e599b46",
+          "byte_offset": 22113266,
+          "byte_length": 610,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5311662,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c1ee627b149845b8825b119ee7f6f7c70875c6435ca1c856d05c295ff3f8b6a8",
+          "byte_offset": 22113957,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5312389,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "361a6d5bd62b6fa34498211d34cebcaf361391818f159e810f3a84ab0bcd982f",
+          "byte_offset": 22114501,
+          "byte_length": 640,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5377515,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "67c817ed0bb8307899f2f290fd551212383c8673a5c35ec585959d127603631d",
+          "byte_offset": 22115222,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5514909,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "9c6e015daa893eb7613aae78e0de9e8670498ea42b0b59b5e22583718e9940d9",
+          "byte_offset": 22115741,
+          "byte_length": 526,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5554460,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "1837c88da4d02e43ae2303e1a19369fec2bb4a4511daaf86dd49336fffed84c8",
+          "byte_offset": 22116348,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5909401,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "a792df2d782702f1deeda9124baeb9aab5da439f6572de5cb2c71973ea5b07fe",
+          "byte_offset": 22116917,
+          "byte_length": 655,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5915701,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3e32af3885a2990f4173edd701ef8f18aae12975541beb9a98bb32c882454b14",
+          "byte_offset": 22117653,
+          "byte_length": 411,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5973339,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "c57dcfd1466d45d507ae302b2618f28b7bed9c7a4d6cd24cb4bf3b960f159474",
+          "byte_offset": 22118145,
+          "byte_length": 478,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6025144,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "dcb33234a699dcfe2c6dfac936a95d8e0563decc01e8ebaf8069fbafb52133ea",
+          "byte_offset": 22118704,
+          "byte_length": 486,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6038576,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "37314433bb5ec995ba0dab9ec8eb398c2303bbe422909cb0a52da8646c118042",
+          "byte_offset": 22119271,
+          "byte_length": 534,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6055644,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "cab71bcb5f6f1066d7930a8a3c9db0d596b133296d6462f22e237be06d9f73ce",
+          "byte_offset": 22119886,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6101850,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "da0f52b8f2fe6845282a82843e8307feefcf840d8e3739463d83b4660a0f8ab4",
+          "byte_offset": 22120406,
+          "byte_length": 787,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6102826,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "ab94f1b657c3123c351251dcbf6b0689b4b9b25822f928c68253a1bfb495c275",
+          "byte_offset": 22121274,
+          "byte_length": 558,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6259578,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "fdaeaa8886d099dcea01ccd13b4770388a9d52ea0c61d19ffc08809782f1ce8a",
+          "byte_offset": 22121913,
+          "byte_length": 678,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6337767,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "be0d34348ee4b0e96b9e7bcfceabd96baed715d75db734ce55b7cb05c92ea583",
+          "byte_offset": 22122672,
+          "byte_length": 810,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6647660,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "eda6765b31c0e7a449301be35dbff4b0f1ca8156a5aed7082dbb673f2fdfba85",
+          "byte_offset": 22123563,
+          "byte_length": 372,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6757669,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3b7f10dfc0b015ef12955929ce5ce96a00e7d2c8478e3ad790e8862f9b498226",
+          "byte_offset": 22124016,
+          "byte_length": 815,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7011818,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0117bbb37124438ca97857dbf678d6f3963689d6b412e1709659a2decd907a02",
+          "byte_offset": 22124912,
+          "byte_length": 565,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7060920,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "26f46e16ad3d0eedf364689774d46762009954ad9da4dc017777ac0a71003a17",
+          "byte_offset": 22125558,
+          "byte_length": 649,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7074222,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "e9c543635dd23232b9e1fffae5292ecd8af8cee94a63dbf0f05b2f6e8c5c6733",
+          "byte_offset": 22126288,
+          "byte_length": 524,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7075277,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "7a7912f0b3028d2cd2bf82c56da43ed70721b6b3c4bb3871bd021d415de2bd8a",
+          "byte_offset": 22126893,
+          "byte_length": 526,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7076448,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "14376c1326731c62699fad72d8c0f66f5deb030bdde4951548dddca41fc8791a",
+          "byte_offset": 22127500,
+          "byte_length": 524,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7253018,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bca0d64c57491377f5c8c6327cc3808f45c7ef45df61577c1356bb468237f498",
+          "byte_offset": 22128105,
+          "byte_length": 496,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7263951,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "6241a64ac87bea9b67e7be1e9faf7dc3a5d9673a6ab2fece5dea9fed0bc83135",
+          "byte_offset": 22128682,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7276700,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "858532e602db946df20fc0a784075759ce464752fa8ca69c60c3390afb93ea0e",
+          "byte_offset": 22129202,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7278245,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "e26fa75d5cc4ed30f3db367b6a1696b16c32716d676ee2efb90df048b16a42d3",
+          "byte_offset": 22129663,
+          "byte_length": 657,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7284969,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "44fa474b7c25af9b5af970ec0fa0d5b28f23ae5b547aed9c9c2aa176b6956710",
+          "byte_offset": 22130401,
+          "byte_length": 586,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7519435,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "fd2067f75ab220db962508d5f2f2e67c4ce22c87cdb0bfd024282f758950f4b6",
+          "byte_offset": 22131068,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7539465,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "feca36b73483184ff1f7ba3486648fcb497ed83ceeed33d1fbb3e02f5d480cc9",
+          "byte_offset": 22131529,
+          "byte_length": 615,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7582226,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2385b63f19b4b50995a9e7e203968a7f7643bb7b2a7b154bde59d4c4c67734bd",
+          "byte_offset": 22132225,
+          "byte_length": 566,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7594068,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bfc04507c5aa96bc36e8a016b9f40c499a18bb3b137edc3681d37b63866d87b5",
+          "byte_offset": 22132872,
+          "byte_length": 467,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7611801,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "ec49a78f4add862fca7a2c5a61911fa8fa498d49fbdf27415644deb1742605c2",
+          "byte_offset": 22133420,
+          "byte_length": 516,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7626655,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "bde8eb422c1fbfc136a54d749c5e9f5ec2f8fe7a40531fd617e50681724a5959",
+          "byte_offset": 22134017,
+          "byte_length": 442,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7633507,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0ec00281d9f26fbc131a65612fac83e259bff5a236cf8b6cda2f6b07e1c439c7",
+          "byte_offset": 22134540,
+          "byte_length": 1376,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7647291,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "68fb70380a3f9595355ba494a08b5bd8bb021a51cc3f3dfa60acd386b90fe532",
+          "byte_offset": 22135997,
+          "byte_length": 684,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7847601,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "8c28c7c4fab415d8328ac7ef27fc6bcfcbdda3b1b96e65cba9ca39131e6b964d",
+          "byte_offset": 22136762,
+          "byte_length": 377,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7907231,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2a6683e647233376149820d704674a492b946a4e8bc2c06d98864d3a39f51f61",
+          "byte_offset": 22137220,
+          "byte_length": 443,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7920115,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "b6fdd433368e1e2ce5e30f162f9980ce56ecf8ceff386da6b73df0b91b84e022",
+          "byte_offset": 22137744,
+          "byte_length": 376,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7938063,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "242943052539ed530725d7e3724a716d8875fa8725dcfcca7b82b0e2e62b5217",
+          "byte_offset": 22138201,
+          "byte_length": 5852,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8127341,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "eea8f16246535a3ad53320ec8a31abb114e08f6f67f5925b151c80c7a9609ea7",
+          "byte_offset": 22144134,
+          "byte_length": 509,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8266796,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "7fadf2410a6526bcbdd9aa8578daca8585292243a6cc651fd85452d832b76fcb",
+          "byte_offset": 22144724,
+          "byte_length": 627,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8327407,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "0ffb035c11424a6d1fa6ca074f055a7d852bd25866351577c6b65a5c40c21d9e",
+          "byte_offset": 22145432,
+          "byte_length": 1052,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8346434,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "39c4e773c02c123bc3243f42a55b1c1272a7bac32b0e62c6cf5321c1f446cdb3",
+          "byte_offset": 22146565,
+          "byte_length": 444,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8353451,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "67e5712467b9200f2f93c5154c547aa528cfd2070914b08d62ad2f914a046ae1",
+          "byte_offset": 22147090,
+          "byte_length": 3861,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8357635,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "13ee4a068bcbe02b0fe34a89fb2eb653210334b35eafd60556e9b6a0cdb92d63",
+          "byte_offset": 22151032,
+          "byte_length": 444,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8562334,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "028ce5a47f1d765602ebdd5c06c622387ac6585f239457ea3e6bc0ed394d11d5",
+          "byte_offset": 22151557,
+          "byte_length": 797,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8592988,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "68e723536cd2bb8aadb74f506839a14ebe7342fb7cd2141b46a7ae99ea48badc",
+          "byte_offset": 22152435,
+          "byte_length": 1513,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8608508,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "6e423b2ae828cb93ba764bb51050938a06c6be61a88745e0d5439795a2aa86a8",
+          "byte_offset": 22154029,
+          "byte_length": 1858,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8908616,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "2bae64c5a12733b26c662f435a3ec1df8f24dc1f98e2650a0820a84e8e733da0",
+          "byte_offset": 22155968,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8942446,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "01f37f6e79885bbc2364da0cc77f5844b5334414c7a1cb65e2a76e3fda3d33d1",
+          "byte_offset": 22156429,
+          "byte_length": 991,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9000420,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "5e5cadd932da98377a02e10c4ffe3553ee8ef17363a39f0b16417032a0ad2ab1",
+          "byte_offset": 22157501,
+          "byte_length": 377,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9039413,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "5184b802bec53c47eb7d10fe406e31b57cf951f5dc149f3951c2a94042863c48",
+          "byte_offset": 22157959,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9166038,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "3ec8718562e6c3692f8bb4e9f2cfe75987f909859cbbc5ed715f3f326a55cc68",
+          "byte_offset": 22158479,
+          "byte_length": 383,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9182974,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "61a931db7aa2e96e903f8d19fe46e4a33afdbf3d68a767e5f4e6c8860509c3c7",
+          "byte_offset": 22158943,
+          "byte_length": 635,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9751318,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "cae319bed31f537b4f35fda1b54baada3e4c7fd0b4167178cad8199b36127f60",
+          "byte_offset": 22159659,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9758374,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "d6d5279cd842edd46da5987850ae508d6868a4d7b25b69814f9cee551d74fe0b",
+          "byte_offset": 22160178,
+          "byte_length": 1389,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9785613,
+          "source_file_sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
+          "sha256": "764eb8daefadc0e375d43a2b1170b7febc4175715bfeb43f85a0477d632d0685",
+          "byte_offset": 22161648,
+          "byte_length": 621,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3ext.h",
+          "source_byte_offset": 0,
+          "source_file_sha256": "48963abfefb41ac329ef9d706acb5eadba952a99a748285c9ded6b5e0942721b",
+          "sha256": "e679bccc283cdaf0b1bbdef57cb1982259f7b590fc848b738f3d84bfe53f580a",
+          "byte_offset": 22162347,
+          "byte_length": 641,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/wasm32-wasi-vfs.c",
+          "source_byte_offset": 0,
+          "source_file_sha256": "b95842044da2b8777876b7d3fef8c9711e8c201fb4a4255dbac98729a456bb5d",
+          "sha256": "684b7402abfbc5612fe79a65f1931c0a9b8581c998c0a5eddca8fc5e6c677373",
+          "byte_offset": 22163071,
+          "byte_length": 5070,
+          "kind": "original_source_header"
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "linux-raw-sys",
@@ -13924,21 +15166,21 @@
     },
     {
       "name": "rusqlite",
-      "version": "0.43.0",
+      "version": "0.44.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba",
+      "registry_archive_sha256": "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "fa46642caaa73de23cb42fc6d4b311ee857f78e0f7cb04f421ef1a13e6001644"
+        "sha256": "68a822cfc11f9368b3452d0f3c3bf8055bc02dea381d07fee6f6d2f397f1c479"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f",
-          "byte_offset": 1583671,
+          "byte_offset": 22168181,
           "byte_length": 1067,
           "kind": "license_text"
         }
@@ -13946,7 +15188,7 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "rustc-hash",
@@ -15594,29 +16836,1289 @@
     },
     {
       "name": "sqlite-wasm-rs",
-      "version": "0.6.3",
+      "version": "0.7.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867",
+      "registry_archive_sha256": "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "b034dc8a938ceed887e705d8aa90a7a0e05da87d19df251da0a58b78b94c25cf"
+        "sha256": "0d79d185504b2edb109b21c05451cb796ec12c6bc6508a9039dab130cfae0afb"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78",
-          "byte_offset": 1913717,
+          "byte_offset": 22169293,
           "byte_length": 1061,
           "kind": "license_text"
+        },
+        {
+          "filename": "shim/musl/stdlib/qsort.c",
+          "source_byte_offset": 0,
+          "source_file_sha256": "14f7b553237be951e48e64315ce6aaee3c081c13a6b1a07ad9fcb7472a400447",
+          "sha256": "67f1f2f3c0447c68be581010fee98dca1c7ea1edf8fbfc61c7e5ee6ad9f99de4",
+          "byte_offset": 22170435,
+          "byte_length": 1118,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "shim/printf/printf.c",
+          "source_byte_offset": 0,
+          "source_file_sha256": "19acedf4294faa4961b8ae4bb4ed313497612f6f485af462674021faacaa5e00",
+          "sha256": "a448a41f48e51ccd0059cf869d65e0a78db7111484c07a87c9a99170b98f85b2",
+          "byte_offset": 22171630,
+          "byte_length": 1947,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "shim/printf/printf.h",
+          "source_byte_offset": 0,
+          "source_file_sha256": "d63769d1c11627115d2cde78771bdac20b38042d7c57d08634d73e3850714df1",
+          "sha256": "90360950d71f283bc0fe7a3f9a4c8056f1424529f4d0ef3c37592cc0ff6478e4",
+          "byte_offset": 22173654,
+          "byte_length": 1846,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1601,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "49cf7bcb103eb3244150a23bb23d840370a4762914faf1b450072a4b03c14670",
+          "byte_offset": 22175577,
+          "byte_length": 427,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3917,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "ba195962068a30ef6a3502cb227c145c63a9766a92416800ee2c0bd727b77c51",
+          "byte_offset": 22176081,
+          "byte_length": 437,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5638,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "27cebbcb760d796d5047e5ca783e966164ef90815b9a72db94b00e684a0469e0",
+          "byte_offset": 22176595,
+          "byte_length": 447,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 12149,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "85806d613cfda5901f848b3b5b4b04396c8c64e89c97c0af3706c42b0c44bb47",
+          "byte_offset": 22177120,
+          "byte_length": 1485,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 575025,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bf5e7b3e58f583ebbac14e25bf81206e28d10ee0ce2665381905bdc3ef0f21f0",
+          "byte_offset": 22178684,
+          "byte_length": 375,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 674367,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3becd9d781afd1886ca053fd12dc564d28c89c0347e665dcff36935ec128cca7",
+          "byte_offset": 22179138,
+          "byte_length": 555,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 708435,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "184c340cc4ff7435a23920e70f10398f74b884302c834e40885857c277026daa",
+          "byte_offset": 22179772,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 734329,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "102c2416f47022775e3ef2937ac1678c09f7011615248a2c1b3fb6e8d000cfbf",
+          "byte_offset": 22180289,
+          "byte_length": 466,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 773428,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "f0d654f47bd96538bcb4387bdc03a9eee7dac4214089161b3eed266868090983",
+          "byte_offset": 22180834,
+          "byte_length": 701,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 774452,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0485c6e785f5a5883bc9957f9691d884866756a76f139c0ef139f4b1b4ec72af",
+          "byte_offset": 22181614,
+          "byte_length": 487,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 786534,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "77579e0fe2c6d65d64b454b3e924864222fedff61a01b2ca4c4282211fee29d8",
+          "byte_offset": 22182180,
+          "byte_length": 568,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 797468,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "b3f6b765ec08430c1e2c7b964376ddb1c4b9e1b66be387d8e550f2d545e9a9e6",
+          "byte_offset": 22182827,
+          "byte_length": 562,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 816549,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "d74cebc269031510bbd61f41c6f48c63eaad55f72b6cdf59e01acc144f68d4f5",
+          "byte_offset": 22183468,
+          "byte_length": 632,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 851036,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "e3a7ec9bf072c0d1350fa38dc566d970f950cc77c5b77bfaa62af4c2af9dd913",
+          "byte_offset": 22184179,
+          "byte_length": 458,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 858855,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "02c3ca892d0217e43bf33c20de76a2d19c5c71d8b56b8dda87aa3e57d9f586b9",
+          "byte_offset": 22184716,
+          "byte_length": 789,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1084696,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "72cf230b627fc8446efe1d2a364328696b0b160d10ce024e849077a8a1483981",
+          "byte_offset": 22185585,
+          "byte_length": 644,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1088223,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a602365700c914ae4ab4a01446ed83cd643bb1044c26189bc25d23d351ea843c",
+          "byte_offset": 22186309,
+          "byte_length": 480,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1108148,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3a64385a9c3e58a4328eb8fd3e6d86b68affaa34ce0016baed3a371fa51cc549",
+          "byte_offset": 22186869,
+          "byte_length": 445,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1126187,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "36e3fe34e4470ee67e3b44030a9226214aeeb52f663a67797b23a47cba77d317",
+          "byte_offset": 22187394,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1126839,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c27601a07d8a8b56337e90fd6c5780637facc002058362f31991a5bb9a595368",
+          "byte_offset": 22187937,
+          "byte_length": 689,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1175628,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "017ab4ab15fdbc9d5705d674371d7c1afb053429079bb35f3140be3afdd6437e",
+          "byte_offset": 22188706,
+          "byte_length": 1715,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1227013,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "79df540d012e22013ca982fae22f0b6b6f71d04dbad2c9df60a573a6b4e6ea43",
+          "byte_offset": 22190501,
+          "byte_length": 465,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1241885,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "d45bb9d3b7f4b1d750d2f8d90ccc6fe14fa2b1e9e41b79ee13a9290b45a9c158",
+          "byte_offset": 22191046,
+          "byte_length": 1072,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1244785,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "736d0a983a840004e864f03837c49a68781584cac755ab6050c4b4be9b3e0b28",
+          "byte_offset": 22192198,
+          "byte_length": 707,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1246896,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bbd5ed7d902698b29245981ae791a37ff2a79d80c25aaf34c06dfa077e88cb3b",
+          "byte_offset": 22192985,
+          "byte_length": 2005,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1256173,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a0516a0b5c0f2d9c303037d9b96210915047a79d42a9b2a55b0ca8dae251f77c",
+          "byte_offset": 22195070,
+          "byte_length": 832,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1271187,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "e4368dcdb81261dfa5b8d9c0760560ade50fccfed4846e53f34bcfb50b185351",
+          "byte_offset": 22195982,
+          "byte_length": 993,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1291555,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "7c121916279709c6061eae03a989953b34010f2a62f7694d542b659282136071",
+          "byte_offset": 22197055,
+          "byte_length": 2162,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1309119,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c09c43ed7519f405d09659031ba06ea5169bc4fe1ae5cef0a0af4208483bce94",
+          "byte_offset": 22199297,
+          "byte_length": 516,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1320004,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bff3168390e877195a5428334b851e533100a816af492ab9fd26b0bf6d83bd33",
+          "byte_offset": 22199893,
+          "byte_length": 961,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1326388,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "4dcc7a7dd8e51666992402b756beb227ba1c6dd7703a72839f85abe1a5d3fc29",
+          "byte_offset": 22200934,
+          "byte_length": 449,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1339957,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a36c0261a5195284538f16c103fa16b560ec8204e8f4aeedbe96c6792e934b7f",
+          "byte_offset": 22201463,
+          "byte_length": 447,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1340753,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "8c460cec50e9c974e4294dbfc866fc6bae34292f2b67948e52196f732538ae7e",
+          "byte_offset": 22201990,
+          "byte_length": 441,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1352879,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "15f9d82c2b87d612ed00493b69521cc2ad35b064eec30149efd53cf5fb4dfdf2",
+          "byte_offset": 22202511,
+          "byte_length": 436,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1435729,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "1510a42f8518f0d9acee2649de12ee77e4c9a7581387ce468808c4f6f3a0f7bc",
+          "byte_offset": 22203027,
+          "byte_length": 625,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1478592,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "99efb9214ab6425b0fa1f06f4f86ef55485cb96e70ecdc762c7239db0304d72f",
+          "byte_offset": 22203732,
+          "byte_length": 612,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1483219,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "fef60acc02d117c55e3b5a3b345169080b0b07decfc8330c76fc2302da4d52d2",
+          "byte_offset": 22204424,
+          "byte_length": 1136,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1491734,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "37407f602864eed45b010f4b6d1fd49e323cd5949d3833ae9a0efc74dfd9e1f1",
+          "byte_offset": 22205640,
+          "byte_length": 1212,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1510404,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "082df359f7511090fe6451c8c15bb65f9f9717be6411e3c2a28ab4f1b528863f",
+          "byte_offset": 22206932,
+          "byte_length": 527,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1575989,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "05d1d04f71f0db900d8b5af872cd097d66b0398430af12ef9ec2da7dfa2b5009",
+          "byte_offset": 22207539,
+          "byte_length": 450,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1595779,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0021dc52cf2da738fb1b771159fa44910255b8a83bf82952625c33aa1411cb60",
+          "byte_offset": 22208069,
+          "byte_length": 1074,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1629550,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "f315f11053ffb1a98679c7009d9fdfa66089770dddb7b79c2b6c3dbefb686c68",
+          "byte_offset": 22209223,
+          "byte_length": 2033,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 1925807,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "53f2ba9827ae5f469b72cf6e65549f96d2ed63d32ce76278514c1218083c6b8f",
+          "byte_offset": 22211336,
+          "byte_length": 436,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2102380,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "25d3bc35d0c52d618c9dce35aa37856ac45085c0a5ee2f4c45ab9da389b96ee5",
+          "byte_offset": 22211852,
+          "byte_length": 568,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2129835,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "6383e082f151ab3f7b1bd78684c6d4ed3f76b51a1a525acc98d6548d03721952",
+          "byte_offset": 22212500,
+          "byte_length": 1680,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2145927,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a4a6e18db2deb107d7c989b98283b7199a5400fca046e851c6c7be731c566c24",
+          "byte_offset": 22214260,
+          "byte_length": 416,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2178000,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c3525db20b636ccdf288d3e2ed6c3041aac241947441a69e1eb6237ae1ab9324",
+          "byte_offset": 22214756,
+          "byte_length": 4033,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2223029,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "06fb9512966f7df410e199018ebf4f419e7c77547fdd6b62fa1502c6e4d4c5db",
+          "byte_offset": 22218869,
+          "byte_length": 2634,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2239148,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c1e1894daee1dc33b60bc54670cc0fb8f43d5c5dffdebb9f39ea3273d02d1ef4",
+          "byte_offset": 22221583,
+          "byte_length": 820,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2240184,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2b0eb6b1cf0bfde8b0496313eecdfafe3e5df53a01ef1b74d1ba090e9b570cde",
+          "byte_offset": 22222483,
+          "byte_length": 588,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2552449,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3c854180059b560ae95b7bb1b3529964f27fc02561a946331a2fd89b1b802732",
+          "byte_offset": 22223151,
+          "byte_length": 12739,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2736851,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a5f9bdd695e510df19210f679c3c808ae9428eb5431869ccec85d17a32af01f5",
+          "byte_offset": 22235970,
+          "byte_length": 606,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2737617,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "afd94804feca83457b60f5cfd0cc326511dc0350a522d78f7ed60786bb5a4005",
+          "byte_offset": 22236656,
+          "byte_length": 10274,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 2780972,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "33e272ac08fc185892bf3f3cfeec201f3709ad5633b24f985b828a3b6654f3bb",
+          "byte_offset": 22247010,
+          "byte_length": 587,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3190153,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "e86c2294eb25ae8e499bfba6f23c6409aec6c3b7a15e9716a28e41258a5e2898",
+          "byte_offset": 22247677,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3218440,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2377f24164ef94b126f7ebdef5f52c037587f1f275ae953286e54c9b6e650377",
+          "byte_offset": 22248245,
+          "byte_length": 611,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3293645,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3572695bda7d1eb0497d4ffd504959117fac3db980debf84cf6eec954101f53f",
+          "byte_offset": 22248936,
+          "byte_length": 520,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3481449,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "f84bc69f2393e37ae15511a76709132d8df177b53ffe2477310d5aea1fe80228",
+          "byte_offset": 22249536,
+          "byte_length": 454,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3566690,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2d9fbab0b787139b678c87d8d2d5ebb5e24f0a40bff0a179513de2adcd824dcf",
+          "byte_offset": 22250070,
+          "byte_length": 574,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3573759,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "59af784f6a79f55c2a6fb5afdfe8a8a0540aeb635b3ec90db2336fda020d2d35",
+          "byte_offset": 22250724,
+          "byte_length": 837,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3575002,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0b0c261dde4f102d7df2f5119102d33f4ed0a650fa22ac07af0ec14915b4b17f",
+          "byte_offset": 22251641,
+          "byte_length": 495,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3901890,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "d020e9f4d21b6ab2e887433a192ade0050943c920f9fd9b67b8a98ff5f0095cf",
+          "byte_offset": 22252216,
+          "byte_length": 441,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 3919369,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "daf4997646a9ab9deebce1cf7450ec23fc9ecdad3d2c4cdd44c1cb34c43c4369",
+          "byte_offset": 22252737,
+          "byte_length": 6924,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4023267,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3c51a877b217c36ecd7839ae1b47000e4578ee86b413f33c121b72ff8d07f8eb",
+          "byte_offset": 22259741,
+          "byte_length": 476,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4036075,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c12b04f620aa26e6eb1103eaa04d84f0166c6c5e9d0eebd64b4728fce7040dc8",
+          "byte_offset": 22260297,
+          "byte_length": 1099,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4050256,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "64397c90175e57630cc1a558509815bfae9b09a8957ac5be1bcfa927a05a06b9",
+          "byte_offset": 22261476,
+          "byte_length": 464,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4058953,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "6dd6da4427e0dbb2b47631fc36f6107d52da09faa84d490b44c3433896ca10d7",
+          "byte_offset": 22262020,
+          "byte_length": 532,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4146425,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "ce47ecdca475dd4de6e2b8a5238392fbb9c27028c067552c8c31e6006eb9e0c4",
+          "byte_offset": 22262632,
+          "byte_length": 510,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4421642,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "de07e261326f793e60c85fbf965cd2338a4e9bea93e1b867b29af12dcb3ba99d",
+          "byte_offset": 22263222,
+          "byte_length": 491,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4523224,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a7aba90121ff971acb8c12dcc002dee8dbbe61700c70f726b6ce7dbccc15a852",
+          "byte_offset": 22263793,
+          "byte_length": 7196,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4593928,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "620eba981b6ed678a0ae2fc605b9b9bfda3393a04684ee69f8e66b7589e658c9",
+          "byte_offset": 22271069,
+          "byte_length": 450,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4613848,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "87e18c179c312bcc2d848ba8a54e28dee6abfcb2fad11fb8a5d71305ccc73d12",
+          "byte_offset": 22271599,
+          "byte_length": 641,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4623413,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "07272f86c1b9d9a7150d2dc9e7f06c22f39192e5f78bbb9f355b79d5db00091e",
+          "byte_offset": 22272320,
+          "byte_length": 718,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4823480,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "88bec6434b0942bd2c15b282cc1c56012ab7979ad5d0c748d0c09e840b5b1a83",
+          "byte_offset": 22273118,
+          "byte_length": 501,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4842426,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "63ddc50df8038175c49de92872d003896767b1c897c2bbaaf29ca42081e1f1e9",
+          "byte_offset": 22273699,
+          "byte_length": 503,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4882616,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "730247e73f94f8b289ddecb36e6b6db109ebb1e5bfcb549ee2b3a983446bf53b",
+          "byte_offset": 22274282,
+          "byte_length": 570,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 4995113,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "eff938dab493ae55bd01d53cb035c3021ffc545959f7cce04e32584787304c10",
+          "byte_offset": 22274932,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5054823,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "511ad9bf2745ae11d75ebae38e5668fd7fc31d5c4abf8751e35d96d5782f86c5",
+          "byte_offset": 22275475,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5188191,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "71c9d370765c4e00aaf89d43bdb57cef6d2404aa3121a1f29931778c0e599b46",
+          "byte_offset": 22276043,
+          "byte_length": 610,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5192899,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c1ee627b149845b8825b119ee7f6f7c70875c6435ca1c856d05c295ff3f8b6a8",
+          "byte_offset": 22276733,
+          "byte_length": 463,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5193626,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "361a6d5bd62b6fa34498211d34cebcaf361391818f159e810f3a84ab0bcd982f",
+          "byte_offset": 22277276,
+          "byte_length": 640,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5258582,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "67c817ed0bb8307899f2f290fd551212383c8673a5c35ec585959d127603631d",
+          "byte_offset": 22277996,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5393541,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "9c6e015daa893eb7613aae78e0de9e8670498ea42b0b59b5e22583718e9940d9",
+          "byte_offset": 22278514,
+          "byte_length": 526,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5432578,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "1837c88da4d02e43ae2303e1a19369fec2bb4a4511daaf86dd49336fffed84c8",
+          "byte_offset": 22279120,
+          "byte_length": 488,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5772619,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "a792df2d782702f1deeda9124baeb9aab5da439f6572de5cb2c71973ea5b07fe",
+          "byte_offset": 22279688,
+          "byte_length": 655,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5778919,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3e32af3885a2990f4173edd701ef8f18aae12975541beb9a98bb32c882454b14",
+          "byte_offset": 22280423,
+          "byte_length": 411,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5834461,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "c57dcfd1466d45d507ae302b2618f28b7bed9c7a4d6cd24cb4bf3b960f159474",
+          "byte_offset": 22280914,
+          "byte_length": 478,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5885665,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "dcb33234a699dcfe2c6dfac936a95d8e0563decc01e8ebaf8069fbafb52133ea",
+          "byte_offset": 22281472,
+          "byte_length": 486,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5897521,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "37314433bb5ec995ba0dab9ec8eb398c2303bbe422909cb0a52da8646c118042",
+          "byte_offset": 22282038,
+          "byte_length": 534,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5914275,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "cab71bcb5f6f1066d7930a8a3c9db0d596b133296d6462f22e237be06d9f73ce",
+          "byte_offset": 22282652,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5958913,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "da0f52b8f2fe6845282a82843e8307feefcf840d8e3739463d83b4660a0f8ab4",
+          "byte_offset": 22283171,
+          "byte_length": 787,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 5959889,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "ab94f1b657c3123c351251dcbf6b0689b4b9b25822f928c68253a1bfb495c275",
+          "byte_offset": 22284038,
+          "byte_length": 558,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6110912,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "fdaeaa8886d099dcea01ccd13b4770388a9d52ea0c61d19ffc08809782f1ce8a",
+          "byte_offset": 22284676,
+          "byte_length": 678,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6185737,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "be0d34348ee4b0e96b9e7bcfceabd96baed715d75db734ce55b7cb05c92ea583",
+          "byte_offset": 22285434,
+          "byte_length": 810,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6484449,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "eda6765b31c0e7a449301be35dbff4b0f1ca8156a5aed7082dbb673f2fdfba85",
+          "byte_offset": 22286324,
+          "byte_length": 372,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6592070,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3b7f10dfc0b015ef12955929ce5ce96a00e7d2c8478e3ad790e8862f9b498226",
+          "byte_offset": 22286776,
+          "byte_length": 815,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6846054,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0117bbb37124438ca97857dbf678d6f3963689d6b412e1709659a2decd907a02",
+          "byte_offset": 22287671,
+          "byte_length": 565,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6895156,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "26f46e16ad3d0eedf364689774d46762009954ad9da4dc017777ac0a71003a17",
+          "byte_offset": 22288316,
+          "byte_length": 649,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6908458,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "e9c543635dd23232b9e1fffae5292ecd8af8cee94a63dbf0f05b2f6e8c5c6733",
+          "byte_offset": 22289045,
+          "byte_length": 524,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6909513,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "7a7912f0b3028d2cd2bf82c56da43ed70721b6b3c4bb3871bd021d415de2bd8a",
+          "byte_offset": 22289649,
+          "byte_length": 526,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 6910684,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "14376c1326731c62699fad72d8c0f66f5deb030bdde4951548dddca41fc8791a",
+          "byte_offset": 22290255,
+          "byte_length": 524,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7084967,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bca0d64c57491377f5c8c6327cc3808f45c7ef45df61577c1356bb468237f498",
+          "byte_offset": 22290859,
+          "byte_length": 496,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7095900,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "6241a64ac87bea9b67e7be1e9faf7dc3a5d9673a6ab2fece5dea9fed0bc83135",
+          "byte_offset": 22291435,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7108649,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "858532e602db946df20fc0a784075759ce464752fa8ca69c60c3390afb93ea0e",
+          "byte_offset": 22291954,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7110194,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "e26fa75d5cc4ed30f3db367b6a1696b16c32716d676ee2efb90df048b16a42d3",
+          "byte_offset": 22292414,
+          "byte_length": 657,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7116918,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "44fa474b7c25af9b5af970ec0fa0d5b28f23ae5b547aed9c9c2aa176b6956710",
+          "byte_offset": 22293151,
+          "byte_length": 586,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7345456,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "fd2067f75ab220db962508d5f2f2e67c4ce22c87cdb0bfd024282f758950f4b6",
+          "byte_offset": 22293817,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7363426,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "feca36b73483184ff1f7ba3486648fcb497ed83ceeed33d1fbb3e02f5d480cc9",
+          "byte_offset": 22294277,
+          "byte_length": 615,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7406192,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2385b63f19b4b50995a9e7e203968a7f7643bb7b2a7b154bde59d4c4c67734bd",
+          "byte_offset": 22294972,
+          "byte_length": 566,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7418034,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bfc04507c5aa96bc36e8a016b9f40c499a18bb3b137edc3681d37b63866d87b5",
+          "byte_offset": 22295618,
+          "byte_length": 467,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7435767,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "ec49a78f4add862fca7a2c5a61911fa8fa498d49fbdf27415644deb1742605c2",
+          "byte_offset": 22296165,
+          "byte_length": 516,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7450608,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "bde8eb422c1fbfc136a54d749c5e9f5ec2f8fe7a40531fd617e50681724a5959",
+          "byte_offset": 22296761,
+          "byte_length": 442,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7457460,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0ec00281d9f26fbc131a65612fac83e259bff5a236cf8b6cda2f6b07e1c439c7",
+          "byte_offset": 22297283,
+          "byte_length": 1376,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7471244,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "68fb70380a3f9595355ba494a08b5bd8bb021a51cc3f3dfa60acd386b90fe532",
+          "byte_offset": 22298739,
+          "byte_length": 684,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7670513,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "8c28c7c4fab415d8328ac7ef27fc6bcfcbdda3b1b96e65cba9ca39131e6b964d",
+          "byte_offset": 22299503,
+          "byte_length": 377,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7729856,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2a6683e647233376149820d704674a492b946a4e8bc2c06d98864d3a39f51f61",
+          "byte_offset": 22299960,
+          "byte_length": 443,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7742740,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "b6fdd433368e1e2ce5e30f162f9980ce56ecf8ceff386da6b73df0b91b84e022",
+          "byte_offset": 22300483,
+          "byte_length": 376,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7760688,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "242943052539ed530725d7e3724a716d8875fa8725dcfcca7b82b0e2e62b5217",
+          "byte_offset": 22300939,
+          "byte_length": 5852,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 7945449,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "eea8f16246535a3ad53320ec8a31abb114e08f6f67f5925b151c80c7a9609ea7",
+          "byte_offset": 22306871,
+          "byte_length": 509,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8083348,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "7fadf2410a6526bcbdd9aa8578daca8585292243a6cc651fd85452d832b76fcb",
+          "byte_offset": 22307460,
+          "byte_length": 627,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8142667,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "0ffb035c11424a6d1fa6ca074f055a7d852bd25866351577c6b65a5c40c21d9e",
+          "byte_offset": 22308167,
+          "byte_length": 1052,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8161694,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "39c4e773c02c123bc3243f42a55b1c1272a7bac32b0e62c6cf5321c1f446cdb3",
+          "byte_offset": 22309299,
+          "byte_length": 444,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8168711,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "67e5712467b9200f2f93c5154c547aa528cfd2070914b08d62ad2f914a046ae1",
+          "byte_offset": 22309823,
+          "byte_length": 3861,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8172895,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "13ee4a068bcbe02b0fe34a89fb2eb653210334b35eafd60556e9b6a0cdb92d63",
+          "byte_offset": 22313764,
+          "byte_length": 444,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8374045,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "028ce5a47f1d765602ebdd5c06c622387ac6585f239457ea3e6bc0ed394d11d5",
+          "byte_offset": 22314288,
+          "byte_length": 797,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8403645,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "68e723536cd2bb8aadb74f506839a14ebe7342fb7cd2141b46a7ae99ea48badc",
+          "byte_offset": 22315165,
+          "byte_length": 1513,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8418662,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "6e423b2ae828cb93ba764bb51050938a06c6be61a88745e0d5439795a2aa86a8",
+          "byte_offset": 22316758,
+          "byte_length": 1858,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8715762,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "2bae64c5a12733b26c662f435a3ec1df8f24dc1f98e2650a0820a84e8e733da0",
+          "byte_offset": 22318696,
+          "byte_length": 380,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8749409,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "01f37f6e79885bbc2364da0cc77f5844b5334414c7a1cb65e2a76e3fda3d33d1",
+          "byte_offset": 22319156,
+          "byte_length": 991,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8807383,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "5e5cadd932da98377a02e10c4ffe3553ee8ef17363a39f0b16417032a0ad2ab1",
+          "byte_offset": 22320227,
+          "byte_length": 377,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8845870,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "5184b802bec53c47eb7d10fe406e31b57cf951f5dc149f3951c2a94042863c48",
+          "byte_offset": 22320684,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8970885,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "3ec8718562e6c3692f8bb4e9f2cfe75987f909859cbbc5ed715f3f326a55cc68",
+          "byte_offset": 22321203,
+          "byte_length": 383,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 8987442,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "61a931db7aa2e96e903f8d19fe46e4a33afdbf3d68a767e5f4e6c8860509c3c7",
+          "byte_offset": 22321666,
+          "byte_length": 635,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9538955,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "cae319bed31f537b4f35fda1b54baada3e4c7fd0b4167178cad8199b36127f60",
+          "byte_offset": 22322381,
+          "byte_length": 438,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9546011,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "d6d5279cd842edd46da5987850ae508d6868a4d7b25b69814f9cee551d74fe0b",
+          "byte_offset": 22322899,
+          "byte_length": 1389,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3.c",
+          "source_byte_offset": 9572029,
+          "source_file_sha256": "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
+          "sha256": "764eb8daefadc0e375d43a2b1170b7febc4175715bfeb43f85a0477d632d0685",
+          "byte_offset": 22324368,
+          "byte_length": 621,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "sqlite3/sqlite3ext.h",
+          "source_byte_offset": 0,
+          "source_file_sha256": "48963abfefb41ac329ef9d706acb5eadba952a99a748285c9ded6b5e0942721b",
+          "sha256": "e679bccc283cdaf0b1bbdef57cb1982259f7b590fc848b738f3d84bfe53f580a",
+          "byte_offset": 22325066,
+          "byte_length": 641,
+          "kind": "original_source_header"
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
-      "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "stable_deref_trait",
@@ -19393,7 +21895,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-11",
+  "source_review_date": "2026-12-14",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -24477,6 +26979,54 @@
         "byte_offset": 20588994,
         "byte_length": 1075,
         "sha256": "117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038"
+      }
+    ],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_14": {
+    "refreshed": "2026-12-14",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "c202206c0fb709e48cc96baa406238a42de41823fdca2ae42b7bebed0a3c0eff",
+    "current_lock_sha256": "e3e3488fd5b9e6cb4e7c7757a8b61bbb9fab922ca6b1831ecb8d1ac1154f72cd",
+    "previous_notices_sha256": "e08ae6a862a99abbb2e8b4baf7e256d40fe8b6d32562a4a9010f0268911a54ff",
+    "previous_notices_bytes": 22011532,
+    "current_notices_bytes": 22325708,
+    "new_or_updated_packages": [
+      "libsqlite3-sys:0.41.0",
+      "rusqlite:0.44.0",
+      "sqlite-wasm-rs:0.7.0"
+    ],
+    "removed_or_superseded_packages": [
+      "libsqlite3-sys:0.40.0",
+      "rusqlite:0.43.0",
+      "sqlite-wasm-rs:0.6.3"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "libsqlite3-sys:0.40.0",
+        "filename": "LICENSE",
+        "byte_offset": 957103,
+        "byte_length": 1067,
+        "sha256": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f"
+      },
+      {
+        "package": "rusqlite:0.43.0",
+        "filename": "LICENSE",
+        "byte_offset": 1583671,
+        "byte_length": 1067,
+        "sha256": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f"
+      },
+      {
+        "package": "sqlite-wasm-rs:0.6.3",
+        "filename": "LICENSE",
+        "byte_offset": 1913717,
+        "byte_length": 1061,
+        "sha256": "e1c1975c3474cce31722836f101a40ffaf1cc784e4d2f38ce3e77b9712934e78"
       }
     ],
     "packages_without_selected_notice_files": [],
