@@ -242,7 +242,7 @@ class SyntheticNote:
             raise FixtureError(f"unknown claim_mode: {self.claim_mode!r}")
         if self.claim_mode == "as_of_historical":
             if (
-                self.as_of_sequence is None
+                not isinstance(self.as_of_sequence, int)
                 or isinstance(self.as_of_sequence, bool)
                 or self.as_of_sequence < 1
             ):
@@ -466,6 +466,20 @@ def _index_supersession_claims(
     return {key: tuple(items) for key, items in grouped.items()}
 
 
+def _matches_recorded_text(note: SyntheticNote, event: RoomEvent) -> bool:
+    """Compare the fixture's literal quotation only. Never infer paraphrase accuracy."""
+    revision = event.body.get("artifact_revision")
+    if event.kind != "artifact.recorded" or not isinstance(revision, dict):
+        return False
+    body = revision.get("body")
+    text = body.get("text") if isinstance(body, dict) else None
+    return (
+        isinstance(text, str)
+        and bool(text.strip())
+        and note.claim_text == f"As of sequence {note.as_of_sequence}, {event.event_id} recorded: {text}"
+    )
+
+
 def inspect_notes_against_history(
     notes: Sequence[SyntheticNote],
     saved_view: SavedView,
@@ -486,7 +500,17 @@ def inspect_notes_against_history(
     if len(current_by_id) != len(current_events):
         raise FixtureError("current_events contain duplicate event ids")
 
-    saved_by_id = {ev.event_id: ev for ev in saved_view.parsed_events()}
+    saved_events = saved_view.parsed_events()
+    saved_by_id = {ev.event_id: ev for ev in saved_events}
+    if len(saved_by_id) != len(saved_events):
+        raise FixtureError("saved view contains duplicate event ids")
+    pinned = (
+        sync_check.saved_view_bytes_intact
+        and compute_prefix_sha256(saved_view.raw_events) == saved_view.prefix_sha256
+        and bool(saved_events)
+        and saved_view.saved_at_sequence == saved_events[-1].sequence
+        and all(a.sequence < b.sequence for a, b in zip(saved_events, saved_events[1:]))
+    )
     supersession_by_ref = _index_supersession_claims(current_events)
     withdrawn_ids = tuple(
         ev.event_id for ev in current_events if ev.kind == "artifact.withdrawn"
@@ -524,8 +548,9 @@ def inspect_notes_against_history(
                 if (
                     saved_ev is not None
                     and note.as_of_sequence is not None
-                    and saved_ev.sequence <= note.as_of_sequence
-                    and saved_ev.kind != "artifact.withdrawn"
+                    and pinned
+                    and saved_ev.sequence <= note.as_of_sequence <= saved_view.saved_at_sequence
+                    and _matches_recorded_text(note, saved_ev)
                 ):
                     as_of_status = "accurate_historical_report"
                     guidance = (
@@ -626,7 +651,10 @@ def retrieve_notes(
         if item.lineage_status == "unresolved":
             unresolved_lineage.append(item.note_id)
         if item.claim_mode == "as_of_historical":
-            historical_reports.append(item.note_id)
+            if item.as_of_status == "accurate_historical_report":
+                historical_reports.append(item.note_id)
+            else:
+                flagged_for_review.append(item.note_id)
             continue
         is_withdrawn = item.changed_source_status in ("withdrawn", "withdrawn_upstream")
         if filter_withdrawn_current and is_withdrawn:
@@ -842,7 +870,7 @@ def build_withdrawal_fixture() -> WithdrawalFixture:
         ),
         make_note(
             "note:as-of-history",
-            "As of sequence 2, event:rev-b recorded that reading table moves to Thursdays at 14:00 UTC.",
+            f"As of sequence 2, event:rev-b recorded: {invented_claim}",
             "as_of_historical",
             as_of_sequence=2,
             direct_event_id="event:rev-b",
