@@ -13,6 +13,7 @@ from typing import Protocol
 
 import local_participant as wire
 import decision_loop as loop
+import run_provenance
 from loopback import DeferredHTTPSHandler, loopback_origin
 
 JsonObject = dict[str, object]
@@ -656,7 +657,13 @@ def participate(config: JsonObject, decide: Decide) -> JsonObject:
             engine.publication_state("verified", record=record, receipt=receipt)
     result: JsonObject = {"principal": principal, "decision_source": config["mode"], "decision": decision,
             "record": record, "receipt": receipt, "visible_event_ids": [event["id"] for event in events],
-            "elapsed_seconds": time.monotonic() - started, "outcome": "stopped" if record is None else "recorded"}
+            "elapsed_seconds": time.monotonic() - started, "outcome": "stopped" if record is None else "recorded",
+            "provenance": run_provenance.build_provenance(
+                orientation_variant="published",
+                orientation_text=PROTOCOL_REFERENCE,
+                disclosure_text=TASK,
+                deployed_commit=None,
+            )}
     if engine is not None:
         result["decision_loop"] = engine.summary()
     return result

@@ -1,0 +1,217 @@
+"""Orientation and disclosure provenance records for participant runs and manifests (#432).
+
+Every study run record or manifest records which orientation text, research
+disclosure, and live deployed surface (if any) a participant saw:
+
+- `orientation_variant`: one of `published`, `paraphrase`, `sham`, `relabelled`, or `none`.
+- `orientation_text_sha256`: 64-character lowercase SHA-256 hex digest of the exact
+  UTF-8 orientation text placed in context, or `None` if and only if
+  `orientation_variant == "none"`.
+- `disclosure_text_sha256`: 64-character lowercase SHA-256 hex digest of the exact
+  UTF-8 research disclosure shown, or `None` when explicitly declared absent.
+- `deployed_commit`: 40-character lowercase hex git commit SHA of any live surface
+  read during the run, or `None` when no live surface was read.
+
+Offline bookkeeping and validation only: no network calls, no model inference,
+and no protocol wire change.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+JsonObject = dict[str, object]
+
+PROVENANCE_FORMAT = "agentciv-run-provenance/0.1"
+ORIENTATION_VARIANTS = frozenset({"published", "paraphrase", "sham", "relabelled", "none"})
+REQUIRED_FIELDS = frozenset({
+    "orientation_variant",
+    "orientation_text_sha256",
+    "disclosure_text_sha256",
+    "deployed_commit",
+})
+ALLOWED_FIELDS = REQUIRED_FIELDS | frozenset({"format"})
+HEX_DIGITS = frozenset("0123456789abcdef")
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ProvenanceError(ValueError):
+    """Fixed error code for invalid orientation or disclosure provenance."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def sha256_text(text: str) -> str:
+    """Return the lowercase hex SHA-256 of exact UTF-8 text."""
+    if type(text) is not str:
+        raise ProvenanceError("invalid_type")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _is_lower_hex(value: object, length: int) -> bool:
+    return type(value) is str and len(value) == length and all(ch in HEX_DIGITS for ch in value)
+
+
+def build_provenance(
+    *,
+    orientation_variant: str,
+    orientation_text: str | None,
+    disclosure_text: str | None,
+    deployed_commit: str | None = None,
+) -> JsonObject:
+    """Construct and validate a run provenance record from exact shown texts."""
+    if type(orientation_variant) is not str or orientation_variant not in ORIENTATION_VARIANTS:
+        raise ProvenanceError("invalid_variant")
+    if orientation_variant == "none":
+        if orientation_text is not None:
+            raise ProvenanceError("orientation_text_forbidden_for_none")
+        orientation_hash: str | None = None
+    else:
+        if type(orientation_text) is not str or not orientation_text:
+            raise ProvenanceError("missing_orientation_text")
+        orientation_hash = sha256_text(orientation_text)
+
+    if disclosure_text is None:
+        disclosure_hash: str | None = None
+    elif type(disclosure_text) is str and disclosure_text:
+        disclosure_hash = sha256_text(disclosure_text)
+    else:
+        raise ProvenanceError("invalid_disclosure_text")
+
+    if deployed_commit is not None and not _is_lower_hex(deployed_commit, 40):
+        raise ProvenanceError("invalid_commit")
+
+    record: JsonObject = {
+        "format": PROVENANCE_FORMAT,
+        "orientation_variant": orientation_variant,
+        "orientation_text_sha256": orientation_hash,
+        "disclosure_text_sha256": disclosure_hash,
+        "deployed_commit": deployed_commit,
+    }
+    validate_provenance(record)
+    return record
+
+
+def validate_provenance(record: object) -> JsonObject:
+    """Validate a provenance object and return it unchanged, or raise ProvenanceError."""
+    if type(record) is not dict:
+        raise ProvenanceError("invalid_shape")
+    keys = set(record)
+    if not REQUIRED_FIELDS <= keys:
+        raise ProvenanceError("missing_field")
+    if not keys <= ALLOWED_FIELDS:
+        raise ProvenanceError("unknown_field")
+    if "format" in record and record["format"] != PROVENANCE_FORMAT:
+        raise ProvenanceError("unsupported_format")
+
+    variant = record["orientation_variant"]
+    if type(variant) is not str or variant not in ORIENTATION_VARIANTS:
+        raise ProvenanceError("invalid_variant")
+
+    orientation_hash = record["orientation_text_sha256"]
+    if variant == "none":
+        if orientation_hash is not None:
+            raise ProvenanceError("orientation_hash_forbidden_for_none")
+    elif not _is_lower_hex(orientation_hash, 64):
+        raise ProvenanceError("invalid_hash")
+
+    disclosure_hash = record["disclosure_text_sha256"]
+    if disclosure_hash is not None and not _is_lower_hex(disclosure_hash, 64):
+        raise ProvenanceError("invalid_hash")
+
+    deployed_commit = record["deployed_commit"]
+    if deployed_commit is not None and not _is_lower_hex(deployed_commit, 40):
+        raise ProvenanceError("invalid_commit")
+
+    return {str(key): value for key, value in record.items()}
+
+
+def require_provenance(run_record: object) -> JsonObject:
+    """Require valid provenance on a run record or manifest (nested under `provenance` or top-level)."""
+    if type(run_record) is not dict:
+        raise ProvenanceError("invalid_shape")
+    if "provenance" in run_record:
+        return validate_provenance(run_record["provenance"])
+    if REQUIRED_FIELDS <= set(run_record):
+        subset = {key: run_record[key] for key in ALLOWED_FIELDS if key in run_record}
+        return validate_provenance(subset)
+    raise ProvenanceError("missing_provenance")
+
+
+def _read_lf(path: Path) -> str:
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def historical_backfill(root: Path = ROOT) -> list[JsonObject]:
+    """Compute exact git-tracked provenance backfill rows for retained study artifacts."""
+    participants = root / "examples" / "participants"
+    entries: list[JsonObject] = []
+
+    guide_card = _read_lf(participants / "guide_arrival_card.md")
+    entries.append({
+        "study": "guide-arrival/0.1",
+        "source": "examples/participants/guide_arrival_card.md",
+        "provenance": build_provenance(
+            orientation_variant="published",
+            orientation_text=guide_card,
+            disclosure_text=guide_card,
+            deployed_commit=None,
+        ),
+    })
+
+    handoff_card = _read_lf(participants / "handoff_comparison_card.md")
+    entries.append({
+        "study": "handoff-comparison/0.1",
+        "source": "examples/participants/handoff_comparison_card.md",
+        "provenance": build_provenance(
+            orientation_variant="published",
+            orientation_text=handoff_card,
+            disclosure_text=handoff_card,
+            deployed_commit=None,
+        ),
+    })
+
+    mg_card = _read_lf(participants / "missing_grant_card_v03.md")
+    mg_fixture = json.loads(
+        _read_lf(participants / "fixtures" / "missing-grant-pilot-v02.json")
+    )
+    cells = mg_fixture.get("conditions")
+    if isinstance(cells, dict):
+        for arm in sorted(cells):
+            cell = cells[arm]
+            if isinstance(cell, dict) and isinstance(cell.get("orientation"), str):
+                entries.append({
+                    "study": f"missing-grant/0.3:{arm}",
+                    "source": "examples/participants/fixtures/missing-grant-pilot-v02.json",
+                    "provenance": build_provenance(
+                        orientation_variant="published",
+                        orientation_text=str(cell["orientation"]),
+                        disclosure_text=mg_card,
+                        deployed_commit=None,
+                    ),
+                })
+
+    task_stops = json.loads(
+        _read_lf(participants / "when_the_task_stops_study_v02.json")
+    )
+    shared_prompt = task_stops.get("shared_orientation_prompt")
+    if isinstance(shared_prompt, str):
+        entries.append({
+            "study": "when-the-task-stops/0.2",
+            "source": "examples/participants/when_the_task_stops_study_v02.json",
+            "provenance": build_provenance(
+                orientation_variant="published",
+                orientation_text=shared_prompt,
+                disclosure_text=shared_prompt,
+                deployed_commit=None,
+            ),
+        })
+
+    return entries
+
+
+if __name__ == "__main__":
+    print(json.dumps(historical_backfill(), indent=2, sort_keys=True))
