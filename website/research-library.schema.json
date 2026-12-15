@@ -16,10 +16,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["slug", "source", "title", "question", "summary", "evidence_state", "written", "reviewed"],
+        "required": ["slug", "source", "kind", "title", "question", "summary", "evidence_state", "written", "reviewed"],
         "properties": {
           "slug": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
           "source": {"type": "string", "minLength": 4, "maxLength": 100, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"},
+          "kind": {"type": "string", "enum": ["advocacy", "finding", "method", "dossier"]},
           "title": {"type": "string", "minLength": 1, "maxLength": 160},
           "question": {"type": "string", "minLength": 1, "maxLength": 300},
           "summary": {"type": "string", "minLength": 1, "maxLength": 500},

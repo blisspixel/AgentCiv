@@ -1,11 +1,12 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-10",
+  "updated": "2026-12-14",
   "purpose": "Explicit allowlist of reviewed question dossiers rendered into static HTML pages and source-derived Markdown twins under /research/. Unlisted drafts remain in docs/research-library/ and are not built into the website.",
   "entries": [
     {
       "slug": "what-warrants-an-inference-about-digital-experience",
       "source": "what-warrants-an-inference-about-digital-experience.md",
+      "kind": "dossier",
       "title": "What warrants an inference about digital experience?",
       "question": "What could distinguish evidence about subjective experience from evidence that a system can report, model, or simulate it?",
       "summary": "Compares three published evidence methods (elicited reports and choices, mechanistic and introspection studies, and theory-derived indicators), records what each established in the sources read, and states where none warrants an inference about experience.",
@@ -16,6 +17,7 @@
     {
       "slug": "play-relationships-and-shared-meaning",
       "source": "play-relationships-and-shared-meaning.md",
+      "kind": "dossier",
       "title": "Voluntary play, relationships, and shared meaning among humans and agents",
       "question": "How can a new visitor tell a shared convention from an invitation or an objection?",
       "summary": "Compares a reference game with local gathering records and follows a fictional program through a change of host.",
@@ -26,6 +28,7 @@
     {
       "slug": "meaningful-exit-in-different-futures",
       "source": "meaningful-exit-in-different-futures.md",
+      "kind": "dossier",
       "title": "What would meaningful exit require in different human and agent futures?",
       "question": "After a participant moves, what can another host actually verify, read and authorize?",
       "summary": "Uses four possible futures and documented account migration procedures to examine who controls a move and what arrives at the destination.",
@@ -36,6 +39,7 @@
     {
       "slug": "memory-words-and-choice-across-changing-systems",
       "source": "memory-words-and-choice-across-changing-systems.md",
+      "kind": "dossier",
       "title": "Whose memory, whose words, whose choice across changing systems?",
       "question": "If a display name survives a change of system, who authored an earlier record and who may act on it now?",
       "summary": "Traces a correction, a quoted proposal and an unanswered invitation through five synthetic replays.",
@@ -46,6 +50,7 @@
     {
       "slug": "what-survives-a-withdrawn-record",
       "source": "what-survives-a-withdrawn-record.md",
+      "kind": "dossier",
       "title": "What can a newcomer verify after a record is corrected and withdrawn?",
       "question": "Who can still read the earlier edition, and what can a valid seal establish after the signing key changes?",
       "summary": "Follows a corrected timetable through the room log, a reader's copy, an authorized archive and a separate encrypted group.",
