@@ -24,9 +24,9 @@ openmls = "0.10.0-rc.2"
 openmls_libcrux_crypto = { version = "0.5.0-rc.2", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = "0.7.0-rc.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
-# Direct only to enable prefer-post-quantum: reqwest builds its HTTPS client from
-# rustls::crypto::aws_lc_rs::default_provider(), which then offers X25519MLKEM768 first.
-rustls = { version = "0.23.48", default-features = false, features = ["prefer-post-quantum"] }
+# Test the default provider used by reqwest. Since rustls 0.23.49,
+# rustls::crypto::aws_lc_rs::default_provider() offers X25519MLKEM768 first.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"

@@ -1291,11 +1291,20 @@ fn https_client_sends_the_hybrid_key_share_first() {
     let (content_type, record) = server.join().unwrap();
     assert_eq!(content_type, 22, "first record is not a handshake");
     let groups = client_hello_key_share_groups(&record);
-    // 0x11EC is X25519MLKEM768 (RFC 10024), then a separate X25519 (0x001D) share.
-    assert_eq!(groups, [0x11ec, 0x001d], "{groups:04x?}");
+    // 0x11EC is X25519MLKEM768 (RFC 10024), then P-384 (0x0018) with rustls 0.23.49.
+    assert_eq!(groups, [0x11ec, 0x0018], "{groups:04x?}");
     assert_eq!(
-        rustls::crypto::aws_lc_rs::default_provider().kx_groups[0].name(),
-        rustls::NamedGroup::X25519MLKEM768
+        rustls::crypto::aws_lc_rs::default_provider()
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect::<Vec<_>>(),
+        [
+            rustls::NamedGroup::X25519MLKEM768,
+            rustls::NamedGroup::secp384r1,
+            rustls::NamedGroup::X25519,
+            rustls::NamedGroup::secp256r1,
+        ]
     );
 }
 
