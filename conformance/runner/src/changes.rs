@@ -268,15 +268,15 @@ fn order(ctx: &CollaborationRun<'_>, url: &Url, withdrawn: &Value) -> Result<(),
             if first < second && recorded == "recorded" && removed == "withdrawn" && a == withdrawn && b == withdrawn => {}
         _ => return Err("withdrawn event is not one recorded entry followed by one withdrawn entry, both showing the tombstone".to_owned()),
     }
-    let mut previous = 0;
+    let mut previous: Option<u64> = None;
     for entry in all.iter().filter(|entry| entry["change"] == "recorded") {
         let sequence = entry["event"]["sequence"]
             .as_u64()
             .ok_or("entry sequence missing")?;
-        if sequence <= previous {
+        if previous.is_some_and(|prev| sequence <= prev) {
             return Err("recorded entries do not rise in event sequence".to_owned());
         }
-        previous = sequence;
+        previous = Some(sequence);
     }
     let current = read_history(ctx, ctx.writer.token)?;
     for entry in &all {

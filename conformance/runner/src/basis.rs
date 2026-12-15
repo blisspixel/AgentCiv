@@ -98,6 +98,9 @@ fn checkpoint(
     if response.status() != StatusCode::OK {
         return Err(format!("checkpoint returned {}", response.status()));
     }
+    if !has_no_store(&response) {
+        return Err("checkpoint response is missing Cache-Control: no-store".to_owned());
+    }
     let value = read_json(response, "application/json")?;
     if !value["root_hash_sha256"]
         .as_str()

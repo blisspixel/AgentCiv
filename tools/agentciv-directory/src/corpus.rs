@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -17,6 +17,7 @@ const CORPUS_FORMAT: &str = "agentciv-served-corpus-hash/0.1-draft";
 const CORPUS_DOMAIN: &[u8] = b"agentciv-served-corpus-v1\n";
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 1_024;
+const MAX_WALK_ENTRIES: usize = 4_096;
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 const REQUIRED_FILES: &[&str] = &["index.html", "llms.txt", "robots.txt"];
 
@@ -81,12 +82,13 @@ fn read_regular_bounded(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn collect_corpus_files(
+fn collect_corpus_paths(
     root: &Path,
     current: &Path,
     prefix: &str,
     depth: usize,
-    collected: &mut BTreeMap<String, Vec<u8>>,
+    visited_entries: &mut usize,
+    collected: &mut BTreeMap<String, PathBuf>,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(format!(
@@ -100,6 +102,12 @@ fn collect_corpus_files(
         .map_err(|error| format!("cannot list directory {}: {error}", current.display()))?;
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
+        *visited_entries += 1;
+        if *visited_entries > MAX_WALK_ENTRIES {
+            return Err(format!(
+                "served corpus directory exceeds {MAX_WALK_ENTRIES} total entries"
+            ));
+        }
         let path = entry.path();
         let meta = fs::symlink_metadata(&path)
             .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?;
@@ -119,16 +127,12 @@ fn collect_corpus_files(
             format!("{prefix}/{name}")
         };
         if meta.file_type().is_dir() {
-            collect_corpus_files(root, &path, &rel, depth + 1, collected)?;
+            collect_corpus_paths(root, &path, &rel, depth + 1, visited_entries, collected)?;
         } else if meta.file_type().is_file() && is_served_text_corpus_path(&rel) {
             if collected.len() >= MAX_FILES {
                 return Err(format!("served corpus exceeds {MAX_FILES} text files"));
             }
-            let bytes = read_regular_bounded(&path)?;
-            if std::str::from_utf8(&bytes).is_err() {
-                return Err(format!("served corpus text file is not valid UTF-8: {rel}"));
-            }
-            collected.insert(rel, bytes);
+            collected.insert(rel, path);
         }
     }
     Ok(())
@@ -145,7 +149,8 @@ pub fn compute_corpus_hash(dir: &Path) -> Result<CorpusHashReport, String> {
         ));
     }
     let mut collected = BTreeMap::new();
-    collect_corpus_files(dir, dir, "", 0, &mut collected)?;
+    let mut visited_entries = 0usize;
+    collect_corpus_paths(dir, dir, "", 0, &mut visited_entries, &mut collected)?;
     for required in REQUIRED_FILES {
         if !collected.contains_key(*required) {
             return Err(format!(
@@ -157,7 +162,13 @@ pub fn compute_corpus_hash(dir: &Path) -> Result<CorpusHashReport, String> {
     aggregate.update(CORPUS_DOMAIN);
     let mut files = Vec::with_capacity(collected.len());
     let mut total_bytes = 0usize;
-    for (rel_path, bytes) in collected {
+    for (rel_path, path) in collected {
+        let bytes = read_regular_bounded(&path)?;
+        if std::str::from_utf8(&bytes).is_err() {
+            return Err(format!(
+                "served corpus text file is not valid UTF-8: {rel_path}"
+            ));
+        }
         total_bytes = total_bytes
             .checked_add(bytes.len())
             .ok_or_else(|| "served corpus byte total overflowed".to_owned())?;

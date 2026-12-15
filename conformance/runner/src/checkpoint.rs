@@ -150,13 +150,8 @@ fn check_discovery(world: &Value, discovery: &Url) -> Result<(Url, Vec<String>),
     if checkpoints.get("path").and_then(Value::as_str) != Some("/checkpoint") {
         return Err("checkpoints.path must be /checkpoint".to_owned());
     }
-    let endpoint_str = world
-        .pointer("/endpoints/checkpoint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "descriptor missing endpoints.checkpoint".to_owned())?;
-    let endpoint = Url::parse(endpoint_str)
-        .map_err(|_| "endpoints.checkpoint is not a valid URL".to_owned())?;
-    if endpoint.origin() != discovery.origin() || endpoint.path() != "/checkpoint" {
+    let endpoint = endpoint_url(discovery, world, "checkpoint")?;
+    if endpoint.path() != "/checkpoint" || endpoint.query().is_some() {
         return Err("endpoints.checkpoint must match discovery origin and /checkpoint".to_owned());
     }
     if world
@@ -242,11 +237,7 @@ fn fetch_and_verify_head(
     if !has_no_store(&response) {
         return Err("checkpoint response missing Cache-Control: no-store".to_owned());
     }
-    let text = response
-        .text()
-        .map_err(|_| "checkpoint response body could not be read".to_owned())?;
-    let body: Value = agentciv_archive::parse_unique(&text)
-        .map_err(|_| "checkpoint response is not valid JSON without duplicate keys".to_owned())?;
+    let body = read_json(response, "application/json")?;
     let world_id = body
         .get("world_id")
         .and_then(Value::as_str)
@@ -442,12 +433,7 @@ pub(super) fn run(input: &CheckpointInput<'_>, cases: &mut Vec<Case>) {
             .get(endpoint.clone())
             .send()
             .map_err(|error| format!("unauth request failed: {error}"))?;
-        if unauth.status() != StatusCode::UNAUTHORIZED {
-            return Err(format!(
-                "expected 401 without credential, got {}",
-                unauth.status()
-            ));
-        }
+        check_auth_response(unauth)?;
         let mut bad_query = endpoint.clone();
         bad_query.set_query(Some("from_size=0"));
         let bad_resp = input

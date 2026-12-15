@@ -467,6 +467,53 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
     )
 }
 
+#[cfg(target_os = "macos")]
+fn is_macos_system_root_symlink(path: &Path) -> bool {
+    let expected = match path.to_str() {
+        Some("/var") => Path::new("private/var"),
+        Some("/tmp") => Path::new("private/tmp"),
+        _ => return false,
+    };
+    fs::read_link(path).is_ok_and(|target| target == expected)
+        && fs::metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_system_root_symlink(_path: &Path) -> bool {
+    false
+}
+
+fn ensure_real_dir(path: &Path) -> Result<(), String> {
+    let components: Vec<_> = path.components().collect();
+    let mut current = std::path::PathBuf::new();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component);
+        let is_ancestor = index + 1 < components.len();
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if !(is_ancestor && is_macos_system_root_symlink(&current)) {
+                    return Err(format!(
+                        "refusing symlink or non-directory output path: {}",
+                        current.display()
+                    ));
+                }
+            }
+            Ok(meta) if !meta.file_type().is_dir() => {
+                return Err(format!(
+                    "refusing symlink or non-directory output path: {}",
+                    current.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|err| err.to_string())?;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(())
+}
+
 /// Write only static public assets. Private history, credentials, and models are not read.
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Ok(meta) = fs::symlink_metadata(path)
@@ -527,7 +574,7 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
     )
 }
 
-fn build_with_resources(
+pub(crate) fn build_with_resources(
     directory: &Directory,
     resources_bytes: &[u8],
     research_library_bytes: &[u8],
@@ -542,7 +589,7 @@ fn build_with_resources(
     library_pages::verify_compiled_allowlist(&research_library)?;
     library_pages::check_output_routes(output, &research_library)?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
-    fs::create_dir_all(output).map_err(|error| error.to_string())?;
+    ensure_real_dir(output)?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;
     let html = render(directory);
     let worlds = render_directory(
@@ -672,19 +719,22 @@ fn build_with_resources(
         ("sitemap.xml", sitemap.as_str()),
         ("404.html", include_str!("../../../website/404.html")),
     ] {
-        write_file_atomic(&output.join(name), value.as_bytes())?;
+        let normalized = value.replace("\r\n", "\n");
+        write_file_atomic(&output.join(name), normalized.as_bytes())?;
     }
     write_file_atomic(
         &output.join("preview.png"),
         include_bytes!("../../../website/preview.png"),
     )?;
     if !research_library.entries.is_empty() {
-        fs::create_dir_all(output.join("research")).map_err(|error| error.to_string())?;
+        ensure_real_dir(&output.join("research"))?;
         for entry in &research_library.entries {
             let source = library_pages::compiled_source(&entry.source)?;
             write_file_atomic(
                 &output.join(format!("research/{}.html", entry.slug)),
-                library_pages::render_dossier_html(entry, source, &allowed_sources).as_bytes(),
+                library_pages::render_dossier_html(entry, source, &allowed_sources)
+                    .replace("\r\n", "\n")
+                    .as_bytes(),
             )?;
             write_file_atomic(
                 &output.join(format!("research/{}.md", entry.slug)),
@@ -692,38 +742,47 @@ fn build_with_resources(
                     "{metadata}{}",
                     library_pages::render_dossier_markdown(entry, source, &allowed_sources)
                 )
+                .replace("\r\n", "\n")
                 .as_bytes(),
             )?;
         }
     }
-    fs::create_dir_all(output.join("problems")).map_err(|error| error.to_string())?;
+    ensure_real_dir(&output.join("problems"))?;
     write_file_atomic(
         &output.join("problems/index.html"),
-        problems::render_index().as_bytes(),
+        problems::render_index().replace("\r\n", "\n").as_bytes(),
     )?;
     for doc in problems::ALL {
         write_file_atomic(
             &output.join(format!("problems/{}.html", doc.code)),
-            problems::render_problem(doc).as_bytes(),
+            problems::render_problem(doc)
+                .replace("\r\n", "\n")
+                .as_bytes(),
         )?;
         write_file_atomic(
             &output.join(format!("problems/{}.md", doc.code)),
-            format!("{metadata}{}", problems::render_problem_markdown(doc)).as_bytes(),
+            format!("{metadata}{}", problems::render_problem_markdown(doc))
+                .replace("\r\n", "\n")
+                .as_bytes(),
         )?;
     }
-    fs::create_dir_all(output.join(".well-known")).map_err(|error| error.to_string())?;
+    ensure_real_dir(&output.join(".well-known"))?;
     write_file_atomic(
         &output.join(".well-known/agentciv-services"),
-        include_bytes!("../../../website/agent.json"),
+        include_str!("../../../website/agent.json")
+            .replace("\r\n", "\n")
+            .as_bytes(),
     )?;
     write_file_atomic(
         &output.join(".well-known/api-catalog"),
         api_catalog_json()?.as_bytes(),
     )?;
-    fs::create_dir_all(output.join("schemas/0.1-draft")).map_err(|error| error.to_string())?;
+    ensure_real_dir(&output.join("schemas/0.1-draft"))?;
     write_file_atomic(
         &output.join("schemas/0.1-draft/message.schema.json"),
-        include_bytes!("../../../schemas/message.schema.json"),
+        include_str!("../../../schemas/message.schema.json")
+            .replace("\r\n", "\n")
+            .as_bytes(),
     )?;
     Ok(())
 }
@@ -899,8 +958,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
     checked_prebuilt_config(&source_config)?;
     if let Some(output) = output {
         if command == "package" {
-            package(
+            package::package_with_resources(
                 &directory,
+                &resources_bytes,
+                &research_library_bytes,
                 &service.join("build"),
                 &source_config,
                 Path::new(output),
@@ -1014,5 +1075,13 @@ mod tests {
         let err = build(&directory, &out).unwrap_err();
         assert!(err.contains("symlink"), "{err}");
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep-me");
+
+        // A symlinked ancestor directory under temp must also be refused.
+        let real_dir = temp.path().join("real-dir");
+        fs::create_dir(&real_dir).unwrap();
+        let link_dir = temp.path().join("link-dir");
+        symlink(&real_dir, &link_dir).unwrap();
+        let nested_err = build(&directory, &link_dir.join("nested")).unwrap_err();
+        assert!(nested_err.contains("symlink"), "{nested_err}");
     }
 }

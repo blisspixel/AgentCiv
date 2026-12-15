@@ -49,17 +49,24 @@ pub(crate) fn link_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| Regex::new(r"\[[^\]]+\]\(([^)]+)\)").expect("valid link pattern"))
 }
 
-fn markdown_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
+fn markdown_files(root: &Path) -> CheckResult<(Vec<PathBuf>, Vec<String>)> {
     let mut pending = vec![root.to_path_buf()];
     let mut files = Vec::new();
+    let mut issues = Vec::new();
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
             let file_type = entry.file_type()?;
+            let path = entry.path();
             if file_type.is_symlink() {
+                if path.extension().is_some_and(|extension| extension == "md") {
+                    issues.push(format!(
+                        "{}: symlinked Markdown file is not allowed",
+                        path.display()
+                    ));
+                }
                 continue;
             }
-            let path = entry.path();
             if file_type.is_dir() {
                 // .agents holds disposable notes and is gitignored.
                 if !matches!(
@@ -76,7 +83,8 @@ fn markdown_files(root: &Path) -> CheckResult<Vec<PathBuf>> {
         }
     }
     files.sort();
-    Ok(files)
+    issues.sort();
+    Ok((files, issues))
 }
 
 pub(crate) fn is_external(target: &str) -> bool {
@@ -142,11 +150,10 @@ fn check_markdown_file(canonical_root: &Path, path: &Path) -> CheckResult<Vec<St
 /// Check Markdown links and basic repository style in `root`.
 pub fn check_docs(root: &Path) -> CheckResult<Vec<String>> {
     let canonical_root = root.canonicalize()?;
-    let files = markdown_files(root)?;
-    if files.is_empty() {
+    let (files, mut issues) = markdown_files(root)?;
+    if files.is_empty() && issues.is_empty() {
         return Ok(vec![format!("{}: no Markdown files found", root.display())]);
     }
-    let mut issues = Vec::new();
     for path in files {
         issues.extend(check_markdown_file(&canonical_root, &path)?);
     }
@@ -430,7 +437,13 @@ fn check_submitted_postcards(
         let file_name = entry.file_name();
         match file_name.to_str() {
             Some("README.md") => {}
-            Some(name) if name.ends_with(".json") => postcard_paths.push(path),
+            Some(name)
+                if name.ends_with(".json")
+                    && name.len() > ".json".len()
+                    && !name.chars().any(char::is_uppercase) =>
+            {
+                postcard_paths.push(path)
+            }
             _ => issues.push(format!(
                 "{}: unexpected file in commons/postcards (expected README.md or lowercase .json)",
                 path.display()
@@ -574,6 +587,15 @@ mod tests {
         fs::write(directory.path().join("index.md"), "# Ok\n").unwrap();
         symlink(directory.path(), directory.path().join("loop")).unwrap();
         assert!(check_docs(directory.path()).unwrap().is_empty());
+
+        symlink(
+            directory.path().join("index.md"),
+            directory.path().join("alias.md"),
+        )
+        .unwrap();
+        let issues = check_docs(directory.path()).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("symlinked Markdown file"));
     }
 
     #[test]
@@ -1634,6 +1656,20 @@ mod tests {
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("unexpected file in commons/postcards"));
         fs::remove_file(&uppercase).unwrap();
+
+        let mixed_stem = postcards.join("2026-11-27-MixedCase.json");
+        fs::copy(positives.join("postcard.json"), &mixed_stem).unwrap();
+        let issues = check_schemas(root).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("unexpected file in commons/postcards"));
+        fs::remove_file(&mixed_stem).unwrap();
+
+        let empty_stem = postcards.join(".json");
+        fs::copy(positives.join("postcard.json"), &empty_stem).unwrap();
+        let issues = check_schemas(root).unwrap();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("unexpected file in commons/postcards"));
+        fs::remove_file(&empty_stem).unwrap();
 
         #[cfg(unix)]
         {

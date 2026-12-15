@@ -74,12 +74,12 @@ fn bystander_can_see(visibility: &str) -> Result<bool, String> {
     }
 }
 
-fn stored(
+fn stored_with_receipt(
     ctx: &CollaborationRun<'_>,
     author: Party<'_>,
     other: Party<'_>,
     record: &Value,
-) -> Result<Value, String> {
+) -> Result<(Value, Value), String> {
     let id = record["id"].as_str().unwrap_or_default();
     let receipt = check_receipt(
         post_collaboration(ctx, author.token, record.to_string().as_bytes())?,
@@ -109,7 +109,16 @@ fn stored(
             ctx.visibility
         ));
     }
-    Ok(event)
+    Ok((receipt, event))
+}
+
+fn stored(
+    ctx: &CollaborationRun<'_>,
+    author: Party<'_>,
+    other: Party<'_>,
+    record: &Value,
+) -> Result<Value, String> {
+    stored_with_receipt(ctx, author, other, record).map(|(_, event)| event)
 }
 
 fn expect_status(
@@ -194,7 +203,7 @@ pub(super) fn run(world: &Value, ctx: &CollaborationRun<'_>, submit: &Url, cases
 fn check_recorded(ctx: &CollaborationRun<'_>, peer: Party<'_>) -> Result<Value, String> {
     let id = "submission:conformance-grant-path";
     let record = grant_path_record(ctx, id, vec![peer.principal]);
-    let event = stored(ctx, ctx.writer, peer, &record)?;
+    let (receipt, event) = stored_with_receipt(ctx, ctx.writer, peer, &record)?;
     if event["kind"] != "grant_path.recorded" {
         return Err("grant path was not stored as grant_path.recorded".to_owned());
     }
@@ -208,8 +217,8 @@ fn check_recorded(ctx: &CollaborationRun<'_>, peer: Party<'_>) -> Result<Value, 
         ctx.world_id,
         id,
     )?;
-    if retry["event_id"] != event["id"] {
-        return Err("exact grant_path retry did not return the original event id".to_owned());
+    if retry != receipt {
+        return Err("exact grant_path retry did not return the original receipt".to_owned());
     }
     let mut changed = record.clone();
     changed["activity"] = json!("activity:different");

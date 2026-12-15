@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -80,7 +81,11 @@ def is_canonical_origin(text: str) -> bool:
     port: str | None
     if rest.startswith("["):
         literal, closed, after = rest[1:].partition("]")
-        if not closed or not literal or any(char not in "0123456789abcdef:." for char in literal):
+        if not closed or not literal or "%" in literal or any(char not in "0123456789abcdef:." for char in literal):
+            return False
+        try:
+            ipaddress.IPv6Address(literal)
+        except ValueError:
             return False
         if after and not after.startswith(":"):
             return False
@@ -111,6 +116,8 @@ def is_request_target(text: str) -> bool:
 def split_url(url: str) -> tuple[str, str]:
     """The canonical origin and the request-target as sent. Scheme and host are lowercased and a
     default port dropped; the path and query are kept exactly, percent-encoding included."""
+    if not url.isascii():
+        raise SigningError("invalid_url")
     scheme, separator, rest = url.partition("://")
     scheme = scheme.lower()
     if not separator or scheme not in ("http", "https") or "#" in url:
@@ -119,9 +126,17 @@ def split_url(url: str) -> tuple[str, str]:
     authority, remainder = rest[:cut].lower(), rest[cut:]
     if not authority or "@" in authority:
         raise SigningError("invalid_url")
-    default_port = ":443" if scheme == "https" else ":80"
-    if authority.endswith(default_port):
-        authority = authority[: -len(default_port)]
+    default_port = "443" if scheme == "https" else "80"
+    if authority.startswith("["):
+        literal, closed, after = authority[1:].partition("]")
+        if not closed:
+            raise SigningError("invalid_url")
+        if after == f":{default_port}":
+            authority = f"[{literal}]"
+    else:
+        host_part, colon, port_part = authority.partition(":")
+        if colon and port_part == default_port:
+            authority = host_part
     origin = f"{scheme}://{authority}"
     target = remainder if remainder.startswith("/") else f"/{remainder}"
     if not is_canonical_origin(origin) or target.endswith("?") or not is_request_target(target):
@@ -184,9 +199,15 @@ class RequestKey:
         return {"alg": self.alg, "public_key_b64": base64.b64encode(self.public_key).decode("ascii")}
 
     def _signer(self) -> tuple[Callable[[bytes], bytes], Callable[[bytes, bytes], None], bytes]:
+        if self.alg not in REQUEST_ALGS:
+            raise SigningError("unsupported_algorithm")
+        if len(self.public_key) != PUBLIC_KEY_BYTES[self.alg] or len(self.private_key) != PRIVATE_KEY_BYTES[self.alg]:
+            raise SigningError("invalid_key_file")
         ed25519, mldsa = _crypto()
         if self.alg != ED25519 and (mldsa is None or not ml_dsa_available()):
             raise SigningError("ml_dsa_unavailable")
+        if self.key_id != key_id(self.alg, self.public_key):
+            raise SigningError("key_material_mismatch")
         if self.alg == ED25519:
             ed_key = ed25519.Ed25519PrivateKey.from_private_bytes(self.private_key)
             public = ed_key.public_key()
@@ -259,16 +280,26 @@ def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return document
 
 
+def _reject_constant(token: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {token!r}")
+
+
 def parse_key_file(text: str) -> RequestKey:
     """Parse an `agentciv-archive keygen` key file and check it describes one request key."""
     if len(text.encode("utf-8")) > MAX_KEY_FILE_BYTES:
         raise SigningError("key_file_too_large")
     try:
-        document = json.loads(text, object_pairs_hook=_unique_members)
-    except (json.JSONDecodeError, _DuplicateMember) as error:
+        document = json.loads(
+            text, object_pairs_hook=_unique_members, parse_constant=_reject_constant
+        )
+    except (json.JSONDecodeError, _DuplicateMember, ValueError) as error:
         raise SigningError("invalid_key_file") from error
     names = {"key_file_version", "alg", "key_id", "created_at", "pubkey_b64", "private_key_b64"}
     if not isinstance(document, dict) or set(document) != names or document["key_file_version"] != KEY_FILE_VERSION:
+        raise SigningError("invalid_key_file")
+    if not isinstance(document["created_at"], str) or not document["created_at"].strip():
+        raise SigningError("invalid_key_file")
+    if not isinstance(document["key_id"], str):
         raise SigningError("invalid_key_file")
     alg = document["alg"]
     if alg not in REQUEST_ALGS:
@@ -363,26 +394,48 @@ def sign_request_with_cli(
     Only the standard library is needed. The body is passed through a private temporary file.
     A failure raises `SigningError` with the command's one-line code.
     """
+    key_arg = str(key_file)
+    if key_arg.startswith("-"):
+        key_arg = f".{os.sep}{key_arg}"
     with tempfile.TemporaryDirectory() as directory:
         body_path = Path(directory) / "body"
         body_path.write_bytes(body)
-        argv = [str(archive), "sign-request", str(key_file), "--method", method, "--url", url, "--world", world, "--body", str(body_path)]
+        argv = [str(archive), "sign-request", key_arg, "--method", method, "--url", url, "--world", world, "--body", str(body_path)]
         for flag, value in (("--origin", origin), ("--ts", None if ts is None else str(ts)), ("--nonce", nonce)):
             if value is not None:
                 argv += [flag, value]
         try:
-            completed = subprocess.run(argv, capture_output=True, text=True, timeout=CLI_TIMEOUT_SECONDS, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
+            completed = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="strict",
+                timeout=CLI_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as error:
             raise SigningError("signer_unavailable") from error
     if completed.returncode != 0:
         lines = completed.stderr.strip().splitlines()
         raise SigningError(lines[0] if lines else "signing_failed")
     try:
-        report = json.loads(completed.stdout)
+        report = json.loads(
+            completed.stdout,
+            object_pairs_hook=_unique_members,
+            parse_constant=_reject_constant,
+        )
+        if not isinstance(report, dict):
+            raise TypeError("report is not an object")
         headers = report["headers"]
+        if not isinstance(headers, dict) or set(headers) != set(HEADER_NAMES):
+            raise TypeError("headers must contain exactly the five request-signing headers")
         pairs = [(name, headers[name]) for name in HEADER_NAMES]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
+    except (json.JSONDecodeError, _DuplicateMember, KeyError, TypeError, ValueError) as error:
         raise SigningError("signer_output_invalid") from error
-    if report.get("signed") is not True or not all(isinstance(value, str) for _, value in pairs):
+    if report.get("signed") is not True or not all(
+        isinstance(value, str) and value and "\r" not in value and "\n" not in value
+        for _, value in pairs
+    ):
         raise SigningError("signer_output_invalid")
     return pairs
