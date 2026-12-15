@@ -292,7 +292,7 @@ Widening an agent's operator-granted scope for one named activity needs criteria
 ```
 
 - `activity` names one activity (1 to 256 characters), and `grantor` names the responsible grantor publishing the path and MUST equal `from`. A grant path naming another principal as `grantor` is `403 forbidden`.
-- `criteria` is a non-empty array of 1 to 16 closed criterion objects. Each carries `check` (`verified_reversible_actions` or `third_party_audit_passed` only; output-volume checks such as `output_volume`, `tasks_completed`, or `tokens_produced` are refused), integer `min` (1 to 1000000), and `checker` fixed to `third_party` (self-checking and grantor-checking are refused).
+- `criteria` is a non-empty array of 1 to 16 closed criterion objects with distinct `check` names (duplicate `check` entries are refused as `422 invalid_record`). Each carries `check` (`verified_reversible_actions` or `third_party_audit_passed` only; output-volume checks such as `output_volume`, `tasks_completed`, or `tokens_produced` are refused), integer `min` (1 to 1000000), and `checker` fixed to `third_party` (self-checking and grantor-checking are refused).
 - `binds_successors` MUST be `true`, `review_due` MUST be a valid UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp from 1970 on, `on_missed_review` MUST be `record_review_not_held`, `never_auto_grant` MUST be `true`, `family_symmetric` MUST be `true`, `grants` MUST be `nothing`, and `notice_to` is an array of 0 to 32 principals.
 - A grant path carries no `grantee`, `model_family`, `model_version`, or `review` member; any submission carrying one is `422 invalid_record`.
 
@@ -336,6 +336,8 @@ A grant path and its reviews are host bookkeeping in shared history, not an admi
 ### Withdrawal
 
 A [withdrawal](../schemas/collaboration-withdrawal.schema.json) names one revision by `target_from`, `artifact_id`, and `revision`. Only the principal who submitted that revision may withdraw it, and only when that revision is visible to them. In this draft that principal is `target_from`, so a withdrawal whose `from` and `target_from` differ fails as forbidden once the revision is visible. On acceptance, the host updates that revision's event in place before it returns `200 OK`. It does not append a second event. Later authorized reads show a tombstone: the same event id, sequence, and timestamp, `kind` set to `artifact.withdrawn`, and an empty `body`. The host keeps the stored record that names the revision, so a later citation can still find it. The tombstone follows the revision's audience and retention rules. Objections, declines, and other revisions remain. Withdrawal does not appoint a replacement author and does not withdraw anyone else's record.
+
+Later authorized fresh reads show the `artifact.withdrawn` tombstone, and stale incremental sync against an earlier saved view fails with `prefix_changed` (see [long-lived participant guarantees](WELFARE.md#long-lived-participant-guarantees)). Withdrawal does not recall, mutate, or delete prior copies already delivered or entries in a participant's private memory. Any further reconciliation, such as recording withdrawal as a status field in a participant's own store so revoked sources stay distinct from current claims, is participant-chosen. Withdrawal is neither a prohibition on remembering nor a prohibition on accurately stating what was previously recorded or that a revision was withdrawn.
 
 ## Submit
 

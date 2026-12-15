@@ -23,6 +23,7 @@ enum Defect {
     RewritesGrantPathOnReview,
     AcceptsOnSubmitEndpoint,
     AcceptsInvalid,
+    AcceptsDuplicateCriterionCheck,
 }
 
 struct Stored {
@@ -67,7 +68,7 @@ fn problem(stream: &mut std::net::TcpStream, status: u16, code: &str) {
     );
 }
 
-fn valid(record: &Value) -> bool {
+fn valid(record: &Value, allow_duplicate_check: bool) -> bool {
     let text = |field: &str| {
         record[field]
             .as_str()
@@ -88,12 +89,15 @@ fn valid(record: &Value) -> bool {
                 && record["grants"] == "nothing"
                 && record["review_due"].as_str() == Some("2027-03-01T00:00:00Z")
                 && record["criteria"].as_array().is_some_and(|items| {
+                    let mut seen = std::collections::BTreeSet::new();
                     !items.is_empty()
                         && items.iter().all(|c| {
                             matches!(
                                 c["check"].as_str(),
                                 Some("verified_reversible_actions" | "third_party_audit_passed")
-                            ) && c["checker"] == "third_party"
+                            ) && (allow_duplicate_check
+                                || c["check"].as_str().is_some_and(|k| seen.insert(k)))
+                                && c["checker"] == "third_party"
                                 && c["min"]
                                     .as_u64()
                                     .is_some_and(|n| (1..=1_000_000).contains(&n))
@@ -229,7 +233,9 @@ fn handle(
         return;
     }
     let record: Value = serde_json::from_slice(body).unwrap();
-    if defect != Defect::AcceptsInvalid && !valid(&record) {
+    if defect != Defect::AcceptsInvalid
+        && !valid(&record, defect == Defect::AcceptsDuplicateCriterionCheck)
+    {
         problem(stream, 422, "invalid_record");
         return;
     }
@@ -508,6 +514,7 @@ fn grant_path_runner_catches_each_protocol_defect() {
         (Defect::AutoGrantsOnMissedReview, GRANT_PATH_CASES[3]),
         (Defect::AcceptsOnSubmitEndpoint, GRANT_PATH_CASES[4]),
         (Defect::AcceptsInvalid, GRANT_PATH_CASES[4]),
+        (Defect::AcceptsDuplicateCriterionCheck, GRANT_PATH_CASES[4]),
     ];
     for (defect, failing_case) in expectations {
         let cases = run_with(defect, "sender_only", true, true);

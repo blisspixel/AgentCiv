@@ -30,7 +30,6 @@ mod grant_event;
 pub(crate) use grant_event::emergency_review_state;
 pub(crate) use grant_event::grant_event_party;
 mod grant_path;
-#[cfg(test)]
 pub(crate) use grant_path::criteria_sha256 as grant_path_criteria_sha256;
 pub(crate) use grant_path::grant_path_party;
 mod nonces;

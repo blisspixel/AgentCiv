@@ -397,6 +397,16 @@ async fn grant_path_records_are_validated_and_stay_off_the_message_endpoint() {
         assert_eq!(st, 422);
         assert_eq!(body["code"], "invalid_record");
 
+        // Duplicate criterion check names (e.g. conflicting minimums for the same check) are refused.
+        let mut dup_check = grant_path_record("submission:gp-dup-check", "operator:alice", vec![]);
+        dup_check["criteria"] = json!([
+            {"check": "verified_reversible_actions", "min": 1, "checker": "third_party"},
+            {"check": "verified_reversible_actions", "min": 20, "checker": "third_party"}
+        ]);
+        let (st, body) = post(&base, GRANTOR, &dup_check);
+        assert_eq!(st, 422);
+        assert_eq!(body["code"], "invalid_record");
+
         // Missing or wrong-kind target on grant_path_review is 422 unknown_target.
         let missing = grant_path_review_record(
             "submission:gp-missing",

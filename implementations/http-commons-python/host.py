@@ -2484,6 +2484,7 @@ def grant_path_criteria_sha256(criteria: object) -> str | None:
     """Deterministic SHA-256 over canonical compact sorted-key ASCII JSON of `criteria`."""
     if not isinstance(criteria, list) or not 1 <= len(criteria) <= 16:
         return None
+    seen_checks: set[str] = set()
     canonical: list[JsonObject] = []
     for item in criteria:
         if not isinstance(item, dict) or set(item) != {"check", "min", "checker"}:
@@ -2493,7 +2494,11 @@ def grant_path_criteria_sha256(criteria: object) -> str | None:
         minimum = _exact_criteria_min(item.get("min"))
         if check not in GRANT_PATH_CHECKS or checker != "third_party" or minimum is None:
             return None
-        canonical.append({"check": str(check), "checker": "third_party", "min": minimum})
+        check_name = str(check)
+        if check_name in seen_checks:
+            return None
+        seen_checks.add(check_name)
+        canonical.append({"check": check_name, "checker": "third_party", "min": minimum})
     raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     return hashlib.sha256(raw).hexdigest()
 

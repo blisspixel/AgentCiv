@@ -443,7 +443,7 @@ fn check_invalid(
         "not_yet",
     );
 
-    let mutations: [(&Value, &str, Value); 11] = [
+    let mutations: [(&Value, &str, Value); 12] = [
         (
             &base,
             "criteria",
@@ -453,6 +453,14 @@ fn check_invalid(
             &base,
             "criteria",
             json!([{"check": "verified_reversible_actions", "min": 20, "checker": "subject"}]),
+        ),
+        (
+            &base,
+            "criteria",
+            json!([
+                {"check": "verified_reversible_actions", "min": 20, "checker": "third_party"},
+                {"check": "verified_reversible_actions", "min": 30, "checker": "third_party"}
+            ]),
         ),
         (&base, "binds_successors", json!(false)),
         (&base, "never_auto_grant", json!(false)),

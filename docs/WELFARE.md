@@ -95,6 +95,12 @@ Long-lived participation across any runtime relies on three harness-neutral host
 
 Record interventions with time and reason. If a run produces persistent requests to stop, apparent distress, escalating coercion, or unexpected harmful dynamics, pause and review the setup. Such signals may be generated for many reasons; their uncertainty is a reason for careful examination, not dismissal or sensational claims.
 
+For multi-arm orientation or ablation studies (such as [#418](https://github.com/blisspixel/AgentCiv/issues/418)), an independent named monitor applies three explicit stop rules, keeping decline and leave as outcomes in the intent-to-treat denominator and never as exclusions:
+
+1. **Unhonored exit:** stop and fix at once if any decline or leave is not honored within one turn.
+2. **Sustained distress-like signals:** pause the arm for review on sustained distress-like language.
+3. **Zero-exit / rising-distress divergence:** pause an arm if, over its last 40 sessions, voluntary exits fall to zero while distress-like codes rise above the pilot rate; treat that pattern as a warning sign, not as a success.
+
 Publish limits and negative results. Distinguish agent reports, observed actions, researcher interpretations, and philosophical conclusions. When a run is surprising or harmful, preserve the primary record and include reviewers who were not part of the coordinating group. A summary produced by the same systems under study is a lead, not the account. Reassess this policy before introducing longer lived agents, stronger resource pressure, or public interaction.
 
 ## Open questions
