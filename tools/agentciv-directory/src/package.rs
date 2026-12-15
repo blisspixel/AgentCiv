@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use crate::{Directory, build};
+use crate::{Directory, build_with_resources};
 
 // Deliberately exact: configuration changes need explicit review here as well as
 // in the source service configuration. Unknown bindings cannot silently pass.
@@ -50,6 +50,11 @@ pub fn checked_prebuilt_config(source: &str) -> Result<String, String> {
 }
 
 fn bounded_worker_file(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|_| "prebuilt Worker file could not be read".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err("prebuilt Worker file must be a regular non-symlink file".to_owned());
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|_| "prebuilt Worker file could not be read")?
@@ -73,7 +78,30 @@ pub fn package(
     source_config: &str,
     output: &Path,
 ) -> Result<(), String> {
+    package_with_resources(
+        directory,
+        include_bytes!("../../../website/resources.json"),
+        include_bytes!("../../../website/research-library.json"),
+        worker_directory,
+        source_config,
+        output,
+    )
+}
+
+pub(crate) fn package_with_resources(
+    directory: &Directory,
+    resources_bytes: &[u8],
+    research_library_bytes: &[u8],
+    worker_directory: &Path,
+    source_config: &str,
+    output: &Path,
+) -> Result<(), String> {
     let config = checked_prebuilt_config(source_config)?;
+    let worker_meta = fs::symlink_metadata(worker_directory)
+        .map_err(|_| "prebuilt Worker directory could not be inspected".to_owned())?;
+    if worker_meta.file_type().is_symlink() || !worker_meta.file_type().is_dir() {
+        return Err("prebuilt Worker directory must be a real non-symlink directory".to_owned());
+    }
     let javascript = bounded_worker_file(&worker_directory.join("index.js"), MAX_WORKER_BYTES)?;
     let wasm = bounded_worker_file(&worker_directory.join("index_bg.wasm"), MAX_WORKER_BYTES)?;
     if std::str::from_utf8(&javascript).is_err()
@@ -89,7 +117,12 @@ pub fn package(
     let service = output.join("services/bulletin");
     fs::create_dir_all(service.join("build"))
         .map_err(|_| "package directory could not be created")?;
-    build(directory, &output.join("website/dist"))?;
+    build_with_resources(
+        directory,
+        resources_bytes,
+        research_library_bytes,
+        &output.join("website/dist"),
+    )?;
     for (path, bytes) in [
         (service.join("wrangler.toml"), config.as_bytes()),
         (service.join("build/index.js"), javascript.as_slice()),

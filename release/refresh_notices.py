@@ -50,6 +50,7 @@ from typing import Any
 
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 20_000
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 INVENTORY = "release/NOTICE_INVENTORY.json"
@@ -159,24 +160,55 @@ class Changes:
         return bool(self.added or self.removed or self.compiler or self.cbom or self.windows_changed)
 
 
+def _loads_unique(text: str) -> Any:
+    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise RefreshError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    return json.loads(text, object_pairs_hook=reject_duplicates)
+
+
+def _validate_archive_relative(name: str, version: str, relative: str) -> None:
+    if not relative or relative.startswith("/") or "\\" in relative or "\x00" in relative:
+        raise RefreshError(f"{name} {version}: unsafe archive member path: {relative!r}")
+    parts = relative.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise RefreshError(f"{name} {version}: unsafe archive member path: {relative!r}")
+
+
 def archive_members(name: str, version: str, raw: bytes) -> dict[str, bytes]:
     prefix = f"{name}-{version}/"
     members: dict[str, bytes] = {}
     total_bytes = 0
+    member_count = 0
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
-        for member in tar.getmembers():
-            if member.isfile() and member.name.startswith(prefix):
-                if member.size > MAX_MEMBER_BYTES:
+        for member in tar:
+            member_count += 1
+            if member_count > MAX_ARCHIVE_MEMBERS:
+                raise RefreshError(f"{name} {version}: archive exceeds member count limit")
+            if not member.name.startswith(prefix):
+                continue
+            relative = member.name[len(prefix):]
+            if not member.isfile():
+                continue
+            _validate_archive_relative(name, version, relative)
+            if relative in members:
+                raise RefreshError(f"{name} {version}: duplicate archive member: {relative}")
+            if member.size < 0 or member.size > MAX_MEMBER_BYTES:
+                raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
+            extracted = tar.extractfile(member)
+            if extracted is not None:
+                data = extracted.read(MAX_MEMBER_BYTES + 1)
+                if len(data) > MAX_MEMBER_BYTES:
                     raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
-                extracted = tar.extractfile(member)
-                if extracted is not None:
-                    data = extracted.read(MAX_MEMBER_BYTES + 1)
-                    if len(data) > MAX_MEMBER_BYTES:
-                        raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
-                    total_bytes += len(data)
-                    if total_bytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-                        raise RefreshError(f"{name} {version}: uncompressed archive exceeds size limit")
-                    members[member.name[len(prefix):]] = data
+                total_bytes += len(data)
+                if total_bytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    raise RefreshError(f"{name} {version}: uncompressed archive exceeds size limit")
+                members[relative] = data
     if "Cargo.toml" not in members:
         raise RefreshError(f"{name} {version}: archive has no Cargo.toml")
     return members
@@ -347,12 +379,18 @@ def refresh_compiler(inventory: Json, aggregate: Aggregate, rustc: Json, sysroot
         return None
     previous = metadata.get("version_line")
     recorded = {notice["filename"]: notice for notice in compiler["source_notices"]}
-    found = sorted({
-        path.relative_to(sysroot).as_posix()
-        for pattern in COMPILER_NOTICE_GLOBS
-        for path in sysroot.glob(pattern)
-        if path.is_file()
-    })
+    resolved_sysroot = sysroot.resolve()
+    found_set: set[str] = set()
+    for pattern in COMPILER_NOTICE_GLOBS:
+        for path in sysroot.glob(pattern):
+            if path.is_symlink():
+                raise RefreshError(f"installed toolchain notice path is a symlink: {path}")
+            if not path.is_file():
+                continue
+            if not path.resolve().is_relative_to(resolved_sysroot):
+                raise RefreshError(f"installed toolchain notice escapes sysroot: {path}")
+            found_set.add(path.relative_to(sysroot).as_posix())
+    found = sorted(found_set)
     kept: list[Json] = [notice for name, notice in recorded.items() if not name.startswith("share/doc/")]
     missing = sorted(name for name in recorded if name.startswith("share/doc/") and name not in found)
     if missing:
@@ -376,17 +414,22 @@ def refresh_compiler(inventory: Json, aggregate: Aggregate, rustc: Json, sysroot
 
 def refresh_cbom(cbom_text: str, lock: set[Package]) -> tuple[str, list[str]]:
     """Move each CBOM library whose version left the lock to the one new locked version."""
-    cbom = json.loads(cbom_text)
-    listed = {(c["name"], c["version"]) for c in cbom.get("components", []) if c.get("type") == "library"}
+    cbom = _loads_unique(cbom_text)
+    listed_list = [(c["name"], c["version"]) for c in cbom.get("components", []) if c.get("type") == "library"]
+    listed = set(listed_list)
+    if len(listed) != len(listed_list):
+        raise RefreshError(f"{CBOM}: duplicate library component entries before refresh")
     moves: list[str] = []
+    claimed: set[Package] = set(listed)
     text = cbom_text
     for name, version in sorted(listed):
         if (name, version) in lock:
             continue
-        candidates = sorted(v for n, v in lock if n == name and (n, v) not in listed)
+        candidates = sorted(v for n, v in lock if n == name and (n, v) not in claimed)
         if len(candidates) != 1:
             raise RefreshError(f"{CBOM}: library {name} {version} left the lock; choose among {candidates or 'no versions'} by hand")
         new = candidates[0]
+        claimed.add((name, new))
         text = text.replace(f"pkg:cargo/{name}@{version}\"", f"pkg:cargo/{name}@{new}\"")
         text = text.replace(f"({name} {version})", f"({name} {new})")
         text = text.replace(
@@ -394,8 +437,11 @@ def refresh_cbom(cbom_text: str, lock: set[Package]) -> tuple[str, list[str]]:
             f"\"name\": \"{name}\",\n      \"version\": \"{new}\"",
         )
         moves.append(f"{name}:{version} -> {name}:{new}")
-    after = json.loads(text)
-    still = {(c["name"], c["version"]) for c in after.get("components", []) if c.get("type") == "library"} - lock
+    after = _loads_unique(text)
+    after_list = [(c["name"], c["version"]) for c in after.get("components", []) if c.get("type") == "library"]
+    if len(set(after_list)) != len(after_list):
+        raise RefreshError(f"{CBOM}: rewrite produced duplicate library components")
+    still = set(after_list) - lock
     if still:
         raise RefreshError(f"{CBOM}: could not rewrite library versions {sorted(still)}")
     return text, moves
@@ -550,13 +596,38 @@ def refresh(
 
 def registry_reader(root: Path) -> Callable[[str, str], bytes]:
     fetched = False
+    expected_checksums: dict[Package, str] = {}
+    lock_file = root / "Cargo.lock"
+    if lock_file.is_file() and not lock_file.is_symlink():
+        try:
+            expected_checksums = lock_packages(lock_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            expected_checksums = {}
 
     def read(name: str, version: str) -> bytes:
         nonlocal fetched
+        if "/" in name or "\\" in name or "/" in version or "\\" in version:
+            raise RefreshError(f"{name} {version}: invalid package name or version")
+        crate_name = f"{name}-{version}.crate"
+        expected = expected_checksums.get((name, version))
         for attempt in range(2):
             home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-            for path in sorted(home.glob(f"registry/cache/*/{name}-{version}.crate")):
-                return path.read_bytes()
+            cache_root = home / "registry" / "cache"
+            fallback: bytes | None = None
+            if cache_root.is_dir() and not cache_root.is_symlink():
+                for entry in sorted(cache_root.iterdir()):
+                    if entry.is_symlink() or not entry.is_dir():
+                        continue
+                    candidate = entry / crate_name
+                    if candidate.is_symlink() or not candidate.is_file():
+                        continue
+                    data = candidate.read_bytes()
+                    if expected and sha256(data) == expected:
+                        return data
+                    if fallback is None:
+                        fallback = data
+            if fallback is not None:
+                return fallback
             if attempt == 0 and not fetched:
                 subprocess.run(["cargo", "fetch", "--locked"], cwd=root, check=True)
                 fetched = True

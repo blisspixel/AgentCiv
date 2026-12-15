@@ -181,9 +181,13 @@ where
     let mut state = MlsRelayState::new(store);
     if let Some(key_path) = &parsed.checkpoint_signing_key {
         match load_checkpoint_signing_key(key_path) {
-            Ok(Some(key)) => {
-                state = state.with_checkpoint_signing_key(key, Vec::new());
-            }
+            Ok(Some(key)) => match state.try_with_checkpoint_signing_key(key, Vec::new()) {
+                Ok(next_state) => state = next_state,
+                Err(error) => {
+                    eprintln!("invalid checkpoint signing key: {error}");
+                    return ExitCode::FAILURE;
+                }
+            },
             Ok(None) => {}
             Err(error) => {
                 eprintln!("{error}");
@@ -238,11 +242,25 @@ async fn serve_mls_relay(
     println!("{readiness}");
     let _ = std::io::stdout().flush();
 
+    let _ = state.prune_now().await;
+    let prune_state = state.clone();
+    let prune_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let _ = prune_state.prune_now().await;
+        }
+    });
+
     let listener = BoundedListener::new(listener, DEFAULT_LIMITS);
-    axum::serve(listener, mls_relay_http::router(state))
+    let result = axum::serve(listener, mls_relay_http::router(state))
         .with_graceful_shutdown(std::future::pending::<()>())
         .await
-        .map_err(|error| format!("mls-relay server error: {error}"))
+        .map_err(|error| format!("mls-relay server error: {error}"));
+    prune_task.abort();
+    result
 }
 
 fn main() -> ExitCode {

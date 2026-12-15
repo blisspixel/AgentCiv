@@ -152,10 +152,16 @@ fn site_files(root: &Path, issues: &mut Vec<String>) -> CheckResult<Vec<PathBuf>
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
             let file_type = entry.file_type()?;
+            let path = entry.path();
             if file_type.is_symlink() {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                issues.push(format!("{rel}: symlinks are not allowed in site sources"));
                 continue;
             }
-            let path = entry.path();
             if file_type.is_dir() {
                 let skipped = entry
                     .file_name()
@@ -174,10 +180,26 @@ fn site_files(root: &Path, issues: &mut Vec<String>) -> CheckResult<Vec<PathBuf>
 }
 
 fn normalize_for_reference_scan(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let decoded = lower
-        .replace("%2f", "/")
-        .replace("%2e", ".")
+    let bytes = raw.as_bytes();
+    let mut decoded_bytes = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            decoded_bytes.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        decoded_bytes.push(bytes[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8_lossy(&decoded_bytes)
+        .to_ascii_lowercase()
         .replace('\\', "/");
     let mut collapsed = String::with_capacity(decoded.len());
     let mut prev_slash = false;
@@ -191,6 +213,9 @@ fn normalize_for_reference_scan(raw: &str) -> String {
             collapsed.push(ch);
             prev_slash = false;
         }
+    }
+    while collapsed.contains("/./") {
+        collapsed = collapsed.replace("/./", "/");
     }
     collapsed
 }
@@ -225,14 +250,14 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
 
     let mut names = Vec::new();
     for path in &all_library_files {
-        if path.parent() == Some(library.as_path())
-            && path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            && let Some(name) = path.file_name().and_then(|name| name.to_str())
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && let Ok(rel) = path.strip_prefix(&library)
         {
-            names.push(name.to_owned());
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            names.push(rel_str);
         }
     }
     names.sort();
@@ -245,9 +270,12 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
         .filter(|name| !name.eq_ignore_ascii_case(INDEX))
     {
         match rows.get(name).map(Vec::as_slice) {
-            None => issues.push(format!(
-                "{LIBRARY}/{name}: not listed in a {LIBRARY}/{INDEX} table row"
-            )),
+            None => {
+                issues.push(format!(
+                    "{LIBRARY}/{name}: not listed in a {LIBRARY}/{INDEX} table row"
+                ));
+                unpublished.push(name.as_str());
+            }
             Some([status]) => {
                 if *status == PUBLISHED {
                     published.push(name.as_str());
@@ -255,29 +283,38 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
                     unpublished.push(name.as_str());
                 }
             }
-            Some(_) => issues.push(format!(
-                "{LIBRARY}/{name}: its index row needs exactly one status of \
-                 `draft-unreviewed`, `reviewed`, or `published`"
-            )),
+            Some(_) => {
+                issues.push(format!(
+                    "{LIBRARY}/{name}: its index row needs exactly one status of \
+                     `draft-unreviewed`, `reviewed`, or `published`"
+                ));
+                unpublished.push(name.as_str());
+            }
         }
     }
 
-    // Validate website/research-library.json allowlist when present.
+    // Validate website/research-library.json allowlist (must exist as a real regular file).
     let allowlist_path = root.join(ALLOWLIST);
-    if allowlist_path.is_file() {
-        match agentciv_directory::parse_research_library(&fs::read(&allowlist_path)?) {
-            Ok(catalog) => {
-                for entry in &catalog.entries {
-                    if !published.contains(&entry.source.as_str()) {
-                        issues.push(format!(
-                            "{ALLOWLIST}: allowlists `{}` which is not marked `published` in {LIBRARY}/{INDEX}",
-                            entry.source
-                        ));
+    match fs::symlink_metadata(&allowlist_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_research_library(&fs::read(&allowlist_path)?) {
+                Ok(catalog) => {
+                    for entry in &catalog.entries {
+                        if !published.contains(&entry.source.as_str()) {
+                            issues.push(format!(
+                                "{ALLOWLIST}: allowlists `{}` which is not marked `published` in {LIBRARY}/{INDEX}",
+                                entry.source
+                            ));
+                        }
                     }
                 }
+                Err(error) => issues.push(format!("{ALLOWLIST}: {error}")),
             }
-            Err(error) => issues.push(format!("{ALLOWLIST}: {error}")),
         }
+        Ok(_) => issues.push(format!(
+            "{ALLOWLIST}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{ALLOWLIST}: missing research library allowlist")),
     }
 
     for path in site_files(root, &mut issues)? {
@@ -316,6 +353,11 @@ mod tests {
         fs::create_dir_all(directory.path().join("website/pages")).unwrap();
         fs::create_dir_all(directory.path().join("tools/agentciv-directory/src")).unwrap();
         fs::create_dir_all(directory.path().join("services/bulletin/src")).unwrap();
+        fs::write(
+            directory.path().join(ALLOWLIST),
+            r#"{"schema_version":1,"updated":"2026-12-08","purpose":"Test allowlist.","entries":[]}"#,
+        )
+        .unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
         if let Some(index) = index {
             fs::write(library.join(INDEX), index).unwrap();
@@ -405,11 +447,32 @@ mod tests {
         .unwrap();
         let sub = directory.path().join(LIBRARY).join("nested");
         fs::create_dir(&sub).unwrap();
-        fs::write(sub.join("RAW.MD"), format!("{WITHHELD_MARKER} hidden\n")).unwrap();
+        fs::write(sub.join("RAW.TXT"), format!("{WITHHELD_MARKER} hidden\n")).unwrap();
         let found = issues(&directory);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found.iter().any(|i| i.contains("notes.txt")));
-        assert!(found.iter().any(|i| i.contains("nested/RAW.MD")));
+        assert!(found.iter().any(|i| i.contains("nested/RAW.TXT")));
+    }
+
+    #[test]
+    fn missing_allowlist_and_percent_encoded_or_nested_drafts_fail_closed() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::remove_file(directory.path().join(ALLOWLIST)).unwrap();
+        let found = issues(&directory);
+        assert!(
+            found
+                .iter()
+                .any(|i| i.contains("missing research library allowlist"))
+        );
+
+        let directory2 = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory2.path().join("website/pages/research.html"),
+            "docs/research-library/./%6ceaving.md",
+        )
+        .unwrap();
+        let found2 = issues(&directory2);
+        assert!(found2.iter().any(|i| i.contains("references unpublished")));
     }
 
     #[test]

@@ -91,6 +91,10 @@ class OriginValidationTests(unittest.TestCase):
             "http://127.0.0.1:8788?foo=bar",
             "http://127.0.0.1:8788#frag",
             "http://127.0.0.1:0",
+            "http://127.0.0.1:",
+            "http://[::1]:",
+            "http://127.0.0.1:080",
+            "http://127.0.0.1:99999",
             "http://127.0.0.1:8788\n",
             "http://127.0.0.1:8788|extra",
             "http://\u00e9:8788",
@@ -154,6 +158,23 @@ class MerkleVerificationTests(unittest.TestCase):
     def test_leaf_hash_requires_32_byte_digest(self) -> None:
         with self.assertRaises(ValueError):
             smoke_client.ciphertext_leaf_hash(b"short")
+        valid = b"\x00" * 32
+        self.assertFalse(smoke_client.verify_consistency_proof(1, 2, b"short", valid, [valid]))
+        self.assertFalse(smoke_client.verify_consistency_proof(1, 2, valid, b"short", [valid]))
+        self.assertFalse(smoke_client.verify_consistency_proof(1, 2, valid, valid, [b"short"]))
+        with self.assertRaises(ValueError):
+            smoke_client.merkle_root_hash([b"short"])
+        for bad_timeout in (0, -1.0, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError):
+                smoke_client.http_json_request("http://127.0.0.1:8788", "GET", "/mls/v1/info", timeout=bad_timeout)
+        with self.assertRaises(smoke_client.SmokeClientError):
+            smoke_client._read_bounded_json(io.BytesIO(b'{"a":1,"a":2}'))
+        with self.assertRaises(smoke_client.SmokeClientError):
+            smoke_client._read_bounded_json(io.BytesIO(b'{"a":NaN}'))
+        with self.assertRaises(smoke_client.SmokeClientError):
+            smoke_client._decode_hex_32("A" * 64, "upper")
+        with self.assertRaises(smoke_client.SmokeClientError):
+            smoke_client._decode_hex_32("00 " * 32, "spaces")
 
 
 class TransportSecurityTests(unittest.TestCase):

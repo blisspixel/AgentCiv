@@ -654,21 +654,30 @@ func TestWave4SecurityHardening(t *testing.T) {
 		t.Fatalf("expected cloned Transport with nil Proxy")
 	}
 
-	// 2. Dangling empty port rejected and uppercase LOCALHOST normalized.
-	if _, _, err := validateOrigin("http://127.0.0.1:"); err == nil {
-		t.Fatalf("expected error for dangling empty port")
+	// 2. Dangling empty port, out-of-range/leading-zero ports, IPv6 zone rejected; uppercase LOCALHOST normalized.
+	for _, bad := range []string{
+		"http://127.0.0.1:",
+		"http://127.0.0.1:0",
+		"http://127.0.0.1:080",
+		"http://127.0.0.1:99999",
+		"http://[::1%25lo0]:8787",
+	} {
+		if _, _, err := validateOrigin(bad); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
 	}
 	norm, _, err := validateOrigin("http://LOCALHOST:8787/")
 	if err != nil || norm != "http://localhost:8787" {
 		t.Fatalf("expected normalized http://localhost:8787, got %q (err=%v)", norm, err)
 	}
 
-	// 3. Strict JSON rejects duplicate keys, top-level null, non-lowercase keys, invalid UTF-8.
+	// 3. Strict JSON rejects duplicate keys, top-level null, nested non-lowercase keys, invalid UTF-8.
 	var dst map[string]any
 	for _, bad := range [][]byte{
 		[]byte(`null`),
 		[]byte(`{"a":1,"a":2}`),
 		[]byte(`{"CODE":"ok"}`),
+		[]byte(`{"outer":{"Inner":1}}`),
 		[]byte{0xff, 0xfe},
 		[]byte(`{"a":1} {"b":2}`),
 	} {
@@ -697,8 +706,17 @@ func TestWave4SecurityHardening(t *testing.T) {
 	if err := checkMediaType(http.Header{"Content-Type": []string{"application/json-evil"}}, "application/json"); err == nil {
 		t.Fatalf("expected media type mismatch for application/json-evil")
 	}
+	if err := checkMediaType(http.Header{"Content-Type": []string{"application/json", "text/plain"}}, "application/json"); err == nil {
+		t.Fatalf("expected error for duplicate Content-Type headers")
+	}
+	if err := checkMediaType(http.Header{"Content-Type": []string{"text/plain; token=" + secret}}, "application/json", secret); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("expected secret redacted from Content-Type error, got: %v", err)
+	}
 	if !hasNoStoreCacheControl(http.Header{"Cache-Control": []string{"private, NO-STORE"}}) {
 		t.Fatalf("expected no-store detected in multi-directive Cache-Control")
+	}
+	if hasNoStoreCacheControl(http.Header{"Cache-Control": []string{`ext="a, no-store"`}}) {
+		t.Fatalf("quoted no-store must not pass Cache-Control check")
 	}
 	if _, found := hasForbiddenHeader(http.Header{"X-Injected-Header": []string{""}}, []string{"X-Injected-Header"}); !found {
 		t.Fatalf("expected empty-value forbidden header to be caught")

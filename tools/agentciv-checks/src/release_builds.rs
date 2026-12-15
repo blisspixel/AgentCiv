@@ -46,6 +46,7 @@ impl CargoCommand {
             if let Some(val) = token
                 .strip_prefix("-p=")
                 .or_else(|| token.strip_prefix("--package="))
+                .or_else(|| token.strip_prefix("-p").filter(|rest| !rest.is_empty()))
             {
                 pkgs.push(val);
             }
@@ -55,7 +56,9 @@ impl CargoCommand {
     }
 
     fn is_workspace(&self) -> bool {
-        self.tokens.iter().any(|token| token == "--workspace")
+        self.tokens
+            .iter()
+            .any(|token| token == "--workspace" || token == "--all")
     }
 
     fn enables_feature(&self) -> bool {
@@ -63,14 +66,16 @@ impl CargoCommand {
             .windows(2)
             .any(|pair| matches!(pair[0].as_str(), "--features" | "-F") && pair[1] == FEATURE)
             || self.tokens.iter().any(|token| {
-                token == &format!("--features={FEATURE}") || token == &format!("-F={FEATURE}")
+                token == &format!("--features={FEATURE}")
+                    || token == &format!("-F={FEATURE}")
+                    || token == &format!("-F{FEATURE}")
             })
     }
 
     fn requests_features(&self) -> bool {
         self.tokens.iter().any(|token| {
             token == "-F"
-                || token.starts_with("-F=")
+                || token.starts_with("-F")
                 || token.starts_with("--features")
                 || token == "--all-features"
                 || token.contains(FEATURE)
@@ -476,7 +481,9 @@ mod tests {
     fn env_prefixed_chained_continued_equals_flags_workspace_and_commented_assertions_are_caught() {
         let tricky = "\
           RUSTFLAGS=-Dwarnings cargo +stable build --profile=native-release --locked -p=agentciv-host -F pq-seal
+          cargo build --locked -pagentciv-host -Fpq-seal
           echo ok && cargo build --locked --workspace --features=pq-seal
+          cargo build --locked --all --features=pq-seal
           cargo build --locked \\
             --package=agentciv-archive
           # grep -q '\"pq_seal_feature_enabled\": true' seal.json
@@ -486,11 +493,17 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|i| i.contains("may request cargo features")),
+                .filter(|i| i.contains("may request cargo features"))
+                .count()
+                >= 2,
             "{issues:?}"
         );
         assert!(
-            issues.iter().any(|i| i.contains("its own invocation")),
+            issues
+                .iter()
+                .filter(|i| i.contains("its own invocation"))
+                .count()
+                >= 2,
             "{issues:?}"
         );
         assert!(

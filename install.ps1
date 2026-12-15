@@ -16,10 +16,9 @@ function Get-AgentCivHash([string]$Path) { return (Get-FileHash -LiteralPath $Pa
 function Test-AgentCivPath([string]$Path) {
     $itemPath = [IO.Path]::GetFullPath($Path)
     while ($itemPath) {
-        if (Test-Path -LiteralPath $itemPath) {
-            if ((Get-Item -LiteralPath $itemPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw 'installation path contains a reparse point'
-            }
+        $item = Get-Item -LiteralPath $itemPath -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'installation path contains a reparse point'
         }
         $parent = [IO.Directory]::GetParent($itemPath)
         if ($null -eq $parent) { break }
@@ -31,7 +30,10 @@ function Set-AgentCivFile {
     param([string]$Path, [string]$Content)
     if (-not $PSCmdlet.ShouldProcess($Path, 'Atomically write installer-owned file')) { return }
     $temporary = "$Path.new"
-    if (Test-Path -LiteralPath $temporary) { throw 'staging file already exists; preserve it and resolve manually' }
+    if ($null -ne (Get-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue)) {
+        throw 'staging file already exists; preserve it and resolve manually'
+    }
+    Test-AgentCivPath $Path
     [IO.File]::WriteAllText($temporary, $Content, [Text.UTF8Encoding]::new($false))
     if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
     else { [IO.File]::Move($temporary, $Path) }
@@ -153,8 +155,12 @@ function Invoke-AgentCivInstall {
         if (-not (Test-AgentCivVersion $candidate)) { throw 'version must be vX.Y.Z' }
     }
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'use install.sh on Linux or macOS' }
+    if ($InstallPrefix -cnotmatch '\A[A-Za-z]:[\\/]' -or $InstallPrefix -match '[;%\r\n]' -or $InstallPrefix -match '(?:^|[\\/])\.\.?(?:[\\/]|$)') {
+        throw 'prefix must be an absolute local directory without dot segments or path delimiters'
+    }
     $root = [IO.Path]::GetFullPath($InstallPrefix).TrimEnd('\')
-    if (-not [IO.Path]::IsPathRooted($InstallPrefix) -or $root -eq [IO.Path]::GetPathRoot($root).TrimEnd('\') -or $root -eq $env:USERPROFILE) {
+    $userProfile = if ($env:USERPROFILE) { $env:USERPROFILE.TrimEnd('\') } else { '' }
+    if ($root -ieq [IO.Path]::GetPathRoot($root).TrimEnd('\') -or ($userProfile -and $root -ieq $userProfile)) {
         throw 'prefix must be an absolute dedicated directory'
     }
     Test-AgentCivPath $root
@@ -167,35 +173,18 @@ function Invoke-AgentCivInstall {
     $temporary = $null
     $stage = $null
     try {
-    if (Test-Path -LiteralPath $root) {
-        if (-not (Test-Path -LiteralPath $statePath) -or [IO.File]::ReadAllText($statePath).Trim() -ne 'agentciv-install/1') {
+    $rootExists = $null -ne (Get-Item -LiteralPath $root -Force -ErrorAction SilentlyContinue)
+    if ($rootExists) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'prefix is not a directory' }
+        Test-AgentCivPath $statePath
+        if (-not (Test-Path -LiteralPath $statePath -PathType Leaf) -or [IO.File]::ReadAllText($statePath).Trim() -cne 'agentciv-install/1') {
             throw 'prefix exists without installer ownership'
         }
-        Test-AgentCivPath $statePath
-        Test-AgentCivPath $ownershipPath
-        foreach ($line in [IO.File]::ReadAllLines($ownershipPath)) {
-            if ($line -cnotmatch '\A([0-9a-f]{64}) (bin/agentciv-(?:archive|reader|host|conformance)\.cmd|versions/v[0-9]+\.[0-9]+\.[0-9]+/(?:agentciv-(?:archive|reader|host|conformance)\.exe|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))\z') {
-                throw 'invalid ownership manifest'
-            }
-            $digest = $Matches[1]; $relative = $Matches[2]
-            if ($owned.Contains($relative)) { throw 'duplicate ownership path' }
-            $path = Join-Path $root $relative
-            Test-AgentCivPath $path
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-AgentCivHash $path) -ne $digest) {
-                throw 'owned file changed or missing; preserve it and resolve manually'
-            }
-            $owned[$relative] = $digest
-        }
-        foreach ($name in 'current', 'previous', 'path-owned') { Test-AgentCivPath (Join-Path $root $name) }
-        if (Test-Path -LiteralPath (Join-Path $root 'current')) { $current = [IO.File]::ReadAllText((Join-Path $root 'current')).Trim() }
-        if (Test-Path -LiteralPath (Join-Path $root 'previous')) { $previous = [IO.File]::ReadAllText((Join-Path $root 'previous')).Trim() }
-        if (($current -ne 'none' -and -not (Test-AgentCivVersion $current)) -or ($previous -ne 'none' -and -not (Test-AgentCivVersion $previous))) {
-            throw 'invalid install state'
-        }
+    } elseif ($Remove -or $Restore) {
+        throw 'nothing installed at prefix'
     }
     $bin = Join-Path $root 'bin'
-    if (($Remove -or $Restore) -and $current -eq 'none') { throw 'nothing installed at prefix' }
-    $newPrefix = -not (Test-Path -LiteralPath $root)
+    $newPrefix = -not $rootExists
     if ($newPrefix) { [void][IO.Directory]::CreateDirectory($root) }
     $lockPath = Join-Path $root '.install-lock'
     Test-AgentCivPath $lockPath
@@ -206,11 +195,33 @@ function Invoke-AgentCivInstall {
         Set-AgentCivFile $statePath "agentciv-install/1`n"
         Set-AgentCivFile $ownershipPath ''
     }
-    # If another installation completed after the preflight, fail safely and
-    # require a retry with a fresh ownership snapshot.
-    $lockedCurrent = 'none'
-    if (Test-Path -LiteralPath (Join-Path $root 'current')) { $lockedCurrent = [IO.File]::ReadAllText((Join-Path $root 'current')).Trim() }
-    if ($lockedCurrent -cne $current) { throw 'installation changed concurrently; retry' }
+    # Verify ownership and activation pointers exclusively under .install-lock.
+    Test-AgentCivPath $statePath
+    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf) -or [IO.File]::ReadAllText($statePath).Trim() -cne 'agentciv-install/1') {
+        throw 'prefix exists without installer ownership'
+    }
+    Test-AgentCivPath $ownershipPath
+    if (-not (Test-Path -LiteralPath $ownershipPath -PathType Leaf)) { throw 'missing ownership manifest' }
+    foreach ($line in [IO.File]::ReadAllLines($ownershipPath)) {
+        if ($line -cnotmatch '\A([0-9a-f]{64}) (bin/agentciv-(?:archive|reader|host|conformance)\.cmd|versions/v[0-9]+\.[0-9]+\.[0-9]+/(?:agentciv-(?:archive|reader|host|conformance)\.exe|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))\z') {
+            throw 'invalid ownership manifest'
+        }
+        $digest = $Matches[1]; $relative = $Matches[2]
+        if ($owned.Contains($relative)) { throw 'duplicate ownership path' }
+        $path = Join-Path $root $relative
+        Test-AgentCivPath $path
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-AgentCivHash $path) -ne $digest) {
+            throw 'owned file changed or missing; preserve it and resolve manually'
+        }
+        $owned[$relative] = $digest
+    }
+    foreach ($name in 'current', 'previous', 'path-owned', 'bin', 'versions') { Test-AgentCivPath (Join-Path $root $name) }
+    if (Test-Path -LiteralPath (Join-Path $root 'current') -PathType Leaf) { $current = [IO.File]::ReadAllText((Join-Path $root 'current')).Trim() }
+    if (Test-Path -LiteralPath (Join-Path $root 'previous') -PathType Leaf) { $previous = [IO.File]::ReadAllText((Join-Path $root 'previous')).Trim() }
+    if (($current -ne 'none' -and -not (Test-AgentCivVersion $current)) -or ($previous -ne 'none' -and -not (Test-AgentCivVersion $previous))) {
+        throw 'invalid install state'
+    }
+    if (($Remove -or $Restore) -and $current -eq 'none') { throw 'nothing installed at prefix' }
     if ($Remove) {
         if ($current -eq 'none') { throw 'nothing installed at prefix' }
         # Refuse locked executables before deleting any owned file.
@@ -238,8 +249,11 @@ function Invoke-AgentCivInstall {
     }
     $components = @('agentciv-archive', 'agentciv-reader')
     if ($IncludeHostTools) { $components += 'agentciv-host', 'agentciv-conformance' }
-    if ($current -ne 'none' -and [IO.File]::ReadAllText((Join-Path $root "versions/$current/components")).Contains('agentciv-host')) {
-        $components = @('agentciv-archive', 'agentciv-reader', 'agentciv-host', 'agentciv-conformance')
+    if ($current -ne 'none') {
+        if (-not $owned.Contains("versions/$current/components")) { throw 'existing version contains unowned files' }
+        if ([IO.File]::ReadAllText((Join-Path $root "versions/$current/components")).Contains('agentciv-host')) {
+            $components = @('agentciv-archive', 'agentciv-reader', 'agentciv-host', 'agentciv-conformance')
+        }
     }
         if ($Restore) {
             if ($previous -eq 'none') { throw 'no previous version' }
@@ -275,7 +289,7 @@ function Invoke-AgentCivInstall {
             }
             foreach ($component in $components) {
                 $asset = "$component-$resolvedVersion-$target.exe"
-                $lines = @([IO.File]::ReadAllLines($checksumPath) | Where-Object { $_ -cmatch ('^[0-9a-f]{64}  ' + [Regex]::Escape($asset) + '$') })
+                $lines = @([IO.File]::ReadAllLines($checksumPath) | Where-Object { $_ -cmatch ('\A[0-9a-f]{64}  ' + [Regex]::Escape($asset) + '\z') })
                 if ($lines.Count -ne 1) { throw 'missing or duplicate checksum' }
                 $expected = $lines[0].Substring(0, 64)
                 $downloadPath = Join-Path $temporary "$component.exe"
@@ -309,11 +323,11 @@ function Invoke-AgentCivInstall {
             }
         }
         foreach ($component in $components) {
-            if ($component -cnotmatch '^agentciv-(archive|reader|host|conformance)$') { throw 'invalid components' }
+            if ($component -cnotmatch '\Aagentciv-(archive|reader|host|conformance)\z') { throw 'invalid components' }
             $relative = "bin/$component.cmd"
             $shimPath = Join-Path $root $relative
             Test-AgentCivPath $shimPath
-            if ((Test-Path -LiteralPath $shimPath) -and -not $owned.Contains($relative)) { throw 'unowned command collision' }
+            if (($null -ne (Get-Item -LiteralPath $shimPath -Force -ErrorAction SilentlyContinue)) -and -not $owned.Contains($relative)) { throw 'unowned command collision' }
             # Disable inherited delayed expansion; no installation path is embedded.
             $shim = "@echo off`r`nsetlocal DisableDelayedExpansion`r`nset /p agentciv_version=<`"%~dp0..\current`"`r`nif not exist `"%~dp0..\versions\%agentciv_version%\$component.exe`" (echo AgentCiv: component unavailable in selected version 1>&2 & exit /b 1)`r`n`"%~dp0..\versions\%agentciv_version%\$component.exe`" %*`r`n"
             Set-AgentCivFile $shimPath $shim

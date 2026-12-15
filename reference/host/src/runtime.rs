@@ -230,7 +230,16 @@ impl Gate {
     pub fn initialize(path: &Path, runtime_id: &str, world_id: &str) -> Result<Self, Error> {
         let gate = Self::prepared(path, runtime_id, world_id)?;
         let _locked = gate.lock()?;
-        File::create_new(&gate.path).map_err(|_| Error::StateUnavailable)?;
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options
+            .open(&gate.path)
+            .map_err(|_| Error::StateUnavailable)?;
         storage::initialize(&gate.path, runtime_id, world_id)?;
         Ok(gate.clone())
     }
@@ -259,10 +268,13 @@ impl Gate {
 
     fn lock(&self) -> Result<Locked<'_>, Error> {
         let start = Instant::now();
+        // `self.local` protects no in-memory state (only serializes in-process file lock
+        // acquisition), so recover from poison if an executor callback panicked rather than
+        // bricking future `Decision::Stop` calls for the rest of the process lifetime.
         let local = loop {
             match self.local.try_lock() {
                 Ok(lock) => break lock,
-                Err(std::sync::TryLockError::Poisoned(_)) => return Err(Error::StateUnavailable),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -271,12 +283,21 @@ impl Gate {
         };
         let mut lock_name = self.path.as_os_str().to_os_string();
         lock_name.push(".dispatch-lock");
-        let file = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(PathBuf::from(lock_name))
+        let lock_path = PathBuf::from(lock_name);
+        if let Ok(meta) = std::fs::symlink_metadata(&lock_path)
+            && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+        {
+            return Err(Error::StateUnavailable);
+        }
+        let mut options = File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&lock_path)
             .map_err(|_| Error::StateUnavailable)?;
         loop {
             match file.try_lock() {
@@ -405,7 +426,25 @@ impl Gate {
         }
         let revision = state.revision.checked_add(1).ok_or(Error::Capacity)?;
         to_sql(revision)?;
-        capacity(&tx, "commands", MAX_ROWS)?;
+        if decision == Decision::Resume {
+            // Reserve at least one `commands` slot for every active (non-stopped) scope so
+            // resuming a scope can never consume the last slot needed to commit `Decision::Stop`.
+            let commands_count = row_count(&tx, "commands")?;
+            let active_scopes: i64 =
+                tx.query_row("SELECT count(*) FROM scopes WHERE stopped=0", [], |row| {
+                    row.get(0)
+                })?;
+            let active_after = active_scopes + i64::from(state.stopped);
+            if commands_count
+                .saturating_add(1)
+                .saturating_add(active_after)
+                > MAX_ROWS
+            {
+                return Err(Error::Capacity);
+            }
+        } else {
+            capacity(&tx, "commands", MAX_ROWS)?;
+        }
         let readiness = (decision == Decision::Resume).then_some(to_sql(generation)?);
         tx.execute("UPDATE scopes SET revision=?1,stopped=?2,ready_generation=?3,command_id=?4 WHERE participant=?5 AND activity=?6", params![to_sql(revision)?,decision == Decision::Stop,readiness,command_id,scope.participant,scope.activity])?;
         let receipt = ControlReceipt {
@@ -426,8 +465,9 @@ impl Gate {
         checked_scope(scope)?;
         let _locked = self.lock()?;
         let connection = self.connection()?;
-        let state = storage::state(&connection, self, scope)?.ok_or(Error::UnknownScope)?;
-        storage::stop_scope(&connection, state)
+        let tx = connection.unchecked_transaction()?;
+        let state = storage::state(&tx, self, scope)?.ok_or(Error::UnknownScope)?;
+        storage::stop_scope(&tx, state)
     }
 
     /// Records the exit observed by the adapter that waited for this invitation's
@@ -507,9 +547,16 @@ impl Gate {
             });
         }
         let state = storage::state(&tx, self, scope)?.ok_or(Error::UnknownScope)?;
-        // Do not start more activity when no new stop command can be retained.
+        // Do not start more activity when no new stop command can be retained for every active scope.
         // Existing invitation retries above remain observations without execution.
-        capacity(&tx, "commands", MAX_ROWS)?;
+        let commands_count = row_count(&tx, "commands")?;
+        let active_scopes: i64 =
+            tx.query_row("SELECT count(*) FROM scopes WHERE stopped=0", [], |row| {
+                row.get(0)
+            })?;
+        if commands_count >= MAX_ROWS || commands_count.saturating_add(active_scopes) > MAX_ROWS {
+            return Err(Error::Capacity);
+        }
         capacity(&tx, "invitations", MAX_ROWS)?;
         let blocked = if request.generation == 0 || request.generation != state.generation {
             Some("stale_generation")
@@ -597,12 +644,17 @@ fn to_sql(value: u64) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::InvalidInput)
 }
 
-fn capacity(connection: &Connection, table: &str, limit: i64) -> Result<(), Error> {
+fn row_count(connection: &Connection, table: &str) -> Result<i64, Error> {
     // Table names are constants supplied only by this module.
-    let count: i64 = connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-        row.get(0)
-    })?;
-    if count >= limit {
+    Ok(
+        connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
+fn capacity(connection: &Connection, table: &str, limit: i64) -> Result<(), Error> {
+    if row_count(connection, table)? >= limit {
         Err(Error::Capacity)
     } else {
         Ok(())

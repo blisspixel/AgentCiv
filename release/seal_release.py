@@ -32,6 +32,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import Any
 
 Run = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
@@ -44,9 +45,13 @@ REPOSITORY_PATTERN = re.compile(
 ROW_PATTERN = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9_.-]+)")
 KEY_ID_PATTERN = re.compile(r"[0-9a-f]{64}")
 SEAL_PATTERN = re.compile(r"SHA256SUMS\.[0-9a-f]{64}\.seal\.json")
+OCTAL_ESCAPE = re.compile(r"\\([0-7]{3})")
 MEMORY_ROOTS = ("/dev/shm", "/run/user")
 DISK_MOUNT_PREFIXES = ("/run/media", "/media", "/mnt")
 MEMORY_FSTYPES = frozenset({"tmpfs", "ramfs"})
+MAX_KEYSET_BYTES = 1 * 1024 * 1024
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_SMALL_ASSET_BYTES = 256
 
 
 class SealError(Exception):
@@ -73,16 +78,42 @@ def checked(run: Run, command: Sequence[str], what: str) -> str:
     return result.stdout
 
 
+def _loads_unique(text: str) -> Any:
+    def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    return json.loads(text, object_pairs_hook=reject_duplicates)
+
+
+def _read_bounded_bytes(path: Path, limit: int, label: str) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise SealError(f"{label} is missing or not a regular file: {path}")
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as error:
+        raise SealError(f"{label} is unreadable: {path}") from error
+    if len(data) > limit:
+        raise SealError(f"{label} exceeds size limit ({limit} bytes)")
+    return data
+
+
 def active_keys(keyset_path: Path) -> list[ActiveKey]:
     try:
-        keyset = json.loads(keyset_path.read_text(encoding="utf-8"))
+        keyset_bytes = _read_bounded_bytes(keyset_path, MAX_KEYSET_BYTES, "release key set")
+        keyset = _loads_unique(keyset_bytes.decode("utf-8"))
         keys = keyset["keys"]
         active = [
             ActiveKey(str(key["name"]), str(key["alg"]), str(key["key_id"]))
             for key in keys
             if key["status"] == "active"
         ]
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (SealError, OSError, ValueError, KeyError, TypeError) as error:
         raise SealError(f"release key set is unreadable: {keyset_path}") from error
     if not active:
         raise SealError("no release key has been created yet: the key set lists no active key")
@@ -90,6 +121,10 @@ def active_keys(keyset_path: Path) -> list[ActiveKey]:
         if KEY_ID_PATTERN.fullmatch(key.key_id) is None:
             raise SealError("release key set holds a malformed key_id")
     return active
+
+
+def _unescape_mountinfo(raw: str) -> str:
+    return OCTAL_ESCAPE.sub(lambda match: chr(int(match.group(1), 8)), raw)
 
 
 def _mount_fstype(target: Path) -> str | None:
@@ -110,7 +145,7 @@ def _mount_fstype(target: Path) -> str | None:
         right_parts = right.split()
         if len(left_parts) < 5 or not right_parts:
             continue
-        mount_point = Path(left_parts[4].replace("\\040", " "))
+        mount_point = Path(_unescape_mountinfo(left_parts[4]))
         fstype = right_parts[0]
         if target.is_relative_to(mount_point):
             length = len(mount_point.as_posix())
@@ -120,28 +155,33 @@ def _mount_fstype(target: Path) -> str | None:
     return best_fstype
 
 
+def _is_memory_mount(resolved: Path) -> bool:
+    if sys.platform != "linux":
+        return True
+    fstype = _mount_fstype(resolved)
+    return fstype in MEMORY_FSTYPES
+
+
 def key_on_memory_storage(key_file: Path, environment: dict[str, str]) -> bool:
     """Whether a key file sits on memory-backed storage (Linux tmpfs locations)."""
     resolved = key_file.resolve()
-    for disk_prefix in DISK_MOUNT_PREFIXES:
-        if resolved.is_relative_to(Path(disk_prefix)):
+    disk_prefixes = [Path(prefix).resolve() for prefix in DISK_MOUNT_PREFIXES]
+    for disk_prefix in disk_prefixes:
+        if resolved.is_relative_to(disk_prefix):
             return False
     for root in MEMORY_ROOTS:
         root_path = Path(root).resolve()
         if resolved.is_relative_to(root_path):
-            fstype = _mount_fstype(resolved)
-            if fstype is None or fstype in MEMORY_FSTYPES:
-                return True
-            return False
+            return _is_memory_mount(resolved)
     runtime = environment.get("XDG_RUNTIME_DIR", "")
     if runtime.startswith("/"):
         runtime_path = Path(runtime).resolve()
-        if runtime_path == Path("/"):
+        if runtime_path == Path("/").resolve() or runtime_path == runtime_path.parent:
             return False
-        if any(runtime_path.is_relative_to(Path(p)) for p in DISK_MOUNT_PREFIXES):
+        if any(runtime_path.is_relative_to(disk_prefix) for disk_prefix in disk_prefixes):
             return False
         if resolved.is_relative_to(runtime_path):
-            return True
+            return _is_memory_mount(resolved)
     return False
 
 
@@ -155,25 +195,28 @@ def sha256_file(path: Path) -> str:
 
 def check_manifest(assets: Path, version: str) -> str:
     """Check every downloaded asset against SHA256SUMS. Returns the source commit."""
+    present: set[str] = set()
+    for path in assets.iterdir():
+        if path.is_symlink() or not path.is_file():
+            raise SealError(f"draft assets directory contains a non-regular file: {path.name}")
+        present.add(path.name)
     manifest = assets / MANIFEST
-    if not manifest.is_file():
+    if MANIFEST not in present:
         raise SealError("the draft has no SHA256SUMS asset")
     try:
-        manifest_bytes = manifest.read_bytes()
+        manifest_bytes = _read_bounded_bytes(manifest, MAX_MANIFEST_BYTES, MANIFEST)
         if b"\r" in manifest_bytes:
             raise SealError("SHA256SUMS must use LF line endings")
         manifest_text = manifest_bytes.decode("utf-8")
     except UnicodeDecodeError as error:
         raise SealError("SHA256SUMS is not valid UTF-8") from error
+    lines = manifest_text[:-1].split("\n") if manifest_text.endswith("\n") else manifest_text.split("\n")
     rows: dict[str, str] = {}
-    for row in manifest_text.split("\n"):
-        if row == "" and manifest_text.endswith("\n"):
-            continue
+    for row in lines:
         match = ROW_PATTERN.fullmatch(row)
         if match is None or match[2] in rows:
             raise SealError("SHA256SUMS has a malformed or duplicate row")
         rows[match[2]] = match[1]
-    present = {path.name for path in assets.iterdir()}
     seals = {name for name in present if SEAL_PATTERN.fullmatch(name)}
     if seals:
         raise SealError("the draft already carries seals: " + ", ".join(sorted(seals)))
@@ -182,17 +225,17 @@ def check_manifest(assets: Path, version: str) -> str:
         raise SealError("assets not listed in SHA256SUMS: " + ", ".join(sorted(unlisted)))
     for name, expected in rows.items():
         path = assets / name
-        if not path.is_file():
+        if name not in present:
             raise SealError(f"asset listed in SHA256SUMS is missing from the draft: {name}")
         if sha256_file(path) != expected:
             raise SealError(f"asset does not match SHA256SUMS: {name}")
     for name in ("VERSION", "SOURCE_COMMIT"):
         if name not in rows:
             raise SealError(f"SHA256SUMS does not list {name}")
-    if (assets / "VERSION").read_bytes() != (version + "\n").encode():
+    if _read_bounded_bytes(assets / "VERSION", MAX_SMALL_ASSET_BYTES, "VERSION") != (version + "\n").encode():
         raise SealError("the VERSION asset does not match the requested version")
     try:
-        source_bytes = (assets / "SOURCE_COMMIT").read_bytes()
+        source_bytes = _read_bounded_bytes(assets / "SOURCE_COMMIT", MAX_SMALL_ASSET_BYTES, "SOURCE_COMMIT")
         if b"\r" in source_bytes:
             raise SealError("the SOURCE_COMMIT asset must use LF line endings")
         source = source_bytes.decode("utf-8")
@@ -235,7 +278,7 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
 
     view = checked(run, [arguments.gh, "release", "view", version, "--repo", repository, "--json", "isDraft,tagName"], "reading the release")
     try:
-        release = json.loads(view)
+        release = _loads_unique(view)
         is_draft, tag = release["isDraft"], release["tagName"]
     except (ValueError, KeyError, TypeError) as error:
         raise SealError("gh returned an unreadable release description") from error
@@ -272,7 +315,7 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
         pending = seal_directory / f"pending-{index}.seal.json"
         report_text = checked(run, [arguments.archive, "seal-file", str(manifest), str(key_file), "--out", str(pending)], "sealing SHA256SUMS")
         try:
-            key_id = str(json.loads(report_text)["key_id"])
+            key_id = str(_loads_unique(report_text)["key_id"])
         except (ValueError, KeyError, TypeError) as error:
             raise SealError("agentciv-archive returned an unreadable seal report") from error
         if key_id not in by_id:
@@ -290,7 +333,7 @@ def seal_release(arguments: argparse.Namespace, run: Run, environment: dict[str,
         verify += ["--member", str(seals[key.key_id])]
     verdict_text = checked(run, verify, "verifying the seal set")
     try:
-        satisfied = json.loads(verdict_text)["policy_satisfied"]
+        satisfied = _loads_unique(verdict_text)["policy_satisfied"]
     except (ValueError, KeyError, TypeError) as error:
         raise SealError("agentciv-archive returned an unreadable verdict") from error
     if satisfied is not True:

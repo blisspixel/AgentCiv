@@ -120,6 +120,9 @@ newline='
 '
 reject --prefix "$scratch/new${newline}line"
 reject --prefix "$scratch/back\\slash"
+reject --prefix "//network/share/agentciv"
+reject --prefix "$HOME/"
+reject --prefix "////"
 reject --prefix "$scratch/multiline-version" --version "v0.1.0${newline}../../outside"
 prefix=$scratch/installation\ with\ spaces
 run --prefix "$prefix"
@@ -388,4 +391,19 @@ PATH=$full_path
 [ ! -e "$scratch/source/.install-lock" ]
 run --prefix "$scratch/source" --uninstall
 [ ! -e "$scratch/source" ]
+# Trailing slashes on a valid prefix normalize cleanly, and multiline source
+# generations or unowned current components files fail closed under lock.
+run --prefix "$scratch/trailing-slash///" --version v0.1.0
+[ "$(cat "$scratch/trailing-slash/current")" = v0.1.0 ]
+printf 'source-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n../../evil\n' > "$scratch/trailing-slash/current"
+reject --prefix "$scratch/trailing-slash" --version v0.2.0
+grep -q 'invalid current version' "$scratch/stderr"
+printf '%s\n' v0.1.0 > "$scratch/trailing-slash/current"
+cp "$scratch/trailing-slash/owned.sha256" "$scratch/trailing-owned"
+awk '$2 != "versions/v0.1.0/components"' "$scratch/trailing-owned" > "$scratch/trailing-slash/owned.sha256"
+reject --prefix "$scratch/trailing-slash" --version v0.2.0
+grep -q 'existing version contains unowned files' "$scratch/stderr"
+cp "$scratch/trailing-owned" "$scratch/trailing-slash/owned.sha256"
+run --prefix "$scratch/trailing-slash" --uninstall
+[ ! -e "$scratch/trailing-slash" ]
 printf '%s\n' 'Shell installer offline behavior tests passed.'

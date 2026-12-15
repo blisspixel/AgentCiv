@@ -911,3 +911,48 @@ fn unconfirmed_and_post_stop_launch_records_are_visible_not_hidden() {
         Err(Error::StateUnavailable)
     ));
 }
+
+#[test]
+fn resume_reserves_stop_headroom_and_executor_panic_does_not_brick_stop() {
+    let (_directory, gate, scope_a, generation) = fixture();
+    let scope_b = Scope {
+        participant: "participant-B".to_owned(),
+        activity: "open-gathering".to_owned(),
+    };
+    gate.register_scope(&scope_b).unwrap();
+    // Scope A is active (commands = 1, active = 1).
+    gate.control(&scope_a, "a-resume", 0, Decision::Resume, generation)
+        .unwrap();
+
+    // Fill commands up to 4094 (leaving 2 slots: 1 for A's stop, 1 free).
+    // Resuming B would need 1 slot for B's resume + 2 stop slots (A + B) = 4097 > 4096 -> refused!
+    let connection = Connection::open(&gate.path).unwrap();
+    connection
+        .execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4094) INSERT INTO commands(participant,activity,command_id,request,receipt) SELECT 'participant-B','open-gathering','fill-'||x,'[]','{}' FROM n;")
+        .unwrap();
+    assert_eq!(
+        gate.control(&scope_b, "b-resume", 0, Decision::Resume, generation),
+        Err(Error::Capacity)
+    );
+    // Scope A can still commit Decision::Stop cleanly despite Scope B filling the table!
+    let stopped = gate
+        .control(&scope_a, "a-stop", 1, Decision::Stop, 0)
+        .expect("active scope retains stop headroom");
+    assert!(stopped.state.stopped);
+
+    // An executor panic inside `dispatch` must not poison the in-process lock and brick Stop.
+    let (_dir2, gate2, scope2, gen2) = fixture();
+    gate2
+        .control(&scope2, "r1", 0, Decision::Resume, gen2)
+        .unwrap();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = gate2.dispatch(&scope2, &request("panic-inv", gen2), || -> Result<(), _> {
+            panic!("simulated adapter executor panic");
+        });
+    }));
+    assert!(panicked.is_err());
+    let stop_after_panic = gate2
+        .control(&scope2, "stop-after-panic", 1, Decision::Stop, 0)
+        .expect("stop still commits after executor panic");
+    assert!(stop_after_panic.state.stopped);
+}

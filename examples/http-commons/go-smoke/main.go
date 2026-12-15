@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -147,6 +148,9 @@ func checkStrictJSONValue(dec *json.Decoder, depth int) error {
 			if !ok {
 				return fmt.Errorf("expected string key")
 			}
+			if key != strings.ToLower(key) {
+				return fmt.Errorf("non-lowercase JSON member %q", key)
+			}
 			if _, exists := seen[key]; exists {
 				return fmt.Errorf("duplicate JSON key %q", key)
 			}
@@ -187,19 +191,11 @@ func decodeStrictJSONObject(raw []byte, dst any) error {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return fmt.Errorf("trailing JSON tokens")
 	}
-	// Reject case-folded keys by verifying every member name in the raw tree
-	// against lowercase/exact expectations on top-level object keys via standard
-	// unmarshal plus an exact-case key check.
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &top); err != nil {
-		return err
-	}
-	for k := range top {
-		if k != strings.ToLower(k) {
-			return fmt.Errorf("non-lowercase JSON member %q", k)
-		}
-	}
 	return json.Unmarshal(trimmed, dst)
+}
+
+func safeText(text string, secrets ...string) string {
+	return safeBodySnippet([]byte(text), secrets...)
 }
 
 func safeBodySnippet(body []byte, secrets ...string) string {
@@ -226,24 +222,51 @@ func safeBodySnippet(body []byte, secrets ...string) string {
 	return fmt.Sprintf("%q", text)
 }
 
-func checkMediaType(headers http.Header, want string) error {
-	raw := headers.Get("Content-Type")
+func checkMediaType(headers http.Header, want string, secrets ...string) error {
+	values := headers.Values("Content-Type")
+	if len(values) != 1 {
+		return fmt.Errorf("expected single content-type header, got %d", len(values))
+	}
+	raw := values[0]
 	mediaType, _, err := mime.ParseMediaType(raw)
 	if err != nil {
-		return fmt.Errorf("invalid content-type %q", raw)
+		return fmt.Errorf("invalid content-type %s", safeText(raw, secrets...))
 	}
 	if !strings.EqualFold(mediaType, want) {
-		return fmt.Errorf("content-type was %q, want %s", raw, want)
+		return fmt.Errorf("content-type was %s, want %s", safeText(raw, secrets...), want)
 	}
 	return nil
 }
 
-func hasNoStoreCacheControl(headers http.Header) bool {
-	for _, headerVal := range headers.Values("Cache-Control") {
-		for _, part := range strings.Split(headerVal, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), "no-store") {
+func headerHasNoStore(header string) bool {
+	quoted := false
+	escaped := false
+	start := 0
+	for i := 0; i < len(header); i++ {
+		ch := header[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch {
+		case ch == '\\' && quoted:
+			escaped = true
+		case ch == '"':
+			quoted = !quoted
+		case ch == ',' && !quoted:
+			if strings.EqualFold(strings.TrimSpace(header[start:i]), "no-store") {
 				return true
 			}
+			start = i + 1
+		}
+	}
+	return !quoted && strings.EqualFold(strings.TrimSpace(header[start:]), "no-store")
+}
+
+func hasNoStoreCacheControl(headers http.Header) bool {
+	for _, headerVal := range headers.Values("Cache-Control") {
+		if headerHasNoStore(headerVal) {
+			return true
 		}
 	}
 	return false
@@ -312,11 +335,23 @@ func canonicalOrigin(u *url.URL) (string, string, error) {
 	if hasEmptyPortSuffix(u) {
 		return "", "", fmt.Errorf("dangling empty port in host %q", u.Host)
 	}
+	if strings.Contains(u.Host, "%") {
+		return "", "", fmt.Errorf("IPv6 zone identifier is not allowed in host %q", u.Host)
+	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
 		return "", "", fmt.Errorf("missing host")
 	}
 	port := u.Port()
+	if port != "" {
+		if len(port) > 5 || port[0] == '0' {
+			return "", "", fmt.Errorf("non-canonical port %q", port)
+		}
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return "", "", fmt.Errorf("port out of range %q", port)
+		}
+	}
 	canonPort := port
 	if canonPort == "" {
 		if scheme == "https" {
@@ -431,6 +466,8 @@ func newNoRedirectClient(base *http.Client) *http.Client {
 			tr := dt.Clone()
 			tr.Proxy = nil
 			cloned.Transport = tr
+		} else {
+			cloned.Transport = &http.Transport{Proxy: nil}
 		}
 	} else if tr, ok := cloned.Transport.(*http.Transport); ok {
 		trClone := tr.Clone()
@@ -496,7 +533,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 	if status != http.StatusOK {
 		return fmt.Errorf("discovery returned HTTP %d: %s", status, safeBodySnippet(body, secrets...))
 	}
-	if err := checkMediaType(headers, "application/json"); err != nil {
+	if err := checkMediaType(headers, "application/json", secrets...); err != nil {
 		return fmt.Errorf("discovery %w", err)
 	}
 	var world worldDescriptor
@@ -504,7 +541,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		return fmt.Errorf("decode discovery: %w", err)
 	}
 	if world.Profile != vectors.Profile || world.ID != vectors.World {
-		return fmt.Errorf("discovery mismatch: profile=%q id=%q", world.Profile, world.ID)
+		return fmt.Errorf("discovery mismatch: profile=%s id=%s", safeText(world.Profile, secrets...), safeText(world.ID, secrets...))
 	}
 	if world.Endpoints.Submit == "" || world.Endpoints.Events == "" {
 		return fmt.Errorf("discovery omitted submit or events endpoint")
@@ -551,11 +588,11 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		if status != http.StatusOK {
 			return fmt.Errorf("submit %s returned HTTP %d: %s", vec.ID, status, safeBodySnippet(body, secrets...))
 		}
-		if err := checkMediaType(headers, "application/json"); err != nil {
+		if err := checkMediaType(headers, "application/json", secrets...); err != nil {
 			return fmt.Errorf("submit %s %w", vec.ID, err)
 		}
 		if !hasNoStoreCacheControl(headers) {
-			return fmt.Errorf("submit %s Cache-Control was %q", vec.ID, headers.Get("Cache-Control"))
+			return fmt.Errorf("submit %s Cache-Control was %s", vec.ID, safeText(headers.Get("Cache-Control"), secrets...))
 		}
 		if bad, found := hasForbiddenHeader(headers, vec.ForbiddenResponseHeaders); found {
 			return fmt.Errorf("submit %s injected forbidden header %s", vec.ID, bad)
@@ -565,7 +602,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			return fmt.Errorf("decode receipt %s: %w", vec.ID, err)
 		}
 		if receipt.Status != "recorded" || receipt.RecordID != recordID {
-			return fmt.Errorf("unexpected receipt for %s: %+v", vec.ID, receipt)
+			return fmt.Errorf("unexpected receipt for %s: status=%s record_id=%s", vec.ID, safeText(receipt.Status, secrets...), safeText(receipt.RecordID, secrets...))
 		}
 
 		// Exact-byte idempotent retry.
@@ -576,11 +613,11 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		if retryStatus != http.StatusOK {
 			return fmt.Errorf("retry %s returned HTTP %d: %s", vec.ID, retryStatus, safeBodySnippet(retryBody, secrets...))
 		}
-		if err := checkMediaType(retryHeaders, "application/json"); err != nil {
+		if err := checkMediaType(retryHeaders, "application/json", secrets...); err != nil {
 			return fmt.Errorf("retry %s %w", vec.ID, err)
 		}
 		if !hasNoStoreCacheControl(retryHeaders) {
-			return fmt.Errorf("retry %s Cache-Control was %q", vec.ID, retryHeaders.Get("Cache-Control"))
+			return fmt.Errorf("retry %s Cache-Control was %s", vec.ID, safeText(retryHeaders.Get("Cache-Control"), secrets...))
 		}
 		if bad, found := hasForbiddenHeader(retryHeaders, vec.ForbiddenResponseHeaders); found {
 			return fmt.Errorf("retry %s injected forbidden header %s", vec.ID, bad)
@@ -590,7 +627,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			return fmt.Errorf("decode retry receipt %s: %w", vec.ID, err)
 		}
 		if retryReceipt.EventID != receipt.EventID || retryReceipt.Sequence != receipt.Sequence {
-			return fmt.Errorf("retry %s minted new event: first=%+v retry=%+v", vec.ID, receipt, retryReceipt)
+			return fmt.Errorf("retry %s minted new event: first=(%s,%d) retry=(%s,%d)", vec.ID, safeText(receipt.EventID, secrets...), receipt.Sequence, safeText(retryReceipt.EventID, secrets...), retryReceipt.Sequence)
 		}
 
 		// Verify Go's default json.Marshal (which escapes <, >, &) triggers 409 id_conflict.
@@ -609,18 +646,18 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			if conflictStatus != http.StatusConflict {
 				return fmt.Errorf("escaped retry %s returned HTTP %d, want 409: %s", vec.ID, conflictStatus, safeBodySnippet(conflictBody, secrets...))
 			}
-			if err := checkMediaType(conflictHeaders, "application/problem+json"); err != nil {
+			if err := checkMediaType(conflictHeaders, "application/problem+json", secrets...); err != nil {
 				return fmt.Errorf("escaped retry %s %w", vec.ID, err)
 			}
 			if !hasNoStoreCacheControl(conflictHeaders) {
-				return fmt.Errorf("escaped retry %s Cache-Control was %q", vec.ID, conflictHeaders.Get("Cache-Control"))
+				return fmt.Errorf("escaped retry %s Cache-Control was %s", vec.ID, safeText(conflictHeaders.Get("Cache-Control"), secrets...))
 			}
 			var prob problemResponse
 			if err := decodeStrictJSONObject(conflictBody, &prob); err != nil {
 				return fmt.Errorf("decode conflict problem %s: %w", vec.ID, err)
 			}
 			if prob.Code != "id_conflict" {
-				return fmt.Errorf("escaped retry %s code=%q, want id_conflict", vec.ID, prob.Code)
+				return fmt.Errorf("escaped retry %s code=%s, want id_conflict", vec.ID, safeText(prob.Code, secrets...))
 			}
 		}
 
@@ -649,18 +686,18 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		if status != vec.ExpectedStatus {
 			return fmt.Errorf("negative %s returned HTTP %d, want %d: %s", vec.ID, status, vec.ExpectedStatus, safeBodySnippet(body, secrets...))
 		}
-		if err := checkMediaType(headers, "application/problem+json"); err != nil {
+		if err := checkMediaType(headers, "application/problem+json", secrets...); err != nil {
 			return fmt.Errorf("negative %s %w", vec.ID, err)
 		}
 		if !hasNoStoreCacheControl(headers) {
-			return fmt.Errorf("negative %s Cache-Control was %q", vec.ID, headers.Get("Cache-Control"))
+			return fmt.Errorf("negative %s Cache-Control was %s", vec.ID, safeText(headers.Get("Cache-Control"), secrets...))
 		}
 		var prob problemResponse
 		if err := decodeStrictJSONObject(body, &prob); err != nil {
 			return fmt.Errorf("decode negative problem %s: %w", vec.ID, err)
 		}
 		if prob.Code != vec.ExpectedCode {
-			return fmt.Errorf("negative %s code=%q, want %q", vec.ID, prob.Code, vec.ExpectedCode)
+			return fmt.Errorf("negative %s code=%s, want %q", vec.ID, safeText(prob.Code, secrets...), vec.ExpectedCode)
 		}
 	}
 
@@ -683,11 +720,11 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 		if status != http.StatusOK {
 			return fmt.Errorf("read events returned HTTP %d: %s", status, safeBodySnippet(body, secrets...))
 		}
-		if err := checkMediaType(headers, "application/json"); err != nil {
+		if err := checkMediaType(headers, "application/json", secrets...); err != nil {
 			return fmt.Errorf("read events %w", err)
 		}
 		if !hasNoStoreCacheControl(headers) {
-			return fmt.Errorf("read events Cache-Control was %q", headers.Get("Cache-Control"))
+			return fmt.Errorf("read events Cache-Control was %s", safeText(headers.Get("Cache-Control"), secrets...))
 		}
 		if bad, found := hasForbiddenHeader(headers, allForbiddenHeaders); found {
 			return fmt.Errorf("events response contained forbidden injected header %s", bad)
@@ -704,10 +741,10 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 			return fmt.Errorf("events page set has_more=true with empty next_cursor")
 		}
 		if page.NextCursor == cursor {
-			return fmt.Errorf("events page repeated cursor %q with has_more=true", cursor)
+			return fmt.Errorf("events page repeated cursor %s with has_more=true", safeText(cursor, secrets...))
 		}
 		if _, looped := seenCursors[page.NextCursor]; looped {
-			return fmt.Errorf("events page looped to seen cursor %q", page.NextCursor)
+			return fmt.Errorf("events page looped to seen cursor %s", safeText(page.NextCursor, secrets...))
 		}
 		seenCursors[page.NextCursor] = struct{}{}
 		cursor = page.NextCursor
@@ -721,34 +758,34 @@ func runSmoke(cfg smokeConfig, client *http.Client) error {
 	var lastSeq int64
 	for _, ev := range allEvents {
 		if ev.Kind != "message.recorded" || ev.Body.Message == nil {
-			return fmt.Errorf("unexpected event kind %q", ev.Kind)
+			return fmt.Errorf("unexpected event kind %s", safeText(ev.Kind, secrets...))
 		}
 		if ev.Sequence <= lastSeq {
 			return fmt.Errorf("events not strictly increasing: seq %d after %d", ev.Sequence, lastSeq)
 		}
 		lastSeq = ev.Sequence
 		if _, dup := seenEventIDs[ev.ID]; dup {
-			return fmt.Errorf("duplicate event id %q in events", ev.ID)
+			return fmt.Errorf("duplicate event id %s in events", safeText(ev.ID, secrets...))
 		}
 		seenEventIDs[ev.ID] = struct{}{}
 		msg := ev.Body.Message
 		if _, dup := seenMsgIDs[msg.ID]; dup {
-			return fmt.Errorf("duplicate message id %q in events", msg.ID)
+			return fmt.Errorf("duplicate message id %s in events", safeText(msg.ID, secrets...))
 		}
 		seenMsgIDs[msg.ID] = struct{}{}
 		wantText, ok := expectedText[msg.ID]
 		if !ok {
-			return fmt.Errorf("unexpected message id %q in events", msg.ID)
+			return fmt.Errorf("unexpected message id %s in events", safeText(msg.ID, secrets...))
 		}
 		if msg.From != vectors.Principal || msg.World != vectors.World {
-			return fmt.Errorf("host metadata altered for %s: from=%q world=%q", msg.ID, msg.From, msg.World)
+			return fmt.Errorf("host metadata altered for %s: from=%s world=%s", msg.ID, safeText(msg.From, secrets...), safeText(msg.World, secrets...))
 		}
 		if msg.Body.Text != wantText {
-			return fmt.Errorf("opaque text mismatch for %s: got %q, want %q", msg.ID, msg.Body.Text, wantText)
+			return fmt.Errorf("opaque text mismatch for %s: got %s, want %q", msg.ID, safeText(msg.Body.Text, secrets...), wantText)
 		}
 		rec := recorded[msg.ID]
 		if ev.ID != rec.EventID || ev.Sequence != rec.Sequence {
-			return fmt.Errorf("event receipt mismatch for %s: event=(%s,%d) receipt=(%s,%d)", msg.ID, ev.ID, ev.Sequence, rec.EventID, rec.Sequence)
+			return fmt.Errorf("event receipt mismatch for %s: event=(%s,%d) receipt=(%s,%d)", msg.ID, safeText(ev.ID, secrets...), ev.Sequence, safeText(rec.EventID, secrets...), rec.Sequence)
 		}
 	}
 

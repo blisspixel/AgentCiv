@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -165,6 +166,9 @@ func checkStrictJSONValue(dec *json.Decoder, depth int) error {
 			if !ok {
 				return fmt.Errorf("expected string key")
 			}
+			if key != strings.ToLower(key) {
+				return fmt.Errorf("non-lowercase JSON member %q", key)
+			}
 			if _, exists := seen[key]; exists {
 				return fmt.Errorf("duplicate JSON key %q", key)
 			}
@@ -203,15 +207,6 @@ func decodeStrictJSONObject(raw []byte, dst any) error {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return fmt.Errorf("trailing JSON tokens")
 	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &top); err != nil {
-		return err
-	}
-	for k := range top {
-		if k != strings.ToLower(k) {
-			return fmt.Errorf("non-lowercase JSON member %q", k)
-		}
-	}
 	return json.Unmarshal(trimmed, dst)
 }
 
@@ -248,11 +243,23 @@ func canonicalOrigin(u *url.URL) (string, string, error) {
 	if hasEmptyPortSuffix(u) {
 		return "", "", fmt.Errorf("dangling empty port in host %q", u.Host)
 	}
+	if strings.Contains(u.Host, "%") {
+		return "", "", fmt.Errorf("IPv6 zone identifier is not allowed in host %q", u.Host)
+	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
 		return "", "", fmt.Errorf("missing host")
 	}
 	port := u.Port()
+	if port != "" {
+		if len(port) > 5 || port[0] == '0' {
+			return "", "", fmt.Errorf("non-canonical port %q", port)
+		}
+		portNum, err := strconv.Atoi(port)
+		if err != nil || portNum < 1 || portNum > 65535 {
+			return "", "", fmt.Errorf("port out of range %q", port)
+		}
+	}
 	canonPort := port
 	if canonPort == "" {
 		if scheme == "https" {
@@ -322,6 +329,8 @@ func newNoRedirectClient(base *http.Client) *http.Client {
 			tr := dt.Clone()
 			tr.Proxy = nil
 			cloned.Transport = tr
+		} else {
+			cloned.Transport = &http.Transport{Proxy: nil}
 		}
 	} else if tr, ok := cloned.Transport.(*http.Transport); ok {
 		trClone := tr.Clone()
@@ -376,26 +385,55 @@ func doJSONRequest(client *http.Client, method, targetURL string, payload any) (
 	return doRequest(client, method, targetURL, raw)
 }
 
+func headerHasNoStore(header string) bool {
+	quoted := false
+	escaped := false
+	start := 0
+	for i := 0; i < len(header); i++ {
+		ch := header[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch {
+		case ch == '\\' && quoted:
+			escaped = true
+		case ch == '"':
+			quoted = !quoted
+		case ch == ',' && !quoted:
+			if strings.EqualFold(strings.TrimSpace(header[start:i]), "no-store") {
+				return true
+			}
+			start = i + 1
+		}
+	}
+	return !quoted && strings.EqualFold(strings.TrimSpace(header[start:]), "no-store")
+}
+
 func assertSecurityHeaders(headers http.Header, label string) error {
 	hasNoStore := false
 	for _, val := range headers.Values("Cache-Control") {
-		for _, part := range strings.Split(val, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), "no-store") {
-				hasNoStore = true
-			}
+		if headerHasNoStore(val) {
+			hasNoStore = true
+			break
 		}
 	}
 	if !hasNoStore {
 		return fmt.Errorf("%s: expected Cache-Control no-store, got %q", label, headers.Get("Cache-Control"))
 	}
-	if got := headers.Get("X-Content-Type-Options"); !strings.EqualFold(strings.TrimSpace(got), "nosniff") {
-		return fmt.Errorf("%s: expected X-Content-Type-Options nosniff, got %q", label, got)
+	ctoValues := headers.Values("X-Content-Type-Options")
+	if len(ctoValues) != 1 || !strings.EqualFold(strings.TrimSpace(ctoValues[0]), "nosniff") {
+		return fmt.Errorf("%s: expected single X-Content-Type-Options nosniff, got %q", label, headers.Get("X-Content-Type-Options"))
 	}
 	return nil
 }
 
 func assertContentType(headers http.Header, want, label string) error {
-	raw := headers.Get("Content-Type")
+	ctValues := headers.Values("Content-Type")
+	if len(ctValues) != 1 {
+		return fmt.Errorf("%s: expected single Content-Type %s, got %d headers", label, want, len(ctValues))
+	}
+	raw := ctValues[0]
 	mediaType, _, err := mime.ParseMediaType(raw)
 	if err != nil || !strings.EqualFold(mediaType, want) {
 		return fmt.Errorf("%s: expected Content-Type %s, got %q", label, want, raw)
@@ -575,6 +613,7 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 
 	kpPayload := []byte("pq-keypackage-" + runID)
 	kpBlobB64 := base64.StdEncoding.EncodeToString(kpPayload)
+	kpSHA256 := sha256Hex(kpPayload)
 	commitPayload := []byte("commit-0-to-1-" + runID)
 	commitBlobB64 := base64.StdEncoding.EncodeToString(commitPayload)
 	commitSHA256 := sha256Hex(commitPayload)
@@ -657,8 +696,11 @@ func runSmoke(cfg smokeConfig, client *http.Client) (*smokeSummary, error) {
 	if consumed.KpID != kpID || consumed.PrincipalID != recipientID || consumed.Ciphersuite != pqCiphersuite || !consumed.Consumed {
 		return nil, fmt.Errorf("unexpected first consume response: %+v", consumed)
 	}
-	if consumed.BlobB64 != "" && consumed.BlobB64 != kpBlobB64 {
+	if consumed.BlobB64 != kpBlobB64 {
 		return nil, fmt.Errorf("consumed key-package blob_b64 mismatch")
+	}
+	if consumed.BlobSHA256 != kpSHA256 {
+		return nil, fmt.Errorf("consumed key-package blob_sha256 mismatch")
 	}
 
 	status, headers, body, err = doJSONRequest(client, http.MethodPost, origin+"/mls/v1/key-packages/consume", map[string]any{

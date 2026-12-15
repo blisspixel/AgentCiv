@@ -146,10 +146,7 @@ fn check(world: &Value, discovery: &Url, ctx: &CollaborationRun<'_>) -> Result<V
         let event = latest(&events)
             .ok_or_else(|| format!("{} cannot see a room_key.changed event", party.principal))?;
         check_event(event, expected.as_deref())?;
-        if seen
-            .as_ref()
-            .is_some_and(|earlier| earlier["id"] != event["id"])
-        {
+        if seen.as_ref().is_some_and(|earlier| earlier != event) {
             return Err("readers see different latest room_key.changed events".to_owned());
         }
         seen = Some(event.clone());

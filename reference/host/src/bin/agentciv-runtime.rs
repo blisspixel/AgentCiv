@@ -94,6 +94,10 @@ fn private_path(path: &Path, exists: bool) -> Result<PathBuf, &'static str> {
     let resolved = if exists {
         fs::canonicalize(path).map_err(|_| "invalid_configuration")?
     } else {
+        // Refuse dangling symlinks or existing non-regular entries before assuming a new file.
+        if fs::symlink_metadata(path).is_ok() {
+            return Err("invalid_configuration");
+        }
         let parent = path.parent().ok_or("invalid_configuration")?;
         let name = path.file_name().ok_or("invalid_configuration")?;
         fs::canonicalize(parent)
@@ -106,6 +110,39 @@ fn private_path(path: &Path, exists: bool) -> Result<PathBuf, &'static str> {
         return Err("invalid_configuration");
     }
     Ok(resolved)
+}
+
+fn parse_unique_json(bytes: &[u8]) -> Result<Value, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "invalid_configuration")?;
+    agentciv_archive::parse_unique(text).map_err(|_| "invalid_configuration")
+}
+
+fn build_child_command(python: &Path, script: &Path, config_path: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.env_clear();
+    #[cfg(windows)]
+    let allowed_env = ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"];
+    #[cfg(not(windows))]
+    let allowed_env = ["LANG", "LC_ALL"];
+    for key in allowed_env {
+        if let Some(value) = env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    if let Some(dir) = script.parent() {
+        cmd.current_dir(dir);
+    }
+    // `-E` ignores all PYTHON* env vars; `-s` excludes user site-packages while keeping the
+    // repository's own `examples/participants/` script directory importable.
+    cmd.arg("-E")
+        .arg("-s")
+        .arg(script)
+        .arg("--config")
+        .arg(config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    cmd
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, &'static str> {
@@ -140,8 +177,8 @@ fn authorized(actual: &str, expected: &str) -> bool {
 
 fn checked_config(path: &Path) -> Result<Config, &'static str> {
     let path = private_path(path, true)?;
-    let mut config: Config =
-        serde_json::from_slice(&read_bounded(&path)?).map_err(|_| "invalid_configuration")?;
+    let raw = parse_unique_json(&read_bounded(&path)?)?;
+    let mut config: Config = serde_json::from_value(raw).map_err(|_| "invalid_configuration")?;
     if config.format != FORMAT
         || !identifier(&config.runtime_id)
         || !identifier(&config.world_id)
@@ -244,10 +281,13 @@ fn dispatch(
     history_available: bool,
     continuity: SeatContinuity,
 ) -> Result<Value, &'static str> {
-    let bytes = read_bounded(&scope_config.child_config_path)?;
-    let child_config: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid_configuration")?;
-    if child_config.get("principal").and_then(Value::as_str) != Some(&scope_config.participant)
+    // Re-validate outside-checkout isolation right before reading the child config.
+    let child_path = private_path(&scope_config.child_config_path, true)?;
+    let private_parent = child_path.parent().ok_or("invalid_configuration")?;
+    let bytes = read_bounded(&child_path)?;
+    let child_config = parse_unique_json(&bytes)?;
+    if !child_config.is_object()
+        || child_config.get("principal").and_then(Value::as_str) != Some(&scope_config.participant)
         || child_config.get("runtime_world").and_then(Value::as_str) != Some(&config.world_id)
         || child_config.get("mode").and_then(Value::as_str) != Some("scripted")
         || ["attempt_journal", "private_candidates", "private_trace"]
@@ -283,19 +323,18 @@ fn dispatch(
         launch_budget: 1,
         continuity,
     };
-    let mut frozen = tempfile::NamedTempFile::new().map_err(|_| "invalid_configuration")?;
-    frozen
-        .write_all(&bytes)
-        .map_err(|_| "invalid_configuration")?;
-    frozen.flush().map_err(|_| "invalid_configuration")?;
+    // Write the frozen config only inside the executor callback (after every gate check
+    // succeeds) and inside the already-verified private directory rather than ambient $TMPDIR.
     let outcome = core(gate.dispatch(&scope, &request, || {
-        let child = Command::new(&config.python_executable)
-            .arg(&script)
-            .arg("--config")
-            .arg(frozen.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+        let mut frozen = tempfile::Builder::new()
+            .prefix(".agentciv-frozen-")
+            .tempfile_in(private_parent)
+            .map_err(|_| ExecutorFailure::NotStarted)?;
+        frozen
+            .write_all(&bytes)
+            .and_then(|()| frozen.flush())
+            .map_err(|_| ExecutorFailure::NotStarted)?;
+        let child = build_child_command(&config.python_executable, &script, frozen.path())
             .spawn()
             .map_err(|_| ExecutorFailure::NotStarted)?;
         Ok((child, frozen))
@@ -320,17 +359,21 @@ fn dispatch(
 
 fn wait_child(mut child: Child, seconds: u64) -> (Value, Option<ChildExit>) {
     let stdout = child.stdout.take();
-    let reader = thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _reader = thread::spawn(move || {
         let mut bytes = Vec::new();
-        stdout
-            .ok_or(())?
-            .take(MAX_FILE + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ())?;
-        if bytes.len() as u64 > MAX_FILE {
-            return Err(());
-        }
-        Ok(bytes)
+        let result = (|| -> Result<Vec<u8>, ()> {
+            stdout
+                .ok_or(())?
+                .take(MAX_FILE + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| ())?;
+            if bytes.len() as u64 > MAX_FILE {
+                return Err(());
+            }
+            Ok(bytes)
+        })();
+        let _ = tx.send(result);
     });
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let status = loop {
@@ -338,26 +381,35 @@ fn wait_child(mut child: Child, seconds: u64) -> (Value, Option<ChildExit>) {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             _ => {
+                // Re-check once right before killing so a natural exit right at the boundary is
+                // not misclassified as KilledAtDeadline.
+                if let Ok(Some(status)) = child.try_wait() {
+                    break Ok(status);
+                }
                 let _ = child.kill();
                 break Err(child.wait().is_ok());
             }
         }
     };
-    let bytes = reader.join().ok().and_then(Result::ok);
     let status = match status {
         Ok(status) => status,
         Err(reaped) => {
+            // Do not block indefinitely on stdout EOF if an orphaned descendant inherited the pipe.
             return (
                 json!({"status":"timeout"}),
                 reaped.then_some(ChildExit::KilledAtDeadline),
             );
         }
     };
+    let bytes = rx
+        .recv_timeout(Duration::from_secs(2))
+        .ok()
+        .and_then(Result::ok);
     (classify(status, bytes), Some(ChildExit::Exited))
 }
 
 fn classify(status: std::process::ExitStatus, bytes: Option<Vec<u8>>) -> Value {
-    let parsed: Option<Value> = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let parsed: Option<Value> = bytes.and_then(|bytes| parse_unique_json(&bytes).ok());
     let Some(parsed) = parsed else {
         return json!({"status":"invalid_result"});
     };
@@ -383,20 +435,92 @@ fn classify(status: std::process::ExitStatus, bytes: Option<Vec<u8>>) -> Value {
     json!({"status":if status.success() {"completed"} else {"failed"}, "outcome":outcome, "action":action})
 }
 
+fn check_child_token_absent(
+    scope_config: &ConfiguredScope,
+    label: &str,
+) -> Result<(), &'static str> {
+    if scope_config.child_config_path.exists()
+        && let Ok(path) = private_path(&scope_config.child_config_path, true)
+        && let Ok(bytes) = read_bounded(&path)
+        && let Ok(child_config) = parse_unique_json(&bytes)
+        && child_config
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty())
+            .is_some_and(|token| label.contains(token))
+    {
+        return Err("invalid_request");
+    }
+    Ok(())
+}
+
 fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
     let decision = if matches!(&request, Request::Stop { .. }) {
         Decision::Stop
     } else {
         Decision::Resume
     };
-    if let Request::Initialize { token } = request {
-        require_admin(config, &token)?;
-        core(Gate::initialize(
-            &config.database_path,
-            &config.runtime_id,
-            &config.world_id,
-        ))?;
-        return Ok(json!({"outcome":"ok", "operation":"initialize"}));
+    // Authenticate capabilities and validate public labels before acquiring `.dispatch-lock`
+    // or opening SQLite so unauthenticated callers cannot probe DB state or contend on locks.
+    match &request {
+        Request::Initialize { token } => {
+            require_admin(config, token)?;
+            core(Gate::initialize(
+                &config.database_path,
+                &config.runtime_id,
+                &config.world_id,
+            ))?;
+            return Ok(json!({"outcome":"ok", "operation":"initialize"}));
+        }
+        Request::Claim { token } => require_admin(config, token)?,
+        Request::Register {
+            token,
+            participant,
+            activity,
+        } => {
+            require_admin(config, token)?;
+            scope_config(config, participant, activity)?;
+        }
+        Request::Inspect {
+            token,
+            participant,
+            activity,
+        } => {
+            let selected = scope_config(config, participant, activity)?;
+            if !authorized(token, &selected.control_token) {
+                require_admin(config, token)?;
+            }
+        }
+        Request::Stop {
+            token,
+            participant,
+            activity,
+            command_id,
+            ..
+        }
+        | Request::Resume {
+            token,
+            participant,
+            activity,
+            command_id,
+            ..
+        } => {
+            let selected = scope_config(config, participant, activity)?;
+            if !authorized(token, &selected.control_token) {
+                return Err("unauthorized");
+            }
+            public_label(config, command_id)?;
+            check_child_token_absent(selected, command_id)?;
+        }
+        Request::Dispatch {
+            token,
+            participant,
+            activity,
+            ..
+        } => {
+            require_admin(config, token)?;
+            scope_config(config, participant, activity)?;
+        }
     }
     let gate = core(Gate::open(
         &config.database_path,
@@ -405,18 +529,15 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
     ))?;
     match request {
         Request::Initialize { .. } => unreachable!(),
-        Request::Claim { token } => {
-            require_admin(config, &token)?;
+        Request::Claim { .. } => {
             let generation = core(gate.claim_coordinator(&config.coordinator_owner))?;
             Ok(json!({"outcome":"ok", "generation":generation}))
         }
         Request::Register {
-            token,
             participant,
             activity,
+            ..
         } => {
-            require_admin(config, &token)?;
-            scope_config(config, &participant, &activity)?;
             let state = core(gate.register_scope(&Scope {
                 participant,
                 activity,
@@ -424,44 +545,34 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
             Ok(json!({"outcome":"ok", "scope":state}))
         }
         Request::Inspect {
-            token,
             participant,
             activity,
+            ..
         } => {
-            let selected = scope_config(config, &participant, &activity)?;
-            if !authorized(&token, &selected.control_token) {
-                require_admin(config, &token)?;
-            }
             let scope = Scope {
                 participant,
                 activity,
             };
-            let state = core(gate.inspect(&scope))?;
-            // Shown before joining and after stop: what a stop does and does not end.
+            // Single atomic snapshot for both `scope` and `stop_scope`.
             let stop_scope = core(gate.stop_scope(&scope))?;
-            Ok(json!({"outcome":"ok", "scope":state, "stop_scope":stop_scope}))
+            Ok(json!({"outcome":"ok", "scope": &stop_scope.state, "stop_scope": &stop_scope}))
         }
         Request::Stop {
-            token,
             participant,
             activity,
             command_id,
             expected_revision,
             generation,
+            ..
         }
         | Request::Resume {
-            token,
             participant,
             activity,
             command_id,
             expected_revision,
             generation,
+            ..
         } => {
-            let selected = scope_config(config, &participant, &activity)?;
-            if !authorized(&token, &selected.control_token) {
-                return Err("unauthorized");
-            }
-            public_label(config, &command_id)?;
             let scope = Scope {
                 participant,
                 activity,
@@ -474,15 +585,14 @@ fn execute(config: &Config, request: Request) -> Result<Value, &'static str> {
             Ok(json!({"outcome":"ok", "control":receipt, "stop_scope":stop_scope}))
         }
         Request::Dispatch {
-            token,
             participant,
             activity,
             generation,
             invitation_id,
             history_available,
             continuity,
+            ..
         } => {
-            require_admin(config, &token)?;
             let selected = scope_config(config, &participant, &activity)?;
             dispatch(
                 config,
@@ -505,8 +615,10 @@ fn run() -> Result<Value, Value> {
     }
     let config = checked_config(Path::new(&args[1])).map_err(failed)?;
     let path = private_path(Path::new(&args[3]), true).map_err(failed)?;
-    let request: Request = serde_json::from_slice(&read_bounded(&path).map_err(failed)?)
+    let raw_request = parse_unique_json(&read_bounded(&path).map_err(failed)?)
         .map_err(|_| failed("invalid_request"))?;
+    let request: Request =
+        serde_json::from_value(raw_request).map_err(|_| failed("invalid_request"))?;
     let control = matches!(request, Request::Stop { .. } | Request::Resume { .. });
     execute(&config, request).map_err(|code| {
         let mut result = failed(code);
@@ -660,5 +772,58 @@ mod tests {
             .is_err()
         );
         assert!(serde_json::from_str::<Config>("{}").is_err());
+        assert!(parse_unique_json(br#"{"a":1,"a":2}"#).is_err());
+    }
+
+    #[test]
+    fn child_command_scrubs_env_and_unauthorized_requests_fail_before_db_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let probe_script = dir.path().join("env_probe.py");
+        let dummy_cfg = dir.path().join("cfg.json");
+        fs::write(&dummy_cfg, b"{}").unwrap();
+        fs::write(
+            &probe_script,
+            "import json, os, sys\nprint(json.dumps({'has_secret': 'AGENTCIV_TEST_ENV_SECRET' in os.environ, 'has_pypath': 'PYTHONPATH' in os.environ, 'flags_e': bool(sys.flags.ignore_environment), 'flags_s': bool(sys.flags.no_user_site)}))\n",
+        )
+        .unwrap();
+
+        let mut cmd =
+            build_child_command(&python_fixture::interpreter(), &probe_script, &dummy_cfg);
+        let out = cmd.output().expect("run scrubbed python");
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(report["has_secret"], false);
+        assert_eq!(report["has_pypath"], false);
+        assert_eq!(report["flags_e"], true);
+        assert_eq!(report["flags_s"], true);
+
+        // Unauthorized request must fail with "unauthorized" even when the DB does not exist yet
+        // (proving authentication runs before Gate::open / .dispatch-lock).
+        let cfg = Config {
+            format: FORMAT.to_owned(),
+            runtime_id: "runtime-auth-test".to_owned(),
+            world_id: "world-auth-test".to_owned(),
+            database_path: dir.path().join("nonexistent.sqlite"),
+            administrator_token: "a".repeat(32),
+            coordinator_owner: "owner-a".to_owned(),
+            python_executable: python_fixture::interpreter(),
+            max_child_seconds: 5,
+            scopes: vec![ConfiguredScope {
+                participant: "p1".to_owned(),
+                activity: "act1".to_owned(),
+                control_token: "b".repeat(32),
+                child_config_path: dummy_cfg,
+            }],
+        };
+        assert_eq!(
+            execute(
+                &cfg,
+                Request::Claim {
+                    token: "wrong-token-value-1234567890123456".to_owned()
+                }
+            ),
+            Err("unauthorized")
+        );
+        assert!(!dir.path().join("nonexistent.sqlite.dispatch-lock").exists());
     }
 }

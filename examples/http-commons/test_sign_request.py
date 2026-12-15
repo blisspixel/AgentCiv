@@ -155,6 +155,7 @@ class UrlTests(unittest.TestCase):
             "http://exa_mple.org/", "http://example.org:0/", "http://example.org:080/",
             "http://example.org:65536/", "http://example.org:/", "http://example.org./",
             "http://[::1/", "http://[]/", "http://[::1]x/", "http://[g::1]/", "http://example.org/café",
+            "http://[::1::2]/", "http://example.org:80:80/", "http://\u212a.example.org/",
         ):
             with self.assertRaises(signer.SigningError, msg=url) as raised:
                 signer.split_url(url)
@@ -202,6 +203,8 @@ class KeyFileTests(unittest.TestCase):
         self.refused(json.dumps({**document, "pubkey_b64": "AAE*"}), "invalid_key_file")
         self.refused(json.dumps({**document, "private_key_b64": "AAAA"}), "invalid_key_file")
         self.refused(json.dumps({**document, "key_id": "0" * 64}), "key_material_mismatch")
+        self.refused(json.dumps({**document, "created_at": ""}), "invalid_key_file")
+        self.refused(json.dumps({**document, "created_at": 123}), "invalid_key_file")
         # A repeated member is refused, as the Rust key file reader refuses it, instead of the
         # last value silently winning.
         text = key_file_text(self.sample())
@@ -384,6 +387,9 @@ class CliWrapperTests(unittest.TestCase):
         headers = dict.fromkeys(signer.HEADER_NAMES, "v")
         self.expect("signer_output_invalid", completed=self.completed(0, json.dumps({"signed": False, "headers": headers})))
         self.expect("signer_output_invalid", completed=self.completed(0, json.dumps({"signed": True, "headers": {**headers, "X-AgentCiv-Sig": 1}})))
+        self.expect("signer_output_invalid", completed=self.completed(0, json.dumps({"signed": True, "headers": {**headers, "X-AgentCiv-Sig": "a\r\nb"}})))
+        self.expect("signer_output_invalid", completed=self.completed(0, '{"signed":true,"signed":true,"headers":' + json.dumps(headers) + "}"))
+        self.expect("signer_output_invalid", completed=self.completed(0, json.dumps({"signed": True, "headers": {**headers, "X-Extra": "1"}})))
         self.expect("signer_unavailable", error=FileNotFoundError("agentciv-archive"))
         self.expect("signer_unavailable", error=subprocess.TimeoutExpired("x", 1))
 

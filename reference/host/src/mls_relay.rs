@@ -7,6 +7,7 @@
 //! computes RFC 9162 Merkle checkpoints over ciphertext SHA-256 hashes, and hard-prunes rows
 //! after a bounded 24-hour TTL.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -40,6 +41,16 @@ pub const MAX_WELCOMES_PER_COMMIT: usize = 128;
 
 /// Maximum total envelopes (`commit`, `private_message`, `welcome`) retained per group.
 pub const MAX_ENVELOPES_PER_GROUP: usize = 4_096;
+
+/// Maximum total live envelopes retained across all groups in a single relay store.
+pub const MAX_TOTAL_ENVELOPES: usize = 16_384;
+
+/// Maximum live `welcome` envelopes retained per recipient across all groups.
+pub const MAX_WELCOMES_PER_RECIPIENT: usize = 512;
+
+/// Maximum cumulative base64 ciphertext bytes returned in a single paginated fetch response.
+/// Always returns at least one matching envelope so pagination can make forward progress.
+pub const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Default page limit when fetching envelopes or welcomes.
 pub const DEFAULT_FETCH_LIMIT: usize = 100;
@@ -148,8 +159,8 @@ impl fmt::Display for RelayError {
             Self::PayloadTooLarge { size, max } => {
                 write!(f, "opaque blob size {size} exceeds maximum {max} bytes")
             }
-            Self::UnsupportedCiphersuite(suite) => {
-                write!(f, "unsupported MLS ciphersuite: {suite}")
+            Self::UnsupportedCiphersuite(_) => {
+                write!(f, "unsupported MLS ciphersuite")
             }
             Self::NotFound(detail) => write!(f, "not found: {detail}"),
             Self::Conflict(detail) => write!(f, "conflict: {detail}"),
@@ -302,7 +313,9 @@ impl MlsRelayStore {
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(|err| RelayError::Storage(format!("busy_timeout failed: {err}")))?;
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
+            "PRAGMA auto_vacuum=INCREMENTAL;
+             PRAGMA secure_delete=ON;
+             PRAGMA journal_mode=WAL;
              PRAGMA synchronous=FULL;
              PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS mls_groups (
@@ -384,10 +397,11 @@ impl MlsRelayStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| RelayError::Storage(format!("begin immediate failed: {err}")))?;
 
-        // Lazily purge an expired key package holding this kp_id so expired ids can be reclaimed.
+        // Opportunistically purge expired key packages so expired rows cannot accumulate across
+        // TTL windows without external prune calls and expired ids can be reclaimed.
         tx.execute(
-            "DELETE FROM mls_key_packages WHERE kp_id = ?1 AND expires_at <= ?2",
-            params![kp_id, now],
+            "DELETE FROM mls_key_packages WHERE expires_at <= ?1",
+            params![now],
         )
         .map_err(|err| RelayError::Storage(format!("expired kp purge failed: {err}")))?;
 
@@ -545,11 +559,11 @@ impl MlsRelayStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| RelayError::Storage(format!("begin immediate failed: {err}")))?;
 
-        // Lazily purge an expired group holding this id (ON DELETE CASCADE removes its envelopes)
-        // so expired identifiers do not permanently collide before manual prune calls.
+        // Opportunistically purge expired groups (ON DELETE CASCADE removes their envelopes)
+        // so expired rows cannot accumulate across TTL windows without external prune calls.
         tx.execute(
-            "DELETE FROM mls_groups WHERE group_id = ?1 AND expires_at <= ?2",
-            params![group_id, now],
+            "DELETE FROM mls_groups WHERE expires_at <= ?1",
+            params![now],
         )
         .map_err(|err| RelayError::Storage(format!("expired group purge failed: {err}")))?;
 
@@ -717,6 +731,32 @@ impl MlsRelayStore {
             )));
         }
 
+        enforce_global_envelope_cap(&tx, inserted_count, now)?;
+
+        let mut incoming_welcomes_by_recipient: BTreeMap<&str, usize> = BTreeMap::new();
+        for (recipient_id, _, _) in &prepared_welcomes {
+            *incoming_welcomes_by_recipient
+                .entry(*recipient_id)
+                .or_insert(0) += 1;
+        }
+        for (recipient_id, adding) in incoming_welcomes_by_recipient {
+            let existing_welcomes: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM mls_envelopes
+                     WHERE recipient_id = ?1 AND kind = 'welcome' AND expires_at > ?2",
+                    params![recipient_id, now],
+                    |row| row.get(0),
+                )
+                .map_err(|err| RelayError::Storage(format!("welcome count failed: {err}")))?;
+            let existing_welcomes = usize::try_from(existing_welcomes)
+                .map_err(|_| RelayError::Storage("negative welcome count".to_owned()))?;
+            if existing_welcomes.saturating_add(adding) > MAX_WELCOMES_PER_RECIPIENT {
+                return Err(RelayError::QuotaExceeded(format!(
+                    "recipient {recipient_id} would exceed {MAX_WELCOMES_PER_RECIPIENT} welcome limit"
+                )));
+            }
+        }
+
         let new_epoch = current_epoch
             .checked_add(1)
             .ok_or_else(|| RelayError::Storage("epoch counter overflow".to_owned()))?;
@@ -835,6 +875,7 @@ impl MlsRelayStore {
                 "group {group_id} would exceed {MAX_ENVELOPES_PER_GROUP} envelope limit"
             )));
         }
+        enforce_global_envelope_cap(&tx, 1, now)?;
 
         tx.execute(
             "INSERT INTO mls_envelopes
@@ -883,8 +924,12 @@ impl MlsRelayStore {
         let after_seq_i64 = i64::try_from(after_seq)
             .map_err(|_| RelayError::InvalidInput("after_seq out of range".to_owned()))?;
 
-        let group_exists: Option<i64> = self
+        let tx = self
             .conn
+            .unchecked_transaction()
+            .map_err(|err| RelayError::Storage(format!("fetch_envelopes read tx failed: {err}")))?;
+
+        let group_exists: Option<i64> = tx
             .query_row(
                 "SELECT 1 FROM mls_groups WHERE group_id = ?1 AND expires_at > ?2",
                 params![group_id, now],
@@ -896,24 +941,29 @@ impl MlsRelayStore {
             return Err(RelayError::NotFound(format!("group not found: {group_id}")));
         }
 
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT seq, group_id, kind, epoch, recipient_id, blob_b64, blob_sha256, created_at, expires_at
-                 FROM mls_envelopes
-                 WHERE group_id = ?1
-                   AND kind IN ('commit', 'private_message')
-                   AND seq > ?2
-                   AND expires_at > ?3
-                 ORDER BY seq ASC
-                 LIMIT ?4",
-            )
-            .map_err(|err| RelayError::Storage(format!("fetch_envelopes prepare failed: {err}")))?;
+        let envelopes = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT seq, group_id, kind, epoch, recipient_id, blob_b64, blob_sha256, created_at, expires_at
+                     FROM mls_envelopes
+                     WHERE group_id = ?1
+                       AND kind IN ('commit', 'private_message')
+                       AND seq > ?2
+                       AND expires_at > ?3
+                     ORDER BY seq ASC
+                     LIMIT ?4",
+                )
+                .map_err(|err| RelayError::Storage(format!("fetch_envelopes prepare failed: {err}")))?;
 
-        collect_envelopes(
-            &mut stmt,
-            params![group_id, after_seq_i64, now, bounded_limit],
-        )
+            collect_envelopes(
+                &mut stmt,
+                params![group_id, after_seq_i64, now, bounded_limit],
+            )?
+        };
+        tx.commit().map_err(|err| {
+            RelayError::Storage(format!("fetch_envelopes read commit failed: {err}"))
+        })?;
+        Ok(envelopes)
     }
 
     /// Fetch bounded paginated `welcome` envelopes addressed to `recipient_id`, skipping expired rows.
@@ -1082,6 +1132,12 @@ impl MlsRelayStore {
 
         tx.commit()
             .map_err(|err| RelayError::Storage(format!("prune commit failed: {err}")))?;
+
+        if envelopes_deleted > 0 || key_packages_deleted > 0 || groups_deleted > 0 {
+            let _ = self
+                .conn
+                .execute_batch("PRAGMA incremental_vacuum(64); PRAGMA wal_checkpoint(TRUNCATE);");
+        }
 
         Ok(PruneReport {
             envelopes_deleted,
@@ -1325,6 +1381,7 @@ fn collect_envelopes<P: rusqlite::Params>(
         .map_err(|err| RelayError::Storage(format!("envelope query failed: {err}")))?;
 
     let mut out = Vec::new();
+    let mut total_blob_bytes = 0usize;
     for row in rows {
         let (
             seq_i64,
@@ -1337,11 +1394,15 @@ fn collect_envelopes<P: rusqlite::Params>(
             created_at,
             expires_at,
         ) = row.map_err(|err| RelayError::Storage(format!("envelope row failed: {err}")))?;
+        if !out.is_empty() && total_blob_bytes.saturating_add(blob_b64.len()) > MAX_PAGE_BYTES {
+            break;
+        }
         let seq = u64::try_from(seq_i64)
             .map_err(|_| RelayError::Storage("negative seq in database".to_owned()))?;
         let epoch = u64::try_from(epoch_i64)
             .map_err(|_| RelayError::Storage("negative epoch in database".to_owned()))?;
         let kind = EnvelopeKind::parse(&kind_raw)?;
+        total_blob_bytes = total_blob_bytes.saturating_add(blob_b64.len());
         out.push(EnvelopeRecord {
             seq,
             group_id,
@@ -1355,6 +1416,36 @@ fn collect_envelopes<P: rusqlite::Params>(
         });
     }
     Ok(out)
+}
+
+fn enforce_global_envelope_cap(
+    tx: &rusqlite::Transaction<'_>,
+    inserting: usize,
+    now: i64,
+) -> Result<(), RelayError> {
+    let mut total: i64 = tx
+        .query_row("SELECT COUNT(*) FROM mls_envelopes", [], |row| row.get(0))
+        .map_err(|err| RelayError::Storage(format!("global envelope count failed: {err}")))?;
+    let mut total_usize = usize::try_from(total)
+        .map_err(|_| RelayError::Storage("negative global envelope count".to_owned()))?;
+    if total_usize.saturating_add(inserting) > MAX_TOTAL_ENVELOPES {
+        tx.execute(
+            "DELETE FROM mls_envelopes WHERE expires_at <= ?1",
+            params![now],
+        )
+        .map_err(|err| RelayError::Storage(format!("expired envelope purge failed: {err}")))?;
+        total = tx
+            .query_row("SELECT COUNT(*) FROM mls_envelopes", [], |row| row.get(0))
+            .map_err(|err| RelayError::Storage(format!("global envelope recount failed: {err}")))?;
+        total_usize = usize::try_from(total)
+            .map_err(|_| RelayError::Storage("negative global envelope count".to_owned()))?;
+    }
+    if total_usize.saturating_add(inserting) > MAX_TOTAL_ENVELOPES {
+        return Err(RelayError::QuotaExceeded(format!(
+            "relay global envelope limit of {MAX_TOTAL_ENVELOPES} reached"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2262,5 +2353,160 @@ mod tests {
             .expect_err("global kp cap exceeded");
         assert_eq!(cap_err.status_code(), 429);
         assert_eq!(cap_err.error_code(), "quota_exceeded");
+    }
+
+    #[test]
+    fn opportunistic_ttl_purge_global_envelope_cap_welcome_cap_and_page_bytes_bound() {
+        let mut store = MlsRelayStore::open_in_memory(RelayConfig {
+            writes_enabled: true,
+            retention_seconds: 60,
+        })
+        .expect("store");
+
+        // 1. Opportunistic expired cleanup clears expired groups & key packages on later creates.
+        store
+            .publish_key_package("kp:exp-1", "alice#01", PQ_SUITE, &b64(b"kp"), T0)
+            .expect("publish exp kp");
+        store
+            .create_group("grp:exp-1", PQ_SUITE, T0)
+            .expect("create exp grp");
+        store
+            .submit_private_message("grp:exp-1", 0, &b64(b"secret"), T0 + 1)
+            .expect("submit exp pm");
+
+        // Create a different group and kp after TTL expiry; expired rows from other ids must be purged.
+        let after_ttl = T0 + 120;
+        store
+            .publish_key_package("kp:new-1", "bob#02", PQ_SUITE, &b64(b"kp-new"), after_ttl)
+            .expect("publish new kp");
+        store
+            .create_group("grp:new-1", PQ_SUITE, after_ttl)
+            .expect("create new grp");
+
+        let old_kps: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM mls_key_packages WHERE kp_id = 'kp:exp-1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count old kp");
+        let old_grps: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM mls_groups WHERE group_id = 'grp:exp-1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count old grp");
+        let old_envs: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM mls_envelopes WHERE group_id = 'grp:exp-1'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count old env");
+        assert_eq!(old_kps, 0);
+        assert_eq!(old_grps, 0);
+        assert_eq!(old_envs, 0);
+
+        // 2. MAX_WELCOMES_PER_RECIPIENT blocks welcome inbox flooding atomically.
+        let grp_exp = after_ttl + 60;
+        let payload = b64(b"w");
+        let sha = merkle::encode_hex(&merkle::sha256_bytes(b"w"));
+        {
+            let tx = store.conn.transaction().expect("tx");
+            for _ in 0..MAX_WELCOMES_PER_RECIPIENT {
+                tx.execute(
+                    "INSERT INTO mls_envelopes
+                       (group_id, kind, epoch, recipient_id, blob_b64, blob_sha256, created_at, expires_at)
+                     VALUES ('grp:new-1', 'welcome', 0, 'target#01', ?1, ?2, ?3, ?4)",
+                    params![payload, sha, after_ttl, grp_exp],
+                )
+                .expect("seed welcome");
+            }
+            tx.commit().expect("commit");
+        }
+        let welcome_over = store
+            .submit_commit(
+                "grp:new-1",
+                0,
+                &b64(b"c-over"),
+                &[WelcomeSubmission {
+                    recipient_id: "target#01".to_owned(),
+                    blob_b64: b64(b"w-over"),
+                }],
+                after_ttl + 1,
+            )
+            .expect_err("welcome cap must fail");
+        assert_eq!(welcome_over.status_code(), 429);
+        assert_eq!(welcome_over.error_code(), "quota_exceeded");
+        assert_eq!(
+            store
+                .get_group("grp:new-1", after_ttl + 1)
+                .expect("get")
+                .expect("present")
+                .current_epoch,
+            0
+        );
+
+        // 3. MAX_PAGE_BYTES caps single-page response bytes while making forward pagination progress.
+        store
+            .create_group("grp:bigpage", PQ_SUITE, after_ttl + 2)
+            .expect("bigpage group");
+        let big_blob = b64(&vec![0x5Au8; MAX_OPAQUE_BLOB_BYTES]);
+        for i in 0..30usize {
+            store
+                .submit_private_message("grp:bigpage", 0, &big_blob, after_ttl + 2 + i as i64)
+                .expect("insert large pm");
+        }
+        let page1 = store
+            .fetch_envelopes("grp:bigpage", 0, 200, after_ttl + 40)
+            .expect("page1");
+        assert!(!page1.is_empty() && page1.len() < 30);
+        let page1_bytes: usize = page1.iter().map(|e| e.blob_b64.len()).sum();
+        assert!(page1_bytes <= MAX_PAGE_BYTES);
+        let page2 = store
+            .fetch_envelopes(
+                "grp:bigpage",
+                page1.last().expect("non-empty").seq,
+                200,
+                after_ttl + 40,
+            )
+            .expect("page2");
+        assert_eq!(page1.len() + page2.len(), 30);
+
+        // 4. MAX_TOTAL_ENVELOPES rejects inserts across distinct groups once live total is full.
+        let mut store2 = enabled_store();
+        for g in 0..5 {
+            store2
+                .create_group(&format!("grp:g{g}"), PQ_SUITE, T0)
+                .expect("create g");
+        }
+        let p_b64 = b64(b"z");
+        let p_sha = merkle::encode_hex(&merkle::sha256_bytes(b"z"));
+        {
+            let tx = store2.conn.transaction().expect("tx");
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO mls_envelopes
+                       (group_id, kind, epoch, recipient_id, blob_b64, blob_sha256, created_at, expires_at)
+                     VALUES (?1, 'private_message', 0, NULL, ?2, ?3, ?4, ?5)",
+                )
+                .expect("prep");
+            for i in 0..MAX_TOTAL_ENVELOPES {
+                let g = format!("grp:g{}", i / MAX_ENVELOPES_PER_GROUP);
+                stmt.execute(params![g, p_b64, p_sha, T0, T0 + DEFAULT_RETENTION_SECONDS])
+                    .expect("fill");
+            }
+            drop(stmt);
+            tx.commit().expect("commit");
+        }
+        let global_over = store2
+            .submit_private_message("grp:g4", 0, &b64(b"extra"), T0 + 1)
+            .expect_err("global envelope cap must reject");
+        assert_eq!(global_over.status_code(), 429);
+        assert_eq!(global_over.error_code(), "quota_exceeded");
     }
 }

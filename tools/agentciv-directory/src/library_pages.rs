@@ -153,7 +153,15 @@ pub fn parse_research_library(bytes: &[u8]) -> Result<ResearchLibrary, String> {
             "research library allowlist exceeds {MAX_CATALOG_BYTES} bytes"
         ));
     }
-    let library: ResearchLibrary = serde_json::from_slice(bytes)
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid research library JSON: {error}"))?;
+    let schema: serde_json::Value =
+        serde_json::from_str(RESEARCH_LIBRARY_SCHEMA).map_err(|error| error.to_string())?;
+    jsonschema::validator_for(&schema)
+        .map_err(|error| error.to_string())?
+        .validate(&value)
+        .map_err(|error| format!("research library schema violation: {error}"))?;
+    let library: ResearchLibrary = serde_json::from_value(value)
         .map_err(|error| format!("invalid research library JSON: {error}"))?;
     if library.schema_version != 1 {
         return Err("research library schema_version must be 1".into());
@@ -349,17 +357,90 @@ fn valid_fragment(frag: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            let decoded = ((hi << 4) | lo) as u8;
+            if decoded == 0 {
+                return None;
+            }
+            out.push(decoded);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn normalize_url_segments(raw_path: &str) -> Option<String> {
+    let decoded = percent_decode_utf8(raw_path)?;
+    if decoded.contains('\\') {
+        return None;
+    }
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in decoded.split('/') {
+        match seg {
+            "" | "." => continue,
+            ".." => {
+                stack.pop();
+            }
+            part => stack.push(part),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+fn targets_unlisted_research_draft(url: &Url, allowed_sources: &BTreeSet<&str>) -> bool {
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return true;
+    };
+    let Some(norm) = normalize_url_segments(url.path()) else {
+        return true;
+    };
+    let lower = norm.to_ascii_lowercase();
+    if matches!(
+        host.as_str(),
+        "github.com" | "www.github.com" | "raw.githubusercontent.com"
+    ) && let Some(pos) = lower.find("docs/research-library/")
+    {
+        let tail = &norm[pos + "docs/research-library/".len()..];
+        return tail != "README.md" && !allowed_sources.contains(tail);
+    }
+    if host == "agentciv.io"
+        && let Some(rest) = norm.strip_prefix("research/")
+    {
+        let slug = rest
+            .strip_suffix(".md")
+            .or_else(|| rest.strip_suffix(".html"))
+            .unwrap_or(rest);
+        let source = format!("{slug}.md");
+        return !allowed_sources.contains(source.as_str());
+    }
+    false
+}
+
 fn resolve_repo_path(relative: &str) -> Option<String> {
-    if relative.is_empty()
-        || relative.starts_with('/')
-        || relative.contains('\\')
-        || relative.chars().any(char::is_control)
-        || relative.chars().any(char::is_whitespace)
+    let decoded = percent_decode_utf8(relative)?;
+    if decoded.is_empty()
+        || decoded.starts_with('/')
+        || decoded.contains('\\')
+        || decoded.chars().any(char::is_control)
+        || decoded.chars().any(char::is_whitespace)
     {
         return None;
     }
     let mut stack: Vec<&str> = vec!["docs", "research-library"];
-    for segment in relative.split('/') {
+    for segment in decoded.split('/') {
         match segment {
             "" | "." => return None,
             ".." => {
@@ -398,6 +479,9 @@ fn rewrite_link(target: &str, allowed_sources: &BTreeSet<&str>, for_markdown: bo
         {
             return LinkTarget::UnlistedPlainText;
         }
+        if targets_unlisted_research_draft(&parsed, allowed_sources) {
+            return LinkTarget::UnlistedPlainText;
+        }
         return LinkTarget::Href(trimmed.to_owned());
     }
     if trimmed.contains(':') {
@@ -413,7 +497,10 @@ fn rewrite_link(target: &str, allowed_sources: &BTreeSet<&str>, for_markdown: bo
         }
         None => (trimmed, None),
     };
-    if path_part == "README.md" {
+    let Some(decoded_path) = percent_decode_utf8(path_part) else {
+        return LinkTarget::UnlistedPlainText;
+    };
+    if decoded_path == "README.md" {
         let dest = if for_markdown {
             "/research.md".to_owned()
         } else {
@@ -421,9 +508,9 @@ fn rewrite_link(target: &str, allowed_sources: &BTreeSet<&str>, for_markdown: bo
         };
         return LinkTarget::Href(dest);
     }
-    if !path_part.contains('/') && path_part.ends_with(".md") {
-        if allowed_sources.contains(path_part) {
-            let slug = path_part.trim_end_matches(".md");
+    if !decoded_path.contains('/') && decoded_path.ends_with(".md") {
+        if allowed_sources.contains(decoded_path.as_str()) {
+            let slug = decoded_path.trim_end_matches(".md");
             let suffix = if for_markdown { ".md" } else { "" };
             let frag = frag_part.map(|f| format!("#{f}")).unwrap_or_default();
             return LinkTarget::Href(format!("/research/{slug}{suffix}{frag}"));
@@ -882,8 +969,13 @@ pub(crate) fn render_dossier_markdown(
         entry.slug, entry.kind, entry.source
     );
     let mut in_fence = false;
+    let mut prose_block = String::new();
     for line in normalized.lines() {
         if line.trim().starts_with("```") {
+            if !prose_block.is_empty() {
+                out.push_str(&rewrite_markdown_line(&prose_block, allowed_sources));
+                prose_block.clear();
+            }
             in_fence = !in_fence;
             out.push_str(line);
             out.push('\n');
@@ -891,10 +983,20 @@ pub(crate) fn render_dossier_markdown(
         }
         if in_fence {
             out.push_str(line);
+            out.push('\n');
+        } else if line.trim().is_empty() {
+            if !prose_block.is_empty() {
+                out.push_str(&rewrite_markdown_line(&prose_block, allowed_sources));
+                prose_block.clear();
+            }
+            out.push('\n');
         } else {
-            out.push_str(&rewrite_markdown_line(line, allowed_sources));
+            prose_block.push_str(line);
+            prose_block.push('\n');
         }
-        out.push('\n');
+    }
+    if !prose_block.is_empty() {
+        out.push_str(&rewrite_markdown_line(&prose_block, allowed_sources));
     }
     out
 }
@@ -1125,6 +1227,12 @@ Paragraph with **bold**, *italic*, `code <tag>`, [allowlisted](published-one.md#
             "https://example.org:0/x",
             "http://user@example.org/",
             "../WELFARE.md#bad frag",
+            "https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/unlisted.md",
+            "https://raw.githubusercontent.com/blisspixel/AgentCiv/main/docs/research-library/unlisted.md",
+            "https://agentciv.io/research/unlisted",
+            "https://agentciv.io/research/unlisted.md",
+            "../research-library/unlisted%2emd",
+            "%2e%2e/research-library/unlisted.md",
         ] {
             assert_eq!(
                 rewrite_link(bad, &allowed, false),
@@ -1132,5 +1240,25 @@ Paragraph with **bold**, *italic*, `code <tag>`, [allowlisted](published-one.md#
                 "{bad}"
             );
         }
+
+        // Multiline links targeting unlisted drafts are also stripped to plain text in Markdown twins.
+        let entry = ResearchDossier {
+            slug: "published-one".into(),
+            source: "published-one.md".into(),
+            kind: "dossier".into(),
+            title: "Published".into(),
+            question: "Q?".into(),
+            summary: "Summary".into(),
+            evidence_state: "Reviewed".into(),
+            written: "2026-12-06".into(),
+            reviewed: "2026-12-08".into(),
+        };
+        let multi = render_dossier_markdown(
+            &entry,
+            "See [draft\nwrapped](unlisted-secret.md) here.",
+            &allowed,
+        );
+        assert!(!multi.contains("unlisted-secret.md"), "{multi}");
+        assert!(multi.contains("draft\nwrapped"), "{multi}");
     }
 }
