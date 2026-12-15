@@ -1,0 +1,53 @@
+{
+  "accountable_human": [
+    "operator:alice"
+  ],
+  "alg": "ed25519",
+  "caveats": {
+    "conserved": {
+      "irreversible_actions": {
+        "ledger": "local",
+        "max": 3
+      }
+    },
+    "pure": {
+      "exp": 1798848000,
+      "max_body_bytes": 4096,
+      "nbf": 1798761600,
+      "world": "civ:local"
+    }
+  },
+  "credential_version": "agentciv-grant-credential/0.1-draft",
+  "evidence": "sha256:25cd4113780a0982c097785b202590e9b63c556cecbd78518fe7d6581b95acc5",
+  "grant_id": "sha256:33bd448e0008011b1d40b474dd01314147e4daddd13475fecc9058064e234a48",
+  "grantee": "agent:one",
+  "grantee_key": {
+    "alg": "ed25519",
+    "key_id": "06c94585e7027e38c345f958194bf516c6345f25cae2320c0f59c14c294b8585",
+    "pubkey_b64": "dKkmu5NHMJwpYOwr7tRXt60HHMGrhELzPp0WkKB/Huo="
+  },
+  "grantor": "operator:alice",
+  "grantor_key_id": "0b0e1c230a848550bae28fc5c4966ceb54ef0856be0d685a5d601eb0bdccb447",
+  "grantor_pubkey_b64": "LAXGEOGg+3pTJ9LcJ06+CpKAby3TD3zJvVJiG7kK9+E=",
+  "parent": null,
+  "redelegate_depth": 1,
+  "revocation": {
+    "log": "local:revocations",
+    "rid": "sha256:99eb67765ef46ee158cdeaed2562ca14a1a6b06223c19be63d6c39586e7ca41e"
+  },
+  "scope": {
+    "commands": [
+      "/events/read",
+      "/collaborate/submit"
+    ]
+  },
+  "seat": [
+    "runtime:local",
+    "civ:local",
+    "agent:one",
+    "activity:merge-docs"
+  ],
+  "semantics": "delegation",
+  "signature_b64": "vByHjaTkkbOlR246l930uC243Yo45PXj2mZ8cLgcYkX6MgzASSpiWcUlyLR+BfgwPByjUOlGu7Baxt5mmZhbDw==",
+  "tier": "high"
+}

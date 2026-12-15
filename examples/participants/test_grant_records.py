@@ -1210,5 +1210,90 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(events["expected"]["outcome"], "consistent")
 
 
+class SignedGrantCredentialVectorTests(unittest.TestCase):
+    SIGNED_VECTORS = (
+        Path(__file__).resolve().parents[2]
+        / "conformance"
+        / "vectors"
+        / "grant-credential-vectors.json"
+    )
+
+    def test_signed_vectors_match_rust_verifier(self) -> None:
+        raw: Json = json.loads(self.SIGNED_VECTORS.read_text(encoding="utf-8"))
+        self.assertEqual(raw["format"], "agentciv-grant-credential-vectors/0.1")
+        verifiers = gr.default_grant_verifiers()
+        for case in raw["cases"]:
+            case_id = case["id"]
+            with self.subTest(case=case_id):
+                algs = {g["alg"] for g in case["chain"]["grants"]}
+                if not algs <= set(verifiers):
+                    res = gr.verify_signed_chain(
+                        case["chain"], case["ledger"], case["revocations"], case["now"], verifiers
+                    )
+                    self.assertEqual(res["outcome"], "refused")
+                    self.assertEqual(res["code"], "unsupported_algorithm")
+                    continue
+                result = gr.verify_signed_chain(
+                    case["chain"], case["ledger"], case["revocations"], case["now"], verifiers
+                )
+                expected = case["expected"]
+                self.assertEqual(result["outcome"], expected["outcome"])
+                if expected["outcome"] == "accepted":
+                    self.assertEqual(result["leaf"], expected["leaf"])
+                    self.assertEqual(result["links"], expected["links"])
+                    self.assertEqual(result["commands"], expected["commands"])
+                    self.assertEqual(result["accountable_human"], expected["accountable_human"])
+                    self.assertEqual(result["added_unverified_humans"], expected["added_unverified_humans"])
+                    self.assertEqual(result["remaining"], expected["remaining"])
+                    self.assertEqual(result["signatures"], "cryptographically_verified")
+                    self.assertEqual(result["authority"], "none_created")
+                    self.assertEqual(result["outside_systems"], "not_granted")
+                else:
+                    self.assertEqual(result["code"], expected["code"])
+                    self.assertEqual(result["invariant"], expected["invariant"])
+                    self.assertEqual(result["index"], expected["index"])
+                    if expected.get("reason_code") is not None:
+                        self.assertEqual(result["effective"], "future_only")
+                        self.assertEqual(result["in_flight"], "not_cancelled")
+                        self.assertEqual(result["reason_code"], expected["reason_code"])
+
+    def test_signed_chain_missing_verifier_and_preimage_parity(self) -> None:
+        raw: Json = json.loads(self.SIGNED_VECTORS.read_text(encoding="utf-8"))
+        accepted = next(c for c in raw["cases"] if c["id"] == "ed25519-two-link-narrowed-accepted")
+        # Passing an empty verifier map refuses with unsupported_algorithm (never skips signature checks).
+        res = gr.verify_signed_chain(
+            accepted["chain"], accepted["ledger"], accepted["revocations"], accepted["now"], {}
+        )
+        self.assertEqual(res["outcome"], "refused")
+        self.assertEqual(res["code"], "unsupported_algorithm")
+        # Rebuilt preimages match the Rust-generated vectors byte for byte.
+        for grant, expected_preimage in zip(accepted["chain"]["grants"], accepted["preimages_utf8"], strict=True):
+            rebuilt = gr.build_grant_preimage(
+                grant["credential_version"],
+                grant["parent"],
+                grant["grantor"],
+                grant["alg"],
+                grant["grantor_key_id"],
+                grant["grantee"],
+                grant["grantee_key"]["alg"],
+                grant["grantee_key"]["key_id"],
+                tuple(grant["seat"]),
+                grant["semantics"],
+                grant["redelegate_depth"],
+                grant["revocation"]["log"],
+                grant["revocation"]["rid"],
+                grant["evidence"],
+                grant["accountable_human"],
+                grant["scope"]["commands"],
+                grant["caveats"]["pure"]["nbf"],
+                grant["caveats"]["pure"]["exp"],
+                grant["caveats"]["pure"]["world"],
+                grant["caveats"]["pure"].get("max_body_bytes"),
+                {k: v["max"] for k, v in grant["caveats"]["conserved"].items()},
+            )
+            self.assertEqual(rebuilt, expected_preimage)
+            self.assertEqual(gr.signed_grant_id(rebuilt), grant["grant_id"])
+
+
 if __name__ == "__main__":
     unittest.main()

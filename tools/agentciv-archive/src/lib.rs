@@ -3,6 +3,7 @@
 
 pub mod checkpoint_head;
 pub mod file_seal;
+pub mod grant_credential;
 pub mod issue;
 mod json;
 pub mod peer_list;
@@ -26,6 +27,16 @@ pub use file_seal::{
     FILE_SEAL_PREIMAGE_VERSION, FILE_SEAL_VERSION, FileSeal, FileSealError, FileSealExpectation,
     FileSealOptions, FileSealPurpose, FileSealReport, IssuedFileSeal, MAX_SUBJECT_BYTES,
     build_file_seal_preimage, check_file_seal, issue_file_seal, parse_file_seal, verify_file_seal,
+};
+pub use grant_credential::{
+    ConservedAllowance, DispatchRecord, GRANT_CHAIN_VERSION, GRANT_CREDENTIAL_VERSION,
+    GRANT_LEDGER_VERSION, GRANT_PREIMAGE_VERSION, GRANT_REVOCATIONS_VERSION, GrantCaveats,
+    GrantChain, GrantCredential, GrantDraft, GrantKey, GrantLedger, GrantPreimageInput,
+    GrantRefusal, GrantRevocationRef, GrantRevocations, GrantScope, GrantVerificationReport,
+    GrantWindow, IssuedGrant, NarrowDraft, PureCaveats, ReservationRow, RevocationEntry, UsedRow,
+    build_grant_preimage, compute_grant_id, draft_preimage, grant_algorithm_allowed,
+    grant_preimage, narrow_grant, parse_grant_credential, sign_grant, verify_grant_chain,
+    verify_grant_chain_with_default_verifier,
 };
 pub use release_keys::{
     FileSealSetReport, KEY_STATEMENT_VERSION, RELEASE_KEYS_VERSION, ReleaseKey, ReleaseKeySet,

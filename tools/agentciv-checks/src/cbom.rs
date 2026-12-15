@@ -128,6 +128,16 @@ const ALG_ENUMS: &[AlgEnum] = &[
         surface: Some("Peer referrals"),
     },
     AlgEnum {
+        path: "schemas/grant-credential.schema.json",
+        pointer: &["properties", "alg", "enum"],
+        surface: Some("Signed grant credentials"),
+    },
+    AlgEnum {
+        path: "schemas/grant-credential.schema.json",
+        pointer: &["properties", "grantee_key", "properties", "alg", "enum"],
+        surface: Some("Signed grant credentials"),
+    },
+    AlgEnum {
         path: "schemas/checkpoint-head.schema.json",
         pointer: &["$defs", "signature", "properties", "alg", "enum"],
         surface: Some("Signed checkpoint heads"),
