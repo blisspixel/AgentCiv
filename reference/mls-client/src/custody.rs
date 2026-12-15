@@ -270,13 +270,26 @@ impl OsKeyringBackend {
 impl OsKeyringBackend {
     fn run_async<T, F>(&self, fut: F) -> Result<T, CustodyError>
     where
-        F: std::future::Future<Output = Result<T, CustodyError>>,
+        T: Send,
+        F: std::future::Future<Output = Result<T, CustodyError>> + Send,
     {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| CustodyError::Unavailable)?;
-        rt.block_on(fut)
+        let drive = move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| CustodyError::Unavailable)?;
+            rt.block_on(fut)
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(drive)
+                    .join()
+                    .map_err(|_| CustodyError::Unavailable)?
+            })
+        } else {
+            drive()
+        }
     }
 }
 

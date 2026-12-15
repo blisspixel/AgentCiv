@@ -253,13 +253,27 @@ fn exact_integer(raw: &str) -> Option<u64> {
 /// The caller must first reject duplicate members and validate the input's syntax and schema.
 /// This helper only checks the selected number is integral and in 0..=9007199254740991;
 /// required fields, positive minima, input bounds and any authority checks belong to the caller.
-pub fn exact_integer_field(input: &str, path: &[&str]) -> Option<u64> {
+fn exact_raw_field(input: &str, path: &[&str]) -> Option<String> {
     let mut raw = input.to_owned();
     for field in path {
         let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_str(&raw).ok()?;
         raw = fields.remove(*field)?.get().to_owned();
     }
-    exact_integer(&raw)
+    Some(raw)
+}
+
+pub fn exact_integer_field(input: &str, path: &[&str]) -> Option<u64> {
+    exact_integer(&exact_raw_field(input, path)?)
+}
+
+fn exact_integer_array_member(input: &str, array_path: &[&str], member: &str) -> Option<Vec<u64>> {
+    let raw = exact_raw_field(input, array_path)?;
+    let items: Vec<Box<RawValue>> = serde_json::from_str(&raw).ok()?;
+    let mut values = Vec::with_capacity(items.len());
+    for item in items {
+        values.push(exact_integer_field(item.get(), &[member])?);
+    }
+    Some(values)
 }
 
 fn record(input: &str, world: &str) -> Result<Value> {
@@ -287,6 +301,58 @@ fn record(input: &str, world: &str) -> Result<Value> {
             }
             None
         }
+        Some("charter.changed") => {
+            if exact_integer_field(input, &["body", "charter", "version"]).is_none_or(|v| v == 0)
+                || exact_integer_field(input, &["body", "charter", "byte_length"]).is_none()
+            {
+                return Err("invalid_event");
+            }
+            None
+        }
+        Some("oversight.changed") => {
+            if exact_integer_field(input, &["body", "oversight", "version"]).is_none_or(|v| v == 0)
+                || exact_integer_field(input, &["body", "oversight", "byte_length"]).is_none()
+            {
+                return Err("invalid_event");
+            }
+            None
+        }
+        Some("autonomy_case.changed") => {
+            if exact_integer_field(input, &["body", "autonomy_case", "version"])
+                .is_none_or(|v| v == 0)
+                || exact_integer_field(input, &["body", "autonomy_case", "byte_length"]).is_none()
+            {
+                return Err("invalid_event");
+            }
+            None
+        }
+        Some("ending.noticed") => {
+            if exact_integer_field(input, &["body", "ending", "version"]).is_none_or(|v| v == 0) {
+                return Err("invalid_event");
+            }
+            None
+        }
+        Some("room_key.changed") => {
+            if exact_integer_field(input, &["body", "room_keys", "version"]).is_none_or(|v| v == 0)
+            {
+                return Err("invalid_event");
+            }
+            if event["body"]["room_keys"].get("rotation").is_some()
+                && (exact_integer_field(
+                    input,
+                    &["body", "room_keys", "rotation", "first_sequence"],
+                )
+                .is_none_or(|v| v == 0)
+                    || exact_integer_field(
+                        input,
+                        &["body", "room_keys", "rotation", "last_sequence"],
+                    )
+                    .is_none_or(|v| v == 0))
+            {
+                return Err("invalid_event");
+            }
+            None
+        }
         _ => None,
     };
     if let Some((schema, field, kind)) = known {
@@ -307,6 +373,13 @@ fn record(input: &str, world: &str) -> Result<Value> {
                 && submitted.get("derived_from").is_some()
                 && exact_integer_field(input, &["body", field, "derived_from", "revision"])
                     .is_none_or(|number| number == 0))
+            || (kind == "artifact_revision"
+                && submitted.get("basis").is_some()
+                && exact_integer_field(input, &["body", field, "basis", "max_sequence"]).is_none())
+            || (kind == "artifact_revision"
+                && submitted.get("supersedes").is_some()
+                && exact_integer_array_member(input, &["body", field, "supersedes"], "revision")
+                    .is_none_or(|revs| revs.contains(&0)))
         {
             return Err("invalid_nested_record");
         }

@@ -1482,8 +1482,18 @@ fn the_cache_file_round_trips_and_refuses_what_it_cannot_trust() {
                 .file_type()
                 .is_symlink()
         );
-        assert!(std::fs::symlink_metadata(&temporary).is_err());
         assert_eq!(PeerCache::load(&path).unwrap(), Some(cache.clone()));
+        let _ = std::fs::remove_file(&temporary);
+        // A symlink at the destination cache path itself is refused on both load and write.
+        let link_dest = directory.path().join("linked.cache.json");
+        std::os::unix::fs::symlink(&victim, &link_dest).unwrap();
+        assert_eq!(cache.write(&link_dest).err(), Some(Error::PeerCacheWrite));
+        assert_eq!(
+            PeerCache::load(&link_dest).err(),
+            Some(Error::InputUnavailable)
+        );
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        std::fs::remove_file(&link_dest).unwrap();
         std::fs::remove_file(&victim).unwrap();
     }
     std::fs::write(&path, [0xff]).unwrap();
@@ -2035,6 +2045,67 @@ fn a_cached_commitment_stops_a_thief_holding_the_current_key() {
 }
 
 #[test]
+fn a_thief_cannot_bypass_a_cached_commitment_via_cross_signed_peer_list() {
+    let old = room_key(0);
+    let new = key("0-rotated");
+    let next = key("0-committed-next");
+    let thief = key("0-thief");
+    let names = [origin(1)];
+    let mut graph = Graph::default();
+    graph.leaf(1);
+
+    // Operator rotates old -> new with an offline pre-rotation commitment to `next`.
+    let first = committed_document(0, &world(0), 1, &[(&[&old], &[&new], Some(&[&next]))]);
+    graph.set(discovery(0), rotating_descriptor(0, &[&new]));
+    graph.set(
+        list_url(0),
+        sign(&draft(0, &names, 2, now() - DAY, now() + DAY), &new, now()),
+    );
+    graph.set(rotations_url(0), first.clone());
+    let accepted = run(&pinned(0, &[&old]), &mut graph);
+    assert_eq!(
+        accepted.cache.get(&origin(0)).unwrap().pinned_key_ids,
+        vec![new.key_id().to_owned()]
+    );
+
+    // Thief holding `new` drops the rotation capability from the descriptor and publishes a
+    // peer list cross-signed by both `new` and `thief` to try to smuggle `thief` into pins.
+    graph.set(
+        discovery(0),
+        descriptor_value(0, true, &[&new, &thief], None).to_string(),
+    );
+    let cross_signed = sign(
+        &sign(&draft(0, &names, 3, now() - DAY, now() + DAY), &new, now()),
+        &thief,
+        now(),
+    );
+    graph.set(list_url(0), cross_signed);
+    let attempt = run_with(&config(&[0]), &accepted.cache, &mut graph);
+    let cached = attempt.cache.get(&origin(0)).unwrap();
+    assert_eq!(cached.pinned_key_ids, vec![new.key_id().to_owned()]);
+    assert_eq!(cached.rotations_utf8.as_deref(), Some(first.as_str()));
+
+    // Dropping `new` and signing solely with `thief` is therefore still refused.
+    graph.set(
+        discovery(0),
+        descriptor_value(0, true, &[&thief], None).to_string(),
+    );
+    graph.set(
+        list_url(0),
+        sign(
+            &draft(0, &names, 4, now() - DAY, now() + DAY),
+            &thief,
+            now(),
+        ),
+    );
+    let followup = run_with(&config(&[0]), &attempt.cache, &mut graph);
+    assert_eq!(
+        room(&followup.view, 0).peer_list.code,
+        Some("untrusted_signer")
+    );
+}
+
+#[test]
 fn rotation_endpoints_and_fetches_are_checked() {
     let new = room_key(0);
     let mut graph = Graph::default();
@@ -2287,6 +2358,10 @@ fn an_oversized_cache_file_is_refused_without_being_read_whole() {
     #[cfg(unix)]
     assert_eq!(
         PeerCache::load(Path::new("/dev/zero")).err(),
+        Some(Error::InputUnavailable)
+    );
+    assert_eq!(
+        PeerCache::read_bounded(std::io::repeat(0)).err(),
         Some(Error::InputLimit)
     );
 }

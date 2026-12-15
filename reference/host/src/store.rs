@@ -751,22 +751,7 @@ fn collaborate_tx(
         }
         if let Some(items) = lookup
             .get_mut("supersedes")
-            .filter(|_| {
-                !matches!(
-                    record["type"].as_str(),
-                    Some(
-                        "grievance"
-                            | "grievance_reply"
-                            | "commitment"
-                            | "successor_event"
-                            | "successor_ack"
-                            | "grant_event"
-                            | "grant_review"
-                            | "grant_path"
-                            | "grant_path_review"
-                    )
-                )
-            })
+            .filter(|_| record["type"] == "artifact_revision")
             .and_then(Value::as_array_mut)
         {
             let revisions = crate::validate::exact_supersedes_revisions(bytes)

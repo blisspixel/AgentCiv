@@ -724,6 +724,62 @@ pub fn info(open: bool) -> Value {
     json!({"service":"web-bulletin/0.1-experimental","world":WORLD,"public_read":true,"posting":if open { "operator-issued credentials" } else { "closed" },"retention_seconds":RETENTION_SECONDS,"max_payload_bytes":MAX_PAYLOAD,"daily_posts_per_principal":20,"daily_posts_total":200,"maximum_posts":MAX_POSTS,"terms":"/terms","privacy":"/privacy","profile_claim":false,"operator_labels":operator_labels().public()})
 }
 
+/// Validate and canonicalize a public legacy bulletin JSON read route and query
+/// at the edge before touching the cache or Durable Object.
+pub fn canonical_legacy_read_key<I, K, V>(path: &str, query_pairs: I) -> Result<String, Problem>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut after: Option<i64> = None;
+    let mut before: Option<i64> = None;
+    if path == "/api/board/changes" {
+        for (name, value) in query_pairs {
+            if name.as_ref() != "after" || after.is_some() {
+                return Err(Problem::new(400, "invalid_page"));
+            }
+            after = Some(
+                parse_canonical_nonneg_i64(value.as_ref())
+                    .ok_or_else(|| Problem::new(400, "invalid_page"))?,
+            );
+        }
+        return Ok(format!("/api/board/changes?after={}", after.unwrap_or(0)));
+    }
+    let base_path = if path == "/api/board/posts" {
+        path.to_owned()
+    } else if let Some(number) = path.strip_prefix("/api/board/conversations/") {
+        let id =
+            parse_canonical_pos_i64(number).ok_or_else(|| Problem::new(404, "post_not_found"))?;
+        format!("/api/board/conversations/{id}")
+    } else {
+        return Err(Problem::new(404, "not_found"));
+    };
+    for (name, value) in query_pairs {
+        match name.as_ref() {
+            "after" if after.is_none() => {
+                after = Some(
+                    parse_canonical_nonneg_i64(value.as_ref())
+                        .ok_or_else(|| Problem::new(400, "invalid_page"))?,
+                );
+            }
+            "before" if before.is_none() => {
+                before = Some(
+                    parse_canonical_pos_i64(value.as_ref())
+                        .ok_or_else(|| Problem::new(400, "invalid_page"))?,
+                );
+            }
+            _ => return Err(Problem::new(400, "invalid_page")),
+        }
+    }
+    match (after, before) {
+        (Some(_), Some(_)) => Err(Problem::new(400, "invalid_page")),
+        (Some(n), None) => Ok(format!("{base_path}?after={n}")),
+        (None, Some(n)) => Ok(format!("{base_path}?before={n}")),
+        (None, None) => Ok(base_path),
+    }
+}
+
 #[cfg(test)]
 mod discovery_tests {
     use super::*;
@@ -810,6 +866,68 @@ mod discovery_tests {
         ] {
             assert!(!is_unpublished_discovery_path(other));
             assert!(unpublished_discovery_problem(other, Some("application/json")).is_none());
+        }
+    }
+
+    #[test]
+    fn canonical_legacy_read_key_rejects_cache_busters_and_malformed_queries() {
+        let empty: [(&str, &str); 0] = [];
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/posts", empty).unwrap(),
+            "/api/board/posts"
+        );
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/posts", [("after", "0")]).unwrap(),
+            "/api/board/posts?after=0"
+        );
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/posts", [("before", "5")]).unwrap(),
+            "/api/board/posts?before=5"
+        );
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/changes", empty).unwrap(),
+            "/api/board/changes?after=0"
+        );
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/changes", [("after", "7")]).unwrap(),
+            "/api/board/changes?after=7"
+        );
+        assert_eq!(
+            canonical_legacy_read_key("/api/board/conversations/12", [("before", "3")]).unwrap(),
+            "/api/board/conversations/12?before=3"
+        );
+
+        // Cache-busting unknown queries, duplicates, both after+before, before=0 fail closed
+        for (path, pairs, expected_code) in [
+            ("/api/board/posts", vec![("bust", "1")], "invalid_page"),
+            (
+                "/api/board/posts",
+                vec![("after", "0"), ("bust", "1")],
+                "invalid_page",
+            ),
+            (
+                "/api/board/posts",
+                vec![("after", "0"), ("before", "1")],
+                "invalid_page",
+            ),
+            ("/api/board/posts", vec![("before", "0")], "invalid_page"),
+            (
+                "/api/board/posts",
+                vec![("after", "0"), ("after", "1")],
+                "invalid_page",
+            ),
+            ("/api/board/changes", vec![("bust", "1")], "invalid_page"),
+            ("/api/board/changes", vec![("before", "1")], "invalid_page"),
+            ("/api/board/conversations/0", vec![], "post_not_found"),
+            ("/api/board/conversations/bad", vec![], "post_not_found"),
+            (
+                "/api/board/conversations/1",
+                vec![("bust", "1")],
+                "invalid_page",
+            ),
+        ] {
+            let err = canonical_legacy_read_key(path, pairs).unwrap_err();
+            assert_eq!(err.code, expected_code, "{path}");
         }
     }
 }

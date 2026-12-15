@@ -1070,3 +1070,297 @@ fn reader_cli_checkpoint_and_referral_commands_work_end_to_end() {
     assert_eq!(SignedHeadError::ScopeMismatch.code(), "scope_mismatch");
     assert_eq!(MLS_HEAD_VERSION, "agentciv-mls-checkpoint-head/0.1-draft");
 }
+
+#[test]
+fn fetch_checkpoint_refuses_rollback_headers_and_reflection_and_allows_stale_previous() {
+    let dir = tempdir().expect("tempdir");
+    let host_key = test_key(SealAlgorithm::Ed25519, "cli-head-rollback-host");
+    let l1 = leaves(1);
+    let r1 = root_hash(&l1);
+    let l2 = leaves(2);
+    let r2 = root_hash(&l2);
+    let r0 = agentciv_reader::checkpoint::empty_root_hash();
+
+    let sign_at = |size: u64, root: &[u8; 32], ts: i64| -> SignedHead {
+        let fields = HeadFields {
+            world_id: WORLD,
+            tree_size: size,
+            root_hash: root,
+        };
+        let sig = sign_scoped_head(
+            HeadScope::HttpCommons,
+            &host_key,
+            &fields,
+            HeadRole::Host,
+            ts,
+            MlDsaRandomness::ZeroForTestVectors,
+        )
+        .expect("sign");
+        SignedHead {
+            head_version: HeadScope::HttpCommons.version().to_owned(),
+            world_id: WORLD.to_owned(),
+            tree_size: size,
+            root_hash_sha256: encode_sha256_hex(root),
+            signatures: vec![sig],
+        }
+    };
+
+    let head0 = sign_at(0, &r0, SIGNED_AT);
+    let head1_stale = sign_at(1, &r1, SIGNED_AT - 10_000);
+    let head1_fresh = sign_at(1, &r1, SIGNED_AT);
+    let head2 = sign_at(2, &r2, SIGNED_AT);
+
+    let head1_stale_path = dir.path().join("head1-stale.json");
+    let head2_path = dir.path().join("head2.json");
+    fs::write(
+        &head1_stale_path,
+        serde_json::to_string_pretty(&head1_stale).unwrap(),
+    )
+    .unwrap();
+    fs::write(&head2_path, serde_json::to_string_pretty(&head2).unwrap()).unwrap();
+
+    // 1. Server rolls back from tree_size 2 -> 1 (even with a valid proof from 1 -> 2!).
+    let mut routes = BTreeMap::new();
+    routes.insert(
+        "/checkpoint?from_size=2".to_owned(),
+        (
+            200,
+            json!({
+                "format": "c2sp.org/tlog-checkpoint",
+                "world_id": WORLD,
+                "origin": format!("agentciv/{WORLD}"),
+                "tree_size": 1,
+                "root_hash_sha256": head1_fresh.root_hash_sha256,
+                "consistency_proof": [encode_sha256_hex(&l2[1])],
+                "signed_head": head1_fresh
+            })
+            .to_string(),
+        ),
+    );
+    // Also serve a valid extension from stale head1 -> fresh head2.
+    routes.insert(
+        "/checkpoint?from_size=1".to_owned(),
+        (
+            200,
+            json!({
+                "format": "c2sp.org/tlog-checkpoint",
+                "world_id": WORLD,
+                "origin": format!("agentciv/{WORLD}"),
+                "tree_size": 2,
+                "root_hash_sha256": head2.root_hash_sha256,
+                "consistency_proof": [encode_sha256_hex(&l2[1])],
+                "signed_head": head2
+            })
+            .to_string(),
+        ),
+    );
+    let server = LoopbackServer::start(routes);
+
+    let cfg = dir.path().join("cfg.json");
+    fs::write(
+        &cfg,
+        serde_json::to_string_pretty(&json!({
+            "origin": server.origin,
+            "world_id": WORLD,
+            "token": "secret-token-value-12345",
+            "host_key_ids": [host_key.key_id()],
+            "now": SIGNED_AT_STR,
+            "max_age_seconds": 300
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Rollback 2 -> 1 must be refused as split_view, never accepted as extends.
+    let out = Command::new(reader_bin())
+        .args([
+            "fetch-checkpoint",
+            cfg.to_str().unwrap(),
+            head2_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("rollback 2->1");
+    assert!(!out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["code"], "split_view");
+    assert_eq!(report["split_view_detected"], true);
+
+    // Rollback 2 -> 0 (empty tree) must also be refused as split_view.
+    let mut routes0 = BTreeMap::new();
+    routes0.insert(
+        "/checkpoint?from_size=2".to_owned(),
+        (
+            200,
+            json!({
+                "format": "c2sp.org/tlog-checkpoint",
+                "world_id": WORLD,
+                "origin": format!("agentciv/{WORLD}"),
+                "tree_size": 0,
+                "root_hash_sha256": head0.root_hash_sha256,
+                "consistency_proof": [],
+                "signed_head": head0
+            })
+            .to_string(),
+        ),
+    );
+    let server0 = LoopbackServer::start(routes0);
+    let cfg0 = dir.path().join("cfg0.json");
+    fs::write(
+        &cfg0,
+        serde_json::to_string_pretty(&json!({
+            "origin": server0.origin,
+            "world_id": WORLD,
+            "token": "secret-token-value-12345",
+            "host_key_ids": [host_key.key_id()],
+            "now": SIGNED_AT_STR,
+            "max_age_seconds": 300
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out0 = Command::new(reader_bin())
+        .args([
+            "fetch-checkpoint",
+            cfg0.to_str().unwrap(),
+            head2_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("rollback 2->0");
+    assert!(!out0.status.success());
+    let report0: Value = serde_json::from_slice(&out0.stdout).expect("json");
+    assert_eq!(report0["valid"], false);
+    assert_eq!(report0["code"], "split_view");
+    assert_eq!(report0["split_view_detected"], true);
+
+    // 2. Stale previous head (10,000s old > max_age 300s) still verifies against fresh head2.
+    let out_stale = Command::new(reader_bin())
+        .args([
+            "fetch-checkpoint",
+            cfg.to_str().unwrap(),
+            head1_stale_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("stale prev -> fresh head2");
+    assert!(
+        out_stale.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&out_stale.stdout),
+        String::from_utf8_lossy(&out_stale.stderr)
+    );
+    let report_stale: Value = serde_json::from_slice(&out_stale.stdout).expect("json");
+    assert_eq!(report_stale["valid"], true);
+    assert_eq!(report_stale["relation_to_previous"], "extends");
+
+    // 3. Missing Cache-Control: no-store with bearer token is refused.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind raw");
+    let raw_addr = listener.local_addr().expect("raw addr");
+    let body_clone = json!({
+        "format": "c2sp.org/tlog-checkpoint",
+        "world_id": WORLD,
+        "origin": format!("agentciv/{WORLD}"),
+        "tree_size": 2,
+        "root_hash_sha256": head2.root_hash_sha256,
+        "signed_head": head2
+    })
+    .to_string();
+    let raw_handle = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_clone}",
+                body_clone.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    let no_cache_cfg = dir.path().join("cfg-nocache.json");
+    fs::write(
+        &no_cache_cfg,
+        serde_json::to_string_pretty(&json!({
+            "origin": format!("http://{raw_addr}"),
+            "world_id": WORLD,
+            "token": "secret-token-value-12345",
+            "host_key_ids": [host_key.key_id()],
+            "now": SIGNED_AT_STR
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out_nc = Command::new(reader_bin())
+        .args(["fetch-checkpoint", no_cache_cfg.to_str().unwrap()])
+        .output()
+        .expect("missing no-store");
+    let _ = raw_handle.join();
+    assert!(!out_nc.status.success());
+    let err_nc: Value = serde_json::from_slice(&out_nc.stderr).expect("stderr json");
+    assert_eq!(err_nc["code"], "missing_no_store");
+
+    // 4. Reflected bearer token in checkpoint response is refused.
+    let mut reflect_routes = BTreeMap::new();
+    reflect_routes.insert(
+        "/checkpoint".to_owned(),
+        (
+            200,
+            json!({
+                "format": "c2sp.org/tlog-checkpoint",
+                "world_id": WORLD,
+                "origin": format!("agentciv/{WORLD}"),
+                "tree_size": 2,
+                "root_hash_sha256": head2.root_hash_sha256,
+                "note": "leaked secret-token-value-12345",
+                "signed_head": head2
+            })
+            .to_string(),
+        ),
+    );
+    let reflect_server = LoopbackServer::start(reflect_routes);
+    let reflect_cfg = dir.path().join("cfg-reflect.json");
+    fs::write(
+        &reflect_cfg,
+        serde_json::to_string_pretty(&json!({
+            "origin": reflect_server.origin,
+            "world_id": WORLD,
+            "token": "secret-token-value-12345",
+            "host_key_ids": [host_key.key_id()],
+            "now": SIGNED_AT_STR
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let out_ref = Command::new(reader_bin())
+        .args(["fetch-checkpoint", reflect_cfg.to_str().unwrap()])
+        .output()
+        .expect("reflected token");
+    assert!(!out_ref.status.success());
+    let err_ref: Value = serde_json::from_slice(&out_ref.stderr).expect("stderr json");
+    assert_eq!(err_ref["code"], "credential_reflected");
+
+    // 5. fetch-referral refuses userinfo (`@`) and non-canonical loopback URLs.
+    let ref_key = test_key(SealAlgorithm::Ed25519, "cli-ref-bad-url");
+    for bad_url in [
+        "http://@127.0.0.1:8080/.well-known/agentciv-referral.json",
+        "http://0x7f000001:8080/.well-known/agentciv-referral.json",
+        "http://127.1:8080/.well-known/agentciv-referral.json",
+    ] {
+        let bad_cfg = dir.path().join("fetch-ref-bad.json");
+        fs::write(
+            &bad_cfg,
+            serde_json::to_string_pretty(&json!({
+                "referral_url": bad_url,
+                "trusted_key_ids": [ref_key.key_id()],
+                "evaluate_at": "2026-12-01T00:05:00Z"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let out = Command::new(reader_bin())
+            .args(["fetch-referral", bad_cfg.to_str().unwrap()])
+            .output()
+            .expect("fetch-referral bad url");
+        assert!(!out.status.success(), "accepted bad url: {bad_url}");
+        let err: Value = serde_json::from_slice(&out.stderr).expect("stderr json");
+        assert_eq!(err["code"], "invalid_origin", "url: {bad_url}");
+    }
+}

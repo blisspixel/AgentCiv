@@ -1847,3 +1847,125 @@ fn decision_cli_usage_and_input_errors() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["result"], "unsigned");
 }
+
+#[test]
+fn backdated_status_changed_at_is_refused_in_key_set_and_succession() {
+    use agentciv_archive::{parse_release_key_set, verify_release_key_set};
+
+    let keys = recorded_keys();
+    let builder = Builder {
+        keys: &keys,
+        randomness: MlDsaRandomness::ZeroForTestVectors,
+    };
+    let sets = builder.key_sets();
+    let now = agentciv_archive::timestamp::parse_utc_seconds(NOW).unwrap();
+    let trusted = agentciv_archive::timestamp::parse_utc_seconds(TRUSTED).unwrap();
+    let subject = subjects()["v1"].clone();
+    let seals_map = builder.seals();
+
+    // 1. status_changed_at earlier than not_before is structurally invalid.
+    let mut pre_birth: Value = serde_json::from_str(&sets["compromised"]["keyset.json"]).unwrap();
+    pre_birth["keys"][0]["status_changed_at"] = json!("2026-12-31T00:00:00Z");
+    assert_eq!(
+        parse_release_key_set(&pretty(&pre_birth)),
+        Err(FileSealError::InvalidReleaseKeySet)
+    );
+
+    // 2. Backdating status_changed_at on a key_compromise revocation before created_at (CHANGE)
+    //    cannot hide the compromised key from historical verification at TRUSTED.
+    let mut backdated_comp = sets["compromised"].clone();
+    let mut ks: Value = serde_json::from_str(&backdated_comp["keyset.json"]).unwrap();
+    ks["keys"][0]["status_changed_at"] = json!(GENESIS);
+    backdated_comp.insert("keyset.json".to_owned(), pretty(&ks));
+    let load_comp = |path: &str| backdated_comp.get(path).cloned();
+    let ks_report = verify_release_key_set(
+        &backdated_comp["keyset.json"],
+        &load_comp,
+        &DefaultSealVerifier,
+    )
+    .expect("parses");
+    assert!(!ks_report.valid);
+    assert_eq!(
+        ks_report.keys[0].error.as_deref(),
+        Some("revocation_statement_mismatch")
+    );
+    assert_eq!(
+        decide_release_trust(
+            subject.as_bytes(),
+            &[&seals_map["v1.release-a"], &seals_map["v1.release-b"]],
+            &FileSealExpectation {
+                purpose: FileSealPurpose::ReleaseManifest,
+                subject_name: SUBJECT_NAME,
+            },
+            &ReleaseTrustInputs {
+                keyset: &backdated_comp["keyset.json"],
+                load: &load_comp,
+                previous_keyset: None,
+                now,
+                trusted_time: Some(trusted),
+                keys_valid_until: None,
+            },
+            &DefaultSealVerifier,
+        )
+        .unwrap_err()
+        .code(),
+        "release_key_set_unverified"
+    );
+
+    // 3. Backdating status_changed_at on a superseded revocation before created_at is also refused.
+    let mut backdated_sup = sets["superseded"].clone();
+    let mut ks_sup: Value = serde_json::from_str(&backdated_sup["keyset.json"]).unwrap();
+    ks_sup["keys"][0]["status_changed_at"] = json!(GENESIS);
+    backdated_sup.insert("keyset.json".to_owned(), pretty(&ks_sup));
+    let load_sup = |path: &str| backdated_sup.get(path).cloned();
+    let sup_report = verify_release_key_set(
+        &backdated_sup["keyset.json"],
+        &load_sup,
+        &DefaultSealVerifier,
+    )
+    .expect("parses");
+    assert!(!sup_report.valid);
+    assert_eq!(
+        sup_report.keys[0].error.as_deref(),
+        Some("revocation_statement_mismatch")
+    );
+
+    // 4. Moving status_changed_at backwards across Retired -> Revoked succession fails succession.
+    let prev_keyset = sets["rotated"]["keyset.json"].clone();
+    let mut moved_back = sets["rotated"].clone();
+    let rev_path = builder.revoke(
+        &mut moved_back,
+        "release-a",
+        "key_loss",
+        &["release-a", "release-b"],
+        GENESIS,
+    );
+    let mut ks_moved: Value = serde_json::from_str(&moved_back["keyset.json"]).unwrap();
+    ks_moved["keys"][0]["status"] = json!("revoked");
+    ks_moved["keys"][0]["status_changed_at"] = json!(V1_SEALED); // earlier than rotated's CHANGE!
+    ks_moved["keys"][0]["revocation"] = json!(rev_path);
+    moved_back.insert("keyset.json".to_owned(), pretty(&ks_moved));
+    let load_moved = |path: &str| moved_back.get(path).cloned();
+    assert_eq!(
+        decide_release_trust(
+            subject.as_bytes(),
+            &[&seals_map["v1.release-a"], &seals_map["v1.release-b"]],
+            &FileSealExpectation {
+                purpose: FileSealPurpose::ReleaseManifest,
+                subject_name: SUBJECT_NAME,
+            },
+            &ReleaseTrustInputs {
+                keyset: &moved_back["keyset.json"],
+                load: &load_moved,
+                previous_keyset: Some(&prev_keyset),
+                now,
+                trusted_time: Some(trusted),
+                keys_valid_until: None,
+            },
+            &DefaultSealVerifier,
+        )
+        .unwrap_err()
+        .code(),
+        "release_key_set_not_a_successor"
+    );
+}

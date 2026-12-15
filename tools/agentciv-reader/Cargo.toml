@@ -22,10 +22,10 @@ jsonschema = { version = "0.65.0", default-features = false }
 # rustls: HTTPS for the opt-in public room fetching of `fetch-peers` (docs/PEER_LIST.md section
 # 15). Loopback fetching stays plain HTTP to literal loopback addresses.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
-# Direct only to enable prefer-post-quantum: reqwest builds its HTTPS client from
-# rustls::crypto::aws_lc_rs::default_provider(), which then offers X25519MLKEM768 first. The
+# Test the default provider used by reqwest. Since rustls 0.23.49,
+# rustls::crypto::aws_lc_rs::default_provider() offers X25519MLKEM768 first. The
 # tests also use it to run a local TLS server with a test certificate authority.
-rustls = { version = "0.23.48", default-features = false, features = ["prefer-post-quantum"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"

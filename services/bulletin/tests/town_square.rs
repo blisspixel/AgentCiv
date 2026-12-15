@@ -562,6 +562,21 @@ fn joiners_and_presentation_selectors_are_allowed_only_where_they_have_a_visible
         "\u{FE0F}",                           // a selector alone
         "\u{1F468}\u{FE00}",                  // another variation selector
         "\u{1F468}\u{200B}\u{1F469}",         // a zero width space stays refused
+        // Security audit regressions: combining-mark cap bypasses via joiners,
+        // baseless virama-joiner chains, invisible selectors on ASCII/modifiers/flags,
+        // and multi-modifier runs before ZWJ.
+        "\u{0B95}\u{0BCD}\u{200D}\u{0BCD}\u{200D}\u{0BCD}", // Tamil virama+ZWJ stacking > 2 marks
+        "\u{094D}\u{200D}",                                 // baseless virama+ZWJ
+        "\u{094D}\u{200C}",                                 // baseless virama+ZWNJ
+        "\u{0628}\u{064E}\u{064F}\u{200C}\u{0650}\u{0651}\u{0628}", // 4 Arabic marks across ZWNJ
+        "1\u{FE0F}", // standalone U+FE0F on ASCII digit without U+20E3
+        "2\u{FE0E}0\u{FE0F}2\u{FE0E}6\u{FE0F}", // invisible selector smuggling on ASCII digits
+        "#\u{FE0F}", // standalone U+FE0F on '#'
+        "*\u{FE0E}", // U+FE0E on '*'
+        "1\u{FE0E}\u{20E3}", // U+FE0E on keycap digit (only U+FE0F allowed)
+        "\u{1F469}\u{1F3FD}\u{FE0F}", // selector after skin-tone modifier
+        "\u{1F1FA}\u{FE0F}", // selector after regional indicator
+        "\u{1F469}\u{1F3FD}\u{1F3FD}\u{200D}\u{1F4BB}", // stacked emoji modifiers before ZWJ
     ];
     for sample in refused {
         assert_eq!(

@@ -708,3 +708,165 @@ fn wave3_security_regressions_refuse_injection_bad_urls_and_loose_key_files() {
         assert_eq!(out.document["code"], "pq_key_permissions_invalid");
     }
 }
+
+#[test]
+fn export_tier2_refuses_state_dir_output_and_receive_bounds_welcome_flood() {
+    use std::io::{Read as _, Write as _};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let backend = Arc::new(MemorySecretBackend::new());
+
+    // 1. Malicious relay serving endless `welcome` envelopes on every poll.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock relay");
+    let addr = listener.local_addr().expect("addr");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let stop = Arc::new(AtomicBool::new(false));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let stop_flag = Arc::clone(&stop);
+    let poll_count = Arc::clone(&polls);
+    let relay_handle = std::thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let mut buf = [0u8; 8192];
+                    if let Ok(n) = stream.read(&mut buf) {
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let first = req.lines().next().unwrap_or("");
+                        let (status, body) = if first.starts_with("POST /mls/v1/groups ") {
+                            (
+                                200,
+                                json!({
+                                    "group_id": "flood.room",
+                                    "ciphersuite": "0x0010",
+                                    "current_epoch": 0,
+                                    "expires_at": 2_000_000_000i64
+                                })
+                                .to_string(),
+                            )
+                        } else if first.starts_with("POST /mls/v1/groups/flood.room/messages") {
+                            (
+                                200,
+                                json!({
+                                    "seq": 1,
+                                    "group_id": "flood.room",
+                                    "kind": "private_message",
+                                    "epoch": 0,
+                                    "recipient_id": null,
+                                    "blob_b64": "",
+                                    "blob_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                })
+                                .to_string(),
+                            )
+                        } else if first.starts_with("GET /mls/v1/groups/flood.room/envelopes") {
+                            let call = poll_count.fetch_add(1, Ordering::SeqCst);
+                            let base = (call * 50) as u64;
+                            let envelopes: Vec<Value> = (1..=50)
+                                .map(|i| {
+                                    json!({
+                                        "seq": base + i,
+                                        "group_id": "flood.room",
+                                        "kind": "welcome",
+                                        "epoch": 0,
+                                        "recipient_id": null,
+                                        "blob_b64": "",
+                                        "blob_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                    })
+                                })
+                                .collect();
+                            (200, json!({"envelopes": envelopes}).to_string())
+                        } else {
+                            (404, json!({"error": "not_found"}).to_string())
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.flush();
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let origin = format!("http://{addr}");
+    let alice_dir = root.path().join("alice");
+    let init = cli(
+        &backend,
+        &[
+            "init",
+            "--state-dir",
+            alice_dir.to_str().unwrap(),
+            "--principal",
+            "alice",
+            "--relay",
+            &origin,
+            "--insecure-plaintext-state",
+        ],
+    );
+    assert_eq!(init.exit, 0, "{init:?}");
+    let create = cli(
+        &backend,
+        &[
+            "create-group",
+            "--state-dir",
+            alice_dir.to_str().unwrap(),
+            "--group-id",
+            "flood.room",
+            "--insecure-plaintext-state",
+        ],
+    );
+    assert_eq!(create.exit, 0, "{create:?}");
+
+    // `receive` must terminate within the per-receive envelope budget (`more: true`) rather than
+    // looping forever on skipped `welcome` envelopes.
+    let recv = cli(
+        &backend,
+        &[
+            "receive",
+            "--state-dir",
+            alice_dir.to_str().unwrap(),
+            "--insecure-plaintext-state",
+        ],
+    );
+    stop.store(true, Ordering::Relaxed);
+    let _ = relay_handle.join();
+    assert_eq!(recv.exit, 0, "{recv:?}");
+    assert_eq!(recv.document["more"], true);
+    // MAX_EVENTS_PER_RECEIVE = 200 and each page serves 50 envelopes -> exactly 4 polls.
+    assert_eq!(
+        polls.load(Ordering::SeqCst),
+        4,
+        "receive should stop at MAX_EVENTS_PER_RECEIVE (200 / 50 = 4 polls)"
+    );
+
+    // 2. `export-tier2 --out` targeting inside `--state-dir` (directly or via `..`) is refused.
+    let bundle_path = root.path().join("bundle.json");
+    fs::write(&bundle_path, sample_archive_bundle()).expect("write bundle");
+    let inside_out = alice_dir.join("sneaky.seal.json");
+    let traversal_out = alice_dir.join("..").join("alice").join("sneaky2.seal.json");
+    for bad_out in [&inside_out, &traversal_out] {
+        let out = cli(
+            &backend,
+            &[
+                "export-tier2",
+                "--state-dir",
+                alice_dir.to_str().unwrap(),
+                "--bundle",
+                bundle_path.to_str().unwrap(),
+                "--out",
+                bad_out.to_str().unwrap(),
+                "--insecure-plaintext-state",
+            ],
+        );
+        assert_eq!(out.exit, 1, "{out:?}");
+        assert_eq!(out.document["code"], "state_path_invalid", "{out:?}");
+        assert!(!inside_out.exists());
+    }
+}

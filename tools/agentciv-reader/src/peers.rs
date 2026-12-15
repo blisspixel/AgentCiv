@@ -513,14 +513,25 @@ impl PeerCache {
     /// Read a cache file. A file that does not exist yet is no cache: the first run has
     /// nothing to compare against, and the view says so. Any other read failure stops the run.
     pub fn load(path: &Path) -> Result<Option<Self>> {
-        use std::io::Read as _;
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                return Err(Error::InputUnavailable);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(Error::InputUnavailable),
+        }
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Error::InputUnavailable),
         };
-        // Read one byte past the limit at most, so a huge file, a device, or a pipe named as
-        // the cache is refused without being held in memory.
+        Self::read_bounded(file)
+    }
+
+    fn read_bounded(file: impl std::io::Read) -> Result<Option<Self>> {
+        use std::io::Read as _;
+        // Enforce the limit even if the file grows after it was opened.
         let mut bytes = Vec::new();
         file.take(MAX_INPUT_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
@@ -531,12 +542,9 @@ impl PeerCache {
         Self::parse(std::str::from_utf8(&bytes).map_err(|_| Error::InvalidUtf8)?).map(Some)
     }
 
-    /// Replace the cache file through a new sibling file and a rename, so an interrupted
-    /// write leaves the previous cache in place. The sibling is created exclusively, so a link
-    /// or file someone else placed at its predictable name is removed, never written through.
-    /// The new bytes are flushed to the disk before the rename, so a crash or power loss
-    /// cannot leave the cache's name on an empty or partial file, which the next run would
-    /// refuse and an operator would have to delete, losing every rollback reference.
+    /// Replace the cache file through a freshly created exclusive sibling file and a rename,
+    /// so an interrupted write leaves the previous cache in place and concurrent writers
+    /// never collide on or unlink another writer's temp file.
     pub fn write(&self, path: &Path) -> Result<()> {
         self.write_with(path, std::fs::File::sync_all)
     }
@@ -548,24 +556,56 @@ impl PeerCache {
         sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
     ) -> Result<()> {
         use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+        if let Ok(meta) = std::fs::symlink_metadata(path)
+            && (meta.file_type().is_symlink() || !meta.file_type().is_file())
+        {
+            return Err(Error::PeerCacheWrite);
+        }
         let text = self.to_json()?;
-        let mut name = path
+        let base_name = path
             .file_name()
             .ok_or(Error::PeerCacheWrite)?
             .to_os_string();
-        name.push(format!(".tmp-{}", std::process::id()));
-        let temporary = path.with_file_name(name);
-        // Removing a link removes the link itself, not the file it names.
-        let _ = std::fs::remove_file(&temporary);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| {
-                file.write_all(text.as_bytes())?;
-                sync(&file)
+        let pid = std::process::id();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let mut temporary = None;
+        let mut file_handle = None;
+        for _ in 0..128 {
+            let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let mut candidate_name = base_name.clone();
+            candidate_name.push(format!(".tmp-{pid}-{stamp:x}-{seq:x}"));
+            let candidate = path.with_file_name(candidate_name);
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            match options.open(&candidate) {
+                Ok(file) => {
+                    temporary = Some(candidate);
+                    file_handle = Some(file);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err(Error::PeerCacheWrite),
+            }
+        }
+        let (Some(temporary), Some(mut file)) = (temporary, file_handle) else {
+            return Err(Error::PeerCacheWrite);
+        };
+        file.write_all(text.as_bytes())
+            .and_then(|()| sync(&file))
+            .and_then(|()| {
+                drop(file);
+                std::fs::rename(&temporary, path)
             })
-            .and_then(|()| std::fs::rename(&temporary, path))
             .map_err(|_| {
                 let _ = std::fs::remove_file(&temporary);
                 Error::PeerCacheWrite
@@ -1207,11 +1247,25 @@ impl<F: Fetcher> Crawl<'_, F> {
             .filter(|signature| signature.pinned)
             .map(|signature| signature.key_id.clone())
             .collect();
+        let effective_rotations =
+            rotations_text.or_else(|| cached.and_then(|cached| cached.rotations_utf8.clone()));
+        // When the effective rotation chain carries an active `next_key_commitment`
+        // pre-rotation commitment, a stolen current key must not be able to bypass the
+        // commitment by cross-signing a peer list alongside an uncommitted key from the
+        // room's own descriptor.
+        let has_active_commitment = effective_rotations.as_deref().is_some_and(|doc| {
+            parse_room_key_rotations(doc).map_or(true, |parsed| {
+                parsed
+                    .rotations
+                    .last()
+                    .is_some_and(|last| last.next_key_commitment.is_some())
+            })
+        });
         // A key the room now publishes becomes pinned only when it signs beside a key that
-        // was already pinned: the cross-signed rotation of the contract, and nothing looser.
+        // was already pinned (and only when no pre-rotation commitment restricts rotation).
         let mut next_pins: Vec<String> = signers
             .iter()
-            .filter(|id| pins.contains(id) || node.key_ids.contains(id))
+            .filter(|id| pins.contains(id) || (!has_active_commitment && node.key_ids.contains(id)))
             .take(4)
             .cloned()
             .collect();
@@ -1221,8 +1275,7 @@ impl<F: Fetcher> Crawl<'_, F> {
             world_id: world_id.to_owned(),
             pinned_key_ids: next_pins,
             list_utf8: list_text.to_owned(),
-            rotations_utf8: rotations_text
-                .or_else(|| cached.and_then(|cached| cached.rotations_utf8.clone())),
+            rotations_utf8: effective_rotations,
         };
         // The cache has a fixed size and nothing is ever evicted from it: an evicted entry
         // is a rollback reference lost, which is what a room with many origins would aim

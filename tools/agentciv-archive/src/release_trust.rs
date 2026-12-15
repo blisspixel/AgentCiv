@@ -280,7 +280,12 @@ fn check_succession(
                     .retirement
                     .as_deref()
                     .is_none_or(|path| new.retirement.as_deref() == Some(path));
-                retirement_kept && status_change_signed(new, entry)
+                let time_monotonic = old.status_changed_at.as_deref().is_none_or(|old_at| {
+                    new.status_changed_at
+                        .as_deref()
+                        .is_some_and(|new_at| time(new_at) >= time(old_at))
+                });
+                retirement_kept && time_monotonic && status_change_signed(new, entry)
             } else {
                 new.status == old.status
                     && new.status_changed_at == old.status_changed_at
