@@ -96,6 +96,13 @@ COMMITMENT_CASES = {
     "commitment.recorded", "commitment.successor_defaults", "commitment.only_named_successor",
     "commitment.novation_needs_ack", "commitment.invalid",
 }
+# The optional collaboration.grant_events cases (docs/COLLABORATION_PROFILE.md#grant-events-and-independent-review);
+# both hosts advertise them.
+GRANT_EVENT_CASES = {
+    "grant_event.recorded", "grant_event.only_named_decider_and_reviewer",
+    "grant_event.emergency_review", "grant_event.self_review_never_clears",
+    "grant_event.invalid",
+}
 PEERS_EXPIRY_CASES = {"peers_expiry.setup", "peers_expiry.max_age", "peers_expiry.not_found", "peers_expiry.withdrawn"}
 # Seconds the expiry observation's list stays valid after it is signed. The host must start
 # and the runner must fetch the list inside this time; the runner then waits it out.
@@ -177,7 +184,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES | OVERSIGHT_CASES
-    expected |= GRIEVANCE_CASES | ENDING_CASES | COMMITMENT_CASES
+    expected |= GRIEVANCE_CASES | ENDING_CASES | COMMITMENT_CASES | GRANT_EVENT_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:

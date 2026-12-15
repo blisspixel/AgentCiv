@@ -926,6 +926,8 @@ mod commitment_tests;
 #[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
+mod grant_event_tests;
+#[cfg(test)]
 mod grievance_tests;
 #[cfg(test)]
 mod hardening_tests;

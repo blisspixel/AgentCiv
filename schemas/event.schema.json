@@ -220,6 +220,66 @@
       }
     },
     {
+      "if": {"properties": {"kind": {"const": "grant_event.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["grant_event", "status"],
+            "properties": {
+              "grant_event": {
+                "type": "object",
+                "description": "The submitted grant event record (collaboration-grant-event.schema.json), stored as submitted.",
+                "required": ["type", "from", "kind", "grant", "grantee", "effective", "emergency", "decided_by", "reviewer"],
+                "properties": {
+                  "type": {"const": "grant_event"},
+                  "from": {"type": "string", "minLength": 1},
+                  "kind": {"enum": ["narrowing", "suspension", "revocation"]},
+                  "grant": {"type": "string", "minLength": 1, "maxLength": 256},
+                  "grantee": {"type": "string", "minLength": 1},
+                  "effective": {"const": "future_only"},
+                  "emergency": {"type": "boolean"},
+                  "decided_by": {"type": "string", "minLength": 1},
+                  "reviewer": {"type": "string", "minLength": 1}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/grant_event_status"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "grant_review.recorded"}}, "required": ["kind"]},
+      "then": {
+        "required": ["actor"],
+        "properties": {
+          "actor": {"type": "string", "minLength": 1},
+          "body": {
+            "required": ["grant_review", "status"],
+            "properties": {
+              "grant_review": {
+                "type": "object",
+                "description": "The submitted grant review record (collaboration-grant-review.schema.json), stored as submitted.",
+                "required": ["type", "from", "grant_event", "outcome", "emergency_supported"],
+                "properties": {
+                  "type": {"const": "grant_review"},
+                  "from": {"type": "string", "minLength": 1},
+                  "grant_event": {"type": "string", "minLength": 1},
+                  "outcome": {"enum": ["confirmed", "narrowed", "recommend_undo"]},
+                  "emergency_supported": {"type": ["boolean", "null"]}
+                },
+                "additionalProperties": true
+              },
+              "status": {"$ref": "#/$defs/grant_event_status"}
+            }
+          }
+        }
+      }
+    },
+    {
       "if": {"properties": {"kind": {"const": "ending.noticed"}}, "required": ["kind"]},
       "then": {
         "required": ["actor"],
@@ -292,6 +352,39 @@
         "kind": {"enum": ["obligation", "protection"]},
         "binding": {"enum": ["bound", "unbound"]},
         "novation": {"enum": ["none", "awaiting_ack", "acknowledged"]}
+      },
+      "additionalProperties": false
+    },
+    "grant_event_status": {
+      "type": "object",
+      "description": "Host bookkeeping computed when a grant event or review is recorded (docs/COLLABORATION_PROFILE.md, Grant events and independent review). Restoration always needs a fresh human grant, and stops are never examined or gated.",
+      "required": [
+        "grant_event",
+        "kind",
+        "emergency",
+        "emergency_review",
+        "reviewer_independent",
+        "outcome",
+        "restoration",
+        "stops"
+      ],
+      "properties": {
+        "grant_event": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["narrowing", "suspension", "revocation"]},
+        "emergency": {"type": "boolean"},
+        "emergency_review": {
+          "enum": [
+            "not_applicable",
+            "pending",
+            "confirmed",
+            "not_supported",
+            "uncleared_self_review"
+          ]
+        },
+        "reviewer_independent": {"type": "boolean"},
+        "outcome": {"enum": [null, "confirmed", "narrowed", "recommend_undo"]},
+        "restoration": {"const": "requires_fresh_human_grant"},
+        "stops": {"const": "not_examined_never_gated"}
       },
       "additionalProperties": false
     },

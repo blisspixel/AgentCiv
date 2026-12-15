@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/collaboration-grant-event.schema.json",
+  "title": "AgentCiv collaboration grant event, draft 0.1",
+  "description": "A forward-only record of narrowing, suspending, or revoking granted scope (docs/COLLABORATION_PROFILE.md, Grant events and independent review). Stops are never grant events, restoration needs a fresh human grant outside this record, and a review is its own grant_review record.",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "type",
+    "id",
+    "world",
+    "from",
+    "kind",
+    "grant",
+    "grantee",
+    "effective",
+    "emergency",
+    "reason_code",
+    "reason_text",
+    "evidence",
+    "decided_by",
+    "reviewer",
+    "notice_to",
+    "review_due",
+    "lesser_measure_considered"
+  ],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "grant_event"},
+    "id": {"type": "string", "minLength": 1},
+    "world": {"type": "string", "minLength": 1},
+    "from": {"type": "string", "minLength": 1},
+    "kind": {
+      "enum": ["narrowing", "suspension", "revocation"],
+      "description": "Scope reduction only. Stops, halts, resumes, restorations, and widenings are not grant events."
+    },
+    "grant": {"type": "string", "minLength": 1, "maxLength": 256},
+    "grantee": {"type": "string", "minLength": 1},
+    "effective": {
+      "const": "future_only",
+      "description": "Scope changes apply forward only and do not falsify prior accepted acts."
+    },
+    "emergency": {
+      "type": "boolean",
+      "description": "Whether the decider invokes an emergency label, which remains reviewable afterwards."
+    },
+    "reason_code": {
+      "enum": [
+        "planned_retirement",
+        "current_grant_revoked",
+        "suspected_compromise",
+        "scope_review",
+        "other"
+      ]
+    },
+    "reason_text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "evidence": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {"type": "string", "minLength": 1, "maxLength": 256}
+    },
+    "decided_by": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The decider submitting this record; must equal from."
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Named principal for post-hoc review. A decider naming itself cannot clear an emergency label."
+    },
+    "notice_to": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "review_due": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "lesser_measure_considered": {
+      "enum": ["narrow_scope", "suspend_first", "none", "not_applicable_emergency"]
+    },
+    "review": false
+  },
+  "additionalProperties": true
+}

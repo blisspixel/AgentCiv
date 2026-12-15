@@ -141,6 +141,7 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.basis",
             "collaboration.grievances",
             "collaboration.commitments",
+            "collaboration.grant_events",
             "events.prefix.validate",
             "submit.prefix.condition",
             "events.changes"
@@ -1074,6 +1075,14 @@ fn accept_collaboration(
             "Only the named successor can submit its successor event",
         ));
     }
+    // Only the named decider submits its own grant event.
+    if record["type"] == "grant_event" && record["decided_by"].as_str() != Some(principal) {
+        return Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the named decider can submit its grant event",
+        ));
+    }
     match store.collaborate_conditional(principal, can_read, world_id, bytes, condition) {
         Ok(receipt) => Ok(receipt),
         Err(CollaborateError::Conflict) => Err(reject(
@@ -1105,6 +1114,16 @@ fn accept_collaboration(
             StatusCode::FORBIDDEN,
             "forbidden",
             "Only the commitment's counterparty can acknowledge this novation",
+        )),
+        Err(CollaborateError::NotReviewer) => Err(reject(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Only the named reviewer can review this grant event",
+        )),
+        Err(CollaborateError::InvalidReviewEmergency) => Err(reject(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_record",
+            "Invalid record: check /emergency_supported",
         )),
         Err(CollaborateError::Condition(error)) => Err(reject_condition(error)),
         Err(CollaborateError::Storage) => Err(SubmitRejection::Storage),

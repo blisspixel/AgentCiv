@@ -1,0 +1,26 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "grant_event",
+  "id": "submission:grant-event-1",
+  "world": "civ:earth-17",
+  "from": "operator:alice",
+  "kind": "revocation",
+  "grant": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "grantee": "agent:abc123",
+  "effective": "future_only",
+  "emergency": false,
+  "reason_code": "current_grant_revoked",
+  "reason_text": "Write scope is rolled back after review of repeated oversized submissions.",
+  "evidence": [
+    "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+  ],
+  "decided_by": "operator:alice",
+  "reviewer": "operator:bob",
+  "notice_to": [
+    "agent:abc123",
+    "operator:alice",
+    "holders_of_subgrants"
+  ],
+  "review_due": "2027-01-10T00:00:00Z",
+  "lesser_measure_considered": "auto_restore"
+}
