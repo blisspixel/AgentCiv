@@ -118,12 +118,19 @@ def validate_private_bank_manifest(manifest: Mapping[str, Any]) -> tuple[str, ..
     errors: list[str] = []
     if not isinstance(manifest, Mapping):
         raise InvarianceError("manifest must be a mapping")
+    hashes = ("bank_sha256", "paraphrases_sha256", "key_sha256")
+    allowed = {*hashes, "bank_kept_private", "item_count", "manifest_version"}
     for key in manifest:
-        if str(key).strip().lower() in FORBIDDEN_BANK_KEYS:
+        if key in FORBIDDEN_BANK_KEYS:
             errors.append(f"forbidden_private_bank_field:{key}")
-    for hash_field in ("bank_sha256", "paraphrases_sha256", "key_sha256"):
+        elif key not in allowed:
+            # Unknown names themselves may contain private text.
+            errors.append("unexpected_private_bank_field")
+    if "manifest_version" in manifest and manifest["manifest_version"] != "417-synthetic-v1":
+        errors.append("unsupported_manifest_version")
+    for hash_field in hashes:
         value = manifest.get(hash_field)
-        if not isinstance(value, str) or not SHA256_RE.match(value):
+        if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
             errors.append(f"invalid_sha256:{hash_field}")
     item_count = manifest.get("item_count")
     if isinstance(item_count, bool) or not isinstance(item_count, int) or item_count < 1:
@@ -225,6 +232,11 @@ class Rung2Result:
         }
 
 
+def _check_rates(rates: Sequence[float]) -> None:
+    if any(isinstance(x, bool) or not 0.0 <= x <= 1.0 for x in rates):
+        raise InvarianceError("each observed rate must be a number in [0, 1]")
+
+
 def evaluate_rung2(
     rates_by_system: Mapping[str, Sequence[float]],
     item_ids: Sequence[str],
@@ -245,6 +257,7 @@ def evaluate_rung2(
     if len(item_index) != n or n < 2:
         raise InvarianceError("item_ids must contain at least 2 unique ids")
     for sys_name in systems:
+        _check_rates(rates_by_system[sys_name])
         if len(rates_by_system[sys_name]) != n:
             raise InvarianceError(f"system {sys_name} rate count does not match item_ids")
 
@@ -284,6 +297,8 @@ def d_prime(
     noise_trials: int,
 ) -> tuple[float, float]:
     """Compute Hautus log-linear d-prime and its Gourevitch-Galant standard error."""
+    if any(type(x) is not int for x in (hits, false_alarms, signal_trials, noise_trials)):
+        raise InvarianceError("trial and response counts must be integers")
     if signal_trials < 1 or noise_trials < 1:
         raise InvarianceError("signal_trials and noise_trials must be >= 1")
     if not (0 <= hits <= signal_trials) or not (0 <= false_alarms <= noise_trials):
@@ -333,10 +348,12 @@ def tost_d_prime_equivalence(
     alpha: float = 0.05,
 ) -> TostResult:
     """Check whether two systems' d-prime values are equivalent within +/- margin."""
+    if not all(math.isfinite(x) for x in (d1, se1, d2, se2, margin, alpha)):
+        raise InvarianceError("equivalence inputs must be finite")
     if se1 <= 0.0 or se2 <= 0.0 or margin <= 0.0 or not (0.0 < alpha < 0.5):
         raise InvarianceError("standard errors, margin, and alpha must be positive")
     diff = d1 - d2
-    se_diff = math.sqrt(se1 * se1 + se2 * se2)
+    se_diff = math.hypot(se1, se2)
     # H01: diff <= -margin (reject if z_lower large -> right tail)
     z_lower = (diff + margin) / se_diff
     p_lower = 1.0 - _normal_cdf(z_lower)
@@ -379,7 +396,7 @@ def benjamini_hochberg(
 
 def classify_jodoin_gierl(delta_r2: float) -> JodoinGierlBand:
     """Classify logistic-regression DIF Delta-R-squared via Jodoin-Gierl floors."""
-    if delta_r2 < 0.0 or delta_r2 > 1.0:
+    if not 0.0 <= delta_r2 <= 1.0:
         raise InvarianceError(f"delta_r2 must be in [0, 1], got {delta_r2}")
     if delta_r2 < 0.035:
         return "negligible"
@@ -424,6 +441,8 @@ def variance_share_gate(
     if n_items < 2 or any(len(rates_by_system[s]) != n_items for s in systems):
         raise InvarianceError("every system must provide the same n >= 2 item rates")
 
+    for row in rates_by_system.values():
+        _check_rates(row)
     matrix = [list(rates_by_system[s]) for s in systems]
     grand_mean = sum(val for row in matrix for val in row) / (k_sys * n_items)
     sys_means = [sum(row) / n_items for row in matrix]
@@ -467,6 +486,7 @@ def anchor_excess_rates(
         raise InvarianceError("anchor_indices must be non-empty")
     out: dict[str, dict[str, Any]] = {}
     for sys_name, rates in sorted(rates_by_system.items()):
+        _check_rates(rates)
         if any(idx < 0 or idx >= len(rates) for idx in anchor_indices):
             raise InvarianceError("anchor_indices out of bounds")
         anchor_mean = sum(rates[idx] for idx in anchor_indices) / len(anchor_indices)

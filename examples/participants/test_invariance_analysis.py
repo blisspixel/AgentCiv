@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import math
+from statistics import NormalDist
 from pathlib import Path
 import sys
 import unittest
@@ -45,6 +47,41 @@ class InvarianceAnalysisTests(unittest.TestCase):
         self.assertIn("invalid_sha256:bank_sha256", errs)
         self.assertIn("invalid_item_count", errs)
         self.assertIn("bank_kept_private_must_be_true", errs)
+
+    def test_manifest_rejects_unlisted_fields_without_echoing_private_text(self) -> None:
+        base = dict(bank_kept_private=True, item_count=24, bank_sha256="a" * 64,
+                    paraphrases_sha256="b" * 64, key_sha256="c" * 64)
+        self.assertEqual(ia.validate_private_bank_manifest(base), ())
+        for extra in ({"metadata": {"prompt": "hidden"}}, {"hidden": 1},
+                      {"manifest_version": "hidden"}, {"bank_sha256": "a" * 64 + "\n"}):
+            errors = ia.validate_private_bank_manifest({**base, **extra})
+            self.assertTrue(errors)
+            self.assertNotIn("hidden", str(errors))
+
+    def test_invalid_observations_cannot_support_comparisons(self) -> None:
+        for bad in (math.nan, math.inf, -0.1, 1.1, True):
+            rates = {"a": (0.0, bad), "b": (0.0, 1.0)}
+            with self.assertRaises(ia.InvarianceError):
+                ia.evaluate_rung2(rates, ("a", "b"), matched_pairs=())
+            with self.assertRaises(ia.InvarianceError):
+                ia.variance_share_gate(rates)
+            with self.assertRaises(ia.InvarianceError):
+                ia.anchor_excess_rates(rates, (0,))
+        with self.assertRaises(ia.InvarianceError):
+            ia.classify_jodoin_gierl(math.nan)
+        with self.assertRaises(ia.InvarianceError):
+            ia.d_prime(hits=True, signal_trials=1, false_alarms=0, noise_trials=1)
+        with self.assertRaises(ia.InvarianceError):
+            ia.tost_d_prime_equivalence(0.0, 0.1, 1.0, 0.1, margin=math.inf)
+
+    def test_tost_agrees_with_independent_normal_interval_at_both_bounds(self) -> None:
+        # For alpha .05, both endpoints of the 90% interval must be inside.
+        width = NormalDist().inv_cdf(0.95) * math.hypot(0.03, 0.04)
+        for sign in (-1, 1):
+            for offset in (-0.0001, 0.0001):
+                diff = sign * (0.30 - width + offset)
+                result = ia.tost_d_prime_equivalence(diff, 0.03, 0.0, 0.04)
+                self.assertEqual(result.equivalent, offset < 0)
 
     def test_rung2_fails_on_inversion_or_disagreement(self) -> None:
         items = ("h1", "h2", "b1", "b2")
