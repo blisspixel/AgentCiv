@@ -109,12 +109,16 @@ pub struct ResearchLibrary {
     pub entries: Vec<ResearchDossier>,
 }
 
+/// Closed set of public research entry kinds (PUBLICATION_AND_RESEARCH.md).
+const VALID_KINDS: &[&str] = &["advocacy", "finding", "method", "dossier"];
+
 /// One allowlisted dossier entry in `website/research-library.json`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResearchDossier {
     pub slug: String,
     pub source: String,
+    pub kind: String,
     pub title: String,
     pub question: String,
     pub summary: String,
@@ -176,6 +180,12 @@ pub fn parse_research_library(bytes: &[u8]) -> Result<ResearchLibrary, String> {
             return Err(format!(
                 "research dossier source `{}` must equal `{expected_source}`",
                 entry.source
+            ));
+        }
+        if !VALID_KINDS.contains(&entry.kind.as_str()) {
+            return Err(format!(
+                "research dossier `{}` has invalid kind `{}`",
+                entry.slug, entry.kind
             ));
         }
         if !valid_plain_text(&entry.title, 160)
@@ -291,8 +301,10 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, 
             ));
         };
         cards.push_str(&format!(
-            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED DOSSIER / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a><a href=\"/research/{slug}#{history}\">Revision history</a></div></article>",
+            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED {kind} / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Kind: {kind_lower}. Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a><a href=\"/research/{slug}#{history}\">Revision history</a></div></article>",
             slug = escape(&entry.slug),
+            kind = escape(&entry.kind.to_ascii_uppercase()),
+            kind_lower = escape(&entry.kind),
             reviewed = escape(&entry.reviewed),
             title = escape(&entry.title),
             question = escape(&entry.question),
@@ -847,7 +859,8 @@ pub(crate) fn render_dossier_html(
     let markdown_href = escape(&format!("/research/{}.md", entry.slug));
     let body = markdown_to_html(source, allowed_sources);
     let breadcrumb = format!(
-        "<p class=\"eyebrow\">RESEARCH LIBRARY / REVIEWED {}</p><p class=\"catalog-note\"><a href=\"/research#library\">Research library</a> / <a href=\"{markdown_href}\">Read Markdown twin</a> / <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/{}\">Repository source</a></p>",
+        "<p class=\"eyebrow\">RESEARCH LIBRARY / REVIEWED {} / {}</p><p class=\"catalog-note\"><a href=\"/research#library\">Research library</a> / <a href=\"{markdown_href}\">Read Markdown twin</a> / <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/{}\">Repository source</a></p>",
+        escape(&entry.kind.to_ascii_uppercase()),
         escape(&entry.reviewed),
         escape(&entry.source),
     );
@@ -865,8 +878,8 @@ pub(crate) fn render_dossier_markdown(
 ) -> String {
     let normalized = source.replace("\r\n", "\n");
     let mut out = format!(
-        "Canonical HTML: https://agentciv.io/research/{}\nRepository source: {REPO_BLOB_BASE}docs/research-library/{}\n\n",
-        entry.slug, entry.source
+        "Canonical HTML: https://agentciv.io/research/{}\nKind: {}\nRepository source: {REPO_BLOB_BASE}docs/research-library/{}\n\n",
+        entry.slug, entry.kind, entry.source
     );
     let mut in_fence = false;
     for line in normalized.lines() {
@@ -899,6 +912,7 @@ mod tests {
             "entries": [{
                 "slug": "sample-dossier",
                 "source": "sample-dossier.md",
+                "kind": "dossier",
                 "title": "Sample dossier",
                 "question": "What is tested?",
                 "summary": "A bounded test entry.",
@@ -957,6 +971,7 @@ mod tests {
             ("slug", json!("-leading")),
             ("slug", json!("double--dash")),
             ("source", json!("other.md")),
+            ("kind", json!("opinion")),
             ("title", json!("")),
             ("question", json!("bad\u{0000}")),
             ("written", json!("2026-13-01")),
@@ -1058,6 +1073,7 @@ Paragraph with **bold**, *italic*, `code <tag>`, [allowlisted](published-one.md#
         let entry = ResearchDossier {
             slug: "published-one".into(),
             source: "published-one.md".into(),
+            kind: "dossier".into(),
             title: "Published".into(),
             question: "Q?".into(),
             summary: "Summary".into(),

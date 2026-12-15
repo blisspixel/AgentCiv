@@ -457,7 +457,7 @@ mod tests {
         );
         fs::write(
             directory.path().join(ALLOWLIST),
-            r#"{"schema_version":1,"updated":"2026-12-08","purpose":"Test.","entries":[{"slug":"leaving","source":"leaving.md","title":"Leaving","question":"Q?","summary":"S.","evidence_state":"E.","written":"2026-12-05","reviewed":"2026-12-06"}]}"#,
+            r#"{"schema_version":1,"updated":"2026-12-08","purpose":"Test.","entries":[{"slug":"leaving","source":"leaving.md","kind":"dossier","title":"Leaving","question":"Q?","summary":"S.","evidence_state":"E.","written":"2026-12-05","reviewed":"2026-12-06"}]}"#,
         )
         .unwrap();
         let found = issues(&directory);
