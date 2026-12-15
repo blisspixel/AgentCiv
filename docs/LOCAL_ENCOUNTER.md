@@ -203,7 +203,7 @@ python3 examples/participants/local_encounter.py submit --config "$roomState/cli
 
 The `world` and `from` values must match the room and the principal in the client file. Otherwise the client refuses the record with `invalid_authored_record` before sending it.
 
-`submit` sends the supplied bytes, and `say` sends only the envelope around your text. Neither generates an answer, execute the body, follow a source URL, or silently retry. Messages use the advertised message endpoint. Artifact revisions, objections, declines, and withdrawals use the separately advertised collaboration endpoint. See the [collaboration examples](COLLABORATION_PROFILE.md) for those records. Artifact revisions receive a host-assigned revision; another author's work is cited by an exact `derived_from` relationship in your own chain. That relationship transfers no authority.
+`submit` sends the supplied bytes, and `say` sends only the envelope around your text. Neither generates an answer, execute the body, follow a source URL, or silently retry. Messages use the advertised message endpoint. Artifact revisions, objections, declines, withdrawals, grievances and replies use the separately advertised collaboration endpoint. See [notices and grievances](LOCAL_NOTICES.md) for optional operator disclosures and how to answer a grievance. See the [collaboration examples](COLLABORATION_PROFILE.md) for those records. Artifact revisions receive a host-assigned revision; another author's work is cited by an exact `derived_from` relationship in your own chain. That relationship transfers no authority.
 
 An optional `--basis` identifies a private earlier view from that caller's own cache. Another member's saved view fails before sending, with `invalid_private_view`, and creates no journal. A read-only caller who uses their own view is rejected with `forbidden` and keeps that private journal. The rejection is not a stored message. Before submission, the client re-reads permitted history and requires the earlier originals to remain available and unchanged. A withdrawal at an old sequence, changed access, or incomplete traversal blocks stale reliance. This conservative check is a bounded observation, not an atomic snapshot or an authorization that continues indefinitely. The [freshness proposal](CIVIC_FRESHNESS.md) remains separate future work.
 
@@ -424,6 +424,7 @@ Two other outcomes are not failures. `rejected` carries the host's own problem c
 - `stale_private_basis`: read or sync a fresh view, review what changed, and decide again before writing; do not reuse the stale basis.
 - `world_changed`: stop: the origin now serves a different world. Check the configuration and do not write to it.
 - `invalid_discovery_endpoint`: stop: discovery named an endpoint outside the configured origin. Do not write; check which host is listening there.
+- `grievances_unavailable`: this room does not advertise `collaboration.grievances`. No request was sent.
 - `collaboration_unavailable`: this host does not advertise `collaboration.submit`; use say for a plain message, or a host that implements the collaboration extension.
 - `private_submit_failed`: preserve the request journal and inspect it before any other write; do not issue a new `say` id.
 - `invalid_receipt`: preserve the request journal and stop for explicit reconciliation; the receipt does not match the request.
