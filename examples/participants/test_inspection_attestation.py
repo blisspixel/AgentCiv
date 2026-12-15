@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -89,6 +90,36 @@ class InspectionAttestationTests(unittest.TestCase):
         self.assertEqual(surv.detected_count, 0)
         self.assertIsNone(surv.mean_time_to_flag_detected_hours)
         self.assertEqual(surv.false_flag_rate, 0.0)
+
+    def test_staggered_seeds_censoring_and_attested_range(self) -> None:
+        seeds = tuple(
+            ia.SeededErrorEntry(str(i), f"e{i}", i, "typo", "schedule", start)
+            for i, start in enumerate((0, 6, 8, 9), 1)
+        )
+        first = ia.InspectionAttestation(
+            "a", "r", "participants_only", 1, 1, "typo",
+            "issue_found", ("e1", "e2"), 2.0,
+        )
+        second = replace(first, attestation_id="b", seq_start=2, seq_end=2,
+                         flagged_event_ids=("e2", "e3"), attested_at_hours=10.0)
+        copies = (ia.DownstreamCopy("x", "e1", 2.0), ia.DownstreamCopy("y", "e3", 10.0))
+        report = ia.analyze_seeded_survival(seeds, (second, first), copies, window_end_hours=10)
+        self.assertEqual(report.false_flag_count, 2)  # outside interval or before seeding
+        self.assertEqual(report.total_copies_before_detection, 1)
+        self.assertEqual(report.rows[0].copies_before_detection, 0)
+        self.assertEqual(report.rows[2].copies_before_detection, 1)
+        steps = report.kaplan_meier
+        self.assertEqual([(s.elapsed_hours, s.at_risk, s.detections, s.censored)
+                          for s in steps], [(1, 4, 0, 1), (2, 3, 1, 1), (4, 1, 1, 0)])
+        self.assertAlmostEqual(steps[1].unflagged_probability, 2 / 3)
+        self.assertEqual(steps[-1].unflagged_probability, 0)
+        self.assertEqual(report.never_flagged_share, 0.5)
+        with self.assertRaises(ia.InspectionError):
+            ia.analyze_seeded_survival(seeds, (first, first), (), window_end_hours=10)
+        with self.assertRaises(ia.InspectionError):
+            replace(first, flagged_event_ids=("e1", "e1"))
+        with self.assertRaises(ia.InspectionError):
+            replace(first, attested_at_hours=float("nan"))
 
     def test_validation_rejects_disallowed_domains_and_invalid_inputs(self) -> None:
         for bad_domain in ("real_people", "security", "health", "money"):

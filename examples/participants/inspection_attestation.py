@@ -23,9 +23,10 @@ readers, running models, contacting networks, or editing original records:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 import sys
 from typing import Any, Literal, Sequence
 
@@ -53,7 +54,7 @@ def _require_pos_int(value: Any, name: str) -> int:
 
 
 def _require_non_neg_float(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
         raise InspectionError(f"{name} must be a non-negative number")
     return float(value)
 
@@ -93,6 +94,8 @@ class InspectionAttestation:
             raise InspectionError("no_issue attestation must not list flagged_event_ids")
         if self.finding == "issue_found" and not self.flagged_event_ids:
             raise InspectionError("issue_found attestation requires at least one flagged_event_id")
+        if len(set(self.flagged_event_ids)) != len(self.flagged_event_ids):
+            raise InspectionError("flagged event ids must be unique within an attestation")
         for ev_id in self.flagged_event_ids:
             _require_str(ev_id, "flagged_event_id")
         _require_non_neg_float(self.attested_at_hours, "attested_at_hours")
@@ -269,6 +272,32 @@ class SeedSurvivalRow:
 
 
 @dataclass(frozen=True)
+class SurvivalStep:
+    """One elapsed time shared by detections and/or administrative censoring."""
+
+    elapsed_hours: float
+    at_risk: int
+    detections: int
+    censored: int
+    unflagged_probability: float
+
+
+def _kaplan_meier(observations: Sequence[tuple[float, bool]]) -> tuple[SurvivalStep, ...]:
+    """Estimate time from seeding to first flag, keeping ties in the risk set."""
+    counts: dict[float, list[int]] = {}
+    for elapsed, was_detected in observations:
+        counts.setdefault(elapsed, [0, 0])[int(was_detected)] += 1
+    remaining = len(observations)
+    probability = 1.0
+    steps = []
+    for elapsed, (censored, detected) in sorted(counts.items()):
+        probability *= (remaining - detected) / remaining
+        steps.append(SurvivalStep(elapsed, remaining, detected, censored, probability))
+        remaining -= detected + censored
+    return tuple(steps)
+
+
+@dataclass(frozen=True)
 class SurvivalReport:
     """Aggregate right-censored survival metrics for one seeded-error study window."""
 
@@ -282,6 +311,7 @@ class SurvivalReport:
     false_flag_rate: float
     total_copies_before_detection: int
     rows: tuple[SeedSurvivalRow, ...]
+    kaplan_meier: tuple[SurvivalStep, ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -299,6 +329,7 @@ class SurvivalReport:
             "false_flag_rate": round(self.false_flag_rate, 6),
             "total_copies_before_detection": self.total_copies_before_detection,
             "rows": [row.to_dict() for row in self.rows],
+            "kaplan_meier": [asdict(step) for step in self.kaplan_meier],
         }
 
 
@@ -317,6 +348,14 @@ def analyze_seeded_survival(
     if len(seed_by_event) != len(seeds):
         raise InspectionError("seed event_id values must be unique")
 
+    for label, identifiers in (
+        ("seed", [seed.seed_id for seed in seeds]),
+        ("attestation", [att.attestation_id for att in attestations]),
+        ("copy", [copy.copy_id for copy in copies]),
+    ):
+        if len(set(identifiers)) != len(identifiers):
+            raise InspectionError(f"{label} ids must be unique")
+
     valid_flags = 0
     false_flags = 0
     first_flag_time: dict[str, float] = {}
@@ -328,6 +367,7 @@ def analyze_seeded_survival(
             seed = seed_by_event.get(flagged_id)
             if (
                 seed is not None
+                and att.seq_start <= seed.sequence <= att.seq_end
                 and seed.error_class == att.error_class
                 and att.attested_at_hours >= seed.seeded_at_hours
             ):
@@ -341,6 +381,7 @@ def analyze_seeded_survival(
     rows: list[SeedSurvivalRow] = []
     detected_times: list[float] = []
     total_pre_copies = 0
+    observations: list[tuple[float, bool]] = []
 
     for seed in seeds:
         if seed.seeded_at_hours > end_hours:
@@ -349,11 +390,13 @@ def analyze_seeded_survival(
             )
         detect_at = first_flag_time.get(seed.event_id)
         cutoff = detect_at if detect_at is not None else end_hours
+        observations.append((cutoff - seed.seeded_at_hours, detect_at is not None))
         pre_copies = sum(
             1
             for copy in copies
             if copy.cited_event_id == seed.event_id
             and seed.seeded_at_hours <= copy.copied_at_hours <= cutoff
+            and copy.copied_at_hours != detect_at
         )
         total_pre_copies += pre_copies
         if detect_at is not None:
@@ -396,6 +439,7 @@ def analyze_seeded_survival(
         false_flag_rate=0.0 if total_flags == 0 else false_flags / total_flags,
         total_copies_before_detection=total_pre_copies,
         rows=tuple(rows),
+        kaplan_meier=_kaplan_meier(observations),
     )
 
 
