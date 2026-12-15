@@ -610,17 +610,23 @@ fn adversarial_inputs_content_type_body_limits_duplicate_keys_and_ttl_prune() {
         .expect("duplicate key");
     assert_problem_json(dup_key, StatusCode::BAD_REQUEST, "invalid_input");
 
-    // 4. Unsupported ciphersuite -> 400 unsupported_ciphersuite.
+    // 4. Unsupported ciphersuite -> 400 unsupported_ciphersuite without echoing untrusted string.
     let bad_suite = http
         .post(server.url("/mls/v1/groups"))
         .header("content-type", "application/json")
         .body(json!({ "group_id": "grp:badsuite", "ciphersuite": "MLS_NULL_CIPHER" }).to_string())
         .send()
         .expect("bad suite");
-    assert_problem_json(
+    let bad_suite_body = assert_problem_json(
         bad_suite,
         StatusCode::BAD_REQUEST,
         "unsupported_ciphersuite",
+    );
+    assert!(
+        !bad_suite_body["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("MLS_NULL_CIPHER")
     );
 
     // 5. Oversized JSON body on standard POST (> 128 KiB) -> 413 payload_too_large.

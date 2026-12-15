@@ -3,6 +3,8 @@
 //! same descriptor pointer, any recorded digest stays fetchable, and every reader can find the
 //! `oversight.changed` event that matches the descriptor. The runner does not judge whether the
 //! notice is true; it checks that the notice is one constant, well-formed statement.
+use std::sync::OnceLock;
+
 use super::charter::{Document, Fetched, addressed, fetch_as, hex, history};
 use super::*;
 
@@ -70,20 +72,31 @@ pub(super) fn run(
     ));
 }
 
+fn notice_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| {
+        let schema: Value =
+            serde_json::from_str(NOTICE_SCHEMA).expect("bundled oversight-notice schema parses");
+        jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .expect("bundled oversight-notice schema compiles")
+    })
+}
+
 /// Whether `bytes` are one notice: at most 4096 bytes of UTF-8 JSON without duplicate keys that
 /// the notice schema accepts.
 fn valid_notice(bytes: &[u8]) -> bool {
+    if bytes.len() > MAX_NOTICE_BYTES {
+        return false;
+    }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
     let Ok(notice) = agentciv_archive::parse_unique(text) else {
         return false;
     };
-    let Ok(schema) = serde_json::from_str::<Value>(NOTICE_SCHEMA) else {
-        return false;
-    };
-    bytes.len() <= MAX_NOTICE_BYTES
-        && jsonschema::validator_for(&schema).is_ok_and(|validator| validator.is_valid(&notice))
+    notice_validator().is_valid(&notice)
 }
 
 fn descriptor(
@@ -146,16 +159,16 @@ fn constant(
                 party.principal
             ));
         }
-        let described = ctx
+        let response = ctx
             .client
             .get(discovery.clone())
             .bearer_auth(party.token)
             .send()
-            .map_err(|error| format!("discovery request failed: {error}"))?
-            .text()
-            .map_err(|_| "discovery body could not be read".to_owned())?;
-        let described = agentciv_archive::parse_unique(&described)
-            .map_err(|_| "discovery is not JSON without duplicate keys".to_owned())?;
+            .map_err(|error| format!("discovery request failed: {error}"))?;
+        if response.status() != StatusCode::OK {
+            return Err(format!("discovery returned HTTP {}", response.status()));
+        }
+        let described = read_json(response, "application/json")?;
         if described["oversight"] != *pointer {
             return Err(format!(
                 "{} received a different oversight pointer in discovery",

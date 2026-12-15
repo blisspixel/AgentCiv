@@ -29,11 +29,17 @@ const README: &str = "README.md";
 const NO_KEY_SENTENCE: &str = "No release key has been created yet";
 const STATEMENT_PURPOSE: &str = "agentciv-release-key-statement";
 const MAX_FILE_BYTES: u64 = 128 * 1024;
-const FORBIDDEN: [&str; 4] = [
+const FORBIDDEN: [&str; 10] = [
     "private_key",
-    "AGE ENCRYPTED FILE",
+    "age encrypted file",
     "age-encryption.org",
-    "AGE-SECRET-KEY",
+    "age-secret-key",
+    "begin private key",
+    "begin openssh private key",
+    "begin rsa private key",
+    "begin ec private key",
+    "secret_key",
+    "seed_hex",
 ];
 
 const PUBLISHED_WORKFLOW: &str = ".github/workflows/native-published.yml";
@@ -162,6 +168,9 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn read(&mut self, relative: &str) -> Option<Vec<u8>> {
+        if !self.files.contains(relative) {
+            return None;
+        }
         let bytes = fs::read(self.directory.join(relative)).ok()?;
         self.used.insert(relative.to_owned());
         Some(bytes)
@@ -406,7 +415,7 @@ pub(crate) fn check_key_directory(directory: &Path, schemas: &Path) -> CheckResu
             issues.push(format!("{DIRECTORY}/{name}: file is too large"));
             continue;
         }
-        let content = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
+        let content = String::from_utf8_lossy(&fs::read(&path)?).to_ascii_lowercase();
         if let Some(marker) = FORBIDDEN.iter().find(|marker| content.contains(*marker)) {
             issues.push(format!(
                 "{DIRECTORY}/{name}: contains `{marker}`; never commit private or encrypted key material"
@@ -597,17 +606,25 @@ fn uncommented_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 fn job_is_conditional(lines: &[&str]) -> bool {
+    let mut steps_indent: Option<usize> = None;
     for line in lines {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let code = trimmed.split('#').next().unwrap_or("").trim();
-        if code == "steps:" || code.starts_with("steps:") {
-            // Once inside `steps:`, per-step `if:` conditions are allowed.
-            return false;
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let code = strip_inline_comment(trimmed).trim();
+        if steps_indent.is_none() && (code == "steps:" || code.starts_with("steps:")) {
+            steps_indent = Some(indent);
+            continue;
         }
-        if code.starts_with("if:") || code.starts_with("\"if\":") || code.starts_with("'if':") {
+        let at_job_level = match steps_indent {
+            None => true,
+            Some(steps) => indent <= steps,
+        };
+        if at_job_level
+            && (code.starts_with("if:") || code.starts_with("\"if\":") || code.starts_with("'if':"))
+        {
             return true;
         }
     }
@@ -636,7 +653,13 @@ pub(crate) fn check_seal_workflows(root: &Path) -> CheckResult<Vec<String>> {
                     "{PUBLISHED_WORKFLOW}: the `{SEAL_JOB}` job must not be conditional"
                 ));
             }
-            if active_body.contains("continue-on-error") || active_body.contains("|| true") {
+            if active_body.contains("continue-on-error")
+                || active_body.contains("|| true")
+                || active_body.contains("|| :")
+                || active_body.contains("|| exit 0")
+                || active_body.contains("; true")
+                || active_body.contains("set +e")
+            {
                 issues.push(format!(
                     "{PUBLISHED_WORKFLOW}: the `{SEAL_JOB}` job must not ignore a failed step"
                 ));
@@ -1220,5 +1243,23 @@ mod tests {
             found.iter().any(|i| i.contains("duplicate JSON key")),
             "{found:?}"
         );
+
+        // Job-level `if:` placed after `steps:` and alternative shell error suppression are refused.
+        let post_steps_if = format!("{good}    if: false\n");
+        let found = workflows(&post_steps_if, &release, &format!("run: {CI_NEEDLE}\n"));
+        assert!(
+            found.iter().any(|i| i.contains("must not be conditional")),
+            "{found:?}"
+        );
+        for suppress in ["|| :", "|| exit 0", "; true", "set +e"] {
+            let suppressed = format!("{good}      - run: echo ok {suppress}\n");
+            let found = workflows(&suppressed, &release, &format!("run: {CI_NEEDLE}\n"));
+            assert!(
+                found
+                    .iter()
+                    .any(|i| i.contains("must not ignore a failed step")),
+                "{suppress}: {found:?}"
+            );
+        }
     }
 }

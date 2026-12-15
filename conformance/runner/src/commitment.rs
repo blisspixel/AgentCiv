@@ -71,12 +71,12 @@ fn bystander_can_see(visibility: &str) -> Result<bool, String> {
 
 /// Post a record the writer or the peer expects to be stored, and return its event as both
 /// parties read it. The bystander reads it only under `members`.
-fn stored(
+fn stored_with_receipt(
     ctx: &CollaborationRun<'_>,
     author: Party<'_>,
     other: Party<'_>,
     record: &Value,
-) -> Result<Value, String> {
+) -> Result<(Value, Value), String> {
     let id = record["id"].as_str().unwrap_or_default();
     let receipt = check_receipt(
         post_collaboration(ctx, author.token, record.to_string().as_bytes())?,
@@ -106,7 +106,16 @@ fn stored(
             ctx.visibility
         ));
     }
-    Ok(event)
+    Ok((receipt, event))
+}
+
+fn stored(
+    ctx: &CollaborationRun<'_>,
+    author: Party<'_>,
+    other: Party<'_>,
+    record: &Value,
+) -> Result<Value, String> {
+    stored_with_receipt(ctx, author, other, record).map(|(_, event)| event)
 }
 
 /// The event body a successor event must carry: the record verbatim and the host's status for
@@ -192,7 +201,7 @@ fn recorded(ctx: &CollaborationRun<'_>, peer: Party<'_>) -> Result<String, Strin
         "obligation",
         peer.principal,
     );
-    let event = stored(ctx, ctx.writer, peer, &record)?;
+    let (receipt, event) = stored_with_receipt(ctx, ctx.writer, peer, &record)?;
     if event["kind"] != "commitment.recorded" || event["body"] != json!({"commitment": record}) {
         return Err("commitment was not stored verbatim as commitment.recorded".to_owned());
     }
@@ -203,7 +212,7 @@ fn recorded(ctx: &CollaborationRun<'_>, peer: Party<'_>) -> Result<String, Strin
         ctx.world_id,
         "submission:conformance-commitment-duty",
     )?;
-    if retry["event_id"] != event_id.as_str() || read_history(ctx, ctx.writer.token)? != history {
+    if retry != receipt || read_history(ctx, ctx.writer.token)? != history {
         return Err("commitment retry changed its receipt or history".to_owned());
     }
     Ok(event_id)

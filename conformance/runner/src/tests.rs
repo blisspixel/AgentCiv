@@ -402,7 +402,22 @@ fn credential_reflections_fail_and_withhold_original_evidence() {
             "Evidence withheld because a host reflected a credential"
         );
         assert!(!report.to_json().to_string().contains(secret));
+
+        // Reflecting a credential in detail also fails an otherwise passing case.
+        let mut detail_case = Case::passed("detail-probe");
+        detail_case.detail = format!("leaked {secret}");
+        let mut detail_report = Report {
+            scope: "credentialed-extended",
+            cases: vec![detail_case],
+        };
+        redact(&mut detail_report, &[secret]);
+        assert!(!detail_report.passed());
+        assert!(!detail_report.to_json().to_string().contains(secret));
     }
+    assert!(header_has_no_store("private, no-store"));
+    assert!(header_has_no_store("ext=\"a, b\", NO-STORE"));
+    assert!(!header_has_no_store("ext=\"a, no-store\""));
+    assert!(!header_has_no_store("ext=\"unterminated, no-store"));
 }
 
 #[test]
@@ -625,18 +640,56 @@ fn absent_collaboration_capability_skips_without_requests() {
         &collaboration_input(&client, &absent, &events, &discovery),
         &mut cases,
     );
-    // The room key history case runs in this section, so it is reported as skipped too.
-    assert_eq!(
-        cases.len(),
-        COLLABORATION_CASES.len() + ROOM_KEY_HISTORY_CASES.len()
-    );
-    assert_eq!(cases.last().unwrap().id, ROOM_KEY_HISTORY_CASES[0]);
+    assert_eq!(cases.len(), COLLABORATION_CASES.len());
     assert!(cases.iter().all(|case| {
         case.status == CaseStatus::Skipped
             && !case.required
             && case.detail == "host does not advertise collaboration.submit"
     }));
     assert!(!collaboration_advertised(&json!("collaboration.submit")));
+
+    // Independent world/discovery checks still run when collaboration.submit is omitted.
+    let mut doc_cases = Vec::new();
+    run_world_document_cases(
+        &collaboration_input(&client, &absent, &events, &discovery),
+        &mut doc_cases,
+    );
+    assert!(
+        doc_cases
+            .iter()
+            .any(|case| case.id == ROOM_KEY_HISTORY_CASES[0] && case.status == CaseStatus::Skipped)
+    );
+    let broken_charter = json!({
+        "id": "civ:test",
+        "capabilities": ["events.read", "messages.submit", "world.charter"],
+        "endpoints": {},
+        "history": {"visibility": "members"}
+    });
+    let mut broken_doc_cases = Vec::new();
+    run_world_document_cases(
+        &collaboration_input(&client, &broken_charter, &events, &discovery),
+        &mut broken_doc_cases,
+    );
+    assert!(
+        broken_doc_cases
+            .iter()
+            .any(|case| case.id == "charter.descriptor" && case.status == CaseStatus::Failed)
+    );
+
+    // Advertising a collaboration-dependent sub-capability without collaboration.submit fails.
+    let orphaned = json!({
+        "id": "civ:test",
+        "capabilities": ["events.read", "messages.submit", "collaboration.commitments"],
+        "history": {"visibility": "members"}
+    });
+    let mut orphan_cases = Vec::new();
+    run_collaboration_cases(
+        &collaboration_input(&client, &orphaned, &events, &discovery),
+        &mut orphan_cases,
+    );
+    assert!(orphan_cases.iter().any(
+        |case| case.id == "collaborate.missing_capability" && case.status == CaseStatus::Failed
+    ));
 
     let unauthenticated = json!({
         "id": "civ:test",

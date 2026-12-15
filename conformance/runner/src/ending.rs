@@ -93,13 +93,13 @@ fn descriptor(ctx: &CollaborationRun<'_>, discovery: &Url, pointer: &Value) -> R
             Some(token) => request.bearer_auth(token),
             None => request,
         };
-        let text = request
+        let response = request
             .send()
-            .map_err(|error| format!("discovery request failed: {error}"))?
-            .text()
-            .map_err(|_| "discovery body could not be read".to_owned())?;
-        let described = agentciv_archive::parse_unique(&text)
-            .map_err(|_| "discovery is not JSON without duplicate keys".to_owned())?;
+            .map_err(|error| format!("discovery request failed: {error}"))?;
+        if response.status() != StatusCode::OK {
+            return Err(format!("discovery returned HTTP {}", response.status()));
+        }
+        let described = read_json(response, "application/json")?;
         if described["ending"] != *pointer {
             return Err("a reader received a different ending notice in discovery".to_owned());
         }
@@ -150,6 +150,7 @@ fn check_shape(pointer: &Value) -> Result<(), String> {
 /// increasing order, and the latest matches the descriptor and its notice time.
 fn event_visible(ctx: &CollaborationRun<'_>, pointer: &Value) -> Result<(), String> {
     let readers = [Some(ctx.writer), Some(ctx.reader), ctx.peer];
+    let mut seen_notices: Option<Vec<Value>> = None;
     for party in readers.into_iter().flatten() {
         let notices: Vec<_> = read_history(ctx, party.token)?
             .into_iter()
@@ -166,6 +167,7 @@ fn event_visible(ctx: &CollaborationRun<'_>, pointer: &Value) -> Result<(), Stri
             .map(|event| event["body"]["ending"]["version"].as_u64().unwrap_or(0))
             .collect();
         if notices.iter().any(|event| !event["actor"].is_null())
+            || versions.first() != Some(&1)
             || versions.windows(2).any(|pair| pair[1] != pair[0] + 1)
         {
             return Err("ending.noticed events have an actor or skip a version".to_owned());
@@ -177,6 +179,13 @@ fn event_visible(ctx: &CollaborationRun<'_>, pointer: &Value) -> Result<(), Stri
             || latest["timestamp"] != pointer["noticed_at"]
         {
             return Err("the latest ending.noticed event does not match the descriptor".to_owned());
+        }
+        if let Some(earlier) = &seen_notices {
+            if earlier != &notices {
+                return Err("readers see different ending.noticed events".to_owned());
+            }
+        } else {
+            seen_notices = Some(notices);
         }
     }
     Ok(())

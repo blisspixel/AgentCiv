@@ -218,11 +218,13 @@ func newMockRelay(t *testing.T, opts mockRelayOptions) *httptest.Server {
 			if opts.tamperConsumedBlob {
 				consumedBlob = b64("tampered-kp")
 			}
+			kpDecoded, _ := base64.StdEncoding.DecodeString(consumedBlob)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"kp_id":        found.KpID,
 				"principal_id": found.PrincipalID,
 				"ciphersuite":  found.Ciphersuite,
 				"blob_b64":     consumedBlob,
+				"blob_sha256":  sha256Hex(kpDecoded),
 				"consumed":     found.Consumed,
 			})
 
@@ -876,7 +878,15 @@ func TestCrossLanguageMerkleRFC9162Vector(t *testing.T) {
 
 func TestWave4SecurityHardening(t *testing.T) {
 	// Dangling empty port rejection and uppercase host normalization.
-	for _, bad := range []string{"http://127.0.0.1:", "http://[::1]:", "https://relay.example.org:"} {
+	for _, bad := range []string{
+		"http://127.0.0.1:",
+		"http://[::1]:",
+		"https://relay.example.org:",
+		"http://127.0.0.1:0",
+		"http://127.0.0.1:080",
+		"http://127.0.0.1:99999",
+		"http://[::1%25lo0]:8788",
+	} {
 		if _, _, err := validateOrigin(bad); err == nil {
 			t.Fatalf("validateOrigin(%q) succeeded, want error", bad)
 		}
@@ -918,6 +928,7 @@ func TestWave4SecurityHardening(t *testing.T) {
 		[]byte(`{"a":1,"a":2}`),
 		[]byte(`{"a":1}{"b":2}`),
 		[]byte(`{"Profile":"x"}`),
+		[]byte(`{"nested":{"Upper":1}}`),
 		[]byte(`null`),
 		[]byte(`[]`),
 		{0xff, 0xfe},
@@ -925,6 +936,27 @@ func TestWave4SecurityHardening(t *testing.T) {
 		if err := decodeStrictJSONObject(bad, &out); err == nil {
 			t.Fatalf("decodeStrictJSONObject(%q) succeeded, want error", string(bad))
 		}
+	}
+
+	// Quoted comma in Cache-Control must not spoof no-store; duplicate headers must fail.
+	if headerHasNoStore(`ext="a, no-store"`) || headerHasNoStore(`ext="unclosed, no-store`) {
+		t.Fatalf("quoted no-store unexpectedly matched")
+	}
+	dupCT := http.Header{
+		"Cache-Control":          []string{"no-store"},
+		"X-Content-Type-Options": []string{"nosniff"},
+		"Content-Type":           []string{"application/json", "text/plain"},
+	}
+	if err := assertResponseHeaders(dupCT, "application/json", "dup-ct"); err == nil {
+		t.Fatalf("assertResponseHeaders accepted duplicate Content-Type")
+	}
+	dupCTO := http.Header{
+		"Cache-Control":          []string{"no-store"},
+		"X-Content-Type-Options": []string{"nosniff", "nosniff"},
+		"Content-Type":           []string{"application/json"},
+	}
+	if err := assertResponseHeaders(dupCTO, "application/json", "dup-cto"); err == nil {
+		t.Fatalf("assertResponseHeaders accepted duplicate X-Content-Type-Options")
 	}
 
 	// Security headers allow multi-directive Cache-Control and media-type parameters.

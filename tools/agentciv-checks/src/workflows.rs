@@ -572,15 +572,25 @@ fn check_runners(path: &Path, content: &str) -> Vec<String> {
             block_scalar_indent = None;
         }
         if let Some((owner_indent, key)) = list_owner {
-            if indent > owner_indent || (indent == owner_indent && trimmed.starts_with("- ")) {
+            if indent > owner_indent
+                || (indent == owner_indent && (trimmed == "-" || trimmed.starts_with("- ")))
+            {
+                if trimmed == "-" {
+                    continue;
+                }
                 if let Some(item) = trimmed.strip_prefix("- ") {
                     let cleaned = strip_yaml_comment(item);
                     check_runner_value(path, line_number, key, cleaned, &mut issues);
-                } else if key == "runs-on" {
-                    issues.push(format!(
-                        "{}:{line_number}: `runs-on` must name one standard free GitHub-hosted runner label, not a runner group or label mapping",
-                        path.display()
-                    ));
+                } else {
+                    let cleaned = strip_yaml_comment(trimmed);
+                    if parse_key_value(cleaned).is_some() {
+                        issues.push(format!(
+                            "{}:{line_number}: `{key}` must name one standard free GitHub-hosted runner label, not a runner group or label mapping",
+                            path.display()
+                        ));
+                    } else {
+                        check_runner_value(path, line_number, key, cleaned, &mut issues);
+                    }
                 }
                 continue;
             }
@@ -839,14 +849,21 @@ fn check_exception_entry(
 }
 
 fn ci_has_active_command(ci: &str, exact_install: bool) -> bool {
-    let install_re = Regex::new(r"cargo install cargo-deny --locked[ \t]*$").expect("valid regex");
+    let install_re =
+        Regex::new(r"^(?:-[ \t]+)?(?:run:[ \t]*)?cargo install cargo-deny --locked[ \t]*$")
+            .expect("valid regex");
     for line in ci.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         let code = strip_yaml_comment(trimmed);
-        if code.contains("|| true") || code.contains("; true") || code.contains("|| :") {
+        if code.contains("|| true")
+            || code.contains("; true")
+            || code.contains("|| :")
+            || code.contains("|| exit 0")
+            || code.contains("set +e")
+        {
             continue;
         }
         if exact_install {
@@ -901,36 +918,26 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
             previous = trimmed;
             continue;
         }
-        if in_advisories && let Some((key, val)) = code.split_once('=') {
-            let key = key.trim();
+        if let Some((raw_key, val)) = code.split_once('=') {
+            let key = raw_key.trim();
             let val = val.trim();
-            if matches!(key, "vulnerability" | "yanked")
-                && unquote_yaml_scalar(val).eq_ignore_ascii_case("allow")
-            {
+            let normalized_dotted = key.replace(' ', "");
+            if normalized_dotted.starts_with("advisories.") {
                 issues.push(format!(
-                    "{at}: `[advisories]` must not set `{key} = \"allow\"`"
+                    "{at}: dotted `{key}` keys are refused; declare settings explicitly inside `[advisories]`"
                 ));
             }
-            if key == "ignore"
-                && let Some(after_open) = val.strip_prefix('[')
-            {
-                if let Some(inner) = after_open.strip_suffix(']') {
-                    for entry in split_flow_entries(inner) {
-                        check_exception_entry(
-                            &at,
-                            entry,
-                            previous,
-                            &target,
-                            &reason,
-                            &review,
-                            &mut issues,
-                        );
-                    }
-                } else {
-                    in_ignore_list = true;
-                    let first_part = after_open.trim();
-                    if !first_part.is_empty() {
-                        for entry in split_flow_entries(first_part) {
+            if in_advisories {
+                if matches!(key, "vulnerability" | "yanked")
+                    && !unquote_yaml_scalar(val).eq_ignore_ascii_case("deny")
+                {
+                    issues.push(format!("{at}: `[advisories]` must set `{key} = \"deny\"`"));
+                }
+                if key == "ignore"
+                    && let Some(after_open) = val.strip_prefix('[')
+                {
+                    if let Some(inner) = after_open.strip_suffix(']') {
+                        for entry in split_flow_entries(inner) {
                             check_exception_entry(
                                 &at,
                                 entry,
@@ -941,12 +948,28 @@ pub fn check_advisory_exceptions(root: &Path) -> CheckResult<Vec<String>> {
                                 &mut issues,
                             );
                         }
+                    } else {
+                        in_ignore_list = true;
+                        let first_part = after_open.trim();
+                        if !first_part.is_empty() {
+                            for entry in split_flow_entries(first_part) {
+                                check_exception_entry(
+                                    &at,
+                                    entry,
+                                    previous,
+                                    &target,
+                                    &reason,
+                                    &review,
+                                    &mut issues,
+                                );
+                            }
+                        }
                     }
+                    if !trimmed.is_empty() {
+                        previous = trimmed;
+                    }
+                    continue;
                 }
-                if !trimmed.is_empty() {
-                    previous = trimmed;
-                }
-                continue;
             }
         }
         if in_ignore_list {
@@ -1505,6 +1528,44 @@ mod tests {
         assert!(
             issues.iter().any(|i| i.contains("check advisories")),
             "{issues:?}"
+        );
+
+        // Warn/dotted overrides, `--version` before `--locked`, and bare `-` matrix items fail closed.
+        let dir2 = tempfile::tempdir().unwrap();
+        write_advisory_fixture(
+            dir2.path(),
+            concat!(
+                "[advisories]\n",
+                "yanked = \"warn\"\n",
+                "advisories.vulnerability = \"allow\"\n",
+            ),
+            concat!(
+                "      - run: cargo install --version 0.20.2 cargo-deny --locked\n",
+                "      - run: cargo deny --locked check advisories || exit 0\n",
+            ),
+        );
+        let issues2 = check_advisory_exceptions(dir2.path()).unwrap();
+        assert!(issues2.iter().any(|i| i.contains("yanked")), "{issues2:?}");
+        assert!(
+            issues2
+                .iter()
+                .any(|i| i.contains("dotted `advisories.vulnerability`")),
+            "{issues2:?}"
+        );
+        assert!(
+            issues2.iter().any(|i| i.contains("latest cargo-deny")),
+            "{issues2:?}"
+        );
+        assert!(
+            issues2.iter().any(|i| i.contains("check advisories")),
+            "{issues2:?}"
+        );
+
+        let bare_dash_matrix = "name: Bad\non: push\njobs:\n  a:\n    strategy:\n      matrix:\n        os:\n          -\n            self-hosted\n    runs-on: ${{ matrix.os }}\n";
+        let runner_issues = check_runners(Path::new("bad.yml"), bare_dash_matrix);
+        assert!(
+            runner_issues.iter().any(|i| i.contains("self-hosted")),
+            "{runner_issues:?}"
         );
     }
 }

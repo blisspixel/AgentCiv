@@ -178,6 +178,19 @@ pub(super) fn exit(
 /// Counts come from invitation and exit records, never from a control receipt.
 pub(super) fn stop_scope(connection: &Connection, state: ScopeState) -> Result<StopScope, Error> {
     let revision = i64::try_from(state.revision).map_err(|_| Error::StateUnavailable)?;
+    let corrupt_exits: i64 = connection.query_row(
+        "SELECT count(*) FROM exits e
+         LEFT JOIN invitations i ON e.participant=i.participant AND e.activity=i.activity AND e.invitation_id=i.invitation_id
+         WHERE e.participant=?1 AND e.activity=?2
+           AND (e.exit NOT IN ('exited','killed_at_deadline')
+                OR i.status IS NULL
+                OR i.status NOT IN ('launched','reserved','uncertain'))",
+        params![state.scope.participant, state.scope.activity],
+        |row| row.get(0),
+    )?;
+    if corrupt_exits != 0 {
+        return Err(Error::StateUnavailable);
+    }
     let counts: [u64; 5] = connection.query_row(
         "SELECT coalesce(sum(i.status='launched'),0),
             coalesce(sum(i.status IN ('reserved','uncertain')),0),

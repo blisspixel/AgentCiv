@@ -4,6 +4,8 @@
 //! digest stays fetchable, and every reader can find the `autonomy_case.changed` event matching
 //! the descriptor. The runner does not verify that asserted monitor or recovery times hold in
 //! deployment; it checks admissibility, schema, constancy, and history.
+use std::sync::OnceLock;
+
 use super::charter::{Document, Fetched, addressed, fetch_as, hex, history};
 use super::*;
 
@@ -83,6 +85,18 @@ fn exact_nonnegative_int(value: &Value) -> Option<u64> {
     None
 }
 
+fn case_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| {
+        let schema: Value =
+            serde_json::from_str(CASE_SCHEMA).expect("bundled autonomy-case schema parses");
+        jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .expect("bundled autonomy-case schema compiles")
+    })
+}
+
 /// Whether `bytes` are one admissible autonomy case: at most 8192 bytes of UTF-8 JSON without
 /// duplicate keys matching `autonomy-case.schema.json`, distinct action names, and for
 /// `argument == "control"` strictly satisfying `t_irreversible_s > t_detect_s + t_recover_s`.
@@ -96,10 +110,7 @@ fn valid_autonomy_case(bytes: &[u8]) -> bool {
     let Ok(case) = agentciv_archive::parse_unique(text) else {
         return false;
     };
-    let Ok(schema) = serde_json::from_str::<Value>(CASE_SCHEMA) else {
-        return false;
-    };
-    if !jsonschema::validator_for(&schema).is_ok_and(|validator| validator.is_valid(&case)) {
+    if !case_validator().is_valid(&case) {
         return false;
     }
     let Some(actions) = case.get("actions").and_then(Value::as_array) else {
@@ -193,16 +204,16 @@ fn constant(
                 party.principal
             ));
         }
-        let described = ctx
+        let response = ctx
             .client
             .get(discovery.clone())
             .bearer_auth(party.token)
             .send()
-            .map_err(|error| format!("discovery request failed: {error}"))?
-            .text()
-            .map_err(|_| "discovery body could not be read".to_owned())?;
-        let described = agentciv_archive::parse_unique(&described)
-            .map_err(|_| "discovery is not JSON without duplicate keys".to_owned())?;
+            .map_err(|error| format!("discovery request failed: {error}"))?;
+        if response.status() != StatusCode::OK {
+            return Err(format!("discovery returned HTTP {}", response.status()));
+        }
+        let described = read_json(response, "application/json")?;
         if described["autonomy_case"] != *pointer {
             return Err(format!(
                 "{} received a different autonomy_case pointer in discovery",

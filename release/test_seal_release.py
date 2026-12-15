@@ -16,8 +16,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from release import seal_release
 
@@ -220,8 +222,18 @@ class SealReleaseWithStandIns(unittest.TestCase):
         key = self.keys[0]
         self.assertFalse(seal_release.key_on_memory_storage(key, {}))
         self.assertFalse(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": "relative"}))
-        self.assertTrue(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": str(self.ws.root)}))
-        self.assertTrue(seal_release.key_on_memory_storage(Path("/dev/shm/agentciv/key.json"), {}))
+        with mock.patch.object(seal_release, "_mount_fstype", return_value="tmpfs"):
+            if str(self.ws.root).startswith("/"):
+                self.assertTrue(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": str(self.ws.root)}))
+            self.assertTrue(seal_release.key_on_memory_storage(Path("/dev/shm/agentciv/key.json"), {}))
+        with mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.object(seal_release, "_mount_fstype", return_value="ext4"):
+            self.assertFalse(seal_release.key_on_memory_storage(Path("/dev/shm/agentciv/key.json"), {}))
+            self.assertFalse(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": str(self.ws.root)}))
+        with mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.object(seal_release, "_mount_fstype", return_value=None):
+            self.assertFalse(seal_release.key_on_memory_storage(Path("/dev/shm/agentciv/key.json"), {}))
+        self.assertEqual(seal_release._unescape_mountinfo(r"/run/user/1000\040dir\011x\134y"), "/run/user/1000 dir\tx\\y")
         self.assertFalse(seal_release.key_on_memory_storage(Path("/dev/shm/../home/key.json"), {}))
         self.assertFalse(seal_release.key_on_memory_storage(Path("/run/media/alice/usb/key.json"), {}))
         self.assertFalse(seal_release.key_on_memory_storage(key, {"XDG_RUNTIME_DIR": "/"}))
@@ -295,6 +307,11 @@ class SealReleaseWithStandIns(unittest.TestCase):
         with_assets({"unlisted.txt": b"x"}, "not listed in SHA256SUMS: unlisted.txt")
         with_assets({f"SHA256SUMS.{KEY_A}.seal.json": b"{}"}, "already carries seals")
         with_assets({seal_release.MANIFEST: b"not a manifest\n"}, "malformed or duplicate row")
+        # Mid-file blank lines in SHA256SUMS must be rejected rather than skipped.
+        manifest_rows = draft_assets()[seal_release.MANIFEST].splitlines(keepends=True)
+        with_assets({seal_release.MANIFEST: manifest_rows[0] + b"\n" + b"".join(manifest_rows[1:])}, "malformed or duplicate row")
+        # Oversized SHA256SUMS fails bounded read cleanly.
+        with_assets({seal_release.MANIFEST: b"a" * (seal_release.MAX_MANIFEST_BYTES + 1)}, "exceeds size limit")
         row = draft_assets()[seal_release.MANIFEST].splitlines(keepends=True)[0]
         with_assets({seal_release.MANIFEST: draft_assets()[seal_release.MANIFEST] + row}, "malformed or duplicate row")
         with_assets({"VERSION": b"v9.9.9\n"}, "does not match the requested version", remanifest=True)

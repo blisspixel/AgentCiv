@@ -286,6 +286,13 @@ fn read_bounded_checkpoint(path: &std::path::Path) -> Result<Vec<u8>, String> {
     if !meta.file_type().is_file() {
         return Err("checkpoint path must be a regular file".to_owned());
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if symlink_meta.dev() != meta.dev() || symlink_meta.ino() != meta.ino() {
+            return Err("checkpoint path changed while opening".to_owned());
+        }
+    }
     let mut bytes = Vec::new();
     file.take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -436,18 +443,36 @@ fn auth_case(id: &'static str, response: Result<Response, reqwest::Error>) -> Ca
     }
 }
 
+fn header_has_no_store(header: &str) -> bool {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, character) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                if header[start..index].trim().eq_ignore_ascii_case("no-store") {
+                    return true;
+                }
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    !quoted && header[start..].trim().eq_ignore_ascii_case("no-store")
+}
+
 fn has_no_store(response: &Response) -> bool {
     response
         .headers()
         .get_all(CACHE_CONTROL)
         .iter()
-        .any(|value| {
-            value.to_str().is_ok_and(|header| {
-                header
-                    .split(',')
-                    .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"))
-            })
-        })
+        .any(|value| value.to_str().is_ok_and(header_has_no_store))
 }
 
 fn check_page(response: Response, world_id: &str) -> Result<Value, String> {
@@ -840,11 +865,15 @@ fn secret_tokens<'a>(
 fn redact(report: &mut Report, secrets: &[&str]) {
     for case in &mut report.cases {
         let serialized = case.evidence.as_ref().map(Value::to_string);
+        let mut reflected_in_detail = false;
         for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-            case.detail = case.detail.replace(secret, "[redacted]");
             let encoded = serde_json::to_string(secret).expect("credential string serialization");
             let escaped = &encoded[1..encoded.len() - 1];
-            case.detail = case.detail.replace(escaped, "[redacted]");
+            if case.detail.contains(secret) || case.detail.contains(escaped) {
+                reflected_in_detail = true;
+                case.detail = case.detail.replace(secret, "[redacted]");
+                case.detail = case.detail.replace(escaped, "[redacted]");
+            }
             if serialized
                 .as_ref()
                 .is_some_and(|text| text.contains(secret) || text.contains(escaped))
@@ -853,7 +882,13 @@ fn redact(report: &mut Report, secrets: &[&str]) {
                 case.status = CaseStatus::Failed;
                 case.required = true;
                 case.detail = "Evidence withheld because a host reflected a credential".to_owned();
+                reflected_in_detail = false;
+                break;
             }
+        }
+        if reflected_in_detail {
+            case.status = CaseStatus::Failed;
+            case.required = true;
         }
     }
 }
@@ -1145,24 +1180,23 @@ fn run_extended_cases(
         },
         cases,
     );
-    run_collaboration_cases(
-        &CollaborationInput {
-            client,
-            world,
-            events,
-            discovery: endpoints.discovery,
-            writer: Party {
-                principal: writer,
-                token: writer_token,
-            },
-            reader: Party {
-                principal: reader,
-                token: reader_token,
-            },
-            peer: endpoints.peer,
+    let collaboration_input = CollaborationInput {
+        client,
+        world,
+        events,
+        discovery: endpoints.discovery,
+        writer: Party {
+            principal: writer,
+            token: writer_token,
         },
-        cases,
-    );
+        reader: Party {
+            principal: reader,
+            token: reader_token,
+        },
+        peer: endpoints.peer,
+    };
+    run_collaboration_cases(&collaboration_input, cases);
+    run_world_document_cases(&collaboration_input, cases);
     signature::run(
         &signature::SignatureInput {
             client,
@@ -1374,26 +1408,34 @@ fn check_pagination(
     if events_second.is_empty() || second["has_more"] != false {
         return Err("second page did not contain only the remaining event".to_owned());
     }
-    let first_ids: Vec<_> = events_first
-        .iter()
-        .filter_map(|event| event["id"].as_str())
-        .collect();
-    if events_second.iter().any(|event| {
-        event["id"]
-            .as_str()
-            .is_some_and(|id| first_ids.contains(&id))
-    }) {
-        return Err("second page repeated an event from the first".to_owned());
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut last_sequence: Option<u64> = None;
+    let mut seen_messages = std::collections::HashSet::new();
+    let mut operator = 0usize;
+    for event in events_first.iter().chain(events_second.iter()) {
+        let id = event["id"].as_str().ok_or("event id missing")?;
+        if !seen_ids.insert(id) {
+            return Err("paginated events repeated an event id".to_owned());
+        }
+        let sequence = event["sequence"].as_u64().ok_or("event sequence missing")?;
+        if last_sequence.is_some_and(|prev| sequence <= prev) {
+            return Err("paginated events did not increase strictly in sequence".to_owned());
+        }
+        last_sequence = Some(sequence);
+        if is_operator_event(event) {
+            operator += 1;
+        }
+        if let Some(msg_id) = event["body"]["message"]["id"].as_str() {
+            seen_messages.insert(msg_id.to_owned());
+        }
     }
-    // Operator events from a fresh world are not participant records; the 101 submitted
-    // messages must still all be covered.
-    let operator = events_first
-        .iter()
-        .chain(events_second)
-        .filter(|event| is_operator_event(event))
-        .count();
-    if first_ids.len() + events_second.len() != 101 + operator {
+    if seen_ids.len() != 101 + operator {
         return Err("pages did not cover the 101 recorded events".to_owned());
+    }
+    if !seen_messages.contains("message:conformance-roundtrip")
+        || (0..100).any(|index| !seen_messages.contains(&format!("message:page-{index}")))
+    {
+        return Err("pages omitted one or more submitted pagination messages".to_owned());
     }
     Ok(())
 }
@@ -1477,14 +1519,67 @@ fn skip_ids(cases: &mut Vec<Case>, ids: &[&'static str], detail: &'static str) {
     }
 }
 
+fn collaboration_dependent_capabilities(world: &Value) -> Vec<String> {
+    world
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|cap| {
+                    (*cap != "collaboration.submit" && cap.starts_with("collaboration."))
+                        || matches!(
+                            *cap,
+                            "events.changes" | "events.prefix.validate" | "submit.prefix.condition"
+                        )
+                })
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn run_world_document_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>) {
+    let world_id = input.world["id"].as_str().unwrap_or_default();
+    let visibility = input.world["history"]["visibility"].as_str().unwrap_or("");
+    let mut audience = vec![input.reader.principal.to_owned()];
+    if let Some(peer) = input.peer {
+        audience.push(peer.principal.to_owned());
+    }
+    let ctx = CollaborationRun {
+        client: input.client,
+        world_id,
+        visibility,
+        events: input.events,
+        collaborate: input.events.clone(),
+        writer: input.writer,
+        reader: input.reader,
+        peer: input.peer,
+        audience,
+    };
+    charter::run(input.world, input.discovery, &ctx, cases);
+    oversight::run(input.world, input.discovery, &ctx, cases);
+    autonomy_case::run(input.world, input.discovery, &ctx, cases);
+    ending::run(input.world, input.discovery, &ctx, cases);
+    peers::run_room_key_history(input.world, input.discovery, &ctx, cases);
+}
+
 fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>) {
     if !collaboration_advertised(input.world) {
         for id in COLLABORATION_CASES {
             cases.push(Case::skipped_optional(id, NO_COLLABORATION));
         }
-        // The room key history case reads events beside `charter.history`; it is reported, not
-        // dropped, when that section does not run.
-        cases.extend(ROOM_KEY_HISTORY_CASES.map(|id| Case::skipped_optional(id, NO_COLLABORATION)));
+        let orphaned = collaboration_dependent_capabilities(input.world);
+        if !orphaned.is_empty() {
+            cases.push(Case::failed(
+                "collaborate.missing_capability",
+                format!(
+                    "host advertises {} without collaboration.submit",
+                    orphaned.join(", ")
+                ),
+            ));
+        }
         return;
     }
     if !collaboration_auth_is_bearer(input.world) {
@@ -1497,11 +1592,6 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
             &COLLABORATION_CASES[1..],
             "collaboration authentication is not bearer",
         );
-        skip_ids(
-            cases,
-            &ROOM_KEY_HISTORY_CASES,
-            "collaboration authentication is not bearer",
-        );
         return;
     }
     let collaborate = match endpoint_url(input.discovery, input.world, "collaborate") {
@@ -1511,11 +1601,6 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
             skip_ids(
                 cases,
                 &COLLABORATION_CASES[1..],
-                "collaboration endpoint is not usable",
-            );
-            skip_ids(
-                cases,
-                &ROOM_KEY_HISTORY_CASES,
                 "collaboration endpoint is not usable",
             );
             return;
@@ -1566,11 +1651,6 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     commitment::run(input.world, &ctx, cases);
     grant_event::run(input.world, &ctx, cases);
     grant_path::run(input.world, &ctx, &submit, cases);
-    charter::run(input.world, input.discovery, &ctx, cases);
-    oversight::run(input.world, input.discovery, &ctx, cases);
-    autonomy_case::run(input.world, input.discovery, &ctx, cases);
-    ending::run(input.world, input.discovery, &ctx, cases);
-    peers::run_room_key_history(input.world, input.discovery, &ctx, cases);
     changes::run(input.world, input.discovery, &ctx, cases);
     basis::run(input.world, input.discovery, &ctx, cases);
     let recorded = match recorded_revision(&ctx) {

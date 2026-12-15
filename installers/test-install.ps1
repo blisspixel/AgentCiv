@@ -150,6 +150,11 @@ Describe 'Native PowerShell installer' {
         [void][IO.Directory]::CreateDirectory($script:installPrefix)
         { Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -SkipPath } | Should -Throw
         { Invoke-AgentCivInstall -InstallPrefix relative -SkipPath } | Should -Throw
+        { Invoke-AgentCivInstall -InstallPrefix '\\server\share\agentciv' -SkipPath } | Should -Throw
+        { Invoke-AgentCivInstall -InstallPrefix '\\?\C:\AgentCiv' -SkipPath } | Should -Throw
+        { Invoke-AgentCivInstall -InstallPrefix 'C:\bad;path\agentciv' -SkipPath } | Should -Throw
+        { Invoke-AgentCivInstall -InstallPrefix 'C:\bad%TEMP%\agentciv' -SkipPath } | Should -Throw
+        { Invoke-AgentCivInstall -InstallPrefix (Join-Path $script:fixtureRoot 'absent\..') -SkipPath } | Should -Throw
         { Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -Restore -Remove -SkipPath } | Should -Throw
     }
     It 'checks every owned hash before uninstall and preserves unknown files' {
@@ -269,6 +274,13 @@ Describe 'Native PowerShell installer' {
         [IO.File]::ReadAllText($lock) | Should -Be 'other installer'
         [IO.File]::ReadAllText((Join-Path $script:installPrefix 'current')).Trim() | Should -Be 'v0.1.0'
         Remove-Item -LiteralPath $lock -Force
+        # Current generation components file must remain owned before update reads it.
+        $manifest = Join-Path $script:installPrefix 'owned.sha256'
+        $original = [IO.File]::ReadAllText($manifest)
+        $withoutComponents = @([IO.File]::ReadAllLines($manifest) | Where-Object { -not $_.EndsWith(' versions/v0.1.0/components') })
+        [IO.File]::WriteAllText($manifest, ($withoutComponents -join "`n") + "`n")
+        { Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.2.0 -SkipPath } | Should -Throw -ExpectedMessage '*existing version contains unowned files*'
+        [IO.File]::WriteAllText($manifest, $original)
     }
 }
 

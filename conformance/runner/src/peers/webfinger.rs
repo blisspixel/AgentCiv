@@ -322,9 +322,7 @@ pub(crate) fn run(input: &PeersInput<'_>, cases: &mut Vec<Case>) {
             let links = document["links"].as_array().map_or(0, Vec::len);
             if links == 1
                 && agentciv_links(&document)?
-                    .first()
-                    .map(|(rel, _)| rel.as_str())
-                    == Some(REL_ROOM)
+                    == vec![(REL_ROOM.to_owned(), input.discovery.to_string())]
             {
                 Ok(())
             } else {

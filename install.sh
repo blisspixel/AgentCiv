@@ -30,24 +30,39 @@ if [ "$from_source" = yes ] || [ "$preview" = yes ]; then
 fi
 [ "$from_source:$preview" != yes:yes ] || fail 'conflicting source and preview options'
 case "$prefix" in /*) ;; *) fail 'prefix must be absolute' ;; esac
-case "$prefix" in */./*|*/../*|*/.|*/..) fail 'prefix cannot contain dot path segments' ;; esac
+case "$prefix" in //*) fail 'unsafe prefix' ;; esac
 newline='
 '
-case "$prefix" in /|"$HOME"|*"$newline"*|*\\*) fail 'unsafe prefix' ;; esac
+cr=$(printf '\r')
+case "$prefix" in *"$newline"*|*"$cr"*|*\\*) fail 'unsafe prefix' ;; esac
+while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do
+    prefix=${prefix%/}
+done
+home_clean=$HOME
+while [ "$home_clean" != / ] && [ "${home_clean%/}" != "$home_clean" ]; do
+    home_clean=${home_clean%/}
+done
+case "$prefix" in */./*|*/../*|*/.|*/..) fail 'prefix cannot contain dot path segments' ;; esac
+case "$prefix" in /|"$home_clean") fail 'unsafe prefix' ;; esac
 # Do not traverse existing symbolic links, including intermediate directories.
 check_path() {
     check=$1
     while [ "$check" != / ]; do
         [ ! -L "$check" ] || fail 'installation path contains a symlink'
-        check=$(dirname "$check")
+        parent=$(dirname "$check")
+        [ "$parent" != "$check" ] || fail 'unsafe prefix'
+        check=$parent
     done
 }
 check_path "$prefix"
 valid_version() {
-    case "$1" in *"$newline"*|*"$(printf '\r')"*) return 1 ;; esac
+    case "$1" in *"$newline"*|*"$cr"*) return 1 ;; esac
     [ "${#1}" -le 64 ] && printf '%s\n' "$1" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$'
 }
-valid_generation() { valid_version "$1" || printf '%s\n' "$1" | LC_ALL=C grep -Eq '^source-[0-9a-f]{40}$'; }
+valid_generation() {
+    case "$1" in *"$newline"*|*"$cr"*) return 1 ;; esac
+    valid_version "$1" || printf '%s\n' "$1" | LC_ALL=C grep -Eq '^source-[0-9a-f]{40}$'
+}
 if [ "$operation" = install ] && [ "$version" != latest ]; then
     case "$version" in v*) ;; *) version=v$version ;; esac
     valid_version "$version" || fail 'version must be vX.Y.Z or vX.Y.Z-preview.N'
@@ -62,6 +77,7 @@ hash_file() {
 # before anything is built, created, or removed.
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail 'sha256sum or shasum required'
 safe_owned() {
+    case "$1" in *"$newline"*|*"$cr"*) return 1 ;; esac
     printf '%s\n' "$1" | LC_ALL=C grep -Eq '^(bin/agentciv-(archive|reader|host|conformance)|versions/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?|source-[0-9a-f]{40})/(agentciv-(archive|reader|host|conformance)|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))$'
 }
 verify_owned() {
@@ -69,40 +85,38 @@ verify_owned() {
     awk 'seen[$2]++ { exit 1 }' "$prefix/owned.sha256" || fail 'duplicate ownership path'
     while IFS=' ' read -r expected relative extra || [ -n "$expected$relative$extra" ]; do
         if [ -n "$extra" ] || ! safe_owned "$relative"; then fail 'invalid ownership manifest'; fi
-        printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail 'invalid ownership hash'
+        case "$expected" in *"$cr"*) fail 'invalid ownership hash' ;; esac
+        printf '%s\n' "$expected" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || fail 'invalid ownership hash'
         check_path "$prefix/$relative"
         [ -f "$prefix/$relative" ] || fail 'owned file missing'
         [ "$(hash_file "$prefix/$relative")" = "$expected" ] || fail 'owned file changed; preserve it and resolve manually'
     done < "$prefix/owned.sha256"
 }
-require_owned_path() {
-    awk -v path="$1" '$2 == path { found=1 } END { exit !found }' "$prefix/owned.sha256" || fail 'existing version contains unowned files'
+has_owned_path() {
+    awk -v path="$1" '$2 == path { found=1 } END { exit !found }' "$2"
 }
-current=none
-previous=none
-if [ -e "$prefix" ]; then
-    [ -d "$prefix" ] || fail 'prefix is not a directory'
+require_owned_path() {
+    has_owned_path "$1" "$prefix/owned.sha256" || fail 'existing version contains unowned files'
+}
+created_prefix=no
+uninstall_done=no
+if [ -e "$prefix" ] || [ -L "$prefix" ]; then
+    [ ! -L "$prefix" ] && [ -d "$prefix" ] || fail 'prefix is not a directory'
+    check_path "$prefix/state"
     [ -f "$prefix/state" ] && [ ! -L "$prefix/state" ] || fail 'prefix exists without installer ownership'
     [ "$(cat "$prefix/state")" = agentciv-install/1 ] || fail 'invalid install state'
-    if [ -f "$prefix/current" ]; then current=$(cat "$prefix/current"); fi
-    if [ -f "$prefix/previous" ]; then previous=$(cat "$prefix/previous"); fi
-    [ "$current" = none ] || valid_generation "$current" || fail 'invalid current version'
-    [ "$previous" = none ] || valid_generation "$previous" || fail 'invalid previous version'
-    verify_owned
-fi
-for name in state current previous owned.sha256 bin versions; do check_path "$prefix/$name"; done
-if [ "$operation" = install ] && [ ! -e "$prefix" ]; then
+elif [ "$operation" = install ]; then
     mkdir -p "$(dirname "$prefix")"
     mkdir "$prefix" || fail 'prefix created concurrently; retry'
+    created_prefix=yes
     mkdir "$prefix/bin" "$prefix/versions"
     printf '%s\n' agentciv-install/1 > "$prefix/state"
     : > "$prefix/owned.sha256"
-fi
-if [ -d "$prefix" ] && [ -f "$prefix/state" ]; then
-    mkdir "$prefix/.install-lock" || fail 'another installer or stale lock exists'
 else
     fail 'nothing installed at prefix'
 fi
+check_path "$prefix/.install-lock"
+mkdir "$prefix/.install-lock" || fail 'another installer or stale lock exists'
 temp=
 stage=
 cleanup() {
@@ -112,26 +126,33 @@ cleanup() {
     rmdir "$prefix/.install-lock"
     # A failed first download/build leaves no owned installation. Never recurse
     # through the prefix or remove unknown files, even in an abandoned skeleton.
-    if [ ! -e "$prefix/current" ] && [ -f "$prefix/owned.sha256" ] && [ ! -s "$prefix/owned.sha256" ]; then
+    if [ "$created_prefix" = yes ] && [ ! -e "$prefix/current" ] && [ -f "$prefix/owned.sha256" ] && [ ! -s "$prefix/owned.sha256" ]; then
         rmdir "$prefix/bin" "$prefix/versions" 2>/dev/null || :
         if [ ! -e "$prefix/bin" ] && [ ! -e "$prefix/versions" ]; then
             rm -f -- "$prefix/state" "$prefix/owned.sha256"
             rmdir "$prefix" 2>/dev/null || :
         fi
     fi
-    if [ "$operation" = uninstall ]; then rmdir "$prefix" 2>/dev/null || :; fi
+    if [ "$uninstall_done" = yes ]; then rmdir "$prefix" 2>/dev/null || :; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-locked_current=none
-if [ -f "$prefix/current" ]; then locked_current=$(cat "$prefix/current"); fi
-[ "$locked_current" = "$current" ] || fail 'installation changed concurrently; retry'
+# Read and verify ownership and activation state exclusively under .install-lock.
+for name in state current previous owned.sha256 bin versions; do check_path "$prefix/$name"; done
+[ -f "$prefix/state" ] && [ ! -L "$prefix/state" ] && [ "$(cat "$prefix/state")" = agentciv-install/1 ] || fail 'invalid install state'
+current=none
+previous=none
+if [ -f "$prefix/current" ]; then current=$(cat "$prefix/current"); fi
+if [ -f "$prefix/previous" ]; then previous=$(cat "$prefix/previous"); fi
+[ "$current" = none ] || valid_generation "$current" || fail 'invalid current version'
+[ "$previous" = none ] || valid_generation "$previous" || fail 'invalid previous version'
+verify_owned
 for relative in owned.new previous.new current.new bin/.agentciv-archive.new bin/.agentciv-reader.new bin/.agentciv-host.new bin/.agentciv-conformance.new; do
     [ ! -e "$prefix/$relative" ] && [ ! -L "$prefix/$relative" ] || fail 'staging path already exists; preserve it and resolve manually'
 done
 if [ "$operation" = install ]; then
     for component in $components; do
-        if [ -e "$prefix/bin/$component" ] && ! grep -Fq " bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi
+        if { [ -e "$prefix/bin/$component" ] || [ -L "$prefix/bin/$component" ]; } && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi
     done
 fi
 if [ "$operation" = uninstall ]; then
@@ -142,6 +163,7 @@ if [ "$operation" = uninstall ]; then
     for installed_version in $owned_versions; do rmdir "$prefix/versions/$installed_version" 2>/dev/null || :; done
     rm -f -- "$prefix/state" "$prefix/owned.sha256" "$prefix/current" "$prefix/previous"
     rmdir "$prefix/bin" "$prefix/versions" "$prefix" 2>/dev/null || :
+    uninstall_done=yes
     printf '%s\n' 'AgentCiv removed. Any unowned files were retained; shell profiles were never modified.'
     exit 0
 fi
@@ -153,8 +175,11 @@ if [ "$operation" = rollback ]; then
     for required in LICENSE THIRD_PARTY_NOTICES.txt NOTICE_INVENTORY.json $components; do require_owned_path "versions/$version/$required"; done
 else
     # Explicit updates retain optional tools already installed.
-    if [ "$current" != none ] && grep -Fq agentciv-host "$prefix/versions/$current/components"; then
-        components='agentciv-archive agentciv-reader agentciv-host agentciv-conformance'
+    if [ "$current" != none ]; then
+        require_owned_path "versions/$current/components"
+        if grep -Fq agentciv-host "$prefix/versions/$current/components"; then
+            components='agentciv-archive agentciv-reader agentciv-host agentciv-conformance'
+        fi
     fi
     temp=$(mktemp -d "${TMPDIR:-/tmp}/agentciv-install.XXXXXXXX") || fail 'temporary directory unavailable'
     if [ "$from_source" = yes ]; then
@@ -255,8 +280,8 @@ new_owned=$prefix/owned.new
 awk '$2 !~ /^bin\// { print }' "$prefix/owned.sha256" > "$new_owned"
 for component in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
     case " $components " in *" $component "*) selected=yes ;; *) selected=no ;; esac
-    if [ "$selected" = no ] && ! grep -Fq " bin/$component" "$prefix/owned.sha256"; then continue; fi
-    if [ -e "$prefix/bin/$component" ] && ! grep -Fq " bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi
+    if [ "$selected" = no ] && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then continue; fi
+    if { [ -e "$prefix/bin/$component" ] || [ -L "$prefix/bin/$component" ]; } && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi
     shim=$prefix/bin/.$component.new
     sed "s/@COMPONENT@/$component/g" > "$shim" <<'SHIM'
 #!/bin/sh
@@ -271,14 +296,14 @@ SHIM
     printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"
     if [ "$selected" = yes ]; then
         relative=versions/$version/$component
-        if ! grep -Fq " $relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
+        if ! has_owned_path "$relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
     fi
 done
 relative=versions/$version/components
-if ! grep -Fq " $relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
+if ! has_owned_path "$relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
 for resource in LICENSE THIRD_PARTY_NOTICES.txt NOTICE_INVENTORY.json; do
     relative=versions/$version/$resource
-    if ! grep -Fq " $relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
+    if ! has_owned_path "$relative" "$new_owned"; then printf '%s %s\n' "$(hash_file "$prefix/$relative")" "$relative" >> "$new_owned"; fi
 done
 mv "$new_owned" "$prefix/owned.sha256"
 if [ "$version" != "$current" ]; then previous=$current; fi

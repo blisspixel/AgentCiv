@@ -57,14 +57,26 @@ fn nesting_readable(
         "application/json",
         &bytes,
     )?;
-    if response.status() == StatusCode::BAD_REQUEST {
+    let accepted = if response.status() == StatusCode::BAD_REQUEST {
         expect_problem(response, StatusCode::BAD_REQUEST, "malformed_json")?;
+        false
     } else {
         check_receipt(response, world_id, id)?;
+        true
+    };
+    let history = read_complete_history(client, events, world_id, writer.token)
+        .map_err(|error| format!("history unreadable after a nested record: {error}"))?;
+    let present = history
+        .iter()
+        .any(|event| event["body"]["message"]["id"] == id);
+    if present != accepted {
+        return Err(if accepted {
+            "accepted nested record is missing from history".to_owned()
+        } else {
+            "rejected nested record appeared in history".to_owned()
+        });
     }
-    read_complete_history(client, events, world_id, writer.token)
-        .map(|_| ())
-        .map_err(|error| format!("history unreadable after a nested record: {error}"))
+    Ok(())
 }
 
 pub(super) fn collaboration(

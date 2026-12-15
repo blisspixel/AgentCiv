@@ -4,6 +4,7 @@
 //! under `/mls/v1/*`, separate from `http-commons/0.1-draft`. Storage work runs on
 //! blocking threads via `tokio::task::spawn_blocking` and never across an `.await`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -20,14 +21,15 @@ use serde_json::{Value, json};
 
 use crate::mls_relay::{
     self, EnvelopeRecord, MAX_ENVELOPES_PER_GROUP, MAX_OPAQUE_BLOB_BYTES, MlsRelayStore,
-    PROFILE_ID, RelayError, SUPPORTED_CIPHERSUITES, WelcomeSubmission,
+    PROFILE_ID, PruneReport, RelayError, SUPPORTED_CIPHERSUITES, WelcomeSubmission,
 };
 use crate::peers::RoomKey;
 use crate::validate::parse_unique_json;
 use agentciv_archive::checkpoint_head::{
-    HeadFields, HeadRole, HeadScope, MLS_HEAD_VERSION, sign_scoped_head,
+    HeadFields, HeadRole, HeadScope, MLS_HEAD_VERSION, head_algorithm_allowed, sign_scoped_head,
 };
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
+use agentciv_archive::seal::SealAlgorithm;
 
 /// Maximum JSON request body size for non-commit POST routes (128 KiB).
 pub const MAX_JSON_BODY_BYTES: usize = 128 * 1024;
@@ -71,19 +73,69 @@ impl MlsRelayState {
 
     /// Configure an optional checkpoint signing key for per-group signed heads
     /// (`agentciv-mls-checkpoint-head/0.1-draft`), plus optional overlapping public keys.
-    pub fn with_checkpoint_signing_key(
+    ///
+    /// Fails closed if the signing key algorithm is disallowed, if more than 3 additional
+    /// overlapping keys are configured, or if any key entry duplicates `(alg, key_id)`.
+    pub fn try_with_checkpoint_signing_key(
         mut self,
         key: Arc<SealKey>,
         additional_keys: Vec<RoomKey>,
-    ) -> Self {
+    ) -> Result<Self, RelayError> {
+        if !head_algorithm_allowed(key.alg()) {
+            return Err(RelayError::InvalidInput(
+                "checkpoint signing key algorithm is not allowed for signed heads".to_owned(),
+            ));
+        }
+        if additional_keys.len() > 3 {
+            return Err(RelayError::InvalidInput(
+                "at most 3 additional checkpoint keys may be configured".to_owned(),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        seen.insert((key.alg().as_str().to_owned(), key.key_id().to_owned()));
+        for extra in &additional_keys {
+            let seal_alg = match extra.alg {
+                crate::signature::SignatureAlg::Ed25519 => SealAlgorithm::Ed25519,
+                crate::signature::SignatureAlg::MlDsa65 => SealAlgorithm::MlDsa65,
+                crate::signature::SignatureAlg::Ed25519MlDsa65 => SealAlgorithm::Ed25519MlDsa65,
+            };
+            if !head_algorithm_allowed(seal_alg) {
+                return Err(RelayError::InvalidInput(
+                    "additional checkpoint key algorithm is not allowed for signed heads"
+                        .to_owned(),
+                ));
+            }
+            if !seen.insert((extra.alg.as_str().to_owned(), extra.key_id())) {
+                return Err(RelayError::InvalidInput(
+                    "duplicate checkpoint key descriptor".to_owned(),
+                ));
+            }
+        }
         self.checkpoint_key = Some(key);
         self.checkpoint_additional_keys = Arc::from(additional_keys);
-        self
+        Ok(self)
+    }
+
+    /// Configure an optional checkpoint signing key for per-group signed heads
+    /// (`agentciv-mls-checkpoint-head/0.1-draft`), plus optional overlapping public keys.
+    pub fn with_checkpoint_signing_key(
+        self,
+        key: Arc<SealKey>,
+        additional_keys: Vec<RoomKey>,
+    ) -> Self {
+        self.try_with_checkpoint_signing_key(key, additional_keys)
+            .expect("valid checkpoint signing key configuration")
     }
 
     /// Return the current timestamp from the configured clock.
     pub fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    /// Hard-delete expired rows using the configured clock.
+    pub async fn prune_now(&self) -> Result<PruneReport, RelayError> {
+        self.run_store_with_now(|store, now| store.prune_expired(now))
+            .await
     }
 
     async fn run_store<T, F>(&self, op: F) -> Result<T, RelayError>
@@ -97,6 +149,24 @@ impl MlsRelayState {
                 .lock()
                 .map_err(|_| RelayError::Storage("relay store lock poisoned".to_owned()))?;
             op(&mut guard)
+        })
+        .await
+        .map_err(|_| RelayError::Storage("relay storage worker task failed".to_owned()))?
+    }
+
+    async fn run_store_with_now<T, F>(&self, op: F) -> Result<T, RelayError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut MlsRelayStore, i64) -> Result<T, RelayError> + Send + 'static,
+    {
+        let store = Arc::clone(&self.store);
+        let clock = Arc::clone(&self.clock);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = store
+                .lock()
+                .map_err(|_| RelayError::Storage("relay store lock poisoned".to_owned()))?;
+            let now = (clock)();
+            op(&mut guard, now)
         })
         .await
         .map_err(|_| RelayError::Storage("relay storage worker task failed".to_owned()))?
@@ -267,9 +337,8 @@ async fn publish_key_package(
             Ok(req) => req,
             Err(response) => return *response,
         };
-    let now = state.now();
     let result = state
-        .run_store(move |store| {
+        .run_store_with_now(move |store, now| {
             store.publish_key_package(
                 &req.kp_id,
                 &req.principal_id,
@@ -295,10 +364,9 @@ async fn consume_key_package(
             Ok(req) => req,
             Err(response) => return *response,
         };
-    let now = state.now();
     let principal = req.principal_id;
     let result = state
-        .run_store(move |store| {
+        .run_store_with_now(move |store, now| {
             let fetched = store.fetch_and_consume_key_package(&principal, now)?;
             fetched.ok_or_else(|| {
                 RelayError::NotFound(format!("no live key package available for {principal}"))
@@ -321,9 +389,10 @@ async fn create_group(
         Ok(req) => req,
         Err(response) => return *response,
     };
-    let now = state.now();
     let result = state
-        .run_store(move |store| store.create_group(&req.group_id, &req.ciphersuite, now))
+        .run_store_with_now(move |store, now| {
+            store.create_group(&req.group_id, &req.ciphersuite, now)
+        })
         .await;
     match result {
         Ok(record) => serializable_response(StatusCode::CREATED, &record),
@@ -339,9 +408,8 @@ async fn get_group(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let now = state.now();
     let result = state
-        .run_store(move |store| {
+        .run_store_with_now(move |store, now| {
             let group = store.get_group(&group_id, now)?;
             group.ok_or_else(|| RelayError::NotFound(format!("group not found: {group_id}")))
         })
@@ -375,9 +443,8 @@ async fn submit_commit(
             blob_b64: item.blob_b64,
         })
         .collect();
-    let now = state.now();
     let result = state
-        .run_store(move |store| {
+        .run_store_with_now(move |store, now| {
             store.submit_commit(
                 &group_id,
                 req.expected_epoch,
@@ -408,9 +475,8 @@ async fn submit_message(
             Ok(req) => req,
             Err(response) => return *response,
         };
-    let now = state.now();
     let result = state
-        .run_store(move |store| {
+        .run_store_with_now(move |store, now| {
             store.submit_private_message(&group_id, req.epoch, &req.blob_b64, now)
         })
         .await;
@@ -433,10 +499,11 @@ async fn fetch_envelopes(
         Ok(parsed) => parsed,
         Err(response) => return *response,
     };
-    let now = state.now();
     let group_id_for_store = group_id.clone();
     let result = state
-        .run_store(move |store| store.fetch_envelopes(&group_id_for_store, after_seq, limit, now))
+        .run_store_with_now(move |store, now| {
+            store.fetch_envelopes(&group_id_for_store, after_seq, limit, now)
+        })
         .await;
     match result {
         Ok(envelopes) => {
@@ -469,10 +536,11 @@ async fn fetch_welcomes(
         Ok(parsed) => parsed,
         Err(response) => return *response,
     };
-    let now = state.now();
     let recipient_for_store = recipient_id.clone();
     let result = state
-        .run_store(move |store| store.fetch_welcomes(&recipient_for_store, after_seq, limit, now))
+        .run_store_with_now(move |store, now| {
+            store.fetch_welcomes(&recipient_for_store, after_seq, limit, now)
+        })
         .await;
     match result {
         Ok(welcomes) => {
@@ -525,14 +593,17 @@ async fn checkpoint(
             );
         }
     };
-    let now = state.now();
     let group_id_for_head = group_id.clone();
     let result = state
-        .run_store(move |store| store.checkpoint(&group_id, old_size, now))
+        .run_store_with_now(move |store, now| {
+            store
+                .checkpoint(&group_id, old_size, now)
+                .map(|cp| (cp, now))
+        })
         .await;
     match result {
-        Ok(cp) => {
-            if let Some(key) = &state.checkpoint_key {
+        Ok((cp, now)) => {
+            if let Some(key) = state.checkpoint_key.as_ref().map(Arc::clone) {
                 let mut body = match serde_json::to_value(&cp) {
                     Ok(value) => value,
                     Err(_) => {
@@ -552,19 +623,25 @@ async fn checkpoint(
                         "MLS group checkpoint head could not be signed",
                     );
                 };
-                let fields = HeadFields {
-                    world_id: &group_id_for_head,
-                    tree_size: cp.tree_size,
-                    root_hash: &root_hash,
-                };
-                let Ok(signature) = sign_scoped_head(
-                    HeadScope::MlsRelay,
-                    key,
-                    &fields,
-                    HeadRole::Host,
-                    now,
-                    MlDsaRandomness::Hedged,
-                ) else {
+                let group_for_sign = group_id_for_head.clone();
+                let tree_size = cp.tree_size;
+                let signed = tokio::task::spawn_blocking(move || {
+                    let fields = HeadFields {
+                        world_id: &group_for_sign,
+                        tree_size,
+                        root_hash: &root_hash,
+                    };
+                    sign_scoped_head(
+                        HeadScope::MlsRelay,
+                        &key,
+                        &fields,
+                        HeadRole::Host,
+                        now,
+                        MlDsaRandomness::Hedged,
+                    )
+                })
+                .await;
+                let Ok(Ok(signature)) = signed else {
                     return problem(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "checkpoint_signing_failed",
@@ -610,8 +687,7 @@ async fn prune_expired(
     {
         return *response;
     }
-    let now = state.now();
-    let result = state.run_store(move |store| store.prune_expired(now)).await;
+    let result = state.prune_now().await;
     match result {
         Ok(report) => serializable_response(StatusCode::OK, &report),
         Err(err) => relay_error_response(err),
@@ -782,8 +858,16 @@ fn parse_non_negative_u64(raw: &str) -> Option<u64> {
 }
 
 fn serializable_response<T: Serialize>(status: StatusCode, body: &T) -> Response {
-    match serde_json::to_value(body) {
-        Ok(value) => json_response(status, value),
+    match serde_json::to_vec(body) {
+        Ok(bytes) => (
+            status,
+            [(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            )],
+            bytes,
+        )
+            .into_response(),
         Err(_) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "storage_error",
@@ -835,11 +919,11 @@ fn relay_error_response(err: RelayError) -> Response {
             }),
         ),
         RelayError::InvalidInput(detail) => problem(status, code, "Invalid input", &detail),
-        RelayError::UnsupportedCiphersuite(suite) => problem(
+        RelayError::UnsupportedCiphersuite(_) => problem(
             status,
             code,
             "Unsupported ciphersuite",
-            &format!("Unsupported MLS ciphersuite: {suite}"),
+            "Requested MLS ciphersuite is not supported by this relay",
         ),
         RelayError::Storage(_) => problem(
             status,
@@ -924,5 +1008,39 @@ mod tests {
         let store = MlsRelayStore::open_in_memory(mls_relay::RelayConfig::default()).expect("open");
         let state = MlsRelayState::new(store);
         assert!(state.now() > 0);
+    }
+
+    #[test]
+    fn try_with_checkpoint_signing_key_rejects_excess_and_duplicate_keys() {
+        use crate::signature::SignatureAlg;
+        let key = Arc::new(
+            SealKey::from_private_key(SealAlgorithm::Ed25519, &[0x11; 32], "2026-12-01T00:00:00Z")
+                .expect("ed25519 key"),
+        );
+
+        let too_many: Vec<RoomKey> = (0..4u8)
+            .map(|i| RoomKey {
+                alg: SignatureAlg::Ed25519,
+                public_key: vec![i + 1; 32],
+            })
+            .collect();
+        let store = MlsRelayStore::open_in_memory(mls_relay::RelayConfig::default()).expect("open");
+        assert!(
+            MlsRelayState::new(store)
+                .try_with_checkpoint_signing_key(Arc::clone(&key), too_many)
+                .is_err()
+        );
+
+        let dup_key = RoomKey {
+            alg: SignatureAlg::Ed25519,
+            public_key: vec![0xAA; 32],
+        };
+        let store2 =
+            MlsRelayStore::open_in_memory(mls_relay::RelayConfig::default()).expect("open");
+        assert!(
+            MlsRelayState::new(store2)
+                .try_with_checkpoint_signing_key(key, vec![dup_key.clone(), dup_key])
+                .is_err()
+        );
     }
 }

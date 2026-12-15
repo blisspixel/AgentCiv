@@ -195,6 +195,13 @@ fn check_slice(
     }
 }
 
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Check the release notice inventory against the exact lock, toolchain file,
 /// and aggregate notice bytes, with the same rules as the release preflight.
 pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
@@ -241,6 +248,18 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
     );
 
     let lock_packages = parse_lock_registry_packages(&String::from_utf8_lossy(&lock));
+    if lock_packages.is_empty() {
+        issues.push(format!(
+            "{INVENTORY}: Cargo.lock contains zero registry packages; refusing unverified lock file"
+        ));
+    }
+    for ((pkg_name, pkg_version), checksum) in &lock_packages {
+        if !is_sha256_hex(checksum) {
+            issues.push(format!(
+                "{INVENTORY}: Cargo.lock registry package {pkg_name} {pkg_version} is missing a valid 64-hex checksum"
+            ));
+        }
+    }
     let mut groups = Vec::new();
     match inventory.get("entries").and_then(Value::as_array) {
         Some(entries) => {
@@ -265,7 +284,8 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
                                     .get("registry_archive_sha256")
                                     .and_then(Value::as_str)
                                     .unwrap_or("");
-                                if !expected_checksum.is_empty() && recorded != expected_checksum {
+                                if is_sha256_hex(expected_checksum) && recorded != expected_checksum
+                                {
                                     issues.push(format!(
                                         "{INVENTORY}: {label}: registry_archive_sha256 does not match Cargo.lock checksum for {name} {version}"
                                     ));
@@ -273,7 +293,7 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
                             }
                         }
                     }
-                } else if !lock_packages.is_empty() {
+                } else {
                     issues.push(format!("{INVENTORY}: {label}: version must be a string"));
                 }
                 groups.push((label, entry, true));
@@ -289,7 +309,7 @@ pub fn check_notices(root: &Path) -> CheckResult<Vec<String>> {
         None => issues.push(format!("{INVENTORY}: entries must be an array")),
     }
     match inventory.get("compiler") {
-        Some(compiler) => groups.push(("compiler".to_owned(), compiler, false)),
+        Some(compiler) => groups.push(("compiler".to_owned(), compiler, true)),
         None => issues.push(format!("{INVENTORY}: compiler must be present")),
     }
     // Optional notices for material that is not a registry crate or the
@@ -346,11 +366,15 @@ mod tests {
     const NOTICE_B: &[u8] = b"Apache License 2.0 text\n";
     const ORIGINAL: &[u8] = b"original provider bytes";
 
+    const SAMPLE_CHECKSUM: &str =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SAMPLE_LOCK: &[u8] = b"[[package]]\nname = \"example\"\nversion = \"0.1.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n";
+
     fn fixture() -> (tempfile::TempDir, Value) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::create_dir_all(root.join("release/sources")).unwrap();
-        fs::write(root.join("Cargo.lock"), b"# lock\n").unwrap();
+        fs::write(root.join("Cargo.lock"), SAMPLE_LOCK).unwrap();
         fs::write(root.join("rust-toolchain.toml"), b"[toolchain]\n").unwrap();
         fs::write(root.join("release/sources/original.docx"), ORIGINAL).unwrap();
         let aggregate = [NOTICE_A, NOTICE_B].concat();
@@ -358,11 +382,13 @@ mod tests {
         let inventory = json!({
             "status": "reviewed_complete",
             "release_blockers": [],
-            "source_lock_sha256": sha256_hex(b"# lock\n"),
+            "source_lock_sha256": sha256_hex(SAMPLE_LOCK),
             "toolchain_file_sha256": sha256_hex(b"[toolchain]\n"),
             "notices_sha256": sha256_hex(&aggregate),
             "entries": [{
                 "name": "example",
+                "version": "0.1.0",
+                "registry_archive_sha256": SAMPLE_CHECKSUM,
                 "source_notices": [{
                     "filename": "LICENSE",
                     "sha256": sha256_hex(NOTICE_A),
@@ -422,7 +448,9 @@ mod tests {
     #[test]
     fn changed_lock_without_refresh_names_what_to_refresh() {
         let issues = issues_with(|root, _| {
-            fs::write(root.join("Cargo.lock"), b"# lock with a new crate\n").unwrap();
+            let mut changed = SAMPLE_LOCK.to_vec();
+            changed.extend_from_slice(b"# lock with a comment\n");
+            fs::write(root.join("Cargo.lock"), changed).unwrap();
         });
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("source_lock_sha256"));
@@ -700,6 +728,43 @@ mod tests {
             issues
                 .iter()
                 .any(|i| i.contains("missing-crate 2.0.0 is missing")),
+            "{issues:?}"
+        );
+
+        // Empty Cargo.lock (0 registry packages), missing checksum, and empty compiler notices fail closed.
+        let empty_lock = "version = 4\n";
+        let issues = issues_with(|root, inventory| {
+            fs::write(root.join("Cargo.lock"), empty_lock).unwrap();
+            inventory["source_lock_sha256"] = json!(sha256_hex(empty_lock.as_bytes()));
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("Cargo.lock contains zero registry packages")),
+            "{issues:?}"
+        );
+
+        let no_checksum_lock = format!(
+            "[[package]]\nname = \"example\"\nversion = \"0.1.0\"\nsource = \"{REGISTRY_SOURCE}\"\n"
+        );
+        let issues = issues_with(|root, inventory| {
+            fs::write(root.join("Cargo.lock"), &no_checksum_lock).unwrap();
+            inventory["source_lock_sha256"] = json!(sha256_hex(no_checksum_lock.as_bytes()));
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("is missing a valid 64-hex checksum")),
+            "{issues:?}"
+        );
+
+        let issues = issues_with(|_, inventory| {
+            inventory["compiler"]["source_notices"] = json!([]);
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("compiler: source_notices must not be empty")),
             "{issues:?}"
         );
 

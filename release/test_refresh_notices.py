@@ -247,6 +247,32 @@ class Refresh(unittest.TestCase):
         with self.assertRaisesRegex(rn.RefreshError, "no Cargo.toml"):
             rn.archive_members("empty", "1.0.0", buffer.getvalue())
 
+        # Path traversal, duplicate members, and excessive member counts fail closed.
+        for bad_name, expected in [
+            ("bad-1.0.0/../escape", "unsafe archive member path"),
+            ("bad-1.0.0/src\\escape", "unsafe archive member path"),
+        ]:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                info = tarfile.TarInfo(bad_name)
+                info.size = 1
+                tar.addfile(info, io.BytesIO(b"x"))
+            with self.assertRaisesRegex(rn.RefreshError, expected):
+                rn.archive_members("bad", "1.0.0", buf.getvalue())
+
+        dup_buf = io.BytesIO()
+        with tarfile.open(fileobj=dup_buf, mode="w:gz") as tar:
+            for body in (b"one", b"two"):
+                info = tarfile.TarInfo("dup-1.0.0/Cargo.toml")
+                info.size = len(body)
+                tar.addfile(info, io.BytesIO(body))
+        with self.assertRaisesRegex(rn.RefreshError, "duplicate archive member"):
+            rn.archive_members("dup", "1.0.0", dup_buf.getvalue())
+
+        with mock.patch.object(rn, "MAX_ARCHIVE_MEMBERS", 2):
+            with self.assertRaisesRegex(rn.RefreshError, "member count limit"):
+                rn.archive_members("many", "1.0.0", crate("many", "1.0.0", {"a.txt": b"1", "b.txt": b"2"}))
+
     def test_an_inconsistent_notices_file_refuses(self) -> None:
         (self.repo.root / rn.NOTICES).write_bytes(b"changed")
         with self.assertRaisesRegex(rn.RefreshError, "notices_sha256"):
@@ -324,6 +350,15 @@ class Refresh(unittest.TestCase):
         compact = json.dumps({"components": [{"type": "library", "name": "keep", "version": "1.0.0"}]})
         with self.assertRaisesRegex(rn.RefreshError, "could not rewrite"):
             rn.refresh_cbom(compact, {("keep", "1.1.0")})
+        # Duplicate library entries or colliding moves to the same locked version fail closed.
+        two_old = json.dumps({
+            "components": [
+                {"type": "library", "bom-ref": "pkg:cargo/keep@1.0.0", "name": "keep", "version": "1.0.0", "purl": "pkg:cargo/keep@1.0.0"},
+                {"type": "library", "bom-ref": "pkg:cargo/keep@0.9.0", "name": "keep", "version": "0.9.0", "purl": "pkg:cargo/keep@0.9.0"},
+            ]
+        }, indent=2)
+        with self.assertRaisesRegex(rn.RefreshError, "choose among"):
+            rn.refresh_cbom(two_old, {("keep", "1.1.0")})
 
     def test_step_names_do_not_collide(self) -> None:
         inventory: dict[str, Any] = {"automated_refresh_2026_12_05": {}, "automated_refresh_2026_12_05_2": {}}
@@ -371,7 +406,7 @@ class Refresh(unittest.TestCase):
     def test_crlf_lock_raw_hash_metachar_sysroot_and_compiler_section_count(self) -> None:
         # Raw bytes hash must preserve CRLF rather than normalizing.
         lock_path = self.repo.root / "Cargo.lock"
-        crlf_bytes = lock_path.read_bytes().replace(b"\n", b"\r\n")
+        crlf_bytes = lock_path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
         lock_path.write_bytes(crlf_bytes)
         sysroot = self.repo.root / "sys[root]"
         docs = sysroot / "share/doc/rust"
@@ -435,7 +470,23 @@ class CommandLine(unittest.TestCase):
                     read("missing", "1.0.0")
                 with self.assertRaisesRegex(rn.RefreshError, "no archive"):
                     read("missing", "2.0.0")
+                # Glob metacharacters in crate name must never match unrelated cache entries.
+                with self.assertRaisesRegex(rn.RefreshError, "no archive"):
+                    read("*", "1.0.0")
             self.assertEqual(calls, [["cargo", "fetch", "--locked"]])
+
+            # When multiple cache directories hold the same filename, prefer the Cargo.lock SHA-256 match.
+            cache2 = home / "registry/cache/index.crates.io-1"
+            cache2.mkdir(parents=True)
+            good = b"good-crate-bytes"
+            (cache / "dup-1.0.0.crate").write_bytes(b"stale-bytes")
+            (cache2 / "dup-1.0.0.crate").write_bytes(good)
+            (home / "Cargo.lock").write_text(
+                f'[[package]]\nname = "dup"\nversion = "1.0.0"\nsource = "{rn.REGISTRY}"\nchecksum = "{sha(good)}"\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {"CARGO_HOME": str(home)}):
+                self.assertEqual(rn.registry_reader(home)("dup", "1.0.0"), good)
 
     def test_cargo_and_rustc_queries_are_parsed(self) -> None:
         metadata = {
