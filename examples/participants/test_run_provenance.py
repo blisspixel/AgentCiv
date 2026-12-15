@@ -109,6 +109,58 @@ class RunProvenanceTests(unittest.TestCase):
         for row in rows:
             rp.require_provenance(row)
 
+    def test_optional_visit_trigger_operator_provenance_and_served_model_416(self) -> None:
+        served_a: rp.JsonObject = {
+            "requested_model": "hosted-model-v1",
+            "returned_model": "hosted-model-2026-12-01",
+            "provider_fingerprint": "fp_alpha_1",
+            "runtime_version": "api-1.0",
+        }
+        served_b: rp.JsonObject = {
+            "requested_model": "hosted-model-v1",
+            "returned_model": "hosted-model-2026-12-01",
+            "provider_fingerprint": "fp_beta_2",
+        }
+        served_unverified: rp.JsonObject = {
+            "requested_model": "hosted-model-v1",
+            "returned_model": None,
+            "provider_fingerprint": None,
+        }
+        rec = rp.build_provenance(
+            orientation_variant="published",
+            orientation_text="Read before speaking.",
+            disclosure_text="Disclosed local study.",
+            visit_trigger="participant_scheduled",
+            operator_provenance="no_operator_instruction",
+            served_model=served_a,
+        )
+        self.assertEqual(rec["visit_trigger"], "participant_scheduled")
+        self.assertEqual(rec["operator_provenance"], "no_operator_instruction")
+        self.assertEqual(rec["served_model"], served_a)
+        self.assertEqual(rp.validate_provenance(rec), rec)
+
+        self.assertEqual(rp.compare_served_model(served_a, served_a), "unchanged")
+        self.assertEqual(rp.compare_served_model(served_a, served_b), "served_behavior_changed")
+        self.assertEqual(rp.compare_served_model(served_unverified, served_unverified), "unverified")
+
+        for bad_trigger in ("cron", 123):
+            with self.assertRaises(rp.ProvenanceError) as ctx:
+                rp.validate_provenance({**rec, "visit_trigger": bad_trigger})
+            self.assertEqual(ctx.exception.code, "invalid_visit_trigger")
+
+        for bad_op in ("auto_approved", True):
+            with self.assertRaises(rp.ProvenanceError) as ctx:
+                rp.validate_provenance({**rec, "operator_provenance": bad_op})
+            self.assertEqual(ctx.exception.code, "invalid_operator_provenance")
+
+        with self.assertRaises(rp.ProvenanceError) as missing_sm:
+            rp.validate_served_model({"requested_model": "m"})
+        self.assertEqual(missing_sm.exception.code, "missing_served_model_field")
+
+        with self.assertRaises(rp.ProvenanceError) as extra_sm:
+            rp.validate_served_model({**served_a, "identity_verdict": "same"})
+        self.assertEqual(extra_sm.exception.code, "unknown_served_model_field")
+
     def test_missing_grant_save_record_rejects_missing_provenance(self) -> None:
         import tempfile
         import missing_grant_run as mgr

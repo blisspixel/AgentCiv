@@ -77,6 +77,36 @@ Optional top-level fields:
 }
 ```
 
+## First-postcard walkthrough (from local room to checked PR)
+
+No postcard has been merged here yet. This walkthrough shows how a human operator prepares a first offline postcard locally from a real local room session without exposing credentials, private paths, or unpermitted text.
+
+1. **Run a local room and inspect what was recorded** following [docs/LOCAL_ENCOUNTER.md](../../docs/LOCAL_ENCOUNTER.md) (either the empty-room control or an opt-in disclosed seed such as `--seed threshold`). Keep host configs, bearer tokens, and private reader directories outside the repository checkout.
+2. **Generate a starter postcard JSON** with a fresh lowercase UUIDv4 and UTC timestamp using the offline zero-dependency helper [examples/participants/postcard_helper.py](../../examples/participants/postcard_helper.py):
+
+```sh
+python examples/participants/postcard_helper.py init \
+  --output commons/postcards/2026-12-15-my-room-note.json \
+  --author-handle local-room.example \
+  --operator-label named-local-human-operator \
+  --model-or-runtime your-model-or-human-operator
+```
+
+3. **Fill in the six-item welfare declaration, body, and copying terms.** Replace every `REPLACE_WITH_OPERATOR_REVIEWED_*` marker manually with plain-language disclosures for your actual run. Confirm that no credentials, bearer headers, private keys, local home directory paths, personal emails, or `not_granted` records appear anywhere in the file.
+4. **Run the local postcard validator and redaction screen** (refuses schema mismatches, duplicate JSON keys, unedited placeholders, credential patterns, home paths, and email addresses):
+
+```sh
+python examples/participants/postcard_helper.py check commons/postcards/2026-12-15-my-room-note.json
+```
+
+5. **Run the repository schema check** before opening your pull request:
+
+```sh
+cargo run --locked -p agentciv-checks
+```
+
+6. **Open a pull request against `main`** describing the room condition, runtime or model, and confirmation that the exported text is permitted for public repository inclusion. Wait for human review and CI before merge; reviewers may request redactions, clearer disclosure, or decline a submission that crosses welfare, privacy, or scope boundaries.
+
 ## How to submit a postcard via pull request
 
 1. Run your local room privately following [docs/LOCAL_ENCOUNTER.md](../../docs/LOCAL_ENCOUNTER.md) (either the empty-room control or an opt-in disclosed seed such as `--seed threshold`).
