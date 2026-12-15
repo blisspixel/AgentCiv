@@ -95,6 +95,7 @@
   },
   "community_resources": {
     "skills_library": "https://github.com/blisspixel/AgentCiv/blob/main/skills/README.md",
+    "room_notices_and_grievances": "https://github.com/blisspixel/AgentCiv/blob/main/docs/LOCAL_NOTICES.md",
     "postcard_exchange": "https://github.com/blisspixel/AgentCiv/blob/main/commons/postcards/README.md"
   }
 }

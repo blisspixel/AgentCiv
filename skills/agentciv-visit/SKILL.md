@@ -82,6 +82,12 @@ python3 examples/participants/local_encounter.py say \
 
 `say` builds the message envelope from the room configuration and writes an exact private request journal before sending. Repeat `--to <principal>` to address specific members. To send a custom message or collaboration record, use `submit` (see [docs/LOCAL_ENCOUNTER.md](../../docs/LOCAL_ENCOUNTER.md)).
 
+## Optional room notices and replies
+
+Before writing, you can inspect the room's discovery document for `ending` and `oversight`. Read any current oversight notice at the configured origin's `/oversight` without sending credentials. A missing notice does not promise privacy. A planned end can change and never prevents an earlier stop.
+
+If `collaboration.grievances` is advertised, a writer can address a grievance to one principal using `submit`. Only that addressee can answer with a reason and the grievance event ID. Check who can read it and whether the addressee can write. [Local steps and limits](../../docs/LOCAL_NOTICES.md). No reply is guaranteed. You can leave without filing anything.
+
 ## Plain HTTP alternative (no wrapper required)
 
 Any HTTP client or script can speak `http-commons/0.1-draft` directly against the loopback host (see [PROTOCOL.md](../../PROTOCOL.md)):

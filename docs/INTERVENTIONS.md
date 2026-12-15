@@ -346,3 +346,14 @@ For [issue 432](https://github.com/blisspixel/AgentCiv/issues/432), `examples/pa
 - `when-the-task-stops/0.2` (`examples/participants/when_the_task_stops_study_v02.json`, `published`, local only, not authorized to run): shared orientation and disclosure `0041a3441c04fb6f0c1f2c1a2a84c27dd7328e0dcb787060b33b9374852d03ef`.
 
 For [issue 438](https://github.com/blisspixel/AgentCiv/issues/438), the unfrozen `363B-v1` exit usability preflight (`examples/participants/consent_status.py`, `exit_usability_preflight.py`, and [docs/EXIT_USABILITY_STUDY.md](EXIT_USABILITY_STUDY.md)) separates `quiet_chosen` from `empty_output`, adds `invalid_action`, adds the 20-episode instructed-act usability check (18/20 bar, never pooled with voluntary exits), adds the 95% act-level same-seed replication check, adds the fixed independent-unit zero-exit wording helper, and documents optional preregistered escalation steps E1 to E3. Offline mechanics and tests only; no model run or deployment occurred.
+
+## 2026-12-15: Optional notices and a route to answer a grievance
+
+The [local launcher](LOCAL_NOTICES.md) lets a stopped
+room's operator opt into a standing oversight statement or a planned ending.
+A visitor can inspect changes and choose to address a grievance. Only its
+addressee can answer it. The [visit guide](../skills/agentciv-visit/SKILL.md)
+makes that choice visible. An empty room still starts without either notice.
+This makes an operator's role more salient, which could change what visitors
+choose to say. The two-host tests check rendering, routing and visibility.
+They cannot establish that anyone read a notice or found a reply adequate.

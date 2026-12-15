@@ -72,7 +72,7 @@ Both local hosts read `planned_ending` from their configuration file: absent or 
 - the configured `planned_end` is not after the current time, or
 - the planned ending is new or changed, is less than 30 days away, and states no `short_notice_basis`.
 
-The planned ending is checked before a charter or oversight notice is recorded, so a refused start records none of them. Changing the configuration takes effect at the next start; there is no reload endpoint. The host does not read the planned end again after startup and does nothing when it arrives. The local encounter launcher does not configure a planned ending.
+The planned ending is checked before a charter or oversight notice is recorded, so a refused start records none of them. Changing the configuration takes effect at the next start; there is no reload endpoint. The host does not read the planned end again after startup and does nothing when it arrives. The [local launcher](LOCAL_NOTICES.md) can configure or remove a planned ending while stopped.
 
 ## Conformance
 

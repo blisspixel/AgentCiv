@@ -415,13 +415,23 @@ jobs:
           retention-days: 7
 
   python-platforms:
-    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    name: Python ${{ matrix.python-version }}${{ matrix.second && format(' + {0}', matrix.second) || '' }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        # Three macOS jobs share native builds across five blocking Python runs.
+        include:
+          - os: macos-latest
+            python-version: "3.11"
+            second: "3.12"
+          - os: macos-latest
+            python-version: "3.13"
+            second: "3.14"
+          - os: macos-latest
+            python-version: "3.15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -429,30 +439,20 @@ jobs:
       - name: Install the current stable Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Type-check Python
-        run: |
-          python -m pip install --disable-pip-version-check -r requirements-dev.txt
-          python -m mypy
       - name: Prepare native tools for the Python integration tests
+        id: native
         run: cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive
-      - name: Test the Python HTTP Commons host
-        env:
-          AGENTCIV_SKIP_RUNNER: "1"
-        run: python -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
-      - name: Test the per-test timing runner
-        run: python -m unittest discover -s .github/scripts -p "test_timed_unittest.py"
-      # One duration line per test, and every thread's stack if one test stalls.
-      - name: Test the scripted loopback participant
-        run: python .github/scripts/timed_unittest.py discover -s examples/participants -p "test_*.py"
-      - name: Test the public report operator adapter
-        run: python -m unittest examples/http-commons/test_validate.py
-      - name: Test language-neutral wire vectors against the Python host
-        run: python -m unittest examples/http-commons/test_vectors.py
-      - name: Test offline inheritance components
-        run: python -m unittest discover -s examples/inheritance -p "test_*.py"
+      - name: Test Python ${{ matrix.python-version }}
+        uses: ./.github/actions/test-python
+        with:
+          version: ${{ matrix.python-version }}
+      # A failure on the first version still fails the job. Run the second
+      # whenever the shared build succeeded so both results stay visible.
+      - name: Test Python ${{ matrix.second }}
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && matrix.second }}
+        uses: ./.github/actions/test-python
+        with:
+          version: ${{ matrix.second }}
 
   # Omarchy is Arch Linux with mise-managed languages and rustup. The job takes the current
   # archlinux:latest image and pacman installs current rolling packages, as an Omarchy machine would. Tests run as an

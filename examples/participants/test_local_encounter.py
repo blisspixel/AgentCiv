@@ -519,6 +519,18 @@ class PrivateEncounterFilesTests(unittest.TestCase):
                 os.chdir(previous)
 
 class EncounterClientUnitTests(unittest.TestCase):
+    def test_grievances_require_their_own_capability(self) -> None:
+        origin = "http://127.0.0.1:8787"
+        config: JsonObject = {"world": WORLD, "origin": origin}
+        descriptor = {"id": WORLD, "profile": wire.PROFILE,
+                      "capabilities": ["events.read", "messages.submit", "collaboration.submit"],
+                      "endpoints": {name: origin + "/" + name for name in ("events", "submit", "collaborate")}}
+        with patch.object(wire, "discover", return_value=descriptor), patch.object(wire, "exchange") as post:
+            for kind in ("grievance", "grievance_reply"):
+                with self.assertRaisesRegex(private.EncounterError, "grievances_unavailable"):
+                    client._endpoint(config, {"type": kind})
+            post.assert_not_called()
+
     def test_empty_read_publishes_nothing_and_saved_view_cannot_be_overwritten(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -1232,6 +1244,65 @@ class LocalEncounterProcessTests(unittest.TestCase):
         binaries = walk.build_rust_binaries("agentciv-reader", "agentciv-host")
         cls.reader_binary = binaries["agentciv-reader"]
         cls.host_binary = binaries["agentciv-host"]
+
+    def test_notices_and_grievance_exchange_on_both_hosts(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                state = root / "room"
+                origin = str(operator.initialize(state, WORLD, [A, B], [C], free_port())["origin"])
+                first, second, third = [state / f"client-{i:02}.json" for i in (1, 2, 3)]
+                config = state / "host.json"
+                initial = config.read_bytes()
+                for invalid in ({"planned_end": "bad"}, {"oversight": "on"},
+                                {"planned_end": "2099-01-01T00:00:00Z", "short_notice_basis": "x" * 501}):
+                    with self.assertRaises(private.EncounterError):
+                        operator.notice(state, oversight=invalid.get("oversight"), planned_end=invalid.get("planned_end"),
+                                        short_notice_basis=invalid.get("short_notice_basis"))
+                self.assertEqual(config.read_bytes(), initial)
+                notice = (operator.ROOT / "conformance/fixtures/valid/oversight-notice.json").read_bytes()
+                path = state / "oversight.json"
+                private.write_new(path, notice)
+                operator.notice(state, oversight="on")
+                end = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                with self.assertRaises(private.EncounterError):
+                    operator.notice(state, planned_end=end, short_notice_basis=str(load(first)["token"]))
+                operator.notice(state, planned_end=end, short_notice_basis="Venue closes.")
+                argv = operator._host_argv(config, host, self.host_binary)
+                owned = operator._start(argv, origin)
+                try:
+                    operator._wait_ready(owned)
+                    self.assertEqual(wire.exchange("GET", origin + "/oversight"), (200, notice))
+                    record = root / "input.json"
+                    base = {"world": WORLD, "protocol_version": "0.1-draft"}
+                    record.write_text(json.dumps({**base, "type": "grievance", "id": "g1", "from": A,
+                        "to": [B], "about": "condition", "text": "Allow more time?", "reply_within_days": 1}))
+                    result = client.submit(first, record, reader_binary=self.reader_binary)
+                    self.assertEqual(result["outcome"], "recorded")
+                    reply = {**base, "type": "grievance_reply", "id": "g2", "from": A,
+                        "grievance": result["event_id"], "outcome": "declined", "reason_kind": "specific",
+                        "reason": "Venue closes."}
+                    record.write_text(json.dumps(reply))
+                    with self.assertRaisesRegex(private.EncounterError, "source_unavailable"):
+                        client.submit(first, record, reader_binary=self.reader_binary)
+                    reply["from"] = B
+                    record.write_text(json.dumps(reply))
+                    result = client.submit(second, record, reader_binary=self.reader_binary)
+                    self.assertEqual(result["outcome"], "recorded")
+                    for caller in (first, second, third):
+                        view = client.read(caller, reader_binary=self.reader_binary)
+                        shown = client.show(caller, Path(str(view["view_path"])))
+                        self.assertIn(end, shown)
+                        self.assertIn(hashlib.sha256(notice).hexdigest(), shown)
+                        for text in ("Allow more time?", "grievance.answered", "reason_kind"):
+                            self.assertEqual(text in shown, caller != third)
+                finally:
+                    operator._stop_owned(owned)
+                operator.notice(state, remove_ending=True)
+                operator.notice(state, oversight="off")
+                self.assertEqual(config.read_bytes(), initial)
+                self.assertEqual(path.read_bytes(), notice)
 
     def test_paged_activities_and_correction_trails_survive_restart_on_both_hosts(self) -> None:
         for host in ("python", "rust"):

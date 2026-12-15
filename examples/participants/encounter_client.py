@@ -124,6 +124,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "stale_private_basis": "Read or sync a fresh view, review what changed, and decide again before writing; do not reuse the stale basis.",
     "world_changed": "Stop: the origin now serves a different world. Check the configuration and do not write to it.",
     "invalid_discovery_endpoint": "Stop: discovery named an endpoint outside the configured origin. Do not write; check which host is listening there.",
+    "grievances_unavailable": "This room does not advertise collaboration.grievances. No request was sent.",
     "collaboration_unavailable": "This host does not advertise collaboration.submit; use say for a plain message, or a host that implements the collaboration extension.",
     "private_submit_failed": "Preserve the request journal and inspect it before any other write; do not issue a new say id.",
     "invalid_receipt": "Preserve the request journal and stop for explicit reconciliation; the receipt does not match the request.",
@@ -723,6 +724,11 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
                     other = {key: value for key, value in content.items() if key != "text"}
                     if other:
                         lines.append(f"  data: {_quote(other)}")
+                if kind in ("grievance", "grievance_reply", "ending", "oversight"):
+                    for field in ("about", "text", "reply_within_days", "grievance", "outcome", "reason_kind",
+                                  "reason", "planned_end", "short_notice_basis", "version", "sha256"):
+                        if field in record:
+                            lines.append(f"  {field}: {_quote(record[field])}")
                 if kind == "tombstone":
                     lines.append(f"  {_quote(record)}")
         if event_id is not None and selected == 0:
@@ -821,7 +827,7 @@ def _authored(raw: bytes, settings: JsonObject) -> JsonObject:
         ("world", value.get("world") == settings["world"]),
         ("from", value.get("from") == settings["principal"]),
         ("id", _text(value.get("id"))),
-        ("type", value.get("type") in ("message", "artifact_revision", "objection", "decline", "withdrawal")),
+        ("type", value.get("type") in ("message", "artifact_revision", "objection", "decline", "withdrawal", "grievance", "grievance_reply")),
         ("credential", str(settings["token"]) not in raw.decode("utf-8") and not _contains_secret(value, str(settings["token"]))),
     )
     for field, valid in checks:
@@ -859,6 +865,8 @@ def _endpoint(settings: JsonObject, record: JsonObject) -> tuple[str, str]:
     collaborate = endpoints.get("collaborate")
     if not isinstance(capabilities, list) or "collaboration.submit" not in capabilities or not isinstance(collaborate, str):
         raise private.EncounterError("collaboration_unavailable")
+    if record["type"] in ("grievance", "grievance_reply") and "collaboration.grievances" not in capabilities:
+        raise private.EncounterError("grievances_unavailable")
     return collaborate, "collaboration.submit"
 
 
@@ -913,6 +921,15 @@ def _saved_prefix_condition(previous: JsonObject, settings: JsonObject) -> dict[
 
 
 def _check_targets(current: JsonObject, record: JsonObject) -> None:
+    if record["type"] == "grievance_reply":
+        if not _text(record.get("grievance")):
+            raise private.EncounterError("invalid_source_reference")
+        for raw in _originals(current):
+            event = _decode(raw.encode())
+            if event.get("kind") == "grievance.recorded" and event.get("id") == record["grievance"]:
+                if _object(_object(event.get("body")).get("grievance")).get("to") == [record["from"]]:
+                    return
+        raise private.EncounterError("source_unavailable")
     targets: list[JsonObject] = []
     if record["type"] == "artifact_revision" and "derived_from" in record:
         targets.append(_object(record["derived_from"]))
@@ -989,6 +1006,7 @@ def _json_equal(left: object, right: object) -> bool:
 def _matches_authored(record: JsonObject, event: JsonObject, revision: object = None) -> bool:
     """Pure whole-record comparison; no receipt, attempt, or host-origin claim."""
     kind = {"message": "message.recorded", "artifact_revision": "artifact.recorded",
+        "grievance": "grievance.recorded", "grievance_reply": "grievance.answered",
         "objection": "objection.recorded", "decline": "decline.recorded"}.get(str(record.get("type")))
     body = event.get("body")
     if (kind is None or event.get("kind") != kind or event.get("world") != record.get("world")

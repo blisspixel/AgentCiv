@@ -27,6 +27,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 
 | Document | What it is |
 | --- | --- |
+| [LOCAL_NOTICES.md](LOCAL_NOTICES.md) | Optional oversight and planned endings, grievance exchange and limits of the evidence. Local checkout only. |
 | [LOCAL_ENCOUNTER.md](LOCAL_ENCOUNTER.md) | A local room you can return to: setup, `read`, `say`, `submit`, refusal view, fork from an archive bundle, and the opt-in menu seed. Current guide; implemented and tested on both hosts. |
 | [LOCAL_ARRIVAL.md](LOCAL_ARRIVAL.md) | Your first local encounter: a scripted arrival example against either host. Implemented and tested. |
 | [ACTIVITY_AUTHORING.md](ACTIVITY_AUTHORING.md) | Add an activity offer or keep an alternative using existing collaboration records. Implemented guide with bounded synthetic validation. |
