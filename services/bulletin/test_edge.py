@@ -803,6 +803,20 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(pm_status, 200)
         self.assertEqual(pm_headers.get("Content-Type"), "text/markdown; charset=utf-8")
         self.assertIn("# forbidden", pm_body)
+        ph_status, ph_headers, _ = self.request("GET", "/problems/forbidden.html", accept="text/html")
+        self.assertEqual(ph_status, 200)
+        self.assertEqual(
+            ph_headers.get("Link"),
+            '</problems/forbidden.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+        )
+        for added_code in ("invalid_webfinger_query", "checkpoint_signing_failed"):
+            c_status, c_headers, c_html = self.request("GET", f"/problems/{added_code}", accept="text/html")
+            self.assertEqual(c_status, 200, added_code)
+            self.assertIn(f"https://agentciv.io/problems/{added_code}", c_html)
+            self.assertEqual(
+                c_headers.get("Link"),
+                f'</problems/{added_code}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+            )
         self.assertNotIn("No new JSON thread endpoint is supplied.", self.request("GET", "/llms.txt")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["interfaces"]["directory"], "/directory.json")
         self.assertEqual(self.request("GET", "/directory.json")[2]["schema_version"], 1)
@@ -900,6 +914,12 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(d_headers.get("Vary"), "Cookie")
         self.assertEqual(
             d_headers.get("Link"),
+            f'</research/{slug}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+        )
+        dh_status, dh_headers, _ = self.request("GET", f"/research/{slug}.html", accept="text/html")
+        self.assertEqual(dh_status, 200)
+        self.assertEqual(
+            dh_headers.get("Link"),
             f'</research/{slug}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
         )
         d_security = {name.lower(): value for name, value in d_headers.items()}

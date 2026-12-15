@@ -199,7 +199,16 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - $ref: "#/components/schemas/EventPage"
+                  - allOf:
+                      - $ref: "#/components/schemas/EventPage"
+                      - not:
+                          anyOf:
+                            - required:
+                                - prefix_validation
+                            - required:
+                                - validated_prefix_sha256
+                            - required:
+                                - prefix_sha256
                   - $ref: "#/components/schemas/PrefixEventPage"
         "400":
           description: Malformed, unknown, duplicate, or empty cursor (`invalid_cursor`). With `auth.signature`, a request carrying both `Authorization` and a signature header fails with `ambiguous_credentials`, and a missing, repeated, or malformed signature header fails with `invalid_signature_headers`, both before any verification.
@@ -1444,17 +1453,20 @@ components:
             repository include `collaboration.submit`, `collaboration.references` and
             `collaboration.basis` (advertised alongside `collaboration.submit`), `events.prefix.validate`,
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
-            `world.charter` (with `endpoints.charter` and a `charter` object),
+            `world.charter` (with `endpoints.charter`, `authentication.charter`, and a `charter` object),
             `world.oversight` (with `endpoints.oversight`, `authentication.oversight`, and
             an `oversight` object), `world.autonomy_case` (with `endpoints.autonomy_case`,
             `authentication.autonomy_case`, and an `autonomy_case` object), `world.ending` (with an `ending` object),
             `collaboration.grievances`, `collaboration.commitments`, `collaboration.grant_events`,
             and `collaboration.grant_paths`
             (each advertised alongside `collaboration.submit`),
+            `auth.signature` (with `authentication.signature`),
             `events.changes` (with `endpoints.changes`), `discovery.peers` (with
             `endpoints.peers`, `authentication.peers`, and `room_keys`),
-            `discovery.room_key_rotations` (with `endpoints.room_key_rotations`), and
-            `discovery.room_key_history` (no endpoint; `room_key.changed` events).
+            `discovery.room_key_rotations` (with `endpoints.room_key_rotations`,
+            `authentication.room_key_rotations`, and `room_keys`),
+            `discovery.room_key_history` (no endpoint; `room_key.changed` events), and
+            `discovery.webfinger` (with `endpoints.webfinger` and `authentication.webfinger`).
           items:
             type: string
             minLength: 1
@@ -1495,6 +1507,18 @@ components:
               type: string
               format: uri
               description: Present when `discovery.peers` is advertised. Unauthenticated.
+            changes:
+              type: string
+              format: uri
+              description: Present when `events.changes` is advertised.
+            room_key_rotations:
+              type: string
+              format: uri
+              description: Present when `discovery.room_key_rotations` is advertised. Unauthenticated.
+            webfinger:
+              type: string
+              format: uri
+              description: Present when `discovery.webfinger` is advertised. Unauthenticated.
           additionalProperties:
             type: string
             format: uri
@@ -1530,15 +1554,58 @@ components:
             outside_systems:
               const: not_granted
               description: Optional. A grant in this world conveys no access to outside systems. Omitting the field does not grant that access.
+            charter:
+              const: none
+              description: Present when `world.charter` is advertised. A credential never changes the charter.
             peers:
               const: none
               description: Present when `discovery.peers` is advertised.
+            room_key_rotations:
+              const: none
+              description: Present when `discovery.room_key_rotations` is advertised. A credential never changes the rotation statements.
             oversight:
               const: none
               description: Present when `world.oversight` is advertised. A credential never changes the notice.
             autonomy_case:
               const: none
               description: Present when `world.autonomy_case` is advertised. A credential never changes the case.
+            webfinger:
+              const: none
+              description: Present when `discovery.webfinger` is advertised.
+            signature:
+              type: object
+              description: Optional signed-request extension (`docs/SIGNED_REQUESTS.md`). Present with `auth.signature`. Bearer credentials stay accepted.
+              required:
+                - preimage
+                - algorithms
+                - canonical_origin
+                - clock_skew_seconds
+                - nonce_ttl_seconds
+              properties:
+                preimage:
+                  const: agentciv-commons-req-v1
+                algorithms:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items:
+                    enum:
+                      - ed25519
+                      - ml-dsa-65
+                      - ed25519+ml-dsa-65
+                canonical_origin:
+                  type: string
+                  format: uri
+                  pattern: "^https?://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\\[[0-9a-f:.]+\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"
+                clock_skew_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 300
+                nonce_ttl_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 86400
+              additionalProperties: true
           additionalProperties: true
         charter:
           type: object
@@ -1710,6 +1777,129 @@ components:
               type: string
               minLength: 1
           additionalProperties: true
+      allOf:
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: auth.signature
+            required:
+              - capabilities
+          then:
+            properties:
+              authentication:
+                required:
+                  - signature
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: world.charter
+            required:
+              - capabilities
+          then:
+            required:
+              - charter
+            properties:
+              endpoints:
+                required:
+                  - charter
+              authentication:
+                required:
+                  - charter
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: world.oversight
+            required:
+              - capabilities
+          then:
+            required:
+              - oversight
+            properties:
+              endpoints:
+                required:
+                  - oversight
+              authentication:
+                required:
+                  - oversight
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: world.autonomy_case
+            required:
+              - capabilities
+          then:
+            required:
+              - autonomy_case
+            properties:
+              endpoints:
+                required:
+                  - autonomy_case
+              authentication:
+                required:
+                  - autonomy_case
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: world.ending
+            required:
+              - capabilities
+          then:
+            required:
+              - ending
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: discovery.peers
+            required:
+              - capabilities
+          then:
+            required:
+              - room_keys
+            properties:
+              endpoints:
+                required:
+                  - peers
+              authentication:
+                required:
+                  - peers
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: discovery.room_key_rotations
+            required:
+              - capabilities
+          then:
+            required:
+              - room_keys
+            properties:
+              endpoints:
+                required:
+                  - room_key_rotations
+              authentication:
+                required:
+                  - room_key_rotations
+        - if:
+            properties:
+              capabilities:
+                contains:
+                  const: discovery.webfinger
+            required:
+              - capabilities
+          then:
+            properties:
+              endpoints:
+                required:
+                  - webfinger
+              authentication:
+                required:
+                  - webfinger
       additionalProperties: true
     Message:
       title: AgentCiv message submission, draft 0.1

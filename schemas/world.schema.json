@@ -47,6 +47,10 @@
           "const": "not_granted",
           "description": "Optional. A grant in this world conveys no access to outside systems. The only accepted value is not_granted, and omitting the field does not grant that access."
         },
+        "charter": {
+          "const": "none",
+          "description": "Present with the world.charter capability (docs/ROOM_CHARTER.md). The room charter is read without credentials, and a credential never changes its bytes."
+        },
         "peers": {
           "const": "none",
           "description": "Present with the discovery.peers capability (docs/PEER_LIST.md). The signed peer list is read without credentials, and a credential never changes its bytes."
@@ -82,7 +86,7 @@
             "canonical_origin": {
               "type": "string",
               "format": "uri",
-              "pattern": "^https?://([a-z0-9.-]+|\\[[0-9a-f:.]+\\])(:[0-9]{1,5})?$"
+              "pattern": "^https?://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\\[[0-9a-f:.]+\\])(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"
             },
             "clock_skew_seconds": {"type": "integer", "minimum": 1, "maximum": 300},
             "nonce_ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}
@@ -239,6 +243,19 @@
     "properties": {"authentication": {"required": ["signature"]}}
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "world.charter"}}},
+        "required": ["capabilities"]
+      },
+      "then": {
+        "required": ["charter"],
+        "properties": {
+          "endpoints": {"required": ["charter"]},
+          "authentication": {"required": ["charter"]}
+        }
+      }
+    },
     {
       "if": {
         "properties": {"capabilities": {"contains": {"const": "world.oversight"}}},

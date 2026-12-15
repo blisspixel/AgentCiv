@@ -340,7 +340,7 @@ fn line_executes_installer(command_line: &str, installer: &str) -> bool {
 fn check_toolchain_install(path: &Path, content: &str) -> CheckResult<Vec<String>> {
     let job_key_pattern = Regex::new(r"^([A-Za-z0-9_-]+)$")?;
     let rust_use = Regex::new(
-        r"(^|[^A-Za-z0-9_./-])(cargo|rustc)([^A-Za-z0-9_-]|$)|--from-source|rustup (target|component) ",
+        r"(^|[^A-Za-z0-9_./-])(cargo|rustc)([^A-Za-z0-9_-]|$)|--from-source|rustup (target|component|default|toolchain|install|update) ",
     )?;
     let pip_use = Regex::new(r"(^|[^A-Za-z0-9_./-])pip3?([^A-Za-z0-9_-]|$)")?;
     let installer = TOOLCHAIN_INSTALLER.rsplit('/').next().unwrap_or_default();
@@ -1566,6 +1566,27 @@ mod tests {
         assert!(
             runner_issues.iter().any(|i| i.contains("self-hosted")),
             "{runner_issues:?}"
+        );
+
+        let early_rustup = concat!(
+            "name: EarlyRustup\n",
+            "on: push\n",
+            "jobs:\n",
+            "  arch:\n",
+            "    runs-on: ubuntu-24.04\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@abc\n",
+            "        with:\n",
+            "          persist-credentials: false\n",
+            "      - run: |\n",
+            "          rustup default stable\n",
+            "          bash .github/scripts/install-rust-toolchain.sh\n",
+        );
+        let toolchain_issues =
+            check_toolchain_install(Path::new("early.yml"), early_rustup).unwrap();
+        assert!(
+            !toolchain_issues.is_empty(),
+            "expected rustup default before installer to fail: {toolchain_issues:?}"
         );
     }
 }
