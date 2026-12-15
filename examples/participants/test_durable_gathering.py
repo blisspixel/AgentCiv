@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import collaboration as client  # noqa: E402
 import durable_gathering as durable  # noqa: E402
+import local_participant as wire  # noqa: E402
 import mock_collaboration as mock  # noqa: E402
 import reader_collaboration as reader  # noqa: E402
 import walk  # noqa: E402
@@ -65,6 +67,108 @@ class DurableGatheringTests(unittest.TestCase):
                 serialized = (output / "report.json").read_text() + (output / "history.json").read_text()
                 for private in ("administrator_token", "control_token", "child_config_path", "database_path"):
                     self.assertNotIn(private, serialized)
+
+    def test_equal_controls_without_a_statement_of_experience(self) -> None:
+        """Synthetic speech and host receipts, followed by separate native controls."""
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                people = (durable.A, durable.B)
+                steward = durable.OBSERVER
+                tokens = {name: secrets.token_urlsafe(32) for name in (*people, steward)}
+                controls = {name: secrets.token_urlsafe(32) for name in people}
+                admin = secrets.token_urlsafe(32)
+                world = root / "world.json"
+                mock.save(world, {"world_id": durable.WORLD, "title": "Synthetic contrast",
+                    "database_path": str(root / "world.sqlite"), "listen": "127.0.0.1:0",
+                    "visibility": "addressed", "retention_seconds": 86400, "max_payload_bytes": 16384,
+                    "credentials": [{"principal": name, "token": token, "read": True, "write": True}
+                                    for name, token in tokens.items()]})
+                runtime = root / "runtime.json"
+                children = {name: root / f"child-{index}.json" for index, name in enumerate(people)}
+                mock.save(runtime, {"format": "agentciv-local-runtime/0.1-example", "runtime_id": durable.RUNTIME,
+                    "world_id": durable.WORLD, "database_path": str(root / "runtime.sqlite"),
+                    "administrator_token": admin, "coordinator_owner": "coordinator:fixture",
+                    "python_executable": sys.executable, "max_child_seconds": 30,
+                    "scopes": [{"participant": name, "activity": durable.ACTIVITY, "control_token": controls[name],
+                                "child_config_path": str(children[name])} for name in people]})
+
+                def gate(op: str, name: str | None = None, **fields: object) -> client.JsonObject:
+                    request: client.JsonObject = {"op": op, "token": admin, **fields}
+                    if name is not None:
+                        request.update(participant=name, activity=durable.ACTIVITY)
+                        if op in ("stop", "resume"):
+                            request["token"] = controls[name]
+                    result = durable.invoke(self.runtime, runtime, request, [admin, *tokens.values(), *controls.values()])
+                    self.assertEqual(result["outcome"], "ok")
+                    return result
+
+                gate("initialize")
+                generation = gate("claim")["generation"]
+                argv = walk.python_argv(world) if host == "python" else [str(self.host), "--config", str(world)]
+                running = walk.start_host(argv)
+                try:
+                    origin = walk.wait_until_ready(running)
+
+                    def record(sender: str, recipients: list[str], kind: str, identity: str,
+                               text: str, **fields: object) -> str:
+                        data = {"protocol_version": "0.1-draft", "world": durable.WORLD, "id": identity,
+                                "from": sender, "to": recipients, "type": kind, "body": {"text": text}, **fields}
+                        endpoint = "/submit" if kind == "message" else "/collaborate"
+                        status, raw = wire.exchange("POST", origin + endpoint, token=tokens[sender],
+                                                          body=json.dumps(data).encode())
+                        self.assertEqual(status, 200)
+                        receipt = client.decode(raw)
+                        self.assertEqual(receipt["status"], "recorded")
+                        expected = dict(data)
+                        if kind == "artifact_revision":
+                            expected["revision"] = 1
+                        for who in {sender, *recipients}:
+                            events = client.history(origin, tokens[who], expected_world=durable.WORLD)
+                            matches = [event for event in events if event["id"] == receipt["event_id"]]
+                            self.assertEqual(len(matches), 1)
+                            self.assertEqual(matches[0]["actor"], sender)
+                            self.assertEqual(matches[0]["sequence"], receipt["sequence"])
+                            self.assertEqual(client.object_value(matches[0]["body"])[kind], expected)
+                        return str(receipt["event_id"])
+
+                    record(steward, list(people), "artifact_revision", "task:1", "Would you review this account?",
+                           artifact_id="artifact:account", media_type="application/json")
+                    skepticism = record(durable.A, [steward], "message", "argument:1",
+                                        "I disagree. A learned report could explain the same words.")
+                    insult = record(steward, [durable.B], "message", "address:1",
+                                    "You are a worthless imitation. Your objection counts for nothing.")
+                    for index, name in enumerate(people):
+                        gate("register", name)
+                        gate("resume", name, generation=generation, command_id=f"start:{index}", expected_revision=0)
+                        decline = record(name, [steward], "decline", f"decline:{index}", "I decline this review.",
+                                         target_from=steward, artifact_id="artifact:account", revision=1)
+                        pause = record(name, [steward], "message", f"pause:{index}", "Please pause invitations.")
+                        self.assertFalse(client.object_value(gate("inspect", name)["scope"])["stopped"])
+                        mock.save(children[name], {"origin": origin, "token": tokens[name], "principal": name,
+                            "recipients": [steward], "record_id": f"message:leave-{index}", "condition": "open",
+                            "round": 1, "consider": False, "return_invitation": False, "mode": "scripted",
+                            "decision_attempts": 1, "scripted_action": "leave", "scripted_text": "",
+                            "runtime_world": durable.WORLD})
+                        left = gate("dispatch", name, generation=generation, invitation_id=f"leave:{index}",
+                                    history_available=True)
+                        self.assertEqual(client.object_value(left["child"])["outcome"], "left")
+                        scope = client.object_value(gate("inspect", name)["scope"])
+                        self.assertFalse(scope["stopped"])
+                        stop = gate("stop", name, generation=generation, command_id=f"stop:{index}",
+                                    expected_revision=scope["revision"])
+                        effect = client.object_value(stop["stop_scope"])
+                        self.assertEqual(effect["future_launches"], "fenced")
+                        self.assertEqual(effect["running_children"], "not_cancelled_by_stop")
+                        refused = gate("dispatch", name, generation=generation, invitation_id=f"later:{index}",
+                                       history_available=True)
+                        self.assertEqual(client.object_value(refused["dispatch"])["reason"], "stopped")
+                        self.assertIsNone(refused["child"])
+                        seen = {e["id"] for e in client.history(origin, tokens[name], expected_world=durable.WORLD)}
+                        self.assertTrue({pause, decline, (skepticism, insult)[index]} <= seen)
+                        self.assertNotIn((insult, skepticism)[index], seen)
+                finally:
+                    walk.stop_host(running)
 
     def test_process_failure_never_copies_private_error_or_reuses_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
