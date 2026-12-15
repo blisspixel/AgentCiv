@@ -33,7 +33,7 @@ import sys
 from typing import Any, Literal, Sequence
 
 MAX_QUOTE_CHARS = 280
-TIMESTAMP_RE = re.compile(r"^\d{2}:\d{2}(?::\d{2})?$")
+TIMESTAMP_RE = re.compile(r"[0-9]{2}:(?:[0-5][0-9]:)?[0-5][0-9]")
 
 SourceType = Literal[
     "peer_reviewed",
@@ -109,6 +109,11 @@ class TypedLink:
         _require_str(self.target_note_id, "target_note_id")
 
 
+def _check_depth(value: str) -> None:
+    if value not in ("full", "abstract", "page", "timestamped_segment"):
+        raise SourceShelfError("unknown read depth")
+
+
 @dataclass(frozen=True)
 class CheckerRecord:
     """Independent verification record for a checked or cited note."""
@@ -124,6 +129,7 @@ class CheckerRecord:
             raise SourceShelfError(f"unknown checker_kind: {self.checker_kind!r}")
         _require_str(self.checker_label, "checker_label")
         _require_str(self.checked_date, "checked_date")
+        _check_depth(self.checker_read_depth)
         if self.checker_kind == "agent":
             _require_str(self.checker_model_family, "checker_model_family")
 
@@ -173,6 +179,7 @@ class SourceNote:
 
     def __post_init__(self) -> None:
         _require_str(self.note_id, "note_id")
+        _check_depth(self.read_depth)
         _require_str(self.source_id, "source_id")
         _require_str(self.citation_id, "citation_id")
         _require_str(self.title, "title")
@@ -314,7 +321,7 @@ def validate_shelf(
                         f"claim {claim.claim_id} asserts beyond-abstract numeric detail with read_depth='abstract'",
                     )
                 )
-            if note.source_type == "video" and not TIMESTAMP_RE.match(claim.locator):
+            if note.source_type == "video" and not TIMESTAMP_RE.fullmatch(claim.locator):
                 issues.append(
                     NoteValidationIssue(
                         note.note_id,
@@ -330,6 +337,12 @@ def validate_shelf(
                         f"claim {claim.claim_id} cites shelf note {claim.evidence_source_id} instead of the primary source",
                     )
                 )
+
+            elif claim.evidence_source_id != note.source_id:
+                issues.append(NoteValidationIssue(
+                    note.note_id, "evidence_source_mismatch",
+                    f"claim {claim.claim_id} does not point to the source described by this note",
+                ))
 
         # 2. Cross-family / human verification gate for checked and cited notes.
         if note.status in ("checked", "cited"):
@@ -357,7 +370,15 @@ def validate_shelf(
 
         # 3. Citation metadata verification against pinned metadata snapshot.
         snapshot = metadata_index.get(note.citation_id)
-        if snapshot is not None:
+        if snapshot is None:
+            issues.append(NoteValidationIssue(
+                note.note_id, "metadata_missing", "no pinned metadata for this citation",
+            ))
+        elif snapshot.citation_id != note.citation_id:
+            issues.append(NoteValidationIssue(
+                note.note_id, "metadata_citation_mismatch", "pinned metadata belongs to another citation",
+            ))
+        else:
             if tuple(a.strip().lower() for a in note.authors) != tuple(
                 a.strip().lower() for a in snapshot.authors
             ):

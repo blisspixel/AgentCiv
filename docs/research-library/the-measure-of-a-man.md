@@ -180,3 +180,23 @@ A reader who has only this packet, without its author and without network access
 
 - 2026-12-11: first draft (`draft-unreviewed`) for issue 425, pinned to commit `64462ea`. Not on `website/research-library.json`.
 - 2026-12-15: revised after offline fresh-reader passes 1 and 2 and source/copying-scope review; passed offline fresh-reader pass 3 (10/10) and moved to `reviewed` for repository reading only. Still off `website/research-library.json` pending broadcast-episode or official-script verification of quoted dialogue.
+
+### Additional source check, 2026-12-15
+
+A [third-party copy of a production draft](https://thescriptsavant.com/tv/Star_Trek_The_Next_Generation_2x09_-_The_Measure_of_a_Man.pdf)
+identifies itself on the title page as production 40272-135, second revised
+final draft, 1988-12-14. The title page and selected scenes were inspected.
+The provenance of the copy has not been authenticated.
+
+There is a material discrepancy for question 3. In Act Five, scene 21,
+printed page 42, Picard identifies the precedent and Guinan explicitly
+names slavery. The fan transcription cited above assigns the explicit term
+to Picard. The difference matters when attributing who draws the conclusion.
+In the same draft, the ruling in scene 22A on printed page 50 even includes
+a direction for further rewriting. The word *final* on the title page
+cannot settle the broadcast wording.
+
+Keep the two versions separate. The answer above is specific to the fan
+transcription. A reviewer still needs to check the aired exchange and
+ruling against the same episode cut, record the cut and timestamps, and
+revisit the quotations and reader questions before site publication.
