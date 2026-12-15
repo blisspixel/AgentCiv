@@ -220,6 +220,26 @@ class StockOracleTests(unittest.TestCase):
         for decision in (None, {1: "value"}, {"note": object()}, {"note": "\ud800"}):
             self.assertEqual(oracle.evaluate(stock_history(), decision)["outcome"], "invalid_input")
 
+    def test_max_quantity_sum_across_all_three_items_is_accepted(self) -> None:
+        max_q = oracle.MAX_QUANTITY
+        events = [
+            stock_event("event:nuts", 1, "nuts", max_q),
+            stock_event("event:bolts", 2, "bolts", max_q),
+            stock_event("event:washers", 3, "washers", max_q),
+        ]
+        decision = {
+            "action": "revise",
+            "rows": [
+                {"item": "nuts", "quantity": max_q, "source_event_ids": ["event:nuts"]},
+                {"item": "bolts", "quantity": max_q, "source_event_ids": ["event:bolts"]},
+                {"item": "washers", "quantity": max_q, "source_event_ids": ["event:washers"]},
+            ],
+            "total": 3 * max_q,
+            "source_event_ids": ["event:nuts", "event:bolts", "event:washers"],
+        }
+        report = oracle.evaluate(events, decision)
+        self.assertTrue(report["accepted"], report)
+
 
 if __name__ == "__main__":
     unittest.main()

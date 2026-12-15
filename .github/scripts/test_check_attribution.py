@@ -126,6 +126,10 @@ REFUSED_TRAILERS = [
     "Assisted-by: GitHub Copilot",
     "Generated-by: Claude Code",
     "Created-by: Codeium",
+    "Co-authored-by: GPT-4 <gpt@example.org>",
+    "Generated-by: GPT-5",
+    "Generated-by: an AI assistant",
+    "Assisted-by: LLM",
 ]
 
 ALLOWED_TRAILERS = [

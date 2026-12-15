@@ -488,6 +488,10 @@ class NativeRequestInspectionTests(unittest.TestCase):
                 self.assertEqual(inputs, {path: path.read_bytes() for path in inputs})
                 self.assertEqual(set(path.name for path in cache.iterdir()), {"journal.json", "view.json"})
 
+    def test_conditional_submit_rejection_codes_are_accepted_by_inspector(self) -> None:
+        for code in ("invalid_prefix_condition", "cursor_expired", "prefix_unavailable", "basis_changed"):
+            self.assertIn(code, requests.REJECTION_CODES)
+
 
 if __name__ == "__main__":
     unittest.main()

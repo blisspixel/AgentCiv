@@ -129,7 +129,7 @@ def verify_freeze(trial: JsonObject, comparison: JsonObject, card: bytes, fixtur
     _expect(trial.get("provider") == "installed_local_ollama_loopback_only")
     _expect(trial.get("attempts_per_condition") == 1)
     _expect(trial.get("downloads") is False)
-    _expect(trial.get("external_spend_usd") == 0)
+    _expect(type(trial.get("external_spend_usd")) is int and trial.get("external_spend_usd") == 0)
     _expect(trial.get("copying_permission") == "not_granted")
     _expect(_string_list(trial.get("condition_order")) == list(CONDITIONS))
     _expect(_string_list(trial.get("checks_kept_separate")) == list(CHECKS))
@@ -373,6 +373,19 @@ def run_comparison(
     """Apply the four frozen conditions once each. Do not retry a failed call."""
     _trial, comparison, card = load_verified()
     private.check_directory(state)
+    with private.lock(state):
+        return _run_comparison_locked(state, comparison, card, complete, token=token, clock=clock)
+
+
+def _run_comparison_locked(
+    state: Path,
+    comparison: JsonObject,
+    card: bytes,
+    complete: Callable[[str], str],
+    *,
+    token: str | None = None,
+    clock: Callable[[], float] | None = None,
+) -> JsonObject:
     journal_path = _journal_path(state)
     if journal_path.exists():
         raise TrialError("comparison_already_begun")

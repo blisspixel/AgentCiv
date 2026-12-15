@@ -150,6 +150,31 @@ class PostcardHelperTests(unittest.TestCase):
             target.write_text(json.dumps(_sample_postcard(), indent=2) + "\n", encoding="utf-8")
             self.assertEqual(ph.main(["check", str(target)]), 0)
 
+    def test_trailing_newline_in_id_and_deep_json_are_rejected(self) -> None:
+        bad_id = _sample_postcard()
+        bad_id["postcard_id"] = "6ba7b810-9dad-11d1-80b4-00c04fd430c8\n"
+        with self.assertRaises(ph.PostcardError):
+            ph.validate_postcard(bad_id)
+
+        bad_ts = _sample_postcard()
+        bad_ts["submitted_at"] = "2026-12-15T00:00:00Z\n"
+        with self.assertRaises(ph.PostcardError):
+            ph.validate_postcard(bad_ts)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            deep = Path(tmp) / "deep.json"
+            depth = 80
+            deep.write_text('{"a":' * depth + "0" + "}" * depth, encoding="utf-8")
+            with self.assertRaises(ph.PostcardError) as raised:
+                ph.load_json_strict(deep)
+            self.assertEqual(raised.exception.code, "invalid_json")
+
+            nan_file = Path(tmp) / "nan.json"
+            nan_file.write_text('{"x": NaN}\n', encoding="utf-8")
+            with self.assertRaises(ph.PostcardError) as nan_raised:
+                ph.load_json_strict(nan_file)
+            self.assertEqual(nan_raised.exception.code, "invalid_json_number")
+
 
 if __name__ == "__main__":
     unittest.main()

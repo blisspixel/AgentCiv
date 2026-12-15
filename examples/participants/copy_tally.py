@@ -668,13 +668,31 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.rule is None:
                 raise TallyError("rule_required")
+            if args.electorate.is_symlink() or not args.electorate.is_file():
+                raise TallyError("unreadable_file")
             with args.electorate.open("rb") as handle:
                 raw = handle.read(MAX_FILE_BYTES + 1)
             if len(raw) > MAX_FILE_BYTES:
                 raise TallyError("input_too_large")
+
+            def _no_dups(pairs: list[tuple[str, object]]) -> dict[str, object]:
+                out: dict[str, object] = {}
+                for key, val in pairs:
+                    if key in out:
+                        raise ValueError("duplicate_key")
+                    out[key] = val
+                return out
+
+            def _reject_constant(_token: str) -> object:
+                raise ValueError("non_finite_constant")
+
             try:
-                loaded: object = json.loads(raw)
-            except (ValueError, RecursionError):
+                loaded: object = json.loads(
+                    raw.decode("utf-8"),
+                    object_pairs_hook=_no_dups,
+                    parse_constant=_reject_constant,
+                )
+            except (ValueError, UnicodeDecodeError, RecursionError):
                 raise TallyError("invalid_json") from None
             result = tally(
                 parse_electorate(loaded),

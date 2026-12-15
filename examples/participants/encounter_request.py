@@ -30,7 +30,8 @@ BASE_KEYS = {"format", "world", "principal", "record_id", "record_type", "reques
 RECEIPT_KEYS = {"protocol_version", "type", "status", "world", "record_id", "event_id", "sequence"}
 REJECTION_CODES = {"malformed_json", "authentication_required", "forbidden", "id_conflict",
     "payload_too_large", "unsupported_media_type", "invalid_record", "unsupported_version",
-    "unsupported_record_type", "wrong_world", "unknown_target"}
+    "unsupported_record_type", "wrong_world", "unknown_target",
+    "invalid_prefix_condition", "cursor_expired", "prefix_unavailable", "basis_changed"}
 UNCERTAIN_CODES = {"publication_outcome_unverified", *client.PREFIX_READ_FAILURES}
 
 

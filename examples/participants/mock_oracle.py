@@ -31,6 +31,10 @@ def quantity(value: object) -> bool:
     return type(value) is int and 0 <= value <= MAX_QUANTITY
 
 
+def total_quantity(value: object) -> bool:
+    return type(value) is int and 0 <= value <= len(ITEMS) * MAX_QUANTITY
+
+
 def identifier(value: object) -> bool:
     return isinstance(value, str) and bool(value) and len(value) <= 1024
 
@@ -159,9 +163,9 @@ def evaluate(events: object, decision: object) -> JsonObject:
             "latest_quantities_match": quantities_match,
             "latest_row_sources_match": provenance_matches,
             "visible_sources_cover_rows": sources_cover_rows,
-            "total_matches_rows": quantity(total) and row_quantities_valid
+            "total_matches_rows": total_quantity(total) and row_quantities_valid
             and total == sum(int(str(row["quantity"])) for row in rows),
-            "total_matches_latest_facts": quantity(total) and facts_complete and total == expected_total,
+            "total_matches_latest_facts": total_quantity(total) and facts_complete and total == expected_total,
         }
         accepted = all(checks.values())
         report.update({"accepted": accepted, "outcome": "accepted" if accepted else "not_accepted",

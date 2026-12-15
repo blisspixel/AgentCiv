@@ -212,10 +212,15 @@ def run_experiment(
     except (client.DecisionError, wire.ParticipantError, walk.WalkFailure,
             subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError, ValueError) as error:
         if not existed and output.is_dir():
+            failure_code = (
+                str(error)
+                if isinstance(error, (client.DecisionError, wire.ParticipantError, walk.WalkFailure))
+                else "experiment_failed"
+            )
             failure: client.JsonObject = {
                 "format": "agentciv-local-experiment/0.1", "outcome": "failed",
                 "failure_type": type(error).__name__, "host": host, "decision_source": mode,
-                "failure": str(error), "external_spend_usd": 0,
+                "failure": failure_code, "external_spend_usd": 0,
                 "model": model if mode == "ollama" else None, "seed": seed,
                 "controls": experiment_controls(mode, decision_attempts), "source": None,
                 "source_snapshot_label": "unavailable; execution not attested",

@@ -2437,6 +2437,88 @@ class SeedSecurityHardeningTests(unittest.TestCase):
             self.assertEqual(fallback["code"], "forbidden")
             self.assertEqual(seen_headers, [None])
 
+    def test_round3_loopback_notice_cli_refusal_decimal_and_symlink_journal(self) -> None:
+        import decision_loop
+        from decimal import Decimal
+        import loopback
+
+        # loopback_origin rejects query, fragment, and whitespace.
+        for bad_url in (
+            "http://127.0.0.1:8080?x=1",
+            "http://127.0.0.1:8080#frag",
+            "http://127.0.0.1:8080/ ",
+        ):
+            with self.assertRaises(ValueError):
+                loopback.loopback_origin(bad_url)
+
+        # CLI returns exit code 0 when notice_configured is reported.
+        with patch.object(sys, "argv", ["local_encounter.py", "notice", "--state", "s", "--oversight", "on"]), \
+            patch.object(operator, "notice", return_value={"outcome": "notice_configured"}), \
+            patch("builtins.print"):
+            self.assertEqual(operator.main(), 0)
+
+        # refusal_entry normalizes Decimal revisions to int.
+        entry = client.refusal_entry({
+            "id": "event:dec-1",
+            "sequence": 1,
+            "timestamp": "2026-10-08T00:00:00Z",
+            "actor": A,
+            "kind": "decline.recorded",
+            "body": {
+                "decline": {
+                    "from": A,
+                    "target_from": A,
+                    "artifact_id": "art:1",
+                    "revision": Decimal("2"),
+                    "body": {"text": "no"},
+                }
+            },
+        })
+        assert entry is not None
+        target_info = entry["target"]
+        assert isinstance(target_info, dict)
+        self.assertIs(type(target_info["revision"]), int)
+        self.assertEqual(target_info["revision"], 2)
+
+        # _receipt rejects a secret even when Unicode-escaped in the raw JSON bytes.
+        secret = "tok_secret_escaped_receipt_check_123"
+        escaped_secret = "\\u0074" + secret[1:]
+        raw_receipt = (
+            '{"protocol_version":"0.1-draft","type":"receipt","status":"recorded",'
+            '"world":"civ:test","record_id":"msg:1","event_id":"'
+            + escaped_secret
+            + '","sequence":1}'
+        ).encode("utf-8")
+        with self.assertRaises(private.EncounterError):
+            client._receipt(
+                raw_receipt,
+                {"type": "message", "id": "msg:1"},
+                {"world": "civ:test", "token": secret},
+            )
+
+        # decision_loop rejects a symlink journal path before writing anything.
+        if hasattr(os, "symlink"):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                target = root / "target.json"
+                target.write_text("keep", encoding="utf-8")
+                link_path = root / "journal.json"
+                created = False
+                try:
+                    os.symlink(target, link_path)
+                    created = True
+                except OSError:
+                    created = False
+                if created:
+                    with self.assertRaises(FileExistsError):
+                        decision_loop.DecisionLoop(
+                            lambda _p, _t, _s: decision_loop.Reply("", {}),
+                            lambda _s: {},
+                            budget=decision_loop.Budget(),
+                            journal=link_path,
+                        )
+                    self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

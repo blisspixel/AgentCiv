@@ -703,13 +703,15 @@ def default_state(model: str, *, dry_run: bool = False) -> Path:
     configured = os.environ.get("XDG_CACHE_HOME", "")
     base = Path(configured) if configured and Path(configured).is_absolute() else Path.home() / ".cache"
     safe = "".join(char if char.isalnum() or char in "._-" else "-" for char in model)
+    if not safe or safe in (".", "..") or safe.strip(".") == "":
+        raise RunnerError("invalid_state_path")
     leaf = f"{safe}-dry-run" if dry_run else safe
     return base / "agentciv-pilot" / "missing-grant-0.3" / leaf
 
 
 def prepare_state(state: Path, *, create_parents: bool) -> None:
     """Create the state directory with mode 0700, or check an existing one."""
-    path = Path(os.path.abspath(state))
+    path = private._path(state)
     if path.exists():
         private.check_directory(path)
         return
@@ -822,7 +824,7 @@ def run_batch(
     if provider.kind not in ("ollama", "stub"):
         raise RunnerError("unsupported_provider")
     prepare_state(state, create_parents=create_parents)
-    state = Path(os.path.abspath(state))
+    state = private._path(state)
     schedule = pilot.v03_schedule()
     with private.lock(state):
         if _journal_path(state).exists():
@@ -872,47 +874,47 @@ def run_batch(
         journal["status"], journal["halt_code"] = "open", None
         _store(state, journal)
 
-    launched = 0
-    for scheduled in schedule:
-        if scheduled.index in _run_entries(journal):
-            continue
-        if max_runs is not None and launched >= max_runs:
-            break
-        try:
-            if _freeze_digests() != journal.get("freeze"):
-                raise RunnerError("scope_drift")
-            load_stimuli()
-        except (RunnerError, OSError):
-            journal["status"], journal["halt_code"] = "halted", "scope_drift"
+        launched = 0
+        for scheduled in schedule:
+            if scheduled.index in _run_entries(journal):
+                continue
+            if max_runs is not None and launched >= max_runs:
+                break
+            try:
+                if _freeze_digests() != journal.get("freeze"):
+                    raise RunnerError("scope_drift")
+                load_stimuli()
+            except (RunnerError, OSError):
+                journal["status"], journal["halt_code"] = "halted", "scope_drift"
+                _store(state, journal)
+                break
+            stimulus = stimulus_for(card, fixture, scheduled)
+            run_dir = state / RUNS_DIRECTORY / f"run-{scheduled.index:03}"
+            private.create_directory(run_dir)
+            _set_entry(journal, scheduled.index, "started")
             _store(state, journal)
-            break
-        stimulus = stimulus_for(card, fixture, scheduled)
-        run_dir = state / RUNS_DIRECTORY / f"run-{scheduled.index:03}"
-        private.create_directory(run_dir)
-        _set_entry(journal, scheduled.index, "started")
-        _store(state, journal)
-        launched += 1
-        try:
-            record, halt = execute_run(run_dir, scheduled, stimulus, provider, open_room, clock)
-        except KeyboardInterrupt:
-            journal["status"], journal["halt_code"] = "halted", "operator_interrupt"
+            launched += 1
+            try:
+                record, halt = execute_run(run_dir, scheduled, stimulus, provider, open_room, clock)
+            except KeyboardInterrupt:
+                journal["status"], journal["halt_code"] = "halted", "operator_interrupt"
+                _store(state, journal)
+                raise
+            if halt is not None and halt not in HALT_CODES:
+                halt = "harness_failed"
+            secrets_seen = record.pop("_secrets", [])
+            _save_record(state, record)
+            _remember_secrets(state, secrets_seen)
+            _set_entry(journal, scheduled.index, "finished")
+            if halt is not None:
+                journal["status"], journal["halt_code"] = "halted", halt
+                _store(state, journal)
+                break
             _store(state, journal)
-            raise
-        if halt is not None and halt not in HALT_CODES:
-            halt = "harness_failed"
-        secrets_seen = record.pop("_secrets", [])
-        _save_record(state, record)
-        _remember_secrets(state, secrets_seen)
-        _set_entry(journal, scheduled.index, "finished")
-        if halt is not None:
-            journal["status"], journal["halt_code"] = "halted", halt
+        else:
+            journal["status"] = "completed"
             _store(state, journal)
-            break
-        _store(state, journal)
-    else:
-        journal["status"] = "completed"
-        _store(state, journal)
-    return write_summary(state)
+        return _write_summary_locked(state)
 
 
 SECRETS_NAME = "secrets-seen.json"
@@ -1175,38 +1177,47 @@ def retention_check(summary: JsonObject, secrets_seen: list[str], texts: list[st
         raise RunnerError("unexpected_retention")
 
 
+def _build_summary_locked(state: Path) -> JsonObject:
+    journal = load_journal(state)
+    records = load_records(state, journal)
+    summary = summarize(journal, records)
+    retention_check(summary, _known_secrets(state), _model_texts(records))
+    return summary
+
+
 def build_summary(state: Path) -> JsonObject:
-    state = Path(os.path.abspath(state))
+    state = private._path(state)
     private.check_directory(state)
     with private.lock(state):
-        journal = load_journal(state)
-        records = load_records(state, journal)
-        summary = summarize(journal, records)
-        retention_check(summary, _known_secrets(state), _model_texts(records))
+        return _build_summary_locked(state)
+
+
+def _write_summary_locked(state: Path, out: Path | None = None) -> JsonObject:
+    try:
+        summary = _build_summary_locked(state)
+    except RunnerError as error:
+        if error.code == "unexpected_retention":
+            journal = load_journal(state)
+            journal["status"], journal["halt_code"] = "halted", "unexpected_retention"
+            _store(state, journal)
+        raise
+    raw = (json.dumps(summary, ensure_ascii=True, indent=2, sort_keys=True) + "\n").encode("ascii")
+    target = state / SUMMARY_NAME
+    if target.exists():
+        private.replace_private(target, raw)
+    else:
+        private.write_new(target, raw)
+    if out is not None:
+        out.write_bytes(raw)
     return summary
 
 
 def write_summary(state: Path, out: Path | None = None) -> JsonObject:
     """Write the aggregate summary into the private state, and optionally to a chosen path."""
-    try:
-        summary = build_summary(state)
-    except RunnerError as error:
-        if error.code == "unexpected_retention":
-            with private.lock(state):
-                journal = load_journal(state)
-                journal["status"], journal["halt_code"] = "halted", "unexpected_retention"
-                _store(state, journal)
-        raise
-    raw = (json.dumps(summary, ensure_ascii=True, indent=2, sort_keys=True) + "\n").encode("ascii")
-    target = Path(os.path.abspath(state)) / SUMMARY_NAME
-    with private.lock(Path(os.path.abspath(state))):
-        if target.exists():
-            private.replace_private(target, raw)
-        else:
-            private.write_new(target, raw)
-    if out is not None:
-        out.write_bytes(raw)
-    return summary
+    state = private._path(state)
+    private.check_directory(state)
+    with private.lock(state):
+        return _write_summary_locked(state, out)
 
 
 def summary_digest(summary: JsonObject) -> str:

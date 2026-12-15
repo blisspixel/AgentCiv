@@ -291,9 +291,13 @@ def parse_ledger(value: object) -> tuple[Record, ...]:
     return tuple(records)
 
 
+MAX_TOTAL_EPISODE_REFS = 100_000
+
+
 def parse_base_rates(value: object) -> dict[str, BaseRate]:
     """Validate a held-out base-rate object, keyed by condition hash."""
     rates: dict[str, BaseRate] = {}
+    total_refs = 0
     for index, raw in enumerate(_rows(value, BASE_RATE_FORMAT, "rates", MAX_CONDITIONS)):
         try:
             item = _fields(raw, _RATE)
@@ -303,6 +307,9 @@ def parse_base_rates(value: object) -> dict[str, BaseRate]:
             options = _options(item["options"])
             refs = item["episode_refs"]
             if type(refs) is not list or not 1 <= len(refs) <= MAX_EPISODES:
+                raise LedgerError("invalid_episode_refs")
+            total_refs += len(refs)
+            if total_refs > MAX_TOTAL_EPISODE_REFS:
                 raise LedgerError("invalid_episode_refs")
             episodes = frozenset(_text(ref) for ref in refs)
             if len(episodes) != len(refs):

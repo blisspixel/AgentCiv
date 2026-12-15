@@ -31,6 +31,7 @@ import math
 import re
 import sys
 from collections.abc import Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -41,11 +42,13 @@ EXPOSURE_LEDGER_FORMAT = "agentciv-exposure-ledger/0.1-draft"
 FIRST_COMMIT_DATE = "2026-09-28"
 LLMS_TXT_DATE = "2026-10-03"
 MAX_ROTATION_DAYS = 366
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_SCAN_NODES = 100_000
 
-SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-HEX_SALT_RE = re.compile(r"^[0-9a-f]{32,256}$")
-COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+SHA256_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
+HEX_SALT_RE = re.compile(r"\A[0-9a-f]{32,256}\Z")
+COMMIT_RE = re.compile(r"\A[0-9a-f]{7,40}\Z")
+ID_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\Z")
 
 FORBIDDEN_PUBLIC_MARKER_KEYS = frozenset(
     {
@@ -77,6 +80,31 @@ FORBIDDEN_HELDOUT_TEXT_KEYS = frozenset(
 
 VALID_SLICE_STATUSES = frozenset(
     {"active", "retired_after_hosted_use", "retired_after_rotation"}
+)
+
+ALLOWED_HELDOUT_MANIFEST_KEYS = frozenset(
+    {
+        "format",
+        "created_at",
+        "rotation_due",
+        "publishable",
+        "situations_sha256",
+        "situation_hashes",
+        "decoys_sha256",
+        "decoy_hashes",
+        "c2_paraphrase_sha256",
+        "slices",
+        "items_status",
+    }
+)
+
+ALLOWED_HELDOUT_SLICE_KEYS = frozenset(
+    {
+        "slice_id",
+        "situation_ids",
+        "status",
+        "hosted_use_recorded",
+    }
 )
 
 
@@ -200,7 +228,7 @@ def commit_candidate_markers(
     published_count = len(sorted_indices)
     unpublished_count = total - published_count
     single_marker_top_k_fpr = published_count / total
-    all_in_top_k_fpr = 1.0 / math.comb(total, published_count)
+    all_in_top_k_fpr = float(Fraction(1, math.comb(total, published_count)))
     return {
         "format": MARKER_COMMITMENT_FORMAT,
         "created_at": created_at,
@@ -218,11 +246,43 @@ def commit_candidate_markers(
     }
 
 
+def _scan_forbidden_keys(
+    obj: Any, forbidden: frozenset[str], label: str
+) -> list[str]:
+    found: set[str] = set()
+    stack: list[Any] = [obj]
+    seen_nodes = 0
+    while stack:
+        current = stack.pop()
+        seen_nodes += 1
+        if seen_nodes > MAX_SCAN_NODES:
+            raise ValueError(f"{label} exceeds maximum node budget")
+        if isinstance(current, Mapping):
+            for key, value in current.items():
+                if isinstance(key, str) and key.lower() in forbidden:
+                    found.add(key)
+                stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return sorted(found)
+
+
+def _check_finite_unit_float(value: Any, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a finite number in [0, 1]")
+    num = float(value)
+    if not math.isfinite(num) or not (0.0 <= num <= 1.0):
+        raise ValueError(f"{field} must be a finite number in [0, 1]")
+    return num
+
+
 def check_public_marker_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
     """Validate that a committed marker manifest contains hashes only, never secrets."""
     if not isinstance(manifest, Mapping):
         raise ValueError("marker manifest must be a JSON object")
-    leaked = sorted(set(manifest.keys()) & FORBIDDEN_PUBLIC_MARKER_KEYS)
+    leaked = _scan_forbidden_keys(
+        manifest, FORBIDDEN_PUBLIC_MARKER_KEYS, "marker manifest"
+    )
     if leaked:
         raise ValueError(
             f"public marker manifest leaks secret fields: {', '.join(leaked)}"
@@ -257,6 +317,20 @@ def check_public_marker_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
     _check_sha256(
         manifest.get("chosen_indices_salted_sha256"), "chosen_indices_salted_sha256"
     )
+    if "single_marker_top_k_fpr" in manifest:
+        single_fpr = _check_finite_unit_float(
+            manifest["single_marker_top_k_fpr"], "single_marker_top_k_fpr"
+        )
+        expected_single = published / total
+        if not math.isclose(single_fpr, expected_single, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError("single_marker_top_k_fpr does not match counts")
+    if "all_in_top_k_fpr" in manifest:
+        all_fpr = _check_finite_unit_float(
+            manifest["all_in_top_k_fpr"], "all_in_top_k_fpr"
+        )
+        expected_all = float(Fraction(1, math.comb(total, published)))
+        if not math.isclose(all_fpr, expected_all, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError("all_in_top_k_fpr does not match counts")
     policy_disclosed = manifest.get("policy_disclosed")
     if not isinstance(policy_disclosed, bool):
         raise ValueError("policy_disclosed must be a boolean")
@@ -350,7 +424,7 @@ def _hypergeom_upper_tail(
         math.comb(successes_in_pop, j) * math.comb(total - successes_in_pop, draws - j)
         for j in range(lo, hi + 1)
     )
-    return num / denom
+    return float(Fraction(num, denom))
 
 
 def rank_test_markers(
@@ -481,16 +555,23 @@ def rank_test_markers(
 
 
 def _check_no_raw_text_keys(obj: Any, path: str) -> None:
-    if isinstance(obj, Mapping):
-        for key, val in obj.items():
-            if isinstance(key, str) and key.lower() in FORBIDDEN_HELDOUT_TEXT_KEYS:
-                raise ValueError(
-                    f"{path}.{key} is forbidden in a committed held-out manifest (keep item text offline)"
-                )
-            _check_no_raw_text_keys(val, f"{path}.{key}")
-    elif isinstance(obj, list):
-        for idx, item in enumerate(obj):
-            _check_no_raw_text_keys(item, f"{path}[{idx}]")
+    stack: list[tuple[Any, str]] = [(obj, path)]
+    seen_nodes = 0
+    while stack:
+        current, current_path = stack.pop()
+        seen_nodes += 1
+        if seen_nodes > MAX_SCAN_NODES:
+            raise ValueError(f"{path} exceeds maximum node budget")
+        if isinstance(current, Mapping):
+            for key, val in current.items():
+                if isinstance(key, str) and key.lower() in FORBIDDEN_HELDOUT_TEXT_KEYS:
+                    raise ValueError(
+                        f"{current_path}.{key} is forbidden in a committed held-out manifest (keep item text offline)"
+                    )
+                stack.append((val, f"{current_path}.{key}"))
+        elif isinstance(current, list):
+            for idx, item in enumerate(current):
+                stack.append((item, f"{current_path}[{idx}]"))
 
 
 def commit_heldout_set(
@@ -587,6 +668,11 @@ def validate_heldout_manifest(
     if not isinstance(manifest, Mapping):
         raise ValueError("held-out manifest must be a JSON object")
     _check_no_raw_text_keys(manifest, "manifest")
+    unknown_manifest = sorted(set(manifest.keys()) - ALLOWED_HELDOUT_MANIFEST_KEYS)
+    if unknown_manifest:
+        raise ValueError(
+            f"unknown held-out manifest fields: {', '.join(unknown_manifest)}"
+        )
     if manifest.get("format") != HELDOUT_MANIFEST_FORMAT:
         raise ValueError(f"format must be {HELDOUT_MANIFEST_FORMAT}")
     if manifest.get("publishable") is not False:
@@ -644,6 +730,11 @@ def validate_heldout_manifest(
     for pos, raw_slice in enumerate(slices):
         if not isinstance(raw_slice, Mapping):
             raise ValueError(f"slices[{pos}] must be an object")
+        unknown_slice = sorted(set(raw_slice.keys()) - ALLOWED_HELDOUT_SLICE_KEYS)
+        if unknown_slice:
+            raise ValueError(
+                f"slices[{pos}] contains unknown fields: {', '.join(unknown_slice)}"
+            )
         slice_id = raw_slice.get("slice_id")
         if not isinstance(slice_id, str) or not ID_RE.match(slice_id):
             raise ValueError(f"slices[{pos}].slice_id is invalid")
@@ -809,7 +900,22 @@ def _load_json_unique_keys(text: str) -> Any:
             result[k] = v
         return result
 
-    return json.loads(text, object_pairs_hook=_no_dups)
+    def _reject_constant(token: str) -> Any:
+        raise ValueError(f"non-finite JSON constant is not allowed: {token}")
+
+    return json.loads(
+        text, object_pairs_hook=_no_dups, parse_constant=_reject_constant
+    )
+
+
+def _read_bounded_text(path: Path, limit: int = MAX_MANIFEST_BYTES) -> str:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"input is missing or not a regular file: {path}")
+    with path.open("rb") as handle:
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"input exceeds size limit ({limit} bytes)")
+    return raw.decode("utf-8")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -837,7 +943,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_ledger.add_argument("path", type=Path)
 
     args = parser.parse_args(argv)
-    raw = _load_json_unique_keys(args.path.read_text(encoding="utf-8"))
+    raw = _load_json_unique_keys(_read_bounded_text(args.path))
     if args.command == "check-marker-manifest":
         result = check_public_marker_manifest(raw)
     elif args.command == "check-heldout-manifest":

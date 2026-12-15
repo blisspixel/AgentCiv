@@ -540,6 +540,16 @@ class RefusalTests(unittest.TestCase):
         self.assertNotIn("SECRET", str(caught.exception))
         self.assertEqual(caught.exception.args, ("unknown_outcome",))
 
+    def test_cumulative_base_rate_episode_refs_are_bounded(self) -> None:
+        from unittest.mock import patch
+
+        base = rates()
+        with patch.object(sp, "MAX_TOTAL_EPISODE_REFS", 2):
+            base["rates"][0]["episode_refs"] = ["e1", "e2", "e3"]
+            with self.assertRaises(sp.LedgerError) as caught:
+                sp.score_ledger(ledger(), base)
+        self.assertEqual(caught.exception.code, "invalid_episode_refs")
+
 
 if __name__ == "__main__":
     unittest.main()

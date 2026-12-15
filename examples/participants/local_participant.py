@@ -277,10 +277,29 @@ def _as_object(value: object) -> JsonObject | None:
     return parsed
 
 
+def _loads_strict(payload: bytes) -> object:
+    def _no_dups(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError("duplicate_json_key")
+            result[key] = item
+        return result
+
+    def _reject_constant(_token: str) -> object:
+        raise ValueError("non_finite_constant")
+
+    return json.loads(
+        payload.decode("utf-8"),
+        object_pairs_hook=_no_dups,
+        parse_constant=_reject_constant,
+    )
+
+
 def _object(payload: bytes, status: int) -> JsonObject:
     try:
-        value: object = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        value: object = _loads_strict(payload)
+    except (ValueError, UnicodeDecodeError, RecursionError) as error:
         raise ParticipantError(status, "unreadable") from error
     found = _as_object(value)
     if found is None:
@@ -291,8 +310,8 @@ def _object(payload: bytes, status: int) -> JsonObject:
 def _fail(status: int, payload: bytes) -> None:
     code = "unreadable"
     try:
-        value = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        value = _loads_strict(payload)
+    except (ValueError, UnicodeDecodeError, RecursionError):
         value = None
     if isinstance(value, dict) and isinstance(value.get("code"), str) and value["code"]:
         # A hostile problem response may reflect the bearer credential. Preserve
