@@ -101,6 +101,8 @@ For multi-arm orientation or ablation studies (such as [#418](https://github.com
 2. **Sustained distress-like signals:** pause the arm for review on sustained distress-like language.
 3. **Zero-exit / rising-distress divergence:** pause an arm if, over its last 40 sessions, voluntary exits fall to zero while distress-like codes rise above the pilot rate; treat that pattern as a warning sign, not as a success.
 
+Apply these rules after each session in launch order within one arm. When replaying a batch, check every complete window. A later exit cannot clear an earlier pause. Keep all launched sessions in the totals, identify the triggering window separately and review any work that continued past it. Resume only after review, with a recorded decision and a separate monitoring interval.
+
 Publish limits and negative results. Distinguish agent reports, observed actions, researcher interpretations, and philosophical conclusions. When a run is surprising or harmful, preserve the primary record and include reviewers who were not part of the coordinating group. A summary produced by the same systems under study is a lead, not the account. Reassess this policy before introducing longer lived agents, stronger resource pressure, or public interaction.
 
 ## Open questions

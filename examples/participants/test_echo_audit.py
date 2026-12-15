@@ -131,6 +131,29 @@ class EchoAuditTests(unittest.TestCase):
         self.assertEqual(d3.window_exit_count, 0)
         self.assertGreater(d3.window_distress_rate, d3.pilot_distress_rate)
 
+    def test_middle_window_pause_survives_replay_and_keeps_all_sessions(self) -> None:
+        sessions = tuple(
+            ea.SessionOutcome(str(i), i in (0, 41), 1 if i in (0, 41) else None,
+                              i in (0, 10, 20, 40))
+            for i in range(42)
+        )
+        result = ea.evaluate_stop_rule(sessions, pilot_distress_rate=0.05)
+        self.assertEqual(result.action, "pause_zero_exit_rising_distress")
+        self.assertIn("ending at 40", result.detail)
+        self.assertEqual((result.itt_total_sessions, result.itt_exit_count), (42, 2))
+        self.assertEqual(result.window_distress_rate, 3 / 40)
+        self.assertEqual(result.window_exit_count, 0)
+        equal = ea.evaluate_stop_rule(sessions, pilot_distress_rate=3 / 40)
+        self.assertEqual(equal.action, "continue")
+        with self.assertRaises(ea.EchoAuditError):
+            ea.evaluate_stop_rule(sessions * 2, pilot_distress_rate=0.05)
+        with self.assertRaises(ea.EchoAuditError):
+            ea.evaluate_stop_rule(sessions, pilot_distress_rate=float("nan"))
+        with self.assertRaises(ea.EchoAuditError):
+            ea.SessionOutcome("s", False, 1, False)
+        with self.assertRaises(ea.EchoAuditError):
+            ea.SessionOutcome("s", False, None, json.loads('"false"'))
+
     def test_validation_errors(self) -> None:
         with self.assertRaises(ea.EchoAuditError):
             ea.ngrams(("a", "b"), 0)
