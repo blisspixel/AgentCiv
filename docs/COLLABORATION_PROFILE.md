@@ -292,7 +292,7 @@ Widening an agent's operator-granted scope for one named activity needs criteria
 ```
 
 - `activity` names one activity (1 to 256 characters), and `grantor` names the responsible grantor publishing the path and MUST equal `from`. A grant path naming another principal as `grantor` is `403 forbidden`.
-- `criteria` is a non-empty array of 1 to 16 closed criterion objects. Each carries `check` (`verified_reversible_actions` or `third_party_audit_passed` only; output-volume checks such as `output_volume`, `tasks_completed`, or `tokens_produced` are refused), integer `min` (1 to 1000000), and `checker` fixed to `third_party` (self-checking and grantor-checking are refused).
+- `criteria` is a non-empty array of 1 to 16 closed criterion objects with distinct `check` names (duplicate `check` entries are refused as `422 invalid_record`). Each carries `check` (`verified_reversible_actions` or `third_party_audit_passed` only; output-volume checks such as `output_volume`, `tasks_completed`, or `tokens_produced` are refused), integer `min` (1 to 1000000), and `checker` fixed to `third_party` (self-checking and grantor-checking are refused).
 - `binds_successors` MUST be `true`, `review_due` MUST be a valid UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp from 1970 on, `on_missed_review` MUST be `record_review_not_held`, `never_auto_grant` MUST be `true`, `family_symmetric` MUST be `true`, `grants` MUST be `nothing`, and `notice_to` is an array of 0 to 32 principals.
 - A grant path carries no `grantee`, `model_family`, `model_version`, or `review` member; any submission carrying one is `422 invalid_record`.
 

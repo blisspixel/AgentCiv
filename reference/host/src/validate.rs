@@ -375,6 +375,14 @@ pub fn collaboration_error(record: &Value, bytes: &[u8]) -> Option<&'static str>
     {
         return Some("invalid_record");
     }
+    if kind == "grant_path"
+        && object
+            .get("criteria")
+            .and_then(crate::store::grant_path_criteria_sha256)
+            .is_none()
+    {
+        return Some("invalid_record");
+    }
     if kind == "artifact_revision" && object.contains_key("revision") {
         return Some("invalid_record");
     }

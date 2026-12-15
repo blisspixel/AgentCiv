@@ -29,16 +29,21 @@ struct Row {
 }
 
 /// Deterministic SHA-256 over canonical compact sorted-key ASCII JSON of `criteria`.
-/// Each criterion object carries exactly `check`, `checker`, and positive integer `min`.
+/// Each criterion object carries exactly `check`, `checker`, and positive integer `min`,
+/// and no two criteria may repeat the same `check`.
 pub(crate) fn criteria_sha256(criteria: &Value) -> Option<String> {
     let items = criteria.as_array()?;
     if items.is_empty() {
         return None;
     }
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
     let mut parts = Vec::with_capacity(items.len());
     for item in items {
         let obj = item.as_object()?;
         let check = obj.get("check")?.as_str()?;
+        if !seen.insert(check) {
+            return None;
+        }
         let checker = obj.get("checker")?.as_str()?;
         let min_val = obj.get("min")?;
         let min = min_val.as_u64().or_else(|| {

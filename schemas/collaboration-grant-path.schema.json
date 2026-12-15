@@ -42,7 +42,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 16,
-      "description": "Closed list of third-party-checked criteria fixed before evaluation. Output-volume criteria and self-checking are refused.",
+      "description": "Closed list of third-party-checked criteria fixed before evaluation. Each check name appears at most once; output-volume criteria and self-checking are refused.",
       "items": {
         "type": "object",
         "required": ["check", "min", "checker"],

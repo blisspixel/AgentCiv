@@ -4037,6 +4037,21 @@ class GrantPathTests(HostDirectoryCase):
                 self.code(
                     server,
                     grantor,
+                    {
+                        **valid,
+                        "id": "submission:gp-dup-check",
+                        "criteria": [
+                            {"check": "verified_reversible_actions", "min": 1, "checker": "third_party"},
+                            {"check": "verified_reversible_actions", "min": 20, "checker": "third_party"},
+                        ],
+                    },
+                ),
+                (422, "invalid_record"),
+            )
+            self.assertEqual(
+                self.code(
+                    server,
+                    grantor,
                     grant_path_review_record(
                         "submission:gp-missing", "agent:abc123", "event:missing", "a" * 64, "agent:grantee", "eligible"
                     ),
