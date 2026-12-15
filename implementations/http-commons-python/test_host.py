@@ -5229,5 +5229,203 @@ class ResourceHardeningTests(HostDirectoryCase):
                 stderr.write.assert_called()
 
 
+class SecurityAuditRegressionTests(HostDirectoryCase):
+    """Regressions from the December 2026 security and Rust/Python parity audit."""
+
+    def test_unhashable_collaborate_enum_values_return_422_without_crashing(self) -> None:
+        with self.storage() as temporary:
+            server = self.track(host.start_server(config(Path(temporary))))
+            base = {
+                "protocol_version": host.PROTOCOL_VERSION,
+                "world": "civ:local",
+                "from": "agent:abc123",
+            }
+            payloads = [
+                {**base, "id": "u:1", "type": []},
+                {**base, "id": "u:2", "type": "grievance", "to": ["agent:peer"], "about": [], "text": "x", "reply_within_days": 5},
+                {**base, "id": "u:3", "type": "grievance_reply", "grievance": "event:1", "outcome": {}, "reason": "x", "reason_kind": "specific"},
+                {**base, "id": "u:4", "type": "commitment", "binds": [], "kind": "obligation", "counterparty": "agent:peer", "text": "x"},
+                {**base, "id": "u:5", "type": "successor_event", "commitment": "event:1", "trigger": [], "successor": "agent:abc123", "action": "accept"},
+                {**base, "id": "u:6", "type": "grant_event", "kind": [], "grant": "g1", "grantee": "agent:peer", "effective": "future_only", "emergency": False, "reason_code": "scope_changed", "reason_text": "x", "evidence": [], "decided_by": "agent:abc123", "reviewer": "agent:peer", "notice_to": ["agent:peer"], "review_due": "2027-01-01T00:00:00Z", "lesser_measure_considered": "narrowing"},
+                {**base, "id": "u:7", "type": "grant_review", "grant_event": "event:1", "outcome": [], "emergency_supported": None, "reason_text": "x"},
+                {**base, "id": "u:8", "type": "grant_path", "activity": "act:1", "grantor": "agent:abc123", "criteria": [{"check": [], "checker": "third_party", "min": 1}], "binds_successors": True, "review_due": "2027-01-01T00:00:00Z", "on_missed_review": "record_review_not_held", "never_auto_grant": True, "family_symmetric": True, "grants": "nothing", "notice_to": []},
+                {**base, "id": "u:9", "type": "grant_path_review", "grant_path": "event:1", "criteria_sha256": "0" * 64, "subject": "agent:peer", "outcome": {}, "evidence": [], "reason_text": "x"},
+            ]
+            for idx, payload in enumerate(payloads):
+                with self.subTest(case=idx):
+                    raw = json.dumps(payload).encode("utf-8")
+                    status, _, raw_body = request("POST", f"{server.origin}/collaborate", "writer-token-value", raw)
+                    self.assertEqual((status, json.loads(raw_body)["code"]), (422, "invalid_record"))
+
+    def test_commitment_missing_required_text_is_rejected_and_non_artifact_supersedes_is_preserved(self) -> None:
+        with self.storage() as temporary:
+            server = self.track(host.start_server(config(Path(temporary))))
+            missing_text = {
+                "protocol_version": host.PROTOCOL_VERSION,
+                "type": "commitment",
+                "id": "commit:missing-text",
+                "world": "civ:local",
+                "from": "agent:abc123",
+                "binds": "instance",
+                "kind": "obligation",
+                "counterparty": "agent:peer",
+            }
+            status, _, raw_body = request(
+                "POST",
+                f"{server.origin}/collaborate",
+                "writer-token-value",
+                json.dumps(missing_text).encode("utf-8"),
+            )
+            self.assertEqual((status, json.loads(raw_body)["code"]), (422, "invalid_record"))
+
+            # Schema-valid objection/decline/withdrawal carrying an optional unknown `supersedes`
+            # member must be accepted (200) instead of failing with 500 storage_failed.
+            art = {
+                "protocol_version": host.PROTOCOL_VERSION,
+                "type": "artifact_revision",
+                "id": "art:rev1",
+                "world": "civ:local",
+                "from": "agent:abc123",
+                "to": ["agent:reader"],
+                "artifact_id": "artifact:sup-test",
+                "media_type": "text/plain",
+                "body": {"text": "draft"},
+            }
+            st, _, _ = request(
+                "POST",
+                f"{server.origin}/collaborate",
+                "writer-token-value",
+                json.dumps(art).encode("utf-8"),
+            )
+            self.assertEqual(st, 200)
+            for idx, (rec_type, sup_val) in enumerate([
+                ("objection", ["note"]),
+                ("decline", "freeform"),
+                ("withdrawal", ["note"]),
+            ]):
+                rec: dict[str, object] = {
+                    "protocol_version": host.PROTOCOL_VERSION,
+                    "type": rec_type,
+                    "id": f"sup:{idx}",
+                    "world": "civ:local",
+                    "from": "agent:abc123",
+                    "artifact_id": "artifact:sup-test",
+                    "target_from": "agent:abc123",
+                    "revision": 1,
+                    "supersedes": sup_val,
+                }
+                if rec_type != "withdrawal":
+                    rec["to"] = ["agent:reader"]
+                    rec["body"] = {"text": "ok"}
+                st2, _, raw_body2 = request(
+                    "POST",
+                    f"{server.origin}/collaborate",
+                    "writer-token-value",
+                    json.dumps(rec).encode("utf-8"),
+                )
+                self.assertEqual(st2, 200, f"{rec_type}: {raw_body2!r}")
+
+    def test_charter_media_type_null_config_and_atomic_failed_startup(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            charter_file = directory / "charter.md"
+            charter_file.write_text("# Charter\n", encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.checked_config(
+                    replace(config(directory), charter_path=charter_file, charter_media_type="text/markdown\n")
+                )
+
+            cfg_json = directory / "config.json"
+            raw_cfg = {
+                "world_id": "civ:example",
+                "title": "Example",
+                "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "members",
+                "retention_seconds": 60,
+                "max_payload_bytes": 16384,
+                "charter_path": None,
+                "charter_media_type": None,
+                "credentials": [
+                    {"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True}
+                ],
+            }
+            cfg_json.write_text(json.dumps(raw_cfg), encoding="utf-8")
+            loaded = host.load_config(cfg_json)
+            self.assertIsNone(loaded.charter_path)
+            self.assertEqual(loaded.charter_media_type, "text/markdown")
+
+            bad_listen = dict(raw_cfg, listen=12345)
+            cfg_json.write_text(json.dumps(bad_listen), encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.load_config(cfg_json)
+
+            # Failed startup with valid planned_ending + missing charter must leave SQLite untouched.
+            future_end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 40 * 86400))
+            failing_db = directory / "untouched.sqlite"
+            failing = replace(
+                config(directory),
+                database_path=failing_db,
+                planned_ending=host.PlannedEnding(future_end),
+                charter_path=directory / "does-not-exist.md",
+            )
+            with self.assertRaises(host.ConfigError):
+                host.Store(failing)
+            self.assertFalse(failing_db.exists())
+
+    def test_http_framing_rejects_short_body_conflicting_te_cl_and_bad_chunked(self) -> None:
+        with self.storage() as temporary:
+            server = self.track(host.start_server(config(Path(temporary))))
+            address = (str(server.server_address[0]), int(server.server_address[1]))
+
+            def raw_send(payload: bytes) -> bytes:
+                with socket.create_connection(address, timeout=REQUEST_TIMEOUT_SECONDS) as sock:
+                    sock.sendall(payload)
+                    sock.shutdown(socket.SHUT_WR)
+                    chunks = []
+                    while True:
+                        part = sock.recv(4096)
+                        if not part:
+                            break
+                        chunks.append(part)
+                    return b"".join(chunks)
+
+            valid_msg = message("message:short", "agent:abc123")
+            short_req = (
+                f"POST /submit HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                f"Authorization: Bearer writer-token-value\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length: {len(valid_msg) + 50}\r\n\r\n"
+            ).encode("ascii") + valid_msg
+            resp_short = raw_send(short_req)
+            self.assertTrue(resp_short.startswith(b"HTTP/1.1 400"), resp_short)
+
+            te_cl_req = (
+                b"POST /submit HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer writer-token-value\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n0\r\n\r\n"
+            )
+            resp_te_cl = raw_send(te_cl_req)
+            self.assertTrue(resp_te_cl.startswith(b"HTTP/1.1 400"), resp_te_cl)
+
+            bad_chunk_req = (
+                b"POST /submit HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Authorization: Bearer writer-token-value\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\nZZZ\r\n\r\n"
+            )
+            resp_chunk = raw_send(bad_chunk_req)
+            self.assertTrue(resp_chunk.startswith(b"HTTP/1.1 400"), resp_chunk)
+
+    def test_signature_nonce_expiry_boundary_matches_rust_inclusive_retention(self) -> None:
+        with self.storage() as temporary:
+            store = host.Store(config(Path(temporary)))
+            self.assertTrue(store.consume_signature_nonce("k1", "n1", 1000, 500))
+            self.assertFalse(store.consume_signature_nonce("k1", "n1", 1000, 999))
+            self.assertFalse(store.consume_signature_nonce("k1", "n1", 1600, 1000))
+            self.assertTrue(store.consume_signature_nonce("k1", "n1", 1601, 1001))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1206,9 +1206,15 @@ fn resolve_path(path: &Path) -> PathBuf {
 fn anchor_path(path: &Path, custom: Option<&Path>) -> Result<PathBuf, StoreError> {
     match custom {
         // An anchor inside the state directory would be rolled back together with it.
-        // Normalize and canonicalize existing ancestors so `..` or parent symlinks cannot bypass.
+        // Refuse `..` components outright (preventing symlink + `..` pre-normalization
+        // bypasses on POSIX filesystems), canonicalize existing ancestors, and return
+        // the resolved canonical path rather than the raw caller string.
         Some(custom) => {
-            if !custom.is_absolute() {
+            if !custom.is_absolute()
+                || custom
+                    .components()
+                    .any(|component| matches!(component, Component::ParentDir))
+            {
                 return Err(StoreError::InvalidPath);
             }
             let resolved_state = resolve_path(path);
@@ -1216,7 +1222,7 @@ fn anchor_path(path: &Path, custom: Option<&Path>) -> Result<PathBuf, StoreError
             if resolved_anchor.starts_with(&resolved_state) || custom.starts_with(path) {
                 return Err(StoreError::InvalidPath);
             }
-            Ok(custom.to_path_buf())
+            Ok(resolved_anchor)
         }
         None => {
             let mut name = path.file_name().ok_or(StoreError::InvalidPath)?.to_owned();
@@ -1677,12 +1683,18 @@ impl StateDir {
             return Err(StoreError::PlaintextRefused);
         };
         let mut state = self.load()?;
+        let before_gen = self.lineage.borrow().as_ref().map(|l| l.generation);
         let passphrase = new_passphrase.unwrap_or_else(|| sealed.passphrase.clone());
         let next_mode = Mode::Sealed(Box::new(Sealed::generate(passphrase)?));
         let previous_mode = std::mem::replace(&mut self.mode, next_mode);
         let saved = self.save(&state);
         state.wipe();
-        if saved.is_err() {
+        // Only revert `self.mode` when `state.sealed` was not yet replaced on disk.
+        // If `replace(SEALED_FILE, ...)` succeeded and only `write_anchor` failed,
+        // `state.sealed` on disk is already sealed under `next_mode`, so keeping
+        // `next_mode` prevents decrypt failures or reverting the rotation on retry.
+        let replaced_on_disk = self.lineage.borrow().as_ref().map(|l| l.generation) != before_gen;
+        if saved.is_err() && !replaced_on_disk {
             self.mode = previous_mode;
         }
         saved
@@ -3470,6 +3482,102 @@ mod tests {
         assert_eq!(
             anchor_path(Path::new("/"), None).err(),
             Some(StoreError::InvalidPath)
+        );
+    }
+
+    #[test]
+    fn anchor_path_rejects_parent_traversal_and_rekey_keeps_new_mode_after_disk_replace() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let state_dir = root.path().join("state");
+        fs::create_dir(&state_dir).expect("mkdir");
+
+        // Any ParentDir (`..`) component in an explicit anchor path is refused.
+        let traversal = state_dir.join("..").join("state").join("inside.anchor");
+        assert_eq!(
+            anchor_path(&state_dir, Some(&traversal)).err(),
+            Some(StoreError::InvalidPath)
+        );
+        let escape = root.path().join("other").join("..").join("state.anchor");
+        assert_eq!(
+            anchor_path(&state_dir, Some(&escape)).err(),
+            Some(StoreError::InvalidPath)
+        );
+
+        // If `write_anchor` fails AFTER `StateDir::rekey` replaced `state.sealed` on disk,
+        // `StateDir` must keep the new encryption mode so subsequent `load`/`save` can recover.
+        struct ToggleAnchor {
+            bytes: Mutex<Option<Vec<u8>>>,
+            fail_writes: AtomicBool,
+        }
+        impl AnchorStore for ToggleAnchor {
+            fn read_raw(&self) -> AnchorRaw {
+                match self.bytes.lock().unwrap().as_ref() {
+                    Some(b) => AnchorRaw::Found(b.clone()),
+                    None => AnchorRaw::Missing,
+                }
+            }
+            fn write_raw(&self, bytes: &[u8]) -> Result<(), StoreError> {
+                if self.fail_writes.load(Ordering::SeqCst) {
+                    return Err(StoreError::WriteFailed);
+                }
+                *self.bytes.lock().unwrap() = Some(bytes.to_vec());
+                Ok(())
+            }
+            fn kind(&self) -> &'static str {
+                "keyring"
+            }
+        }
+
+        let store = Arc::new(ToggleAnchor {
+            bytes: Mutex::new(None),
+            fail_writes: AtomicBool::new(false),
+        });
+        let rekey_dir = root.path().join("rekey-state");
+        let mut dir = StateDir::create_with_anchor(
+            &rekey_dir,
+            encrypted(),
+            Arc::clone(&store) as Arc<dyn AnchorStore>,
+        )
+        .expect("create");
+        dir.save(&sample()).expect("initial save");
+
+        // Fail the anchor write during rekey to a new passphrase.
+        store.fail_writes.store(true, Ordering::SeqCst);
+        let new_pass = passphrase(b"a-different-long-passphrase-for-rekey-test");
+        assert_eq!(
+            dir.rekey(Some(new_pass.clone())).err(),
+            Some(StoreError::WriteFailed)
+        );
+
+        // The on-disk file is now encrypted under `new_pass`; `dir.load()` must still decrypt it
+        // using the updated mode (and re-anchor once writes succeed again).
+        store.fail_writes.store(false, Ordering::SeqCst);
+        assert_eq!(dir.load(), Ok(sample()));
+        dir.save(&sample()).expect("recovery save");
+        drop(dir);
+
+        // Reopening with `new_pass` succeeds and with the old passphrase fails.
+        assert_eq!(
+            StateDir::open_with_anchor(
+                &rekey_dir,
+                Protection::Encrypted(new_pass),
+                Arc::clone(&store) as Arc<dyn AnchorStore>,
+            )
+            .and_then(|d| d.load()),
+            Ok(sample())
+        );
+        assert_eq!(
+            StateDir::open_with_anchor(
+                &rekey_dir,
+                encrypted(),
+                Arc::clone(&store) as Arc<dyn AnchorStore>,
+            )
+            .and_then(|d| d.load())
+            .err(),
+            Some(StoreError::DecryptFailed)
         );
     }
 }

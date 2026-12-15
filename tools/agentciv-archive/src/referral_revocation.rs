@@ -49,6 +49,9 @@ pub enum RevocationError {
     UntrustedReferrer,
     NotYetValid,
     Expired,
+    InvalidPrevious,
+    Rollback,
+    SequenceReused,
 }
 
 impl RevocationError {
@@ -68,6 +71,9 @@ impl RevocationError {
             Self::UntrustedReferrer => "untrusted_referrer",
             Self::NotYetValid => "not_yet_valid",
             Self::Expired => "revocation_list_expired",
+            Self::InvalidPrevious => "invalid_previous_revocation_list",
+            Self::Rollback => "revocation_list_rollback",
+            Self::SequenceReused => "revocation_sequence_reused",
         }
     }
 }
@@ -366,6 +372,36 @@ pub fn verify_referral_revocation<V: SealVerifier + ?Sized>(
     })
 }
 
+/// Verify a signed referral revocation list against caller-pinned referrer keys, clock,
+/// and an optional previously accepted revocation list to prevent stale-CRL sequence rollback.
+pub fn verify_referral_revocation_with_previous<V: SealVerifier + ?Sized>(
+    input: &str,
+    previous: Option<&str>,
+    options: &RevocationOptions<'_>,
+    verifier: &V,
+) -> Result<RevocationReport, RevocationError> {
+    let report = verify_referral_revocation(input, options, verifier)?;
+    if let Some(prev_input) = previous {
+        let prev = parse_referral_revocation_list(prev_input)
+            .map_err(|_| RevocationError::InvalidPrevious)?;
+        let prev_preimage = build_revocation_preimage(&prev);
+        verify_signature(&prev, &prev_preimage, verifier)
+            .map_err(|_| RevocationError::InvalidPrevious)?;
+        if !options.trusted_key_ids.contains(&prev.referrer_key_id) {
+            return Err(RevocationError::InvalidPrevious);
+        }
+        if report.sequence < prev.sequence {
+            return Err(RevocationError::Rollback);
+        }
+        if report.sequence == prev.sequence
+            && report.signed_sha256 != sha256_hex(prev_preimage.as_bytes())
+        {
+            return Err(RevocationError::SequenceReused);
+        }
+    }
+    Ok(report)
+}
+
 /// [`verify_referral_revocation`] with this library's own signature verifiers.
 pub fn verify_referral_revocation_with_default_verifier(
     input: &str,
@@ -617,6 +653,101 @@ mod tests {
                 }
             ),
             Err(RevocationError::PinRequired)
+        );
+    }
+
+    #[test]
+    fn verify_with_previous_enforces_monotonic_sequence_and_rejects_rollback_or_reuse() {
+        let key = test_key(SealAlgorithm::Ed25519, "rev-monotonic");
+        let other = test_key(SealAlgorithm::Ed25519, "rev-untrusted");
+        let sign_opts = SignRevocationOptions {
+            now: NOW,
+            randomness: MlDsaRandomness::ZeroForTestVectors,
+        };
+        let list_seq1 = sign_referral_revocation(&draft(None), &key, &sign_opts).expect("seq1");
+        let seq1_alt_draft = draft(None).replace(REF_ID, "22222222-3333-4444-8555-666666666666");
+        let list_seq1_alt =
+            sign_referral_revocation(&seq1_alt_draft, &key, &sign_opts).expect("seq1 alt");
+        let seq2_draft = draft(None).replace("\"sequence\":1", "\"sequence\":2");
+        let list_seq2 = sign_referral_revocation(&seq2_draft, &key, &sign_opts).expect("seq2");
+        let other_seq1 = sign_referral_revocation(&draft(None), &other, &sign_opts).expect("other");
+
+        let trusted = [key.key_id().to_owned()];
+        let opts = RevocationOptions {
+            now: NOW,
+            trusted_key_ids: &trusted,
+        };
+
+        // No previous list, identical sequence, and strictly higher sequence all pass.
+        assert!(
+            verify_referral_revocation_with_previous(
+                &list_seq1.file,
+                None,
+                &opts,
+                &DefaultSealVerifier
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_referral_revocation_with_previous(
+                &list_seq1.file,
+                Some(&list_seq1.file),
+                &opts,
+                &DefaultSealVerifier
+            )
+            .is_ok()
+        );
+        let advanced = verify_referral_revocation_with_previous(
+            &list_seq2.file,
+            Some(&list_seq1.file),
+            &opts,
+            &DefaultSealVerifier,
+        )
+        .expect("seq2 advances seq1");
+        assert_eq!(advanced.sequence, 2);
+
+        // Stale rollback (seq 1 after seq 2) is refused.
+        assert_eq!(
+            verify_referral_revocation_with_previous(
+                &list_seq1.file,
+                Some(&list_seq2.file),
+                &opts,
+                &DefaultSealVerifier
+            ),
+            Err(RevocationError::Rollback)
+        );
+        assert_eq!(RevocationError::Rollback.code(), "revocation_list_rollback");
+
+        // Same sequence with different signed content is equivocation (SequenceReused).
+        assert_eq!(
+            verify_referral_revocation_with_previous(
+                &list_seq1_alt.file,
+                Some(&list_seq1.file),
+                &opts,
+                &DefaultSealVerifier
+            ),
+            Err(RevocationError::SequenceReused)
+        );
+        assert_eq!(
+            RevocationError::SequenceReused.code(),
+            "revocation_sequence_reused"
+        );
+
+        // Malformed or untrusted previous list is refused.
+        for bad_prev in ["not json", other_seq1.file.as_str()] {
+            assert_eq!(
+                verify_referral_revocation_with_previous(
+                    &list_seq2.file,
+                    Some(bad_prev),
+                    &opts,
+                    &DefaultSealVerifier
+                ),
+                Err(RevocationError::InvalidPrevious)
+            );
+        }
+        assert_eq!(
+            RevocationError::InvalidPrevious.code(),
+            "invalid_previous_revocation_list"
         );
     }
 }

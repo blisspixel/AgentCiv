@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn https_relay_client_prefers_the_hybrid_tls_group() {
-        // reqwest builds its rustls client from this provider; prefer-post-quantum puts
+        // reqwest builds its rustls client from this provider, which puts
         // X25519MLKEM768 first, so its key share is sent without a HelloRetryRequest.
         let provider = rustls::crypto::aws_lc_rs::default_provider();
         assert_eq!(

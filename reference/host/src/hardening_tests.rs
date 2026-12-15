@@ -283,3 +283,63 @@ async fn a_pooled_client_survives_the_idle_limit() {
     .await
     .expect("exercise");
 }
+
+#[tokio::test]
+async fn non_revision_collaboration_records_may_carry_freeform_supersedes_array() {
+    let dir = tempdir().expect("temp");
+    let running = start_test_host(config(dir.path(), Visibility::Members))
+        .await
+        .expect("start");
+    let base = base_of(&running.discovery);
+    tokio::task::spawn_blocking(move || {
+        let mut target = artifact("rev:supersedes-target", "agent:abc123", &["agent:reader"]);
+        target["artifact_id"] = json!("artifact:target");
+        let (status, receipt) = post(&base, "/collaborate", target.to_string().into_bytes());
+        assert_eq!(status, 200, "target artifact: {receipt}");
+
+        for (kind, id) in [
+            ("objection", "obj:supersedes"),
+            ("decline", "dec:supersedes"),
+        ] {
+            let record = json!({
+                "protocol_version": "0.1-draft",
+                "type": kind,
+                "id": id,
+                "world": "civ:local",
+                "from": "agent:abc123",
+                "to": ["agent:reader"],
+                "artifact_id": "artifact:target",
+                "target_from": "agent:abc123",
+                "revision": 1,
+                "supersedes": ["freeform-note", 42],
+                "body": {"reason": "non-revision records do not index supersedes"}
+            });
+            let (status, receipt) = post(&base, "/collaborate", record.to_string().into_bytes());
+            assert_eq!(status, 200, "{kind}: {receipt}");
+        }
+    })
+    .await
+    .expect("exercise");
+}
+
+#[tokio::test]
+async fn failed_startup_after_valid_operator_files_leaves_database_untouched() {
+    let dir = tempdir().expect("temp");
+    let charter_path = dir.path().join("charter.txt");
+    std::fs::write(&charter_path, "Room charter text.\n").expect("charter");
+    let mut settings = config(dir.path(), Visibility::Members);
+    settings.charter = Some(crate::CharterConfig {
+        path: charter_path,
+        media_type: "text/plain".to_owned(),
+    });
+    // Point peers_path at a missing file so discovery verification fails during startup.
+    settings.discovery.peers_path = Some(dir.path().join("missing-peers.json"));
+    assert!(
+        start_test_host(settings.clone()).await.is_err(),
+        "missing peer list must fail startup"
+    );
+    assert!(
+        !settings.database_path.exists(),
+        "failed startup must not create or mutate the sqlite database"
+    );
+}

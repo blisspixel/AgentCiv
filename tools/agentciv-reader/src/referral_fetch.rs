@@ -80,6 +80,13 @@ fn validate_loopback_url(raw: &str) -> Result<String> {
     {
         return Err(Error::InvalidOrigin);
     }
+    let Some(after_scheme) = raw.strip_prefix("http://") else {
+        return Err(Error::InvalidOrigin);
+    };
+    let authority = after_scheme.split('/').next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err(Error::InvalidOrigin);
+    }
     let parsed = Url::parse(raw).map_err(|_| Error::InvalidOrigin)?;
     if parsed.scheme() != "http"
         || !parsed.username().is_empty()
@@ -95,7 +102,7 @@ fn validate_loopback_url(raw: &str) -> Result<String> {
         Some(port) => format!("http://{host}:{port}"),
         None => format!("http://{host}"),
     };
-    if !loopback_origin(&origin) {
+    if !loopback_origin(&origin) || !raw.starts_with(&format!("{origin}/")) {
         return Err(Error::InvalidOrigin);
     }
     Ok(origin)
@@ -118,6 +125,10 @@ fn fetch_loopback_text(client: &Client, url: &str, max_bytes: usize) -> Result<S
 }
 
 fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
+    let meta = fs::symlink_metadata(path).map_err(|_| Error::InputUnavailable)?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(Error::InputUnavailable);
+    }
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|_| Error::InputUnavailable)?
@@ -131,32 +142,55 @@ fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<String> {
 }
 
 fn write_atomic_ledger(path: &Path, text: &str) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
     if let Ok(meta) = fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
+        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
     {
         return Err(Error::PeerCacheWrite);
     }
-    let mut name = path
+    let base_name = path
         .file_name()
         .ok_or(Error::PeerCacheWrite)?
         .to_os_string();
-    name.push(format!(".tmp-{}", std::process::id()));
-    let temporary = path.with_file_name(name);
-    let _ = fs::remove_file(&temporary);
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+    let pid = std::process::id();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut temporary = None;
+    let mut file_handle = None;
+    for _ in 0..128 {
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut candidate_name = base_name.clone();
+        candidate_name.push(format!(".tmp-{pid}-{stamp:x}-{seq:x}"));
+        let candidate = path.with_file_name(candidate_name);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => {
+                temporary = Some(candidate);
+                file_handle = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(Error::PeerCacheWrite),
+        }
     }
-    options
-        .open(&temporary)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
+    let (Some(temporary), Some(mut file)) = (temporary, file_handle) else {
+        return Err(Error::PeerCacheWrite);
+    };
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            fs::rename(&temporary, path)
         })
-        .and_then(|()| fs::rename(&temporary, path))
         .map_err(|_| {
             let _ = fs::remove_file(&temporary);
             Error::PeerCacheWrite
@@ -266,11 +300,18 @@ pub fn fetch_referral_command(config_text: &str) -> Result<(Value, bool)> {
     };
 
     let prior_seen = match &config.seen_ledger_path {
-        Some(path) if path.exists() => match read_bounded_file(path, MAX_SEEN_LEDGER_BYTES) {
-            Ok(text) => Some(text),
+        Some(path) => match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                return Ok(refusal(ReferralError::InvalidSeenLedger, &fetched_from));
+            }
+            Ok(_) => match read_bounded_file(path, MAX_SEEN_LEDGER_BYTES) {
+                Ok(text) => Some(text),
+                Err(_) => return Ok(refusal(ReferralError::InvalidSeenLedger, &fetched_from)),
+            },
             Err(_) => return Ok(refusal(ReferralError::InvalidSeenLedger, &fetched_from)),
         },
-        _ => None,
+        None => None,
     };
 
     let options = ReferralOptions {

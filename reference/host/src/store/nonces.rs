@@ -21,7 +21,7 @@ impl Store {
                 .map_err(|_| StoreError::Storage)?;
             let outcome = conn
                 .execute(
-                    "DELETE FROM signature_nonces WHERE expires_unix <= ?1",
+                    "DELETE FROM signature_nonces WHERE expires_unix < ?1",
                     params![now_unix],
                 )
                 .and_then(|_| {

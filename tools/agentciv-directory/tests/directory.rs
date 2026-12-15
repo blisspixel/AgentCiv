@@ -730,6 +730,23 @@ fn cli_rejects_bad_options_missing_inputs_and_invalid_catalogs() {
         temporary.path().join("output").display().to_string(),
     ]);
     assert!(run(&build_args).is_ok());
+    let corpus_json = run(&[
+        "corpus-hash".into(),
+        "--dir".into(),
+        temporary.path().join("output").display().to_string(),
+    ])
+    .unwrap();
+    let corpus: Value = serde_json::from_str(&corpus_json).unwrap();
+    assert_eq!(corpus["format"], "agentciv-served-corpus-hash/0.1-draft");
+    assert!(
+        corpus["served_corpus_sha256"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    assert!(corpus["file_count"].as_u64().unwrap() >= 20);
+    assert!(run(&["corpus-hash".into()]).is_err());
+    assert!(run(&["corpus-hash".into(), "--dir".into(), "".into()]).is_err());
     assert!(
         run(&["check".into()])
             .unwrap()

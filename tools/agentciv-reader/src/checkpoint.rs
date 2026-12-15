@@ -9,11 +9,12 @@
 
 use agentciv_archive::DefaultSealVerifier;
 use agentciv_archive::checkpoint_head::{
-    HeadFields, HeadRole, HeadScope, HeadSignError, HeadSignature, sign_scoped_head,
-    valid_world_id, verify_scoped_head_signature,
+    HeadFields, HeadRole, HeadScope, HeadSignError, HeadSignature, head_algorithm_allowed,
+    sign_scoped_head, valid_world_id, verify_scoped_head_signature,
 };
 use agentciv_archive::issue::{MlDsaRandomness, SealKey};
-use agentciv_archive::seal::{SealError, SealVerifier};
+use agentciv_archive::seal::{SealError, SealVerifier, decode_base64_canonical};
+use agentciv_archive::timestamp::parse_utc_seconds;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -753,6 +754,23 @@ pub fn verify_signed_head<V: SealVerifier + ?Sized>(
             HeadRole::Witness => policy.witness_key_ids,
         };
         if !pins.contains(&signature.key_id) {
+            // Even unpinned signatures must be structurally well-formed so untrusted
+            // text, control characters, or reflected credentials cannot be smuggled
+            // inside an accepted SignedHead.
+            if !head_algorithm_allowed(signature.alg)
+                || signature.key_id.len() != 64
+                || !signature
+                    .key_id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || parse_utc_seconds(&signature.signed_at).is_none()
+                || decode_base64_canonical(&signature.pubkey_b64)
+                    .map_or(true, |raw| raw.len() != signature.alg.pubkey_len())
+                || decode_base64_canonical(&signature.signature_b64)
+                    .map_or(true, |raw| raw.len() != signature.alg.signature_len())
+            {
+                return Err(SignedHeadError::InvalidDocument);
+            }
             unpinned_signatures += 1;
             continue;
         }
@@ -1962,5 +1980,59 @@ mod tests {
                 SealError::CryptographicVerificationFailed
             ))
         );
+    }
+
+    #[test]
+    fn malformed_unpinned_signatures_are_rejected_as_invalid_document() {
+        let host = ed_key("unpinned-host");
+        let extra = ed_key("unpinned-extra");
+        let root = mth(&make_leaves(1));
+        let valid_head = host_signed(&host, 1, &root, SIGNED_AT);
+        let host_pins = pins(&[&host]);
+        let policy = HeadPolicy {
+            world_id: HEAD_WORLD,
+            host_key_ids: &host_pins,
+            ..HeadPolicy::default()
+        };
+
+        let fields = HeadFields {
+            world_id: HEAD_WORLD,
+            tree_size: 1,
+            root_hash: &root,
+        };
+        let extra_sig = sign_head(
+            &extra,
+            &fields,
+            HeadRole::Witness,
+            SIGNED_AT,
+            MlDsaRandomness::Hedged,
+        )
+        .expect("extra sig");
+
+        // Well-formed unpinned signature is accepted and counted as unpinned.
+        let mut with_valid_unpinned = valid_head.clone();
+        with_valid_unpinned.signatures.push(extra_sig.clone());
+        let verified = verify_signed_head_with_default_verifier(&with_valid_unpinned, &policy)
+            .expect("well-formed unpinned accepted");
+        assert_eq!(verified.unpinned_signatures, 1);
+
+        // Tampering any structural field of the unpinned signature is refused.
+        let mut bad_key_id = extra_sig.clone();
+        bad_key_id.key_id = "not-a-hex-key-id".to_owned();
+        let mut bad_signed_at = extra_sig.clone();
+        bad_signed_at.signed_at = "2026-99-99T00:00:00Z".to_owned();
+        let mut bad_pubkey = extra_sig.clone();
+        bad_pubkey.pubkey_b64 = "not-base64!!!".to_owned();
+        let mut bad_sig_len = extra_sig.clone();
+        bad_sig_len.signature_b64 = "AAAA".to_owned();
+
+        for bad in [bad_key_id, bad_signed_at, bad_pubkey, bad_sig_len] {
+            let mut tampered = valid_head.clone();
+            tampered.signatures.push(bad);
+            assert_eq!(
+                verify_signed_head_with_default_verifier(&tampered, &policy),
+                Err(SignedHeadError::InvalidDocument)
+            );
+        }
     }
 }

@@ -162,6 +162,7 @@ pub fn is_canonical_origin(text: &str) -> bool {
             || !literal
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b':' | b'.'))
+            || literal.parse::<std::net::Ipv6Addr>().is_err()
         {
             return false;
         }
@@ -237,9 +238,32 @@ pub fn split_url(url: &str) -> Result<(String, String), RequestSignError> {
         return Err(RequestSignError::InvalidUrl);
     }
     let authority = authority.to_ascii_lowercase();
-    let default_port = if scheme == "https" { ":443" } else { ":80" };
-    let authority = authority.strip_suffix(default_port).unwrap_or(&authority);
-    let origin = format!("{scheme}://{authority}");
+    let default_port = if scheme == "https" { "443" } else { "80" };
+    let (host_part, port_part) = if let Some(inner) = authority.strip_prefix('[') {
+        let Some((literal, after)) = inner.split_once(']') else {
+            return Err(RequestSignError::InvalidUrl);
+        };
+        if after.is_empty() {
+            (format!("[{literal}]"), None)
+        } else if let Some(port) = after.strip_prefix(':') {
+            (format!("[{literal}]"), Some(port))
+        } else {
+            return Err(RequestSignError::InvalidUrl);
+        }
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if port.contains(':') {
+            return Err(RequestSignError::InvalidUrl);
+        }
+        (host.to_owned(), Some(port))
+    } else {
+        (authority.clone(), None)
+    };
+    let canonical_authority = match port_part {
+        Some(port) if port == default_port => host_part,
+        Some(port) => format!("{host_part}:{port}"),
+        None => host_part,
+    };
+    let origin = format!("{scheme}://{canonical_authority}");
     if !is_canonical_origin(&origin) {
         return Err(RequestSignError::InvalidUrl);
     }

@@ -1,6 +1,6 @@
 # Optional website directory builder
 
-`agentciv-directory check` validates the reviewed website catalog and the orientation library in `website/resources.json`. `agentciv-directory build --output DIRECTORY` emits static HTML, Markdown twins, CSS, JSON, service instructions, schemas, and policy pages. `--input FILE` selects another catalog. The command makes no network requests, executes no submitted content, and reads no private history or credentials.
+`agentciv-directory check` validates the reviewed website catalog and the orientation library in `website/resources.json`. `agentciv-directory build --output DIRECTORY` emits static HTML, Markdown twins, CSS, JSON, service instructions, schemas, and policy pages. `agentciv-directory corpus-hash --dir DIRECTORY` computes a deterministic SHA-256 (`agentciv-served-corpus-hash/0.1-draft`) over the served text corpus (`*.html`, `*.md`, `llms.txt`, and `robots.txt`) in a built output directory for deployment records ([#430](https://github.com/blisspixel/AgentCiv/issues/430)). `--input FILE` selects another catalog. The command makes no network requests, executes no submitted content, and reads no private history or credentials.
 
 If a dossier leaves the allowlist, use a fresh output directory for the next build. Older output can contain edited article files. The builder reports an unexpected research route before replacing any pages, so the old files remain available for comparison.
 

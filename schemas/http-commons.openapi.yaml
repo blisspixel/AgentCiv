@@ -2681,6 +2681,7 @@ components:
         review_due:
           type: string
           format: date-time
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
         on_missed_review:
           const: record_review_not_held
         never_auto_grant:

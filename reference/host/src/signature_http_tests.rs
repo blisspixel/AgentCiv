@@ -633,9 +633,16 @@ fn nonce_memory_refuses_reuse_until_expiry() {
             .expect("other key")
     );
     assert_eq!(store.signature_nonce_count().expect("count"), 2);
+    // The timestamp window includes its last second, even when TTL equals skew.
+    assert!(
+        !store
+            .consume_signature_nonce("k", "n", 2300, 1600)
+            .expect("last retained second")
+    );
+    assert_eq!(store.signature_nonce_count().expect("count"), 2);
     assert!(
         store
-            .consume_signature_nonce("k", "n", 2300, 1600)
+            .consume_signature_nonce("k", "n", 2300, 1601)
             .expect("expired")
     );
     assert_eq!(store.signature_nonce_count().expect("count"), 1);

@@ -523,6 +523,10 @@ fn urls_split_into_the_canonical_origin_and_the_target_as_sent() {
         "http://[]/",
         "http://[::1]x/",
         "http://[g::1]/",
+        "http://[:::::]/events",
+        "https://example.org:8443:443/events",
+        "http://127.0.0.1:8080:80/events",
+        "http://[::1]:8080:80/events",
     ] {
         assert_eq!(split_url(url), Err(RequestSignError::InvalidUrl), "{url}");
     }
@@ -534,6 +538,8 @@ fn origin_and_target_predicates_match_the_contract() {
     assert!(is_canonical_origin("http://127.0.0.1:8080"));
     assert!(is_canonical_origin("http://[::1]:8080"));
     assert!(!is_canonical_origin("http://[::1]8080"));
+    assert!(!is_canonical_origin("http://[:::::]"));
+    assert!(!is_canonical_origin("https://example.org:8443:443"));
     assert!(!is_canonical_origin("http://example.org:80"));
     assert!(!is_canonical_origin("http://Example.org"));
     assert!(!is_canonical_origin("http://a..b"));

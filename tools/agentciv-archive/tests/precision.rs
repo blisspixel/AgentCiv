@@ -129,3 +129,48 @@ fn shared_exact_field_helper_preserves_lexeme_boundaries_without_validating_a_re
     // Duplicate detection is the caller's prerequisite, not this numeric helper's claim.
     assert!(parse_unique("{\"revision\":1,\"\\u0072evision\":2}").is_err());
 }
+
+#[test]
+fn basis_supersedes_and_system_event_integers_reject_rounded_fractions() {
+    let bad = "9007199254740991.1";
+    let sha = "a".repeat(64);
+    let cases = [
+        // basis.max_sequence on artifact_revision
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:basis\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"artifact.recorded\",\"actor\":\"agent:a\",\"body\":{{\"artifact_revision\":{{\"protocol_version\":\"0.1-draft\",\"type\":\"artifact_revision\",\"id\":\"record:basis\",\"world\":\"civ:precision\",\"from\":\"agent:a\",\"to\":[\"agent:reader\"],\"artifact_id\":\"artifact:one\",\"revision\":1,\"media_type\":\"application/json\",\"basis\":{{\"max_sequence\":{bad}}},\"body\":{{}}}}}}}}"
+        ),
+        // supersedes[0].revision on artifact_revision
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:sup\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"artifact.recorded\",\"actor\":\"agent:a\",\"body\":{{\"artifact_revision\":{{\"protocol_version\":\"0.1-draft\",\"type\":\"artifact_revision\",\"id\":\"record:sup\",\"world\":\"civ:precision\",\"from\":\"agent:a\",\"to\":[\"agent:reader\"],\"artifact_id\":\"artifact:one\",\"revision\":2,\"media_type\":\"application/json\",\"supersedes\":[{{\"from\":\"agent:a\",\"artifact_id\":\"artifact:one\",\"revision\":{bad}}}],\"body\":{{}}}}}}}}"
+        ),
+        // charter.changed version and byte_length
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:ch\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"charter.changed\",\"actor\":\"operator\",\"body\":{{\"version\":{bad},\"sha256\":\"{sha}\",\"media_type\":\"text/plain\",\"byte_length\":10}}}}"
+        ),
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:ch2\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"charter.changed\",\"actor\":\"operator\",\"body\":{{\"version\":1,\"sha256\":\"{sha}\",\"media_type\":\"text/plain\",\"byte_length\":{bad}}}}}"
+        ),
+        // oversight.changed version
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:ov\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"oversight.changed\",\"actor\":\"operator\",\"body\":{{\"version\":{bad},\"sha256\":\"{sha}\",\"byte_length\":10}}}}"
+        ),
+        // autonomy_case.changed byte_length
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:ac\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"autonomy_case.changed\",\"actor\":\"operator\",\"body\":{{\"version\":1,\"sha256\":\"{sha}\",\"byte_length\":{bad}}}}}"
+        ),
+        // ending.noticed version
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:end\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"ending.noticed\",\"actor\":\"operator\",\"body\":{{\"version\":{bad},\"planned_end_at\":\"2026-11-30T00:00:00Z\"}}}}"
+        ),
+        // room_key.changed version
+        format!(
+            "{{\"protocol_version\":\"0.1-draft\",\"type\":\"event\",\"id\":\"event:rk\",\"world\":\"civ:precision\",\"sequence\":1,\"timestamp\":\"2026-09-30T00:00:00Z\",\"kind\":\"room_key.changed\",\"actor\":\"operator\",\"body\":{{\"version\":{bad},\"key_ids\":[\"{sha}\"]}}}}"
+        ),
+    ];
+    for (index, record) in cases.iter().enumerate() {
+        assert!(
+            validate_event(record, "civ:precision").is_err(),
+            "case {index} accepted rounded fraction"
+        );
+    }
+}

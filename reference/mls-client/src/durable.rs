@@ -1393,6 +1393,7 @@ impl Participant {
     pub fn receive(&mut self) -> Result<Received, Failure> {
         let group_id = self.group_id()?;
         let mut events = Vec::new();
+        let mut examined: usize = 0;
         let mut more = false;
         let mut removed = false;
         let mut settlement = self.pending.as_ref().map(|_| Settlement::Kept);
@@ -1400,16 +1401,22 @@ impl Participant {
         let mut added_now: Vec<String> = Vec::new();
         'settle: loop {
             loop {
-                if events.len() >= MAX_EVENTS_PER_RECEIVE {
+                if examined >= MAX_EVENTS_PER_RECEIVE || events.len() >= MAX_EVENTS_PER_RECEIVE {
                     more = true;
                     break 'settle;
                 }
-                let limit = PAGE_LIMIT.min(MAX_EVENTS_PER_RECEIVE - events.len());
+                let budget_left = MAX_EVENTS_PER_RECEIVE - examined.max(events.len());
+                let limit = PAGE_LIMIT.min(budget_left);
                 let page = self.relay.envelopes(&group_id, self.cursor, limit)?;
                 if page.is_empty() {
                     break;
                 }
                 for envelope in page {
+                    if examined >= MAX_EVENTS_PER_RECEIVE || events.len() >= MAX_EVENTS_PER_RECEIVE
+                    {
+                        more = true;
+                        break 'settle;
+                    }
                     if envelope.seq <= self.cursor {
                         return Err(ClientError::Relay {
                             status: None,
@@ -1417,6 +1424,7 @@ impl Participant {
                         }
                         .into());
                     }
+                    examined += 1;
                     self.cursor = envelope.seq;
                     if envelope.kind == "welcome" {
                         continue;
