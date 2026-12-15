@@ -4723,7 +4723,7 @@ class Store:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                connection.execute("DELETE FROM signature_nonces WHERE expires_unix <= ?", (now_unix,))
+                connection.execute("DELETE FROM signature_nonces WHERE expires_unix < ?", (now_unix,))
                 inserted = connection.execute(
                     "INSERT OR IGNORE INTO signature_nonces(key_id, nonce, expires_unix) VALUES (?, ?, ?)",
                     (key_id, nonce, expires_unix),

@@ -2358,6 +2358,10 @@ fn an_oversized_cache_file_is_refused_without_being_read_whole() {
     #[cfg(unix)]
     assert_eq!(
         PeerCache::load(Path::new("/dev/zero")).err(),
+        Some(Error::InputUnavailable)
+    );
+    assert_eq!(
+        PeerCache::read_bounded(std::io::repeat(0)).err(),
         Some(Error::InputLimit)
     );
 }

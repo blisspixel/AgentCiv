@@ -513,7 +513,6 @@ impl PeerCache {
     /// Read a cache file. A file that does not exist yet is no cache: the first run has
     /// nothing to compare against, and the view says so. Any other read failure stops the run.
     pub fn load(path: &Path) -> Result<Option<Self>> {
-        use std::io::Read as _;
         match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
                 return Err(Error::InputUnavailable);
@@ -527,8 +526,12 @@ impl PeerCache {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Error::InputUnavailable),
         };
-        // Read one byte past the limit at most, so a huge file, a device, or a pipe named as
-        // the cache is refused without being held in memory.
+        Self::read_bounded(file)
+    }
+
+    fn read_bounded(file: impl std::io::Read) -> Result<Option<Self>> {
+        use std::io::Read as _;
+        // Enforce the limit even if the file grows after it was opened.
         let mut bytes = Vec::new();
         file.take(MAX_INPUT_BYTES as u64 + 1)
             .read_to_end(&mut bytes)

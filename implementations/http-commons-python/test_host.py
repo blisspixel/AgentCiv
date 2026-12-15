@@ -5418,13 +5418,13 @@ class SecurityAuditRegressionTests(HostDirectoryCase):
             resp_chunk = raw_send(bad_chunk_req)
             self.assertTrue(resp_chunk.startswith(b"HTTP/1.1 400"), resp_chunk)
 
-    def test_signature_nonce_expiry_boundary_matches_rust_inclusive_pruning(self) -> None:
+    def test_signature_nonce_expiry_boundary_matches_rust_inclusive_retention(self) -> None:
         with self.storage() as temporary:
             store = host.Store(config(Path(temporary)))
             self.assertTrue(store.consume_signature_nonce("k1", "n1", 1000, 500))
             self.assertFalse(store.consume_signature_nonce("k1", "n1", 1000, 999))
-            # At exact expires_unix == now_unix, nonce is pruned (matching Rust `<=`).
-            self.assertTrue(store.consume_signature_nonce("k1", "n1", 1600, 1000))
+            self.assertFalse(store.consume_signature_nonce("k1", "n1", 1600, 1000))
+            self.assertTrue(store.consume_signature_nonce("k1", "n1", 1601, 1001))
 
 
 if __name__ == "__main__":
