@@ -236,6 +236,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "webfinger-jrd.schema.json"
                         | "oversight-notice.schema.json"
                         | "autonomy-case.schema.json"
+                        | "grant-credential.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -1287,6 +1288,7 @@ mod tests {
                 "peer-referral-revocation.schema.json" => Some("revocation_version"),
                 "oversight-notice.schema.json" => Some("format"),
                 "autonomy-case.schema.json" => Some("format"),
+                "grant-credential.schema.json" => Some("credential_version"),
                 _ => None,
             } {
                 let mut wrong_version = record.clone();

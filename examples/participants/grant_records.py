@@ -11,12 +11,15 @@ carry fixed codes. Accepted reports and drafts can include synthetic input.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 
 JsonObject = dict[str, object]
+SignatureVerifier = Callable[[bytes, bytes, bytes], bool]
 
 PATH_FORMAT = "agentciv-grant-path/0.1-example"
 PATH_EVIDENCE_FORMAT = "agentciv-grant-path-evidence/0.1-example"
@@ -25,6 +28,20 @@ CHAIN_FORMAT = "agentciv-grant-chain/0.1-example"
 LEDGER_FORMAT = "agentciv-grant-ledger/0.1-example"
 REVOCATIONS_FORMAT = "agentciv-grant-revocations/0.1-example"
 STATE_FORMAT = "agentciv-grant-state/0.1-example"
+SIGNED_CREDENTIAL_VERSION = "agentciv-grant-credential/0.1-draft"
+SIGNED_PREIMAGE_VERSION = "agentciv-grant-v1"
+SIGNED_CHAIN_VERSION = "agentciv-grant-chain/0.1-draft"
+SIGNED_LEDGER_VERSION = "agentciv-grant-ledger/0.1-draft"
+SIGNED_REVOCATIONS_VERSION = "agentciv-grant-revocations/0.1-draft"
+SIGNED_ALG_SIZES: dict[str, tuple[int, int]] = {
+    "ed25519": (32, 64),
+    "ml-dsa-65": (1952, 3309),
+    "ed25519+ml-dsa-65": (1984, 3373),
+}
+_COMPOSITE_PREFIX = b"CompositeAlgorithmSignatures2025"
+_COMPOSITE_LABEL = b"COMPSIG-MLDSA65-Ed25519-SHA512"
+_MLDSA65_PUBKEY_BYTES = 1952
+_MLDSA65_SIG_BYTES = 3309
 
 MAX_DEPTH = 8
 MAX_NODES = 4096
@@ -87,7 +104,7 @@ class GrantRecordError(ValueError):
 # --- strict input helpers -------------------------------------------------
 
 
-def _bounded(*values: object) -> None:
+def _bounded(*values: object, max_text: int = MAX_TEXT) -> None:
     """Refuse oversize, over-deep or non-JSON input before anything reads it.
 
     Iterative, so a deeply nested value cannot exhaust the interpreter stack.
@@ -107,7 +124,7 @@ def _bounded(*values: object) -> None:
                 raise GrantRecordError("invalid_number")
             continue
         if isinstance(value, str) and type(value) is str:
-            if len(value) > MAX_TEXT:
+            if len(value) > max_text:
                 raise GrantRecordError("input_too_large")
             if not all(32 <= ord(char) < 127 for char in value):
                 raise GrantRecordError("invalid_text")
@@ -1072,3 +1089,517 @@ def check_grant_events(
             "automatic_actions": "none",
             "stops": "not_examined_never_gated",
         }
+
+
+# --- signed narrowing-only grant credential (#355, agentciv-grant-v1) -----
+
+_SIGNED_GRANT_KEYS = frozenset({
+    "credential_version",
+    "grant_id",
+    "parent",
+    "grantor",
+    "grantee",
+    "grantee_key",
+    "seat",
+    "accountable_human",
+    "semantics",
+    "scope",
+    "caveats",
+    "redelegate_depth",
+    "revocation",
+    "evidence",
+    "alg",
+    "grantor_key_id",
+    "grantor_pubkey_b64",
+    "signature_b64",
+})
+
+
+def _hex64(value: object) -> str:
+    text = _text(value, 64)
+    if len(text) != 64 or any(char not in "0123456789abcdef" for char in text):
+        raise GrantRecordError("invalid_hash")
+    return text
+
+
+def _decode_b64_canonical(value: object, maximum: int = 8192) -> bytes:
+    text = _text(value, maximum)
+    try:
+        raw = base64.b64decode(text.encode("ascii"), validate=True)
+    except (ValueError, UnicodeEncodeError):
+        raise GrantRecordError("invalid_base64") from None
+    if base64.b64encode(raw).decode("ascii") != text:
+        raise GrantRecordError("non_canonical_base64")
+    return raw
+
+
+def compute_grant_key_id(alg: str, pubkey: bytes) -> str:
+    return hashlib.sha256(alg.encode("ascii") + b":" + pubkey).hexdigest()
+
+
+def build_grant_preimage(
+    credential_version: str,
+    parent: str | None,
+    grantor: str,
+    alg: str,
+    grantor_key_id: str,
+    grantee: str,
+    grantee_key_alg: str,
+    grantee_key_id: str,
+    seat: tuple[str, str, str, str],
+    semantics: str,
+    redelegate_depth: int,
+    revocation_log: str,
+    revocation_rid: str,
+    evidence: str,
+    accountable_human: list[str],
+    commands: list[str],
+    nbf: int,
+    exp: int,
+    world: str,
+    max_body_bytes: int | None,
+    conserved: dict[str, int],
+) -> str:
+    """Build the canonical `agentciv-grant-v1` ASCII preimage."""
+    humans = sorted(accountable_human)
+    cmds = sorted(commands)
+    lines: list[str] = [
+        SIGNED_PREIMAGE_VERSION,
+        credential_version,
+        "none" if parent is None else parent,
+        grantor,
+        alg,
+        grantor_key_id,
+        grantee,
+        grantee_key_alg,
+        grantee_key_id,
+        *seat,
+        semantics,
+        str(redelegate_depth),
+        revocation_log,
+        revocation_rid,
+        evidence,
+        str(len(humans)),
+        *humans,
+        str(len(cmds)),
+        *cmds,
+        str(nbf),
+        str(exp),
+        world,
+        "none" if max_body_bytes is None else str(max_body_bytes),
+        str(len(conserved)),
+        *(f"{name}={conserved[name]}:local" for name in sorted(conserved)),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def signed_grant_id(preimage: str) -> str:
+    return "sha256:" + hashlib.sha256(preimage.encode("ascii")).hexdigest()
+
+
+def default_grant_verifiers() -> dict[str, SignatureVerifier]:
+    """Load available Ed25519, ML-DSA-65, and RFC 10073 composite verifiers from optional `cryptography`."""
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+    except ImportError:
+        return {}
+    failures = (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError)
+
+    def check_ed25519(pubkey: bytes, signature: bytes, message: bytes) -> bool:
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(pubkey).verify(signature, message)
+        except failures:
+            return False
+        return True
+
+    verifiers: dict[str, SignatureVerifier] = {"ed25519": check_ed25519}
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+    except ImportError:
+        return verifiers
+
+    def check_ml_dsa_65(pubkey: bytes, signature: bytes, message: bytes) -> bool:
+        try:
+            mldsa.MLDSA65PublicKey.from_public_bytes(pubkey).verify(signature, message)
+        except failures:
+            return False
+        return True
+
+    def check_hybrid(pubkey: bytes, signature: bytes, message: bytes) -> bool:
+        if len(pubkey) != SIGNED_ALG_SIZES["ed25519+ml-dsa-65"][0]:
+            return False
+        if len(signature) != SIGNED_ALG_SIZES["ed25519+ml-dsa-65"][1]:
+            return False
+        rep = _COMPOSITE_PREFIX + _COMPOSITE_LABEL + b"\x00" + hashlib.sha512(message).digest()
+        try:
+            mldsa.MLDSA65PublicKey.from_public_bytes(pubkey[:_MLDSA65_PUBKEY_BYTES]).verify(
+                signature[:_MLDSA65_SIG_BYTES], rep, _COMPOSITE_LABEL
+            )
+            ed25519.Ed25519PublicKey.from_public_bytes(pubkey[_MLDSA65_PUBKEY_BYTES:]).verify(
+                signature[_MLDSA65_SIG_BYTES:], rep
+            )
+        except failures:
+            return False
+        return True
+
+    verifiers["ml-dsa-65"] = check_ml_dsa_65
+    verifiers["ed25519+ml-dsa-65"] = check_hybrid
+    return verifiers
+
+
+@dataclass(frozen=True)
+class _SignedGrant:
+    grant_id: str
+    parent: str | None
+    grantor: str
+    grantee: str
+    alg: str
+    grantor_key_id: str
+    grantor_pubkey_b64: str
+    grantee_key_alg: str
+    grantee_key_id: str
+    grantee_pubkey_b64: str
+    seat: tuple[str, str, str, str]
+    humans: frozenset[str]
+    commands: frozenset[str]
+    nbf: int
+    exp: int
+    world: str
+    max_body_bytes: int | None
+    conserved: dict[str, int]
+    redelegate_depth: int
+    log: str
+    rid: str
+
+
+def _parse_and_verify_signed_grant(
+    value: object,
+    verifiers: dict[str, SignatureVerifier],
+    index: int,
+) -> _SignedGrant:
+    try:
+        record = _obj(value, _SIGNED_GRANT_KEYS)
+        _format(record["credential_version"], SIGNED_CREDENTIAL_VERSION)
+        alg = _text(record["alg"], 64)
+        if alg not in SIGNED_ALG_SIZES:
+            raise GrantRecordError("grant_unknown_algorithm")
+        grantor_key_id = _hex64(record["grantor_key_id"])
+        grantor_pubkey_b64 = _text(record["grantor_pubkey_b64"], 4096)
+        grantor_pubkey = _decode_b64_canonical(grantor_pubkey_b64, 4096)
+        if len(grantor_pubkey) != SIGNED_ALG_SIZES[alg][0]:
+            raise GrantRecordError("invalid_pubkey_length")
+        if compute_grant_key_id(alg, grantor_pubkey) != grantor_key_id:
+            raise GrantRecordError("key_id_mismatch")
+
+        gkey = _obj(record["grantee_key"], frozenset({"alg", "key_id", "pubkey_b64"}))
+        g_alg = _text(gkey["alg"], 64)
+        if g_alg not in SIGNED_ALG_SIZES:
+            raise GrantRecordError("grant_unknown_algorithm")
+        g_key_id = _hex64(gkey["key_id"])
+        g_pubkey_b64 = _text(gkey["pubkey_b64"], 4096)
+        g_pubkey = _decode_b64_canonical(g_pubkey_b64, 4096)
+        if len(g_pubkey) != SIGNED_ALG_SIZES[g_alg][0]:
+            raise GrantRecordError("invalid_pubkey_length")
+        if compute_grant_key_id(g_alg, g_pubkey) != g_key_id:
+            raise GrantRecordError("key_id_mismatch")
+
+        sig = _decode_b64_canonical(record["signature_b64"], 8192)
+        if len(sig) != SIGNED_ALG_SIZES[alg][1]:
+            raise GrantRecordError("invalid_signature_length")
+
+        identifier = _sha(record["grant_id"])
+        parent = None if record["parent"] is None else _sha(record["parent"])
+        grantor = _principal(record["grantor"])
+        grantee = _principal(record["grantee"])
+        seat = _seat(record["seat"])
+        semantics = _text(record["semantics"], 64)
+        if semantics == "impersonation":
+            raise GrantRecordError("impersonation_not_permitted")
+        if semantics != "delegation":
+            raise GrantRecordError("invalid_value")
+        humans = _unique([
+            _human(raw, "accountable_human_not_human", "I4")
+            for raw in _rows(record["accountable_human"], MAX_HUMANS, 1)
+        ])
+        scope = _obj(record["scope"], frozenset({"commands"}))
+        commands = _unique([_text(raw) for raw in _rows(scope["commands"], MAX_COMMANDS, 1)])
+        if any(not cmd.startswith("/") or "*" in cmd for cmd in commands):
+            raise GrantRecordError("invalid_value")
+
+        caveats = _obj(record["caveats"], frozenset({"pure", "conserved"}))
+        if not isinstance(caveats["pure"], dict) or not isinstance(caveats["conserved"], dict):
+            raise GrantRecordError("invalid_shape")
+        if set(caveats["pure"]) & CONSERVED_CAVEATS:
+            raise GrantRecordError("conserved_caveat_declared_pure", "I6")
+        if not set(caveats["pure"]) <= PURE_CAVEATS or not set(caveats["conserved"]) <= CONSERVED_CAVEATS:
+            raise GrantRecordError("unknown_caveat")
+        pure = _obj(caveats["pure"], frozenset({"nbf", "exp", "world"}), frozenset({"max_body_bytes"}))
+        nbf = _time(pure["nbf"])
+        exp = _time(pure["exp"])
+        if nbf >= exp:
+            raise GrantRecordError("invalid_window")
+        world = _principal(pure["world"])
+        max_body = _whole(pure["max_body_bytes"], 1, MAX_COUNT) if "max_body_bytes" in pure else None
+        conserved: dict[str, int] = {}
+        for name, raw in _obj(caveats["conserved"], frozenset(), CONSERVED_CAVEATS).items():
+            allowance = _obj(raw, frozenset({"max", "ledger"}))
+            if _text(allowance["ledger"], 64) != "local":
+                raise GrantRecordError("conserved_ledger_not_local", "I6")
+            conserved[name] = _whole(allowance["max"], 0, MAX_COUNT)
+
+        depth = _whole(record["redelegate_depth"], 0, MAX_CHAIN)
+        revocation = _obj(record["revocation"], frozenset({"log", "rid"}))
+        log = _text(revocation["log"], 128)
+        rid = _sha(revocation["rid"])
+        evidence = _sha(record["evidence"])
+
+        preimage = build_grant_preimage(
+            SIGNED_CREDENTIAL_VERSION,
+            parent,
+            grantor,
+            alg,
+            grantor_key_id,
+            grantee,
+            g_alg,
+            g_key_id,
+            seat,
+            semantics,
+            depth,
+            log,
+            rid,
+            evidence,
+            humans,
+            commands,
+            nbf,
+            exp,
+            world,
+            max_body,
+            conserved,
+        )
+        if signed_grant_id(preimage) != identifier:
+            raise GrantRecordError("grant_id_mismatch")
+        if grantor == grantee or grantor_key_id == g_key_id:
+            raise GrantRecordError("self_issued", "I5")
+        if seat[2] != grantee:
+            raise GrantRecordError("seat_grantee_mismatch")
+        if seat[1] != world:
+            raise GrantRecordError("world_caveat_mismatch")
+
+        check_sig = verifiers.get(alg)
+        if check_sig is None:
+            raise GrantRecordError("unsupported_algorithm")
+        if not check_sig(grantor_pubkey, sig, preimage.encode("ascii")):
+            raise GrantRecordError("cryptographic_verification_failed")
+        return _SignedGrant(
+            identifier, parent, grantor, grantee, alg, grantor_key_id, grantor_pubkey_b64,
+            g_alg, g_key_id, g_pubkey_b64, seat, frozenset(humans), frozenset(commands),
+            nbf, exp, world, max_body, conserved, depth, log, rid,
+        )
+    except GrantRecordError as error:
+        raise GrantRecordError(error.code, error.invariant, index) from None
+
+
+def _parse_signed_ledger(value: object) -> _Ledger:
+    record = _obj(value, frozenset({"format", "operator_key_ids", "reservations", "used"}))
+    _format(record["format"], SIGNED_LEDGER_VERSION)
+    keys = _unique([_hex64(raw) for raw in _rows(record["operator_key_ids"], 16, 1)])
+    reservations: dict[tuple[str, str], tuple[str, int]] = {}
+    for raw in _rows(record["reservations"], MAX_ROWS):
+        row = _obj(raw, frozenset({"parent", "child", "caveat", "amount"}))
+        parent_id, child_id = _sha(row["parent"]), _sha(row["child"])
+        if parent_id == child_id:
+            raise GrantRecordError("ledger_invalid")
+        slot = (child_id, _choice(row["caveat"], CONSERVED_CAVEATS))
+        if slot in reservations:
+            raise GrantRecordError("ledger_invalid")
+        reservations[slot] = (parent_id, _whole(row["amount"], 0, MAX_COUNT))
+    used: dict[tuple[str, str], int] = {}
+    for raw in _rows(record["used"], MAX_ROWS):
+        row = _obj(raw, frozenset({"grant", "caveat", "amount"}))
+        slot = (_sha(row["grant"]), _choice(row["caveat"], CONSERVED_CAVEATS))
+        if slot in used:
+            raise GrantRecordError("ledger_invalid")
+        used[slot] = _whole(row["amount"], 0, MAX_COUNT)
+    return _Ledger(frozenset(keys), reservations, used)
+
+
+def _parse_signed_revocations(value: object) -> tuple[str, dict[str, tuple[int, str]]]:
+    record = _obj(value, frozenset({"format", "log", "entries"}))
+    _format(record["format"], SIGNED_REVOCATIONS_VERSION)
+    entries: dict[str, tuple[int, str]] = {}
+    for raw in _rows(record["entries"], MAX_ROWS):
+        row = _obj(raw, frozenset({"rid", "revoked_at", "reason_code"}))
+        rid = _sha(row["rid"])
+        if rid in entries:
+            raise GrantRecordError("revocation_log_invalid")
+        entries[rid] = (_time(row["revoked_at"]), _choice(row["reason_code"], REASON_CODES))
+    return _text(record["log"], 128), entries
+
+
+def _check_signed_link(parent: _SignedGrant, child: _SignedGrant, ledger: _Ledger, index: int) -> None:
+    if child.parent != parent.grant_id:
+        raise GrantRecordError("chain_broken", None, index)
+    if child.grantor != parent.grantee:
+        raise GrantRecordError("grantor_is_not_parent_holder", "I5", index)
+    if (
+        child.alg != parent.grantee_key_alg
+        or child.grantor_key_id != parent.grantee_key_id
+        or child.grantor_pubkey_b64 != parent.grantee_pubkey_b64
+    ):
+        raise GrantRecordError("grantor_key_mismatch", "I5", index)
+    if child.redelegate_depth >= parent.redelegate_depth:
+        raise GrantRecordError("redelegation_depth_exceeded", None, index)
+    if not child.commands <= parent.commands:
+        raise GrantRecordError("scope_widened", "I1", index)
+    if child.nbf < parent.nbf or child.exp > parent.exp:
+        raise GrantRecordError("time_window_widened", "I2", index)
+    if child.world != parent.world:
+        raise GrantRecordError("pure_caveat_changed", "I3", index)
+    if parent.max_body_bytes is not None:
+        if child.max_body_bytes is None:
+            raise GrantRecordError("pure_caveat_dropped", "I3", index)
+        if child.max_body_bytes > parent.max_body_bytes:
+            raise GrantRecordError("pure_caveat_loosened", "I3", index)
+    if not parent.humans <= child.humans:
+        raise GrantRecordError("accountable_human_dropped", "I4", index)
+    if (child.seat[0], child.seat[1], child.seat[3]) != (parent.seat[0], parent.seat[1], parent.seat[3]):
+        raise GrantRecordError("seat_outside_parent", None, index)
+    for name in parent.conserved:
+        if name not in child.conserved:
+            raise GrantRecordError("conserved_caveat_dropped", "I6", index)
+        reservation = ledger.reservations.get((child.grant_id, name))
+        if reservation is None or reservation[0] != parent.grant_id:
+            raise GrantRecordError("conserved_reservation_missing", "I6", index)
+        if reservation[1] != child.conserved[name]:
+            raise GrantRecordError("conserved_reservation_mismatch", "I6", index)
+
+
+def _signed_remaining(grant: _SignedGrant, ledger: _Ledger, index: int) -> dict[str, int]:
+    remaining: dict[str, int] = {}
+    for name, allowance in grant.conserved.items():
+        drawn = ledger.used.get((grant.grant_id, name), 0)
+        for (_, caveat), (parent, amount) in ledger.reservations.items():
+            if caveat == name and parent == grant.grant_id:
+                drawn += amount
+        if drawn > allowance:
+            raise GrantRecordError("conserved_allowance_exceeded", "I6", index)
+        remaining[name] = allowance - drawn
+    return remaining
+
+
+def _refused_signed_chain(error: GrantRecordError) -> JsonObject:
+    return {
+        "outcome": "refused",
+        "code": error.code,
+        "invariant": error.invariant,
+        "index": error.index,
+        "authority": "none_created",
+        "outside_systems": "not_granted",
+    }
+
+
+def _verify_signed_chain(
+    chain: object,
+    ledger: object,
+    revocations: object,
+    now: object,
+    verifiers: dict[str, SignatureVerifier],
+) -> JsonObject:
+    _bounded(chain, ledger, revocations, now, max_text=8192)
+    moment = _time(now)
+    presented = _obj(chain, frozenset({"format", "grants", "dispatch"}))
+    _format(presented["format"], SIGNED_CHAIN_VERSION)
+    if not isinstance(presented["grants"], list):
+        raise GrantRecordError("invalid_shape")
+    if not presented["grants"]:
+        raise GrantRecordError("chain_empty")
+    if len(presented["grants"]) > MAX_CHAIN:
+        raise GrantRecordError("chain_too_long")
+    dispatch = _obj(presented["dispatch"], frozenset({"seat", "continuity"}))
+    dispatch_seat = _seat(dispatch["seat"])
+    continuity = _choice(dispatch["continuity"], CONTINUITY)
+    grants = [
+        _parse_and_verify_signed_grant(raw, verifiers, index)
+        for index, raw in enumerate(presented["grants"])
+    ]
+    host = _parse_signed_ledger(ledger)
+    log, entries = _parse_signed_revocations(revocations)
+
+    root, leaf = grants[0], grants[-1]
+    if root.parent is not None:
+        raise GrantRecordError("root_has_parent", None, 0)
+    if root.grantor_key_id not in host.operator_keys:
+        raise GrantRecordError("root_grantor_not_operator_key", "I5", 0)
+    for index in range(1, len(grants)):
+        _check_signed_link(grants[index - 1], grants[index], host, index)
+    remaining: dict[str, int] = {}
+    for index, grant in enumerate(grants):
+        remaining = _signed_remaining(grant, host, index)
+
+    if dispatch_seat != leaf.seat:
+        raise GrantRecordError("seat_mismatch")
+    if continuity != "original":
+        raise GrantRecordError("continuity_not_original")
+    for index, grant in enumerate(grants):
+        if grant.log != log:
+            raise GrantRecordError("revocation_log_unavailable", None, index)
+        entry = entries.get(grant.rid)
+        if entry is not None and entry[0] <= moment:
+            error = GrantRecordError("grant_revoked" if grant is leaf else "ancestor_revoked", None, index)
+            raise _Revoked(error, entry[1])
+    for index, grant in enumerate(grants):
+        if moment < grant.nbf:
+            raise GrantRecordError("not_yet_valid", None, index)
+        if moment >= grant.exp:
+            raise GrantRecordError("expired", None, index)
+
+    commands: list[object] = list(sorted(leaf.commands))
+    humans: list[object] = list(sorted(leaf.humans))
+    added_humans: list[object] = list(sorted(leaf.humans - root.humans))
+    seat: list[object] = list(leaf.seat)
+    left: JsonObject = dict(sorted(remaining.items()))
+    return {
+        "outcome": "accepted",
+        "code": "ok",
+        "leaf": leaf.grant_id,
+        "links": len(grants),
+        "grantee": leaf.grantee,
+        "grantee_key_id": leaf.grantee_key_id,
+        "seat": seat,
+        "commands": commands,
+        "window": {"nbf": leaf.nbf, "exp": leaf.exp},
+        "accountable_human": humans,
+        "added_unverified_humans": added_humans,
+        "remaining": left,
+        "reservation": "not_made_by_this_check",
+        "signatures": "cryptographically_verified",
+        "authority": "none_created",
+        "outside_systems": "not_granted",
+    }
+
+
+def verify_signed_chain(
+    chain: object,
+    ledger: object,
+    revocations: object,
+    now: object,
+    verifiers: dict[str, SignatureVerifier] | None = None,
+) -> JsonObject:
+    """Cryptographically verify a root-first `agentciv-grant-credential/0.1-draft` chain.
+
+    Checks `agentciv-grant-v1` signatures, grantor-to-grantee key chaining, invariants I1 to I6,
+    local conserved-caveat reservations, host-supplied seat continuity, and forward-only
+    revocation. Uses `default_grant_verifiers()` when `verifiers` is omitted.
+    """
+    active = default_grant_verifiers() if verifiers is None else verifiers
+    try:
+        return _verify_signed_chain(chain, ledger, revocations, now, active)
+    except _Revoked as revoked:
+        result = _refused_signed_chain(revoked.error)
+        result["effective"] = "future_only"
+        result["in_flight"] = "not_cancelled"
+        result["reason_code"] = revoked.reason_code
+        return result
+    except GrantRecordError as error:
+        return _refused_signed_chain(error)
