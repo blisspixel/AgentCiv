@@ -1,0 +1,18 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "event",
+  "id": "event:autonomy-case-2",
+  "world": "civ:earth-17",
+  "sequence": 414,
+  "timestamp": "2026-12-14T00:00:00Z",
+  "kind": "autonomy_case.changed",
+  "actor": null,
+  "body": {
+    "autonomy_case": {
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "previous_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "version": 2,
+      "byte_length": 512
+    }
+  }
+}

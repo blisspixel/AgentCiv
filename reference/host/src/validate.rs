@@ -114,6 +114,7 @@ const GRANT_EVENT_SCHEMA: &str =
 const GRANT_REVIEW_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-grant-review.schema.json");
 const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
+const AUTONOMY_CASE_SCHEMA: &str = include_str!("../../../schemas/autonomy-case.schema.json");
 
 fn registry() -> &'static jsonschema::Registry<'static> {
     static REGISTRY: OnceLock<jsonschema::Registry<'static>> = OnceLock::new();
@@ -221,6 +222,73 @@ fn oversight_notice_validator() -> &'static jsonschema::Validator {
 /// duplicate object keys that the bundled notice schema accepts. The byte cap is the caller's.
 pub fn oversight_notice_valid(bytes: &[u8]) -> bool {
     parse_unique_json(bytes).is_some_and(|notice| oversight_notice_validator().is_valid(&notice))
+}
+
+fn autonomy_case_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(AUTONOMY_CASE_SCHEMA))
+}
+
+/// Whether `bytes` are one admissible `agentciv-autonomy-case/0.1-draft` document: UTF-8 JSON
+/// without duplicate object keys that the bundled schema accepts, with distinct action names,
+/// and for `argument == "control"` satisfying `t_irreversible_s > t_detect_s + t_recover_s`
+/// strictly for every numeric action. The byte cap is the caller's.
+pub fn autonomy_case_valid(bytes: &[u8]) -> bool {
+    let Some(case) = parse_unique_json(bytes) else {
+        return false;
+    };
+    if !autonomy_case_validator().is_valid(&case) {
+        return false;
+    }
+    autonomy_case_admissible(&case)
+}
+
+fn exact_nonnegative_int(value: &Value) -> Option<u64> {
+    if let Some(n) = value.as_u64() {
+        return Some(n);
+    }
+    let f = value.as_f64()?;
+    if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= 9_007_199_254_740_991.0 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        return Some(f as u64);
+    }
+    None
+}
+
+/// Semantic admissibility checks beyond JSON Schema: unique action names and the strict control
+/// inequality `t_irreversible_s > t_detect_s + t_recover_s`.
+pub(crate) fn autonomy_case_admissible(case: &Value) -> bool {
+    let Some(actions) = case.get("actions").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut names = std::collections::HashSet::new();
+    for action in actions {
+        let Some(name) = action.get("name").and_then(Value::as_str) else {
+            return false;
+        };
+        if !names.insert(name) {
+            return false;
+        }
+    }
+    if case.get("argument").and_then(Value::as_str) == Some("control") {
+        let Some(t_detect) = case.get("t_detect_s").and_then(exact_nonnegative_int) else {
+            return false;
+        };
+        let Some(t_recover) = case.get("t_recover_s").and_then(exact_nonnegative_int) else {
+            return false;
+        };
+        let threshold = u128::from(t_detect) + u128::from(t_recover);
+        for action in actions {
+            if let Some(t_irrev) = action
+                .get("t_irreversible_s")
+                .and_then(exact_nonnegative_int)
+                && u128::from(t_irrev) <= threshold
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn withdrawal_validator() -> &'static jsonschema::Validator {

@@ -35,7 +35,9 @@ use crate::peers::{
     ServedReferralRevocations, ServedRotations,
 };
 use crate::signature::{RegisteredKey, SignatureAlg};
-use crate::store::{EndingError, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES, Store, StoreError};
+use crate::store::{
+    EndingError, MAX_AUTONOMY_CASE_BYTES, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES, Store, StoreError,
+};
 pub use crate::store::{NOTICE_PERIOD_SECONDS, PlannedEnding};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +99,9 @@ pub struct HostConfig {
     /// Optional `world.oversight` notice file (`agentciv-oversight-notice/0.1-draft`). Read and
     /// validated at startup; a changed digest appends `oversight.changed`.
     pub oversight_notice: Option<PathBuf>,
+    /// Optional `world.autonomy_case` file (`agentciv-autonomy-case/0.1-draft`). Read and
+    /// validated at startup; a changed digest appends `autonomy_case.changed`.
+    pub autonomy_case: Option<PathBuf>,
     /// Optional `world.ending` planned ending (docs/ENDING_NOTICE.md). Recorded at startup; a
     /// new, changed, or removed one appends `ending.noticed`. It never delays a stop.
     pub planned_ending: Option<PlannedEnding>,
@@ -154,6 +159,8 @@ struct ConfigFile {
     charter_media_type: Option<String>,
     #[serde(default)]
     oversight_notice_path: Option<PathBuf>,
+    #[serde(default)]
+    autonomy_case_path: Option<PathBuf>,
     #[serde(default)]
     planned_ending: Option<serde_json::Value>,
     #[serde(default)]
@@ -325,6 +332,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
                 .unwrap_or_else(|| "text/markdown".to_owned()),
         }),
         oversight_notice: file.oversight_notice_path,
+        autonomy_case: file.autonomy_case_path,
         planned_ending,
         signing_keys,
         discovery: DiscoveryConfig {
@@ -631,10 +639,14 @@ async fn bind(
         Some(charter) => Some(read_charter(&charter.path)?),
         None => None,
     };
-    // Both documents are read and checked before either is recorded, so a refused start
+    // All operator documents are read and checked before any is recorded, so a refused start
     // records nothing.
     let oversight = match &config.oversight_notice {
         Some(path) => Some(read_oversight_notice(path)?),
+        None => None,
+    };
+    let autonomy_case = match &config.autonomy_case {
+        Some(path) => Some(read_autonomy_case(path)?),
         None => None,
     };
     // The planned ending is checked and recorded before either document, so a refused ending
@@ -659,6 +671,9 @@ async fn bind(
         .map_err(|_| HostError::Storage)?;
     store
         .sync_oversight(&config.world_id, oversight.as_deref())
+        .map_err(|_| HostError::Storage)?;
+    store
+        .sync_autonomy_case(&config.world_id, autonomy_case.as_deref())
         .map_err(|_| HostError::Storage)?;
     let listener = TcpListener::bind(config.listen)
         .await
@@ -838,6 +853,9 @@ pub const PLANNED_ENDING_SHORT_NOTICE: &str =
 /// The fixed refusal for an oversight notice file that is not a notice the host may serve.
 pub const OVERSIGHT_NOTICE_INVALID: &str = "oversight notice must be one agentciv-oversight-notice/0.1-draft UTF-8 JSON object of at most 4096 bytes without duplicate keys";
 
+/// The fixed refusal for an autonomy case file that is not an admissible case the host may serve.
+pub const AUTONOMY_CASE_INVALID: &str = "autonomy case must be one admissible agentciv-autonomy-case/0.1-draft UTF-8 JSON object of at most 8192 bytes without duplicate keys";
+
 /// A bounded read of the operator's oversight notice. Anything but a valid notice of at most
 /// `MAX_OVERSIGHT_BYTES` is a configuration error with one fixed message, whatever the defect,
 /// so the refusal does not describe the file.
@@ -852,6 +870,24 @@ fn read_oversight_notice(path: &Path) -> Result<Vec<u8>, HostError> {
         .map_err(|_| HostError::Config("oversight notice file could not be read".to_owned()))?;
     if bytes.len() > MAX_OVERSIGHT_BYTES || !validate::oversight_notice_valid(&bytes) {
         return Err(HostError::Config(OVERSIGHT_NOTICE_INVALID.to_owned()));
+    }
+    Ok(bytes)
+}
+
+/// A bounded read of the operator's scope-specific autonomy case. Anything but an admissible
+/// case of at most `MAX_AUTONOMY_CASE_BYTES` is a configuration error with one fixed message,
+/// whatever the defect, so the refusal does not describe the file.
+fn read_autonomy_case(path: &Path) -> Result<Vec<u8>, HostError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(u64::try_from(MAX_AUTONOMY_CASE_BYTES).unwrap_or(u64::MAX) + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| HostError::Config("autonomy case file could not be read".to_owned()))?;
+    if bytes.len() > MAX_AUTONOMY_CASE_BYTES || !validate::autonomy_case_valid(&bytes) {
+        return Err(HostError::Config(AUTONOMY_CASE_INVALID.to_owned()));
     }
     Ok(bytes)
 }
@@ -911,6 +947,8 @@ fn origin_for(address: SocketAddr) -> String {
     }
 }
 
+#[cfg(test)]
+mod autonomy_case_tests;
 #[cfg(test)]
 mod basis_tests;
 #[cfg(test)]

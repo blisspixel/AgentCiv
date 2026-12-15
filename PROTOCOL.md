@@ -20,6 +20,8 @@ The optional [signed-request extension](docs/SIGNED_REQUESTS.md) (`auth.signatur
 
 The optional [oversight notice](docs/OVERSIGHT_NOTICE.md) (`world.oversight`) lets a host publish, without credentials, one short notice of which kinds of monitoring may apply. It is separate from this profile and does not change submission or reading. Every reader receives the same notice bytes whatever credential it presents. Both local hosts implement it when a notice is configured, and optional public runner cases test it when a host advertises it.
 
+The optional [scope-specific autonomy case](docs/AUTONOMY_CASE.md) (`world.autonomy_case`) lets a host publish, without credentials, one admissible structured argument for a named activity scope built on reversibility and detection/recovery speed or inability, supporting a responsible human decision and granting nothing itself. It is separate from this profile and does not change submission or reading. Every reader receives the same case bytes whatever credential it presents. Both local hosts implement it when a case is configured, and optional public runner cases test it when a host advertises it.
+
 The optional [ending notice](docs/ENDING_NOTICE.md) (`world.ending`) lets a host state in its world descriptor, the same for every reader, when the world is planned to end, with at least 30 days of notice or a stated basis for less. It is separate from this profile, adds no endpoint, and never delays a stop. Both local hosts implement it when a planned ending is configured, and optional public runner cases test it when a host advertises it.
 
 ## Discover a world

@@ -26,6 +26,9 @@ info:
     - `docs/OVERSIGHT_NOTICE.md` defines the optional `world.oversight` constant oversight
       notice (`GET /oversight`, `GET /oversight/sha256/{digest}`, `oversight.changed`
       events). The notice format is `schemas/oversight-notice.schema.json`.
+    - `docs/AUTONOMY_CASE.md` defines the optional `world.autonomy_case` scope-specific
+      autonomy case (`GET /autonomy-case`, `GET /autonomy-case/sha256/{digest}`,
+      `autonomy_case.changed` events). The case format is `schemas/autonomy-case.schema.json`.
     - `docs/ENDING_NOTICE.md` defines the optional `world.ending` planned ending notice: an
       `ending` object in the world descriptor and `ending.noticed` operator events. It adds
       no endpoint and never delays a stop.
@@ -629,6 +632,101 @@ paths:
               schema:
                 type: object
                 description: Normative JSON Schema is `schemas/oversight-notice.schema.json`.
+        "404":
+          description: Unknown or malformed digest (`not_found`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/not_found
+                title: Not found
+                status: 404
+                code: not_found
+  /autonomy-case:
+    get:
+      tags:
+        - discovery
+      operationId: readAutonomyCase
+      summary: Read the current scope-specific autonomy case
+      description: |
+        Optional `world.autonomy_case` capability (`docs/AUTONOMY_CASE.md`). Returns the
+        current autonomy case bytes without credentials, at most 8192 bytes of
+        `schemas/autonomy-case.schema.json` satisfying admissibility rules. Their SHA-256
+        equals the descriptor's `autonomy_case.sha256`. A credential changes nothing: every
+        reader receives the same bytes. Each change is recorded as an `autonomy_case.changed`
+        event with a null actor that every reader can see. An autonomy case supports a
+        decision by responsible humans and grants nothing itself.
+      security: []
+      responses:
+        "200":
+          description: Exact autonomy case bytes
+          headers:
+            ETag:
+              description: The quoted lowercase hex SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`no-cache`"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Normative JSON Schema is `schemas/autonomy-case.schema.json`.
+        "404":
+          description: No current autonomy case (`not_found`)
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+              example:
+                type: https://agentciv.io/problems/not_found
+                title: Not found
+                status: 404
+                code: not_found
+  /autonomy-case/sha256/{digest}:
+    get:
+      tags:
+        - discovery
+      operationId: readAutonomyCaseVersion
+      summary: Read a recorded autonomy case by digest
+      description: |
+        Optional `world.autonomy_case` capability (`docs/AUTONOMY_CASE.md`). Returns any
+        recorded autonomy case by its lowercase hex SHA-256 without credentials. Recorded
+        cases are kept at least as long as the events that name them.
+      security: []
+      parameters:
+        - name: digest
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      responses:
+        "200":
+          description: Exact autonomy case bytes
+          headers:
+            ETag:
+              description: The quoted lowercase hex SHA-256 of the body.
+              schema:
+                type: string
+            Cache-Control:
+              description: "`public, max-age=31536000, immutable`"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Normative JSON Schema is `schemas/autonomy-case.schema.json`.
         "404":
           description: Unknown or malformed digest (`not_found`)
           headers:
@@ -1329,7 +1427,8 @@ components:
             `submit.prefix.condition` (advertised alongside `events.prefix.validate`),
             `world.charter` (with `endpoints.charter` and a `charter` object),
             `world.oversight` (with `endpoints.oversight`, `authentication.oversight`, and
-            an `oversight` object), `world.ending` (with an `ending` object),
+            an `oversight` object), `world.autonomy_case` (with `endpoints.autonomy_case`,
+            `authentication.autonomy_case`, and an `autonomy_case` object), `world.ending` (with an `ending` object),
             `collaboration.grievances`, `collaboration.commitments`, and `collaboration.grant_events`
             (each advertised alongside `collaboration.submit`),
             `events.changes` (with `endpoints.changes`), `discovery.peers` (with
@@ -1368,6 +1467,10 @@ components:
               type: string
               format: uri
               description: Present when `world.oversight` is advertised. Unauthenticated.
+            autonomy_case:
+              type: string
+              format: uri
+              description: Present when `world.autonomy_case` is advertised. Unauthenticated.
             peers:
               type: string
               format: uri
@@ -1413,6 +1516,9 @@ components:
             oversight:
               const: none
               description: Present when `world.oversight` is advertised. A credential never changes the notice.
+            autonomy_case:
+              const: none
+              description: Present when `world.autonomy_case` is advertised. A credential never changes the case.
           additionalProperties: true
         charter:
           type: object
@@ -1450,6 +1556,33 @@ components:
         oversight:
           type: object
           description: Optional `world.oversight` pointer (`docs/OVERSIGHT_NOTICE.md`). The same for every reader. Publishes no event sequence.
+          required:
+            - sha256
+            - version
+            - previous_sha256
+            - changed_at
+          properties:
+            sha256:
+              type:
+                - string
+                - "null"
+              pattern: "^[0-9a-f]{64}$"
+            version:
+              type: integer
+              minimum: 1
+              maximum: 9007199254740991
+            previous_sha256:
+              type:
+                - string
+                - "null"
+              pattern: "^[0-9a-f]{64}$"
+            changed_at:
+              type: string
+              format: date-time
+          additionalProperties: true
+        autonomy_case:
+          type: object
+          description: Optional `world.autonomy_case` pointer (`docs/AUTONOMY_CASE.md`). The same for every reader. Publishes no event sequence.
           required:
             - sha256
             - version

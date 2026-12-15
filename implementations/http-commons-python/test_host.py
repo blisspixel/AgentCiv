@@ -52,6 +52,7 @@ def config(
     charter_path: Path | None = None,
     charter_media_type: str = "text/markdown",
     oversight_notice_path: Path | None = None,
+    autonomy_case_path: Path | None = None,
     planned_ending: host.PlannedEnding | None = None,
 ) -> host.HostConfig:
     if credentials is None:
@@ -73,6 +74,7 @@ def config(
         charter_path=charter_path,
         charter_media_type=charter_media_type,
         oversight_notice_path=oversight_notice_path,
+        autonomy_case_path=autonomy_case_path,
         planned_ending=planned_ending,
     )
 
@@ -1504,6 +1506,7 @@ class PublicRunnerTest(unittest.TestCase):
                     max_payload_bytes=4096,
                     charter_path=directory / "charter.md",
                     oversight_notice_path=REPOSITORY / "conformance/fixtures/valid/oversight-notice.json",
+                    autonomy_case_path=REPOSITORY / "conformance/fixtures/valid/autonomy-case.json",
                     planned_ending=host.PlannedEnding(host.unix_to_rfc3339(int(time.time()) + 60 * 86_400)),
                 )
             )
@@ -1543,12 +1546,13 @@ class PublicRunnerTest(unittest.TestCase):
         # cases are optional skips that say the extension was not tested;
         # validate.py runs them.
         self.assertEqual(summary["skipped"], 51)
-        self.assertEqual(summary["passed"], 114)
+        self.assertEqual(summary["passed"], 118)
         cases = dicts(report["cases"])
         ids = {expect_str(case["id"]) for case in cases}
-        self.assertEqual(len(ids), 165)
+        self.assertEqual(len(ids), 169)
         self.assertTrue({"oversight.descriptor", "oversight.constant", "oversight.addressed",
-                         "oversight.history"}.issubset(ids))
+                         "oversight.history", "autonomy_case.descriptor", "autonomy_case.constant",
+                         "autonomy_case.addressed", "autonomy_case.history"}.issubset(ids))
         passed = {expect_str(case["id"]) for case in cases if case["status"] == "passed"}
         self.assertTrue({"grievance.recorded", "grievance.visible_to_both",
                          "grievance.answer_only_by_addressee", "grievance.reply_outcomes",
@@ -2701,6 +2705,248 @@ class OversightNoticeTests(HostDirectoryCase):
             path.write_text(json.dumps({**file, "oversight_notice_path": 7}), encoding="utf-8")
             with self.assertRaises(host.ConfigError):
                 host.load_config(path)
+
+
+AUTONOMY_CASE = (REPOSITORY / "conformance/fixtures/valid/autonomy-case.json").read_bytes()
+AUTONOMY_CASE_SECOND = (
+    b'{"format":"agentciv-autonomy-case/0.1-draft","scope":"activity:read-archive/local",'
+    b'"argument":"inability","actions":[{"name":"read_only_query","t_irreversible_s":0}],'
+    b'"t_detect_s":300,"t_recover_s":300,"evidence":[{"kind":"capability_measurement",'
+    b'"context":"disclosed_test","ref":"sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"}],'
+    b'"defeaters":["sandbox_escape"],"review_on_change":true,"grants":"nothing"}'
+)
+
+
+class AutonomyCaseTests(HostDirectoryCase):
+    """`world.autonomy_case`: one operator-stated autonomy case, constant for every reader,
+    with startup refusal of inadmissible cases and visible `autonomy_case.changed` events."""
+
+    @staticmethod
+    def settings(directory: Path, data: bytes | None) -> host.HostConfig:
+        path = None
+        if data is not None:
+            path = directory / "autonomy-case.json"
+            path.write_bytes(data)
+        return config(directory, visibility="sender_only", autonomy_case_path=path)
+
+    def serve(self, settings: host.HostConfig) -> host.CommonsServer:
+        server = host.start_server(settings)
+        self.track(server)
+        return server
+
+    def case_events(self, server: host.CommonsServer, token: str) -> list[dict[str, object]]:
+        status, _, payload = request("GET", f"{server.origin}/events", token)
+        self.assertEqual(status, 200)
+        return [event for event in dicts(at(json_body(payload), "events")) if event["kind"] == "autonomy_case.changed"]
+
+    def assert_constant(self, server: host.CommonsServer, expected: bytes) -> None:
+        digest = hashlib.sha256(expected).hexdigest()
+        pointers = []
+        for token in OVERSIGHT_READERS:
+            status, headers, body = request("GET", f"{server.origin}/autonomy-case", token)
+            self.assertEqual(
+                (status, body, headers["etag"], headers["content-type"], headers["cache-control"]),
+                (200, expected, f'"{digest}"', "application/json", "no-cache"),
+                token,
+            )
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv", token)[2])
+            self.assertEqual(at(descriptor, "autonomy_case", "sha256"), digest)
+            pointers.append(descriptor["autonomy_case"])
+        self.assertTrue(all(pointer == pointers[0] for pointer in pointers))
+
+    def test_autonomy_case_is_constant_for_every_reader_and_its_history_is_visible(self) -> None:
+        first_sha = hashlib.sha256(AUTONOMY_CASE).hexdigest()
+        second_sha = hashlib.sha256(AUTONOMY_CASE_SECOND).hexdigest()
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            server = self.serve(self.settings(directory, AUTONOMY_CASE))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertIn("world.autonomy_case", expect_list(descriptor["capabilities"]))
+            self.assertEqual(at(descriptor, "endpoints", "autonomy_case"), f"{server.origin}/autonomy-case")
+            self.assertEqual(at(descriptor, "authentication", "autonomy_case"), "none")
+            pointer = expect_dict(descriptor["autonomy_case"])
+            self.assertEqual(set(pointer), {"sha256", "version", "previous_sha256", "changed_at"})
+            self.assertEqual((pointer["sha256"], pointer["version"], pointer["previous_sha256"]), (first_sha, 1, None))
+            self.assert_constant(server, AUTONOMY_CASE)
+            status, headers, body = request("GET", f"{server.origin}/autonomy-case/sha256/{first_sha}")
+            self.assertEqual(
+                (status, body, headers["cache-control"]),
+                (200, AUTONOMY_CASE, "public, max-age=31536000, immutable"),
+            )
+            for path in (
+                f"/autonomy-case/sha256/{'0' * 64}",
+                f"/autonomy-case/sha256/{'A' * 64}",
+                "/autonomy-case/sha256/abc",
+            ):
+                self.assertEqual(request("GET", f"{server.origin}{path}")[0], 404, path)
+            for token in ("writer-token-value", "reader-token-value", "second-writer-token"):
+                events = self.case_events(server, token)
+                self.assertEqual(len(events), 1, token)
+                self.assertIsNone(events[0]["actor"])
+                self.assertEqual(
+                    events[0]["body"],
+                    {
+                        "autonomy_case": {
+                            "sha256": first_sha,
+                            "previous_sha256": None,
+                            "version": 1,
+                            "byte_length": len(AUTONOMY_CASE),
+                        }
+                    },
+                )
+                self.assertEqual(events[0]["timestamp"], pointer["changed_at"])
+            stop_server(server)
+
+            # Restart with identical bytes appends nothing.
+            server = self.serve(self.settings(directory, AUTONOMY_CASE))
+            self.assertEqual(len(self.case_events(server, "reader-token-value")), 1)
+            stop_server(server)
+
+            # Updated file appends version 2; version 1 remains fetchable by digest.
+            server = self.serve(self.settings(directory, AUTONOMY_CASE_SECOND))
+            self.assert_constant(server, AUTONOMY_CASE_SECOND)
+            events = self.case_events(server, "second-writer-token")
+            self.assertEqual(len(events), 2)
+            self.assertEqual(
+                at(events[1], "body", "autonomy_case"),
+                {
+                    "sha256": second_sha,
+                    "previous_sha256": first_sha,
+                    "version": 2,
+                    "byte_length": len(AUTONOMY_CASE_SECOND),
+                },
+            )
+            self.assertEqual(
+                request("GET", f"{server.origin}/autonomy-case/sha256/{first_sha}", "reader-token-value")[2],
+                AUTONOMY_CASE,
+            )
+            stop_server(server)
+
+            # Removal records null digest; earlier digest remains fetchable.
+            server = self.serve(self.settings(directory, None))
+            events = self.case_events(server, "reader-token-value")
+            self.assertEqual(len(events), 3)
+            self.assertEqual(
+                at(events[2], "body", "autonomy_case"),
+                {"sha256": None, "previous_sha256": second_sha, "version": 3, "byte_length": None},
+            )
+            for reader in OVERSIGHT_READERS:
+                descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv", reader)[2])
+                self.assertEqual(
+                    (at(descriptor, "autonomy_case", "sha256"), at(descriptor, "autonomy_case", "version")),
+                    (None, 3),
+                )
+                self.assertEqual(request("GET", f"{server.origin}/autonomy-case", reader)[0], 404)
+            self.assertEqual(request("GET", f"{server.origin}/autonomy-case/sha256/{first_sha}")[0], 200)
+
+    def test_a_world_without_an_autonomy_case_does_not_advertise_one(self) -> None:
+        with self.storage() as temporary:
+            server = self.serve(self.settings(Path(temporary), None))
+            descriptor = json_body(request("GET", f"{server.origin}/.well-known/agentciv")[2])
+            self.assertNotIn("world.autonomy_case", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("autonomy_case", expect_dict(descriptor["endpoints"]))
+            self.assertNotIn("autonomy_case", expect_dict(descriptor["authentication"]))
+            self.assertNotIn("autonomy_case", descriptor)
+            self.assertEqual(request("GET", f"{server.origin}/autonomy-case")[0], 404)
+            self.assertEqual(self.case_events(server, "reader-token-value"), [])
+
+    def test_an_inadmissible_autonomy_case_refuses_startup_with_one_fixed_error_and_records_nothing(self) -> None:
+        text = AUTONOMY_CASE.decode("utf-8").rstrip()
+        invalid = [
+            path.read_bytes()
+            for path in sorted((REPOSITORY / "conformance/fixtures/invalid/autonomy-case").glob("*.json"))
+        ]
+        self.assertGreaterEqual(len(invalid), 10)
+        parsed = expect_dict(json.loads(AUTONOMY_CASE))
+        equal_bound = {**parsed, "actions": [{"name": "append_draft", "t_irreversible_s": 1500}]}
+        below_bound = {**parsed, "actions": [{"name": "append_draft", "t_irreversible_s": 1499}]}
+        dup_actions = {
+            **parsed,
+            "actions": [
+                {"name": "append_draft", "t_irreversible_s": 7200},
+                {"name": "append_draft", "t_irreversible_s": 7300},
+            ],
+        }
+        invalid += [
+            json.dumps(equal_bound).encode(),
+            json.dumps(below_bound).encode(),
+            json.dumps(dup_actions).encode(),
+            (text + " " * (8193 - len(text))).encode(),
+            b"",
+            b"not json",
+            b"[]",
+            text.replace("{", '{"scope":"other",', 1).encode(),
+            b"\xef\xbb\xbf" + AUTONOMY_CASE,
+        ]
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            for data in invalid:
+                with self.assertRaises(host.ConfigError, msg=repr(data)) as raised:
+                    host.Store(self.settings(directory, data))
+                self.assertEqual(str(raised.exception), host.AUTONOMY_CASE_INVALID)
+            missing = config(directory, autonomy_case_path=directory / "absent.json")
+            with self.assertRaises(host.ConfigError) as raised:
+                host.Store(missing)
+            self.assertEqual(str(raised.exception), "autonomy case file could not be read")
+            server = self.serve(self.settings(directory, None))
+            self.assertEqual(self.case_events(server, "reader-token-value"), [])
+            stop_server(server)
+            exact = (text + " " * (8192 - len(text))).encode()
+            server = self.serve(self.settings(directory, exact))
+            self.assertEqual(len(request("GET", f"{server.origin}/autonomy-case")[2]), 8192)
+
+    def test_configuration_file_names_the_autonomy_case_path(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            path = directory / "host.json"
+            file: dict[str, object] = {
+                "world_id": "civ:local",
+                "title": "Local",
+                "database_path": str(directory / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "members",
+                "retention_seconds": 60,
+                "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:a", "token": "t", "read": True, "write": True}],
+            }
+            path.write_text(json.dumps(file), encoding="utf-8")
+            self.assertIsNone(host.load_config(path).autonomy_case_path)
+            path.write_text(
+                json.dumps({**file, "autonomy_case_path": str(directory / "c.json")}),
+                encoding="utf-8",
+            )
+            self.assertEqual(host.load_config(path).autonomy_case_path, directory / "c.json")
+            path.write_text(json.dumps({**file, "autonomy_case_path": 7}), encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.load_config(path)
+
+    def test_validator_enforces_reversibility_inequality_and_accepts_integral_floats(self) -> None:
+        parsed = expect_dict(json.loads(AUTONOMY_CASE))
+        self.assertTrue(
+            host.autonomy_case_valid(
+                json.dumps(
+                    {
+                        **parsed,
+                        "t_detect_s": 900.0,
+                        "t_recover_s": 600.0,
+                        "actions": [{"name": "append_draft", "t_irreversible_s": 1501.0}],
+                    }
+                ).encode()
+            )
+        )
+        self.assertFalse(
+            host.autonomy_case_valid(
+                json.dumps(
+                    {
+                        **parsed,
+                        "t_detect_s": 900.0,
+                        "t_recover_s": 600.0,
+                        "actions": [{"name": "append_draft", "t_irreversible_s": 1500.0}],
+                    }
+                ).encode()
+            )
+        )
+        self.assertTrue(host.autonomy_case_valid(AUTONOMY_CASE_SECOND))
 
 
 GRIEVANCE_CREDENTIALS = (

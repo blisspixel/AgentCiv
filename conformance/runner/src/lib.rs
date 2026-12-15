@@ -1218,7 +1218,13 @@ fn run_extended_cases(
 fn is_operator_event(event: &Value) -> bool {
     matches!(
         event["kind"].as_str(),
-        Some("charter.changed" | "oversight.changed" | "ending.noticed" | "room_key.changed")
+        Some(
+            "charter.changed"
+                | "oversight.changed"
+                | "autonomy_case.changed"
+                | "ending.noticed"
+                | "room_key.changed",
+        )
     ) && event["actor"].is_null()
 }
 
@@ -1561,6 +1567,7 @@ fn run_collaboration_cases(input: &CollaborationInput<'_>, cases: &mut Vec<Case>
     grant_event::run(input.world, &ctx, cases);
     charter::run(input.world, input.discovery, &ctx, cases);
     oversight::run(input.world, input.discovery, &ctx, cases);
+    autonomy_case::run(input.world, input.discovery, &ctx, cases);
     ending::run(input.world, input.discovery, &ctx, cases);
     peers::run_room_key_history(input.world, input.discovery, &ctx, cases);
     changes::run(input.world, input.discovery, &ctx, cases);
@@ -2544,6 +2551,7 @@ fn run_internal(discovery_url: &str, credential: Option<(&str, &str)>) -> Report
 mod tests;
 
 mod adversarial;
+mod autonomy_case;
 mod basis;
 mod boundaries;
 mod changes;
@@ -2565,6 +2573,7 @@ mod race_recovery;
 mod references;
 mod retention;
 mod signature;
+pub use autonomy_case::AUTONOMY_CASE_CASES;
 pub use checkpoint::CHECKPOINT_SIGNED_HEAD_CASES;
 pub use commitment::COMMITMENT_CASES;
 pub use ending::ENDING_CASES;

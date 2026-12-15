@@ -57,6 +57,17 @@ OVERSIGHT_CATEGORIES = frozenset({
     "human_review_of_flagged_events", "operator_read_access", "research_observation",
 })
 OVERSIGHT_NOT_DISCLOSED = frozenset({"thresholds", "detector_content"})
+# The largest scope-specific autonomy case a host serves (docs/AUTONOMY_CASE.md).
+MAX_AUTONOMY_CASE_BYTES = 8192
+AUTONOMY_CASE_FORMAT = "agentciv-autonomy-case/0.1-draft"
+AUTONOMY_CASE_INVALID = (
+    "autonomy case must be one admissible agentciv-autonomy-case/0.1-draft UTF-8 JSON object of at"
+    " most 8192 bytes without duplicate keys"
+)
+AUTONOMY_CASE_ARGUMENTS = frozenset({"control", "inability"})
+AUTONOMY_CASE_EVIDENCE_KINDS = frozenset({"observed_behavior", "capability_measurement", "self_report"})
+AUTONOMY_CASE_EVIDENCE_CONTEXTS = frozenset({"ordinary_logged_work", "disclosed_test", "disclosed_lottery"})
+SHA256_REF = re.compile(r"^sha256:[0-9a-f]{64}$")
 # `world.ending` (docs/ENDING_NOTICE.md): a new or changed planned ending at least this far after
 # the moment it is recorded needs no stated basis. Thirty days, in seconds.
 NOTICE_PERIOD_SECONDS = 30 * 86_400
@@ -1922,6 +1933,9 @@ class HostConfig:
     # Optional `world.oversight` notice file, validated at startup; a changed digest appends
     # `oversight.changed`.
     oversight_notice_path: Path | None = None
+    # Optional `world.autonomy_case` file, validated at startup; a changed digest appends
+    # `autonomy_case.changed`.
+    autonomy_case_path: Path | None = None
     # Optional `world.ending` planned ending, recorded at startup; a new, changed, or removed one
     # appends `ending.noticed`.
     planned_ending: PlannedEnding | None = None
@@ -2136,6 +2150,9 @@ def load_config(path: Path) -> HostConfig:
             oversight_notice_path=(
                 None if file.get("oversight_notice_path") is None else Path(file["oversight_notice_path"])
             ),
+            autonomy_case_path=(
+                None if file.get("autonomy_case_path") is None else Path(file["autonomy_case_path"])
+            ),
             planned_ending=planned_ending_from(file.get("planned_ending")),
             signing_keys=tuple(signing_keys),
             public_origin=file.get("public_origin"),
@@ -2162,6 +2179,8 @@ def load_config(path: Path) -> HostConfig:
     if not isinstance(file.get("public_origin", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
     if not isinstance(file.get("oversight_notice_path", ""), (str, type(None))):
+        raise ConfigError("configuration file is not valid JSON")
+    if not isinstance(file.get("autonomy_case_path", ""), (str, type(None))):
         raise ConfigError("configuration file is not valid JSON")
     return checked_config(config)
 
@@ -2736,6 +2755,125 @@ def oversight_notice_valid(data: bytes) -> bool:
     )
 
 
+def _nonneg_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and 0 <= value <= 9_007_199_254_740_991:
+        return value
+    if (
+        isinstance(value, float)
+        and math.isfinite(value)
+        and value.is_integer()
+        and 0 <= value <= 9_007_199_254_740_991
+    ):
+        return int(value)
+    return None
+
+
+def autonomy_case_valid(data: bytes) -> bool:
+    """Whether `data` is one admissible `agentciv-autonomy-case/0.1-draft` document of at most
+    8192 bytes.
+
+    Mirrors schemas/autonomy-case.schema.json (authoritative) plus the semantic rules: distinct
+    action names and, for `argument == "control"`, strict `t_irreversible_s > t_detect_s + t_recover_s`
+    for every numeric action.
+    """
+    if len(data) > MAX_AUTONOMY_CASE_BYTES:
+        return False
+    try:
+        case = as_object(parse_request_json(data))
+    except (MalformedJson, UnicodeDecodeError):
+        return False
+    if case is None or set(case) != {
+        "format",
+        "scope",
+        "argument",
+        "actions",
+        "t_detect_s",
+        "t_recover_s",
+        "evidence",
+        "defeaters",
+        "review_on_change",
+        "grants",
+    }:
+        return False
+    argument = case["argument"]
+    t_detect = _nonneg_int(case["t_detect_s"])
+    t_recover = _nonneg_int(case["t_recover_s"])
+    if (
+        case["format"] != AUTONOMY_CASE_FORMAT
+        or not _bounded_text(case["scope"], 256)
+        or not isinstance(argument, str)
+        or argument not in AUTONOMY_CASE_ARGUMENTS
+        or t_detect is None
+        or t_recover is None
+        or case["review_on_change"] is not True
+        or case["grants"] != "nothing"
+    ):
+        return False
+    actions = case["actions"]
+    if not isinstance(actions, list) or not 1 <= len(actions) <= 64:
+        return False
+    seen_actions: set[str] = set()
+    threshold = t_detect + t_recover
+    for item in actions:
+        action = as_object(item)
+        if action is None or not set(action) <= {"name", "t_irreversible_s", "note"}:
+            return False
+        if "name" not in action or "t_irreversible_s" not in action:
+            return False
+        name = action["name"]
+        if not _bounded_text(name, 120) or not isinstance(name, str) or name in seen_actions:
+            return False
+        seen_actions.add(name)
+        raw_irrev = action["t_irreversible_s"]
+        if "note" in action and not _bounded_text(action["note"], 280):
+            return False
+        if raw_irrev is None:
+            if "note" not in action:
+                return False
+        else:
+            t_irrev = _nonneg_int(raw_irrev)
+            if t_irrev is None:
+                return False
+            if argument == "control" and t_irrev <= threshold:
+                return False
+    evidence = case["evidence"]
+    if not isinstance(evidence, list) or not 1 <= len(evidence) <= 32:
+        return False
+    kinds: list[str] = []
+    for item in evidence:
+        entry = as_object(item)
+        if entry is None or set(entry) != {"kind", "context", "ref"}:
+            return False
+        kind = entry["kind"]
+        context = entry["context"]
+        ref = entry["ref"]
+        if (
+            not isinstance(kind, str)
+            or kind not in AUTONOMY_CASE_EVIDENCE_KINDS
+            or not isinstance(context, str)
+            or context not in AUTONOMY_CASE_EVIDENCE_CONTEXTS
+            or not isinstance(ref, str)
+            or SHA256_REF.fullmatch(ref) is None
+        ):
+            return False
+        kinds.append(kind)
+    if all(kind == "self_report" for kind in kinds):
+        return False
+    if argument == "control" and "observed_behavior" not in kinds:
+        return False
+    defeaters = case["defeaters"]
+    if not isinstance(defeaters, list) or not 1 <= len(defeaters) <= 32:
+        return False
+    seen_defeaters: set[str] = set()
+    for item in defeaters:
+        if not _bounded_text(item, 120) or not isinstance(item, str) or item in seen_defeaters:
+            return False
+        seen_defeaters.add(item)
+    return True
+
+
 def parse_object(raw: str | bytes) -> JsonObject:
     try:
         parsed: object = json.loads(raw)
@@ -2855,6 +2993,7 @@ class AddressedDocument:
 
 CHARTER = AddressedDocument("charter", "charters", "charter.changed", True)
 OVERSIGHT = AddressedDocument("oversight", "oversight_notices", "oversight.changed", False)
+AUTONOMY_CASE = AddressedDocument("autonomy_case", "autonomy_cases", "autonomy_case.changed", False)
 
 
 class Store:
@@ -2864,14 +3003,16 @@ class Store:
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
         self._sync_policy()
-        # Both documents are read and checked before either is recorded, so a refused start
+        # All operator documents are read and checked before any is recorded, so a refused start
         # records nothing.
         notice = self._read_oversight_notice()
-        # The planned ending is checked and recorded before either document, so a refused ending
+        autonomy_case = self._read_autonomy_case()
+        # The planned ending is checked and recorded before any document, so a refused ending
         # records nothing at all.
         self._sync_ending(self.config.planned_ending)
         self._sync_charter()
         self._sync_oversight(notice)
+        self._sync_autonomy_case(autonomy_case)
 
     def _read_charter(self) -> bytes | None:
         path = self.config.charter_path
@@ -2898,6 +3039,20 @@ class Store:
             raise ConfigError("oversight notice file could not be read") from error
         if not oversight_notice_valid(data):
             raise ConfigError(OVERSIGHT_NOTICE_INVALID)
+        return data
+
+    def _read_autonomy_case(self) -> bytes | None:
+        """The operator's autonomy case bytes, or None. Anything inadmissible is one fixed error."""
+        path = self.config.autonomy_case_path
+        if path is None:
+            return None
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(MAX_AUTONOMY_CASE_BYTES + 1)
+        except OSError as error:
+            raise ConfigError("autonomy case file could not be read") from error
+        if not autonomy_case_valid(data):
+            raise ConfigError(AUTONOMY_CASE_INVALID)
         return data
 
     def _sync_ending(self, current: PlannedEnding | None) -> bool:
@@ -2970,6 +3125,10 @@ class Store:
     def _sync_oversight(self, data: bytes | None) -> bool:
         """Record the operator's current notice; append `oversight.changed` only on a change."""
         return self._sync_document(OVERSIGHT, data, OVERSIGHT_MEDIA_TYPE if data is not None else "")
+
+    def _sync_autonomy_case(self, data: bytes | None) -> bool:
+        """Record the operator's current autonomy case; append `autonomy_case.changed` only on a change."""
+        return self._sync_document(AUTONOMY_CASE, data, OVERSIGHT_MEDIA_TYPE if data is not None else "")
 
     def _sync_document(self, document: AddressedDocument, data: bytes | None, media: str) -> bool:
         digest = hashlib.sha256(data).hexdigest() if data is not None else ""
@@ -3086,6 +3245,10 @@ class Store:
         """The descriptor's `oversight` object, or None when no notice was ever configured."""
         return self._document_descriptor(OVERSIGHT)
 
+    def autonomy_case_descriptor(self) -> JsonObject | None:
+        """The descriptor's `autonomy_case` object, or None when no autonomy case was ever configured."""
+        return self._document_descriptor(AUTONOMY_CASE)
+
     def _document_descriptor(self, document: AddressedDocument) -> JsonObject | None:
         name = document.name
         with self._lock:
@@ -3112,6 +3275,10 @@ class Store:
     def oversight_bytes(self, digest: str | None) -> tuple[str, str, bytes] | None:
         """(sha256, media type, bytes) for one digest, or for the current oversight notice."""
         return self._document_bytes(OVERSIGHT, digest)
+
+    def autonomy_case_bytes(self, digest: str | None) -> tuple[str, str, bytes] | None:
+        """(sha256, media type, bytes) for one digest, or for the current autonomy case."""
+        return self._document_bytes(AUTONOMY_CASE, digest)
 
     def _document_bytes(self, document: AddressedDocument, digest: str | None) -> tuple[str, str, bytes] | None:
         with self._lock:
@@ -3235,6 +3402,11 @@ class Store:
                 bytes BLOB NOT NULL
             );
             CREATE TABLE IF NOT EXISTS oversight_notices (
+                sha256 TEXT PRIMARY KEY,
+                media_type TEXT NOT NULL,
+                bytes BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS autonomy_cases (
                 sha256 TEXT PRIMARY KEY,
                 media_type TEXT NOT NULL,
                 bytes BLOB NOT NULL
@@ -4602,6 +4774,18 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("world.oversight")
                 endpoints["oversight"] = f"{self.origin}/oversight"
                 authentication["oversight"] = "none"
+        # `world.autonomy_case` follows the same rule. Discovery reads no credential, so every
+        # reader receives the same pointer.
+        autonomy_case = self.store.autonomy_case_descriptor()
+        if autonomy_case is not None:
+            described["autonomy_case"] = autonomy_case
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("world.autonomy_case")
+                endpoints["autonomy_case"] = f"{self.origin}/autonomy-case"
+                authentication["autonomy_case"] = "none"
         # `world.ending` appears once a planned ending was ever recorded and stays after its
         # removal so readers can follow the `ending.noticed` history. It has no endpoint.
         ending = self.store.ending_descriptor()
@@ -4708,6 +4892,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/oversight" or path.path.startswith("/oversight/sha256/"):
             self._oversight(path.path)
+            return
+        if path.path == "/autonomy-case" or path.path.startswith("/autonomy-case/sha256/"):
+            self._autonomy_case(path.path)
             return
         if path.path == "/changes":
             self._changes(path.query)
@@ -4903,13 +5090,24 @@ class Handler(BaseHTTPRequestHandler):
         digest = None if path == "/oversight" else path[len("/oversight/sha256/"):]
         self._addressed_document(OVERSIGHT, digest, "Oversight notice could not be read")
 
+    def _autonomy_case(self, path: str) -> None:
+        """Unauthenticated autonomy case bytes: current at `/autonomy-case`, any version by digest.
+        No request header is read, so every reader receives the same bytes."""
+        digest = None if path == "/autonomy-case" else path[len("/autonomy-case/sha256/"):]
+        self._addressed_document(AUTONOMY_CASE, digest, "Autonomy case could not be read")
+
     def _addressed_document(self, document: AddressedDocument, digest: str | None, failure: str) -> None:
         if digest is not None and (len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
             self._problem(404, "not_found", "Not found")
             return
         store = self._commons().store
         try:
-            found = store.charter_bytes(digest) if document is CHARTER else store.oversight_bytes(digest)
+            if document is CHARTER:
+                found = store.charter_bytes(digest)
+            elif document is OVERSIGHT:
+                found = store.oversight_bytes(digest)
+            else:
+                found = store.autonomy_case_bytes(digest)
         except (StorageFailure, sqlite3.Error):
             self._problem(500, "storage_failed", failure)
             return

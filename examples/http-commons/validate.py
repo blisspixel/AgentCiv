@@ -82,6 +82,10 @@ WEBFINGER_CASES = {
 }
 # The optional world.oversight cases (docs/OVERSIGHT_NOTICE.md), run beside the charter cases.
 OVERSIGHT_CASES = {"oversight.descriptor", "oversight.constant", "oversight.addressed", "oversight.history"}
+# The optional world.autonomy_case cases (docs/AUTONOMY_CASE.md), run beside the oversight cases.
+AUTONOMY_CASE_CASES = {
+    "autonomy_case.descriptor", "autonomy_case.constant", "autonomy_case.addressed", "autonomy_case.history",
+}
 # The optional collaboration.grievances cases (docs/COLLABORATION_PROFILE.md#grievance-and-reply) and
 # world.ending cases (docs/ENDING_NOTICE.md); both hosts advertise grievances, and the matrix
 # configures a planned ending beside the charter.
@@ -184,7 +188,7 @@ def checked_report(text: str, returncode: int, policy: str) -> dict[str, object]
         "changes.pagination", "changes.cursor_errors",
         "basis.recorded", "basis.second_digest", "basis.malformed",
     } | CHECKPOINT_CASES | SIGNATURE_CASES | PEERS_CASES | ROTATION_CASES | WEBFINGER_CASES | OVERSIGHT_CASES
-    expected |= GRIEVANCE_CASES | ENDING_CASES | COMMITMENT_CASES | GRANT_EVENT_CASES
+    expected |= AUTONOMY_CASE_CASES | GRIEVANCE_CASES | ENDING_CASES | COMMITMENT_CASES | GRANT_EVENT_CASES
     if not expected.issubset(seen):
         raise ValidationFailure("report omitted required matrix cases")
     if report.get("summary") != counts:
@@ -435,6 +439,8 @@ def configure(
         config["charter_path"] = str(charter_path)
         # The same matrix serves the checked-in example oversight notice, the same bytes for every reader.
         config["oversight_notice_path"] = str(ROOT / "conformance/fixtures/valid/oversight-notice.json")
+        # The same matrix serves the checked-in example autonomy case, the same bytes for every reader.
+        config["autonomy_case_path"] = str(ROOT / "conformance/fixtures/valid/autonomy-case.json")
         # A planned ending 60 days ahead needs no basis; the host records it once at startup.
         planned = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=60)
         config["planned_ending"] = {"planned_end": planned.strftime("%Y-%m-%dT%H:%M:%SZ"), "short_notice_basis": None}

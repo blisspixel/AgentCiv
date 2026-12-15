@@ -18,7 +18,7 @@ const MAX_PREFIX_EVENTS: usize = 4096;
 const MAX_PREFIX_BYTES: usize = 16 * 1024 * 1024;
 
 mod charter;
-pub use charter::{MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
+pub use charter::{MAX_AUTONOMY_CASE_BYTES, MAX_CHARTER_BYTES, MAX_OVERSIGHT_BYTES};
 mod commitment;
 #[cfg(test)]
 pub(crate) use commitment::binding as succession_binding;
