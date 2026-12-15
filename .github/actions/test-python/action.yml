@@ -1,0 +1,38 @@
+name: Python platform tests
+description: Run one Python version against the native tools built by this job
+inputs:
+  version:
+    required: true
+    description: Python minor version
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.version }}
+    - name: Type-check Python
+      shell: bash
+      run: |
+        python -m pip install --disable-pip-version-check -r requirements-dev.txt
+        python -m mypy
+    - name: Test the Python HTTP Commons host
+      env:
+        AGENTCIV_SKIP_RUNNER: "1"
+      shell: bash
+      run: python -m unittest implementations/http-commons-python/test_host.py implementations/http-commons-python/test_signed_requests.py
+    - name: Test the per-test timing runner
+      shell: bash
+      run: python -m unittest discover -s .github/scripts -p "test_timed_unittest.py"
+    # One duration line per test, and every thread's stack if one test stalls.
+    - name: Test the scripted loopback participant
+      shell: bash
+      run: python .github/scripts/timed_unittest.py discover -s examples/participants -p "test_*.py"
+    - name: Test the public report operator adapter
+      shell: bash
+      run: python -m unittest examples/http-commons/test_validate.py
+    - name: Test language-neutral wire vectors against the Python host
+      shell: bash
+      run: python -m unittest examples/http-commons/test_vectors.py
+    - name: Test offline inheritance components
+      shell: bash
+      run: python -m unittest discover -s examples/inheritance -p "test_*.py"
