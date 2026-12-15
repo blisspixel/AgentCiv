@@ -899,7 +899,7 @@ def verify_lineage(config: Path, view_path: Path, bundle: Path, archive_binary: 
 def _configuration(state: Path) -> JsonObject:
     private.check_directory(state)
     config = _json(private.read_bounded(state / "host.json", CONFIG_BYTES))
-    if (set(config) != {"world_id", "title", "database_path", "listen", "visibility", "retention_seconds",
+    if (set(config) - {"planned_ending", "oversight_notice_path"} != {"world_id", "title", "database_path", "listen", "visibility", "retention_seconds",
                        "max_payload_bytes", "credentials"}
         or not _identifier(config.get("world_id")) or not _identifier(config.get("title"))
         or config.get("database_path") != str(state / "world.sqlite") or config.get("visibility") != "addressed"
@@ -932,9 +932,58 @@ def _configuration(state: Path) -> JsonObject:
             raise private.EncounterError("configuration_invalid")
         principals.add(principal)
         tokens.add(token)
+    if "oversight_notice_path" in config and config["oversight_notice_path"] != str(state / "oversight.json"):
+        raise private.EncounterError("configuration_invalid")
     # A missing or foreign-owned database is not permission to start a new world.
     private.check_file(state / "world.sqlite")
     return config
+
+
+def _check_notices(state: Path, config: JsonObject) -> None:
+    # Only the fixed private file may be published. Hosts validate the wire
+    # schemas and the remaining notice period at each start.
+    from encounter_client import _contains_secret
+    values: list[object] = []
+    if "oversight_notice_path" in config:
+        values.append(_json(private.read_bounded(state / "oversight.json", 4096)))
+    if "planned_ending" in config:
+        ending = config["planned_ending"]
+        if (not isinstance(ending, dict) or set(ending) - {"planned_end", "short_notice_basis"}
+            or not isinstance(ending.get("planned_end"), str)
+            or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", ending["planned_end"])):
+            raise private.EncounterError("configuration_invalid")
+        basis = ending.get("short_notice_basis")
+        if basis is not None and (not isinstance(basis, str) or not 1 <= len(basis) <= 500):
+            raise private.EncounterError("configuration_invalid")
+        values.append(ending)
+    credentials = config["credentials"]
+    if isinstance(credentials, list) and any(_contains_secret(values, item["token"]) for item in credentials):
+        raise private.EncounterError("configuration_invalid")
+
+
+def notice(state: Path, *, oversight: str | None = None, planned_end: str | None = None,
+           short_notice_basis: str | None = None, remove_ending: bool = False) -> JsonObject:
+    """Configure the next host start without changing any grant or publishing an event."""
+    private.check_directory(state)
+    if (sum((oversight is not None, planned_end is not None, remove_ending)) != 1
+        or (short_notice_basis is not None and planned_end is None) or oversight not in (None, "on", "off")):
+        raise private.EncounterError("configuration_invalid")
+    with private.lock(state):
+        config = _configuration(state)
+        if oversight == "on":
+            config["oversight_notice_path"] = str(state / "oversight.json")
+        elif oversight == "off":
+            config.pop("oversight_notice_path", None)
+        elif remove_ending:
+            config.pop("planned_ending", None)
+        else:
+            config["planned_ending"] = {"planned_end": planned_end, "short_notice_basis": short_notice_basis}
+        _check_notices(state, config)
+        raw = _bytes(config)
+        if len(raw) > CONFIG_BYTES:
+            raise private.EncounterError("configuration_invalid")
+        private.replace_private(state / "host.json", raw)
+        return {"outcome": "notice_configured", "restart_required": True, "host_validation_pending": True}
 
 
 def add_member(state: Path, principal: str, *, write: bool = True) -> JsonObject:
@@ -1137,6 +1186,7 @@ def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
         raise private.EncounterError("configuration_invalid")
     with private.lock(state):
         config = _configuration(state)
+        _check_notices(state, config)
         if _storage_bytes(state, verify=True) >= max_storage_bytes:
             raise private.EncounterError("storage_limit")
         # Validate all retained files first. Never repair ownership or replace a
@@ -1201,6 +1251,13 @@ def main() -> int:
         help="host implementation used when seeding with --seed (default: rust)",
     )
     init.add_argument("--host-binary", type=Path, help="explicit agentciv-host binary used when seeding with --seed")
+    notices = commands.add_parser("notice", help="configure a stopped room for its next start")
+    notices.add_argument("--state", required=True, type=Path)
+    choice = notices.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--oversight", choices=("on", "off"), help="publish or retire the private oversight.json")
+    choice.add_argument("--planned-end", help="UTC YYYY-MM-DDTHH:MM:SSZ, informational only")
+    choice.add_argument("--remove-ending", action="store_true")
+    notices.add_argument("--short-notice-basis", help="public reason required for less than 30 days")
     forking = commands.add_parser(
         "fork",
         help="start a new private room whose first message cites a parent archive bundle's root digest",
@@ -1331,6 +1388,9 @@ def main() -> int:
             if args.since is not None or args.event_id is not None:
                 raise private.EncounterError("configuration_invalid")
             result = verify_lineage(args.config, args.view, args.verify_lineage, args.archive_binary)
+        elif args.command == "notice":
+            result = notice(args.state, oversight=args.oversight, planned_end=args.planned_end,
+                            short_notice_basis=args.short_notice_basis, remove_ending=args.remove_ending)
         elif args.command == "member":
             result = add_member(args.state, args.principal, write=not args.read_only)
         elif args.command == "serve":

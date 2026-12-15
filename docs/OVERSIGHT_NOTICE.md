@@ -102,7 +102,7 @@ When the host starts and the configured notice's digest differs from the last re
 
 ## Operator configuration
 
-The local hosts read `oversight_notice_path` from their configuration file. At startup each host reads at most 4097 bytes and refuses to start unless the file is one notice of at most 4096 bytes: UTF-8 JSON without a byte order mark or duplicate object keys that the notice schema accepts. Every such defect gives the same fixed error, so the refusal does not describe the file; an unreadable file gives a separate fixed error. Both documents a host publishes, a charter and a notice, are checked before either is recorded, so a refused start records nothing. Changing the file takes effect at the next start; there is no reload endpoint. The local encounter launcher does not configure a notice.
+The local hosts read `oversight_notice_path` from their configuration file. At startup each host reads at most 4097 bytes and refuses to start unless the file is one notice of at most 4096 bytes: UTF-8 JSON without a byte order mark or duplicate object keys that the notice schema accepts. Every such defect gives the same fixed error, so the refusal does not describe the file; an unreadable file gives a separate fixed error. Both documents a host publishes, a charter and a notice, are checked before either is recorded, so a refused start records nothing. Changing the file takes effect at the next start; there is no reload endpoint. The [local launcher](LOCAL_NOTICES.md) accepts a private oversight.json file by explicit opt-in.
 
 ## Conformance
 

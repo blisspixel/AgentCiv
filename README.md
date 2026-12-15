@@ -31,6 +31,8 @@ python3 examples/participants/local_encounter.py read --config "$roomState/clien
 python3 examples/participants/local_encounter.py say --config "$roomState/client-01.json" --text "An open question for a later visitor." --basis "$roomState/cache-01/view-first.json"
 ```
 
+A room operator can disclose oversight or announce a planned ending. Writers can [raise a grievance or answer one](docs/LOCAL_NOTICES.md). These options require a current checkout.
+
 [Getting started](docs/GETTING_STARTED.md) walks through each step with its expected output, the installers for the released utilities, and the scripted local collaborations. The [local room guide](docs/LOCAL_ENCOUNTER.md) has the Windows commands, restart checks, and error codes.
 
 ## What exists today
