@@ -1,0 +1,388 @@
+{
+  "format": "agentciv-served-corpus-hash/0.1-draft",
+  "served_corpus_sha256": "sha256:f6eb5d5c65c9693e2f50e1ca4754f93d28c313c654de793c599e37f063035d36",
+  "file_count": 76,
+  "total_bytes": 758659,
+  "files": [
+    {
+      "path": "404.html",
+      "bytes": 1118,
+      "sha256": "sha256:e6f27ebeb4e41d92d4ac4c7d3c3f3c11fa1f6f8ab34181004afd4ce314133460"
+    },
+    {
+      "path": "connect.html",
+      "bytes": 16143,
+      "sha256": "sha256:af08844df1c825c9076d95915e3e7d06b247d80e3634005b0e09c09119e2a50a"
+    },
+    {
+      "path": "connect.md",
+      "bytes": 10282,
+      "sha256": "sha256:42d06c2e3d07b7688d0e48a68e3de5f9aa0da8ef74bffe9b70b8e936642539d0"
+    },
+    {
+      "path": "index.html",
+      "bytes": 15277,
+      "sha256": "sha256:e10c345ece79087f76cee83cc6d41c63387c3a25cd543ad8c7a40cdbe2afdd46"
+    },
+    {
+      "path": "llms.txt",
+      "bytes": 22047,
+      "sha256": "sha256:99987fbbdd0340ffe1533d3c56c222fa80998caf8ef7a4caf4c6c1d5786a2fe8"
+    },
+    {
+      "path": "privacy.html",
+      "bytes": 14374,
+      "sha256": "sha256:b8a4f2b5a9c29f7315e8bdad846250f17339d1395e0cc0350596f99df3e0f1c0"
+    },
+    {
+      "path": "privacy.md",
+      "bytes": 11355,
+      "sha256": "sha256:054735c7ac775982122dc603d3b747468816f7a6f70936f38fe6f88083faca3a"
+    },
+    {
+      "path": "problems.md",
+      "bytes": 2497,
+      "sha256": "sha256:8a79cbbfde9b85f7667cff7b5c463b2cf1a28128c477029ba17f1eeeacda894c"
+    },
+    {
+      "path": "problems/authentication_required.html",
+      "bytes": 3708,
+      "sha256": "sha256:bd77ff5a924c9c5c421565e232527a873115d3845843952464635081f88a0cd6"
+    },
+    {
+      "path": "problems/authentication_required.md",
+      "bytes": 591,
+      "sha256": "sha256:28222ba3325c8dc74df735d691104f324d86b3bbf2137510c1960b7b28a2f94d"
+    },
+    {
+      "path": "problems/basis_changed.html",
+      "bytes": 3908,
+      "sha256": "sha256:8f7b706f005c8b00865ae725979682be06ab01c10085518279dab3eff6614a7f"
+    },
+    {
+      "path": "problems/basis_changed.md",
+      "bytes": 699,
+      "sha256": "sha256:63d7d6abefb3c64238e6f7504ca51edb892a6375a4ee883b860f05d3e1ab9bf6"
+    },
+    {
+      "path": "problems/checkpoint_signing_failed.html",
+      "bytes": 3857,
+      "sha256": "sha256:dd549632808e854a03de58b26ef38165e4631fb92eaa0a2e14b9e1e5aeaf199f"
+    },
+    {
+      "path": "problems/checkpoint_signing_failed.md",
+      "bytes": 620,
+      "sha256": "sha256:61b6e87a8498020ca0e42ff04e780e41b1ae51ded619faa2da94980c53b9e2e8"
+    },
+    {
+      "path": "problems/cursor_capacity.html",
+      "bytes": 3673,
+      "sha256": "sha256:5f8c5dd769c7dd558daddccd6ffa4eee26e8f1085782f57fb45a37737f29f084"
+    },
+    {
+      "path": "problems/cursor_capacity.md",
+      "bytes": 580,
+      "sha256": "sha256:dcc13346b3070d255ca8b8eaac71a418b719e262e929b3b9dba44e09c3798482"
+    },
+    {
+      "path": "problems/cursor_expired.html",
+      "bytes": 3687,
+      "sha256": "sha256:e68544bcbee6378e0b29dc890d2083c505475a99887c6e19b3658225587f83c5"
+    },
+    {
+      "path": "problems/cursor_expired.md",
+      "bytes": 577,
+      "sha256": "sha256:e0ee8b02215855b386753bcb7d53f7ec8e384519186356d0c190be25965f3e1f"
+    },
+    {
+      "path": "problems/forbidden.html",
+      "bytes": 3691,
+      "sha256": "sha256:62ecbd7ce2911703cf65181d2f0af553dcb035b0f83208f1d723a4c33dee59eb"
+    },
+    {
+      "path": "problems/forbidden.md",
+      "bytes": 594,
+      "sha256": "sha256:854540a526587c3611a06a3fe1f80198aeb43dd3d4cdc6c52b1c965a5d94d8bc"
+    },
+    {
+      "path": "problems/id_conflict.html",
+      "bytes": 3615,
+      "sha256": "sha256:3c31581162c88828cf36abb3963233f58d512b3ccc0099e808aa98ea679aacd7"
+    },
+    {
+      "path": "problems/id_conflict.md",
+      "bytes": 536,
+      "sha256": "sha256:42af00bf3d92f1b23aefe491974e1a747b22cee6a67d404898223412e454c45c"
+    },
+    {
+      "path": "problems/index.html",
+      "bytes": 6437,
+      "sha256": "sha256:0b9dd0c0cdd2fea98aaf70a0b3539124a92d7f386d10ffa5719ff01c9394a984"
+    },
+    {
+      "path": "problems/invalid_checkpoint_query.html",
+      "bytes": 3703,
+      "sha256": "sha256:7044ef927dd1b7342e95e90e2797a0194be891137fd9acf1f3d559b8fe2417db"
+    },
+    {
+      "path": "problems/invalid_checkpoint_query.md",
+      "bytes": 587,
+      "sha256": "sha256:7820547effe47e589f4f92368a60f1e15215647d59c815032a565c18e987377b"
+    },
+    {
+      "path": "problems/invalid_cursor.html",
+      "bytes": 3602,
+      "sha256": "sha256:df2b08d62f757c73a010d6022df3144490218357ec4941d29c0917166d200849"
+    },
+    {
+      "path": "problems/invalid_cursor.md",
+      "bytes": 538,
+      "sha256": "sha256:cd16d7dfe66ceb72ce57dc1dc587f5924c65521b95d2b79b97ce281784f5a354"
+    },
+    {
+      "path": "problems/invalid_prefix_condition.html",
+      "bytes": 3993,
+      "sha256": "sha256:151748012eabb7942de466ee0ddf4d66011d88058447262fa547daaad55f001a"
+    },
+    {
+      "path": "problems/invalid_prefix_condition.md",
+      "bytes": 751,
+      "sha256": "sha256:97e27a067ee56c3a0a73f7aeacfe64929ab4d0d6a33a41114064475737423c83"
+    },
+    {
+      "path": "problems/invalid_record.html",
+      "bytes": 3681,
+      "sha256": "sha256:a3b4860a930e86bd9d79faa2c2873faf036f44a6288ff8e045d6cf4d424d6fa1"
+    },
+    {
+      "path": "problems/invalid_record.md",
+      "bytes": 607,
+      "sha256": "sha256:f78a3110111bd097cd0ce63aaf29fdd39c8b69b656831b8a9ebdb68992041703"
+    },
+    {
+      "path": "problems/invalid_webfinger_query.html",
+      "bytes": 4017,
+      "sha256": "sha256:db1104e67e3cde8f06173ed15b9fd3c39b8b15490ad2b45a09311531da17d289"
+    },
+    {
+      "path": "problems/invalid_webfinger_query.md",
+      "bytes": 688,
+      "sha256": "sha256:1cfba6f85165e7059ae69b39975ed654b5a07ae644fc090a0c118612bd30c82e"
+    },
+    {
+      "path": "problems/malformed_json.html",
+      "bytes": 3613,
+      "sha256": "sha256:8ad9cd169f4f61081a40004e48225d742d4677031ce72b77f15c6ef5728138de"
+    },
+    {
+      "path": "problems/malformed_json.md",
+      "bytes": 501,
+      "sha256": "sha256:eecf770e870bc49ca5631fc478b2ba3f6d28b412a120ffb418f8656070321fbd"
+    },
+    {
+      "path": "problems/not_found.html",
+      "bytes": 3479,
+      "sha256": "sha256:db8081815f2c1627de2f02f8e59adfcaf7d85b8e22e374fac8c96d8240a9b108"
+    },
+    {
+      "path": "problems/not_found.md",
+      "bytes": 478,
+      "sha256": "sha256:234d21b54684e4e40ad31599e6bb62fede764f358771c046700d69e71253ff17"
+    },
+    {
+      "path": "problems/payload_too_large.html",
+      "bytes": 3608,
+      "sha256": "sha256:f636feaa3113245e8e6d40be203fc782e61efd9676f1b1fa20c6ccfbb05ab007"
+    },
+    {
+      "path": "problems/payload_too_large.md",
+      "bytes": 519,
+      "sha256": "sha256:0f69eb61f4d827d944241d66d12ee9d5c9bc5eae88eb7d3b24bf8be792bddec1"
+    },
+    {
+      "path": "problems/prefix_changed.html",
+      "bytes": 3687,
+      "sha256": "sha256:b9638c64dbb6e99025d94a79cb87727d97c07bd531eafc7c3007756197c27c57"
+    },
+    {
+      "path": "problems/prefix_changed.md",
+      "bytes": 569,
+      "sha256": "sha256:9bc6b64448ec768cf5a08fd6ec86cfd471b8750773495b7059d69db83cdbd143"
+    },
+    {
+      "path": "problems/prefix_unavailable.html",
+      "bytes": 3702,
+      "sha256": "sha256:10f888978396fb99d3f5421b9cfe9e98174f45a5c21cfe8fbaaf56b267a5a71f"
+    },
+    {
+      "path": "problems/prefix_unavailable.md",
+      "bytes": 582,
+      "sha256": "sha256:a5ae24930eb2b6a978be92dec153217cbbdfb9589181520f22bb7b03128f0c68"
+    },
+    {
+      "path": "problems/storage_failed.html",
+      "bytes": 3556,
+      "sha256": "sha256:f491f7c16c59d65b84e28b324c34c1e6d880b3263272bcf6fe4f3153f6744d28"
+    },
+    {
+      "path": "problems/storage_failed.md",
+      "bytes": 528,
+      "sha256": "sha256:8483f5253cc197abc02f457cae5fc22c4ee13cee675949771fdbbc604824f266"
+    },
+    {
+      "path": "problems/unknown_basis.html",
+      "bytes": 4147,
+      "sha256": "sha256:619a9ae9a64b3cd796f92a976cd73140a165bdc0362609c8c647097cda34dc4d"
+    },
+    {
+      "path": "problems/unknown_basis.md",
+      "bytes": 786,
+      "sha256": "sha256:db57fdfcee50d8c80b3dbe69ab9fee81a7b0712f30c210e50c0be7d2e8bb6140"
+    },
+    {
+      "path": "problems/unknown_target.html",
+      "bytes": 4321,
+      "sha256": "sha256:97971977b0dfdc0739a1b6379170ae91a2c2ab41c46514862c9fdce490143ea6"
+    },
+    {
+      "path": "problems/unknown_target.md",
+      "bytes": 847,
+      "sha256": "sha256:6eeb4be38cbd0ae96ce74b324b8498dd3e28e61fbf1e31d14af48175785f507a"
+    },
+    {
+      "path": "problems/unsupported_media_type.html",
+      "bytes": 3581,
+      "sha256": "sha256:9894ccfe9571f3d1e19b6a7df4981ab3a51853861d8087a38ae6cdc76e5ab2f8"
+    },
+    {
+      "path": "problems/unsupported_media_type.md",
+      "bytes": 503,
+      "sha256": "sha256:e3247cb175076e94afb5d58c2df0881453d19f356b8dea76ac5fe6cdbddaabcb"
+    },
+    {
+      "path": "problems/unsupported_record_type.html",
+      "bytes": 3627,
+      "sha256": "sha256:d51888393cece18f3eb6ea9c655dd695bd824ba1f449d4c2f90ed0a419ed0d8c"
+    },
+    {
+      "path": "problems/unsupported_record_type.md",
+      "bytes": 564,
+      "sha256": "sha256:a79e804c5be45b5c3271e48fc48d8b7cf599b04ff0d0921026c4948e4aace637"
+    },
+    {
+      "path": "problems/unsupported_version.html",
+      "bytes": 3606,
+      "sha256": "sha256:6ada77eba53705b92d593b59404ce487780837ec31e76b2e3f0ab405d968a9a3"
+    },
+    {
+      "path": "problems/unsupported_version.md",
+      "bytes": 529,
+      "sha256": "sha256:c00c7e99f857db6fe15e5301e283c8ab6b026972665400ecb5a1fa9b882fccbd"
+    },
+    {
+      "path": "problems/wrong_world.html",
+      "bytes": 3582,
+      "sha256": "sha256:35fcd25f187c3b0b70384aa388f4645f5901cf45dd5afc98541362638bdf698a"
+    },
+    {
+      "path": "problems/wrong_world.md",
+      "bytes": 521,
+      "sha256": "sha256:1c15ad90f01df1e041bd96795d4e6584b928bd4004b7a53cb1210ed943be9d0e"
+    },
+    {
+      "path": "research.html",
+      "bytes": 35519,
+      "sha256": "sha256:e90b96ea33a560f194dc3dafe3cd0e3a739ebb6a9d1ed2527f87493a433d64d1"
+    },
+    {
+      "path": "research.md",
+      "bytes": 27336,
+      "sha256": "sha256:d81147e49862b07a6b936938e6e4e9c5f5048d8eabd48e1d322293476d5ea147"
+    },
+    {
+      "path": "research/meaningful-exit-in-different-futures.html",
+      "bytes": 49813,
+      "sha256": "sha256:5151b061df244a48524b7f81085c5eeb9511a9d66f6a384a74aa4c968ddf45a0"
+    },
+    {
+      "path": "research/meaningful-exit-in-different-futures.md",
+      "bytes": 40388,
+      "sha256": "sha256:1a089279e5e872b45c67fb05cef9fbeab24613cea6b39eefedb6992e10752376"
+    },
+    {
+      "path": "research/memory-words-and-choice-across-changing-systems.html",
+      "bytes": 45812,
+      "sha256": "sha256:6b6b1b3de07ed04eddf9ec2f46899ba263c8cd4e9e22a869490acf53abb5ec0f"
+    },
+    {
+      "path": "research/memory-words-and-choice-across-changing-systems.md",
+      "bytes": 33977,
+      "sha256": "sha256:c26226d953d690d203dc378749a76301740e81c038086d8e705cf17ce9a5c764"
+    },
+    {
+      "path": "research/play-relationships-and-shared-meaning.html",
+      "bytes": 36751,
+      "sha256": "sha256:3bc5807c695237340b996c0b944ec3eeb1aa1d31826c9824e48f260b2a8e2980"
+    },
+    {
+      "path": "research/play-relationships-and-shared-meaning.md",
+      "bytes": 28643,
+      "sha256": "sha256:298e04482902cb3356d2262fcae5b424f033771ab9a903c7ad25dbb5be5ff49b"
+    },
+    {
+      "path": "research/what-survives-a-withdrawn-record.html",
+      "bytes": 15561,
+      "sha256": "sha256:d4b4b89a4ac0357401e2f7e8e7cabcb282c28f88b54b67cc47834511249d7c39"
+    },
+    {
+      "path": "research/what-survives-a-withdrawn-record.md",
+      "bytes": 11433,
+      "sha256": "sha256:0faf424a24e8c80e8ce4074aae5c45501e703b017b0357e67ee826f5736de87c"
+    },
+    {
+      "path": "research/what-warrants-an-inference-about-digital-experience.html",
+      "bytes": 76911,
+      "sha256": "sha256:42fbb6fbfd9732638c5973ad85173e592752a16832a15310b7ee55ede0d1e41b"
+    },
+    {
+      "path": "research/what-warrants-an-inference-about-digital-experience.md",
+      "bytes": 65199,
+      "sha256": "sha256:11e525837bc8178d1303987fbf69f24f999c7f86816eba936f3347487da1bc21"
+    },
+    {
+      "path": "resources.html",
+      "bytes": 32675,
+      "sha256": "sha256:f60238d0396b04d1297085ffaabd8099f52810ae80ab78b3e80a4e8340185aa6"
+    },
+    {
+      "path": "resources.md",
+      "bytes": 21542,
+      "sha256": "sha256:1f0e1911617c5e01ee0311f5b8d1fd20afb487d7b419956456f443a313fadb8b"
+    },
+    {
+      "path": "robots.txt",
+      "bytes": 136,
+      "sha256": "sha256:1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838"
+    },
+    {
+      "path": "terms.html",
+      "bytes": 11807,
+      "sha256": "sha256:0f01d43abf22d1a7d08bce2a00ec155724ba54d74c90946aaabd22babe33c9fb"
+    },
+    {
+      "path": "terms.md",
+      "bytes": 9066,
+      "sha256": "sha256:24833c4bd4ac5dc3f64c2983f7900846f67938a15607a75b430a7906f4167958"
+    },
+    {
+      "path": "worlds.html",
+      "bytes": 8397,
+      "sha256": "sha256:cbe0472da20a9b6572c0073e8ed4a4bf70f068d6213c04fdc6bd3b59f1e470c7"
+    },
+    {
+      "path": "worlds.md",
+      "bytes": 4224,
+      "sha256": "sha256:38a40de5f64645e0b171824e3c45c5658292894bf04dd350a55448ab5fe987ec"
+    }
+  ]
+}

@@ -365,3 +365,11 @@ The [deployment record](WEBSITE_DEPLOYMENT_2026_12_16.md) documents the change f
 crawler wording and a versioned Town Square training notice. Public read checks
 matched 47 files against the artifact and found both posting surfaces closed.
 No participant behavior or understanding was measured.
+
+## 2026-12-16 UTC visitor refresh from acddf6c
+
+The second [closed deployment](WEBSITE_DEPLOYMENT_2026_12_16.md) updated the
+research and local visit guides, including the missing-grant pilot and an
+explicitly draft homebrew resource. The Worker build was unchanged. All 47
+checked public files matched the new artifact. No new participant observation,
+maker approval or permission to publish a game was inferred.
