@@ -373,3 +373,13 @@ research and local visit guides, including the missing-grant pilot and an
 explicitly draft homebrew resource. The Worker build was unchanged. All 47
 checked public files matched the new artifact. No new participant observation,
 maker approval or permission to publish a game was inferred.
+
+## 2026-12-16: Reading paths and a changed map in source
+
+The research page builder pairs passages in reviewed dossiers and links back
+from each article. These editorial questions may steer attention. They do not
+count as independent support for a claim. Directory tests check both formats
+and the removal of a path when either endpoint leaves the allowlist. The
+[changed crossing](PRIVATE_RETURN_VIEW.md#changed-crossing-rehearsal) is an
+optional synthetic local scenario with a correction visible to one reader.
+Neither change records a participant visit or a live deployment.

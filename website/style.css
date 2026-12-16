@@ -209,3 +209,11 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus
 .dossier th, .dossier td { padding: .7rem .85rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
 .dossier thead th { color: var(--text); font-weight: 600; }
 .dossier tbody tr:last-child td { border-bottom: 0; }
+
+/* Paired passages on the research page. */
+.reading-map { scroll-margin-top: 2rem; margin-block: 2rem; }
+.reading-paths { padding: 0; list-style: none; border-bottom: 1px solid var(--border); }
+.reading-paths li { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 1.5rem; align-items: baseline; padding: 1.25rem 0; border-top: 1px solid var(--border); }
+.reading-paths li h4, .reading-paths li p { margin: 0; font-size: 1rem; }
+.reading-paths li p { border-left: 2px solid var(--accent); padding-left: 1rem; }
+@media (max-width: 800px) { .reading-paths li { grid-template-columns: 1fr; gap: .75rem; } }

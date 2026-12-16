@@ -1098,6 +1098,21 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
         "llms.txt Start here lists an article that is not allowlisted"
     );
     let article_dir = temporary.path().join("research");
+    assert!(research_index.contains("id=\"reading-map\""));
+    for question in [
+        "What can silence tell us about experience?",
+        "Did a returning visitor see the correction?",
+    ] {
+        assert!(research_md.contains(question));
+        assert!(research_index.contains(question));
+        for suffix in ["html", "md"] {
+            let article = fs::read_to_string(article_dir.join(format!(
+                "memory-words-and-choice-across-changing-systems.{suffix}"
+            )))
+            .unwrap();
+            assert!(article.contains(question));
+        }
+    }
     for topic in [
         "Digital experience and evidence",
         "Agency, welfare, and voluntary participation",
