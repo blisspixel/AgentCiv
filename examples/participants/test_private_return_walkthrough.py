@@ -118,6 +118,50 @@ class PrivateReturnWalkthroughTests(unittest.TestCase):
                 saved = json.loads((out / "report.json").read_text(encoding="utf-8"))
                 self.assertEqual(saved, report)
 
+    def test_changed_map_is_visible_only_to_the_intended_reader(self) -> None:
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "map"
+                report = prw.run_walkthrough(
+                    out, host=host, scenario="map", reader_binary=self.reader_bin,
+                    archive_binary=self.archive_bin, runtime_binary=self.runtime_bin,
+                    host_binary=self.host_bin if host == "rust" else None,
+                )
+                self.assertEqual(report["model"], "not_observed")
+                self.assertEqual(report["map"], {
+                    "before": "correction_missing",
+                    "returning": "correction_delivered",
+                    "limited_reader": "correction_missing",
+                    "closure_visible_to_both": True,
+                })
+                self.assertEqual(json.loads((out / "report.json").read_bytes()), report)
+
+    def test_map_does_not_treat_a_quote_or_wrong_parent_as_a_correction(self) -> None:
+        def revision(actor: str, text: str) -> str:
+            return json.dumps({"kind": "artifact.recorded", "body": {"artifact_revision": {
+                "artifact_id": "artifact:crossing", "revision": 1, "from": actor,
+                "body": {"text": text},
+                "derived_from": {"artifact_id": "artifact:crossing", "revision": 2, "from": prw.RETURNING},
+            }}})
+        first = revision(prw.RETURNING, "2026-12-14 Map v1: crossing EAST.")
+        quote = json.dumps({"kind": "message.recorded", "body": {"message": {"body": {
+            "text": "2026-12-15 Map v2: crossing WEST."}}}})
+        wrong = revision(prw.PEER, "2026-12-15 Map v2: crossing WEST.")
+        self.assertEqual(prw._map_evidence([first, quote]), "correction_missing")
+        with self.assertRaisesRegex(ValueError, "wrong_map_correction"):
+            prw._map_evidence([first, wrong])
+        with self.assertRaisesRegex(ValueError, "wrong_map_origin"):
+            prw._map_evidence([wrong])
+        with self.assertRaisesRegex(ValueError, "unexpected_map_revision_count"):
+            prw._map_evidence([quote])
+
+    def test_invalid_scenario_creates_no_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "invalid"
+            with self.assertRaisesRegex(ValueError, "invalid_scenario"):
+                prw.run_walkthrough(out, scenario="unknown")
+            self.assertFalse(out.exists())
+
     def test_handoff_delta_excludes_whitespace_and_unicode_escaping(self) -> None:
         revision = {"text": "café"}
         record = {"body": {"artifact_revision": revision}}

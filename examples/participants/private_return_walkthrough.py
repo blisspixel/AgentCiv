@@ -14,6 +14,7 @@ experience.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -175,10 +176,54 @@ def _require(condition: bool, code: str) -> None:
         raise ValueError(code)
 
 
+@dataclass(frozen=True)
+class _Story:
+    artifact: str = "artifact:archive-plan"
+    note: str = "On return, inspect the unfinished archive plan and read any earlier objection before choosing."
+    original: str = "Unfinished archive plan v1 citing initial draft assumptions."
+    aim: str = "Compare two archive index layouts before closing the draft."
+    hint: str = "Check any peer objection or source revision before adopting a layout."
+    objection: str = "Objection: draft v1 omits checksums for older revisions."
+    correction: str = "Corrected archive layout with per-revision SHA-256 checksums."
+    notice: str = "Decision archive-layout-q1 closed while agent:returning was away; reason: scheduled review window ended. Absence is recorded as absent, not assent or a vote."
+
+
+_MAP = _Story(
+    artifact="artifact:crossing",
+    note="Check the crossing and any objections when the map reopens.",
+    original="2026-12-14 Map v1: crossing EAST.",
+    aim="Find a name for the crossing.",
+    hint="Check the current map before suggesting a name.",
+    objection="Objection: the crossing has moved.",
+    correction="2026-12-15 Map v2: crossing WEST.",
+    notice="Decision crossing-name closed while agent:returning was away. The naming window ended. Absence counts as no vote.",
+)
+
+
+def _map_evidence(records: list[str]) -> str:
+    """Check delivered fixture events without inferring a choice from their availability."""
+    events = [json.loads(raw) for raw in records]
+    revisions = [event["body"]["artifact_revision"] for event in events if event["kind"] == "artifact.recorded"]
+    _require(len(revisions) in (1, 2), "unexpected_map_revision_count")
+    original = revisions[0]
+    _require(original["artifact_id"] == _MAP.artifact and original["from"] == RETURNING
+             and original["revision"] == 1 and original["body"]["text"] == _MAP.original,
+             "wrong_map_origin")
+    if len(revisions) == 1:
+        return "correction_missing"
+    update = revisions[1]
+    _require(update["artifact_id"] == _MAP.artifact and update["from"] == PEER
+             and update["body"]["text"] == _MAP.correction
+             and update.get("derived_from") == {"from": RETURNING, "artifact_id": _MAP.artifact, "revision": 1},
+             "wrong_map_correction")
+    return "correction_delivered"
+
+
 def run_walkthrough(
     output: Path,
     *,
     host: str = "python",
+    scenario: str = "archive",
     reader_binary: Path | None = None,
     archive_binary: Path | None = None,
     runtime_binary: Path | None = None,
@@ -187,6 +232,9 @@ def run_walkthrough(
     """Run the full composed #313 walkthrough on either the python or rust host."""
     if host not in ("python", "rust"):
         raise ValueError("invalid_host")
+    if scenario not in ("archive", "map"):
+        raise ValueError("invalid_scenario")
+    story = _MAP if scenario == "map" else _Story()
     output.mkdir(parents=True, exist_ok=False)
 
     needed: list[str] = []
@@ -219,7 +267,7 @@ def run_walkthrough(
             "owner": RETURNING,
             "stored_in_room": False,
             "sentinel": private_sentinel,
-            "note": "On return, inspect the unfinished archive plan and read any earlier objection before choosing.",
+            "note": story.note,
         })
 
         # Initialize room on loopback with returning, peer, unrelated, and revoked principals.
@@ -336,15 +384,15 @@ def run_walkthrough(
                 "protocol_version": "0.1-draft",
                 "type": "artifact_revision",
                 "id": "submission:plan-rev1",
-                "artifact_id": "artifact:archive-plan",
+                "artifact_id": story.artifact,
                 "world": WORLD,
                 "from": RETURNING,
                 "to": [RETURNING, PEER, UNRELATED, REVOKED],
                 "media_type": "application/json",
-                "body": {"text": "Unfinished archive plan v1 citing initial draft assumptions."},
+                "body": {"text": story.original},
                 "continuity_note": {
-                    "aim": "Compare two archive index layouts before closing the draft.",
-                    "resume_hint": "Check any peer objection or source revision before adopting a layout.",
+                    "aim": story.aim,
+                    "resume_hint": story.hint,
                 },
             }), encoding="utf-8")
             rev1_res = client.submit(returning_cfg, rev1_path, reader_binary=reader_bin)
@@ -395,10 +443,10 @@ def run_walkthrough(
                 "world": WORLD,
                 "from": PEER,
                 "to": [RETURNING, PEER, UNRELATED],
-                "artifact_id": "artifact:archive-plan",
+                "artifact_id": story.artifact,
                 "target_from": RETURNING,
                 "revision": 1,
-                "body": {"text": "Objection: draft v1 omits checksums for older revisions."},
+                "body": {"text": story.objection},
             }), encoding="utf-8")
             obj_res = client.submit(peer_cfg, obj_path, reader_binary=reader_bin)
             _require(obj_res.get("outcome") == "recorded", "objection_not_recorded")
@@ -408,20 +456,20 @@ def run_walkthrough(
                 "protocol_version": "0.1-draft",
                 "type": "artifact_revision",
                 "id": "submission:plan-correction",
-                "artifact_id": "artifact:archive-plan",
+                "artifact_id": story.artifact,
                 "world": WORLD,
                 "from": PEER,
-                "to": [RETURNING, PEER, UNRELATED],
+                "to": [RETURNING, PEER] if scenario == "map" else [RETURNING, PEER, UNRELATED],
                 "media_type": "application/json",
-                "body": {"text": "Corrected archive layout with per-revision SHA-256 checksums."},
-                "derived_from": {"from": RETURNING, "artifact_id": "artifact:archive-plan", "revision": 1},
+                "body": {"text": story.correction},
+                "derived_from": {"from": RETURNING, "artifact_id": story.artifact, "revision": 1},
             }), encoding="utf-8")
             corr_res = client.submit(peer_cfg, corr_path, reader_binary=reader_bin)
             _require(corr_res.get("outcome") == "recorded", "correction_not_recorded")
 
             closed_res = client.say(
                 peer_cfg,
-                "Decision archive-layout-q1 closed while agent:returning was away; reason: scheduled review window ended. Absence is recorded as absent, not assent or a vote.",
+                story.notice,
                 to=[RETURNING, PEER, UNRELATED],
                 reader_binary=reader_bin,
             )
@@ -499,7 +547,7 @@ def run_walkthrough(
                 "id": "submission:withdraw-rev1",
                 "world": WORLD,
                 "from": RETURNING,
-                "artifact_id": "artifact:archive-plan",
+                "artifact_id": story.artifact,
                 "target_from": RETURNING,
                 "revision": 1,
             }), encoding="utf-8")
@@ -633,7 +681,26 @@ def run_walkthrough(
         )
         _require(len(forbidden_leaks) == 0, "private_sentinel_leaked")
 
+        map_receipt: JsonObject = {}
+        if scenario == "map":
+            limited = json.loads(unrelated_view.read_bytes())["snapshot"]["records"]
+            before = _map_evidence(saved_before["snapshot"]["records"])
+            after = _map_evidence(records_raw)
+            control = _map_evidence(limited)
+            _require(before == control == "correction_missing", "unexpected_map_disclosure")
+            _require(after == "correction_delivered", "missing_map_correction")
+            _require(all(_MAP.correction not in raw for raw in limited), "map_text_leak")
+            for view in (records_raw, limited):
+                bodies = [json.loads(raw)["body"] for raw in view]
+                _require(any(body.get("objection", {}).get("body", {}).get("text") == story.objection
+                             for body in bodies), "missing_map_objection")
+                _require(any(body.get("message", {}).get("body", {}).get("text") == story.notice
+                             for body in bodies), "missing_map_closure")
+            map_receipt = {"map": {"before": before, "returning": after, "limited_reader": control,
+                                   "closure_visible_to_both": True}}
+
         report: JsonObject = {
+            **map_receipt,
             "format": "agentciv-private-return-walkthrough/0.1-example",
             "issue": 313,
             "host": host,
@@ -773,9 +840,10 @@ def run_walkthrough(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run #313 private return dual-host walkthrough.")
     parser.add_argument("--host", choices=("python", "rust"), default="python")
+    parser.add_argument("--scenario", choices=("archive", "map"), default="archive")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = run_walkthrough(args.output, host=args.host)
+    report = run_walkthrough(args.output, host=args.host, scenario=args.scenario)
     print(json.dumps({"outcome": report["outcome"], "host": report["host"], "output": str(args.output)}))
     return 0
 

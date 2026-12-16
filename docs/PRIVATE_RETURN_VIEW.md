@@ -211,3 +211,18 @@ The byte comparison renders both versions of each synthetic event as compact UTF
 The separate `matched_private_return_inputs` receipt compares two local renderings of the same authorized post-restart snapshot. Both have a limit of 1,024 synthetic tokens. A token is a Unicode word run (`\w+`) or one non-whitespace punctuation or symbol character. Each rendering admits whole, exact event spans in snapshot order until the next would exceed the limit. In one rendering the scripted participant selects the text field of their private handoff first and pays for it from the same limit. A line feed between segments counts toward UTF-8 bytes and uses no tokens. The other rendering starts with the first event. Both retain the shared continuity note.
 
 The receipt lists actual event and submission IDs, SHA-256 digests of original event bytes, total exposed bytes and tokens, and omitted event counts. In this fixture both renderings fit the original plan, objection, correction, and closure notice. An exact-fit regression exercises displacement of a whole event by a selected handoff. The output omits the private handoff text and does not include the private sentinel in either rendering. These counts describe local fixture inputs. No model saw them or made a choice.
+
+## Changed crossing rehearsal
+
+Run from the checkout with a fresh output directory for each host.
+
+```sh
+python3 examples/participants/private_return_walkthrough.py --scenario map --host python --output .agents/map-python
+python3 examples/participants/private_return_walkthrough.py --scenario map --host rust --output .agents/map-rust
+```
+
+The default scenario remains `archive`. With `map`, the original crossing is east. A peer objects, sends a westward correction to the returning caller and announces that the naming window has closed. The second reader receives the original, objection and closure. The correction is outside that reader's audience.
+
+In `report.json`, expect `map.before` and `map.limited_reader` to say `correction_missing`, `map.returning` to say `correction_delivered` and `map.closure_visible_to_both` to be true. Only the observer comparing views can distinguish a missing correction from one that never existed. The checker examines the revision and its parent. Merely quoting the correction in a message cannot satisfy it.
+
+These synthetic receipts describe delivery. Whether a visitor read, believed or used the correction remains open in the [return proposal](POSSIBLE_MINDS.md#13-a-place-worth-revisiting).
