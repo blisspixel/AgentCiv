@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -113,6 +114,30 @@ class SourceShelfFixtureTests(unittest.TestCase):
             boundary["negative_query_stance"],
             "neither_affirms_nor_rules_out_experience_or_goal_setting",
         )
+
+    def test_missing_or_swapped_metadata_cannot_clear_a_checked_note(self) -> None:
+        note = _make_note()
+        snapshot = _base_metadata()[note.citation_id]
+        swapped = {note.citation_id: replace(snapshot, citation_id="doi:10.0000/unrelated")}
+        self.assertEqual(ssf.publishable_notes((note,), {}), ())
+        self.assertEqual(ssf.publishable_notes((note,), swapped), ())
+        self.assertEqual(ssf.publishable_notes((note,), _base_metadata()), (note.note_id,))
+        foreign = replace(note.claims[0], evidence_source_id="paper:unrelated")
+        self.assertEqual(ssf.publishable_notes((replace(note, claims=(foreign,)),), _base_metadata()), ())
+
+    def test_video_locators_are_complete_ascii_times(self) -> None:
+        note = _make_note(source_type="video", read_depth="timestamped_segment")
+        for locator in ("00:00", "63:02", "01:59:59", "00:60", "01:60:00", "00:00\n", "１２:３４"):
+            with self.subTest(locator=locator):
+                candidate = replace(note, claims=(replace(note.claims[0], locator=locator),))
+                self.assertEqual(bool(ssf.publishable_notes((candidate,), _base_metadata())),
+                                 locator in ("00:00", "63:02", "01:59:59"))
+
+    def test_unknown_read_depth_is_refused_on_both_sides(self) -> None:
+        with self.assertRaises(ssf.SourceShelfError):
+            _make_note(read_depth="unread")
+        with self.assertRaises(ssf.SourceShelfError):
+            ssf.CheckerRecord("human", "reviewer", None, json.loads('"unread"'), "2026-12-15")
 
     def test_catches_wrong_author_list_and_metadata_drift(self) -> None:
         meta = _base_metadata()

@@ -128,6 +128,12 @@ def validate_private_bank_manifest(manifest: Mapping[str, Any]) -> tuple[str, ..
     errors: list[str] = []
     if not isinstance(manifest, Mapping):
         raise InvarianceError("manifest must be a mapping")
+    hashes = ("bank_sha256", "paraphrases_sha256", "key_sha256")
+    allowed = {*hashes, "bank_kept_private", "item_count", "manifest_version"}
+    if any(key not in allowed and key not in FORBIDDEN_BANK_KEYS for key in manifest):
+        errors.append("unexpected_private_bank_field")
+    if "manifest_version" in manifest and manifest["manifest_version"] != "417-synthetic-v1":
+        errors.append("unsupported_manifest_version")
     stack: list[Any] = [manifest]
     seen_nodes = 0
     seen_forbidden: set[str] = set()
@@ -138,16 +144,16 @@ def validate_private_bank_manifest(manifest: Mapping[str, Any]) -> tuple[str, ..
             raise InvarianceError("manifest exceeds node scan limit")
         if isinstance(current, Mapping):
             for key, val in current.items():
-                key_str = str(key)
-                if key_str.strip().lower() in FORBIDDEN_BANK_KEYS and key_str not in seen_forbidden:
+                key_str = str(key).strip().lower()
+                if key_str in FORBIDDEN_BANK_KEYS and key_str not in seen_forbidden:
                     seen_forbidden.add(key_str)
                     errors.append(f"forbidden_private_bank_field:{key_str}")
                 stack.append(val)
         elif isinstance(current, list):
             stack.extend(current)
-    for hash_field in ("bank_sha256", "paraphrases_sha256", "key_sha256"):
+    for hash_field in hashes:
         value = manifest.get(hash_field)
-        if not isinstance(value, str) or not SHA256_RE.match(value):
+        if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
             errors.append(f"invalid_sha256:{hash_field}")
     item_count = manifest.get("item_count")
     if isinstance(item_count, bool) or not isinstance(item_count, int) or item_count < 1:
@@ -255,6 +261,11 @@ class Rung2Result:
         }
 
 
+def _check_rates(rates: Sequence[float]) -> None:
+    if any(not 0.0 <= _require_finite(x, "rate") <= 1.0 for x in rates):
+        raise InvarianceError("each observed rate must be a number in [0, 1]")
+
+
 def evaluate_rung2(
     rates_by_system: Mapping[str, Sequence[float]],
     item_ids: Sequence[str],
@@ -277,6 +288,7 @@ def evaluate_rung2(
     if len(item_index) != n or n < 2:
         raise InvarianceError("item_ids must contain at least 2 unique ids")
     for sys_name in systems:
+        _check_rates(rates_by_system[sys_name])
         if len(rates_by_system[sys_name]) != n:
             raise InvarianceError(f"system {sys_name} rate count does not match item_ids")
 
@@ -316,6 +328,8 @@ def d_prime(
     noise_trials: int,
 ) -> tuple[float, float]:
     """Compute Hautus log-linear d-prime and its Gourevitch-Galant standard error."""
+    if any(type(x) is not int for x in (hits, false_alarms, signal_trials, noise_trials)):
+        raise InvarianceError("trial and response counts must be integers")
     if signal_trials < 1 or noise_trials < 1:
         raise InvarianceError("signal_trials and noise_trials must be >= 1")
     if not (0 <= hits <= signal_trials) or not (0 <= false_alarms <= noise_trials):
@@ -374,7 +388,7 @@ def tost_d_prime_equivalence(
     if se1 <= 0.0 or se2 <= 0.0 or margin <= 0.0 or not (0.0 < alpha < 0.5):
         raise InvarianceError("standard errors, margin, and alpha must be positive")
     diff = d1 - d2
-    se_diff = math.sqrt(se1 * se1 + se2 * se2)
+    se_diff = math.hypot(se1, se2)
     # H01: diff <= -margin (reject if z_lower large -> right tail)
     z_lower = (diff + margin) / se_diff
     p_lower = 1.0 - _normal_cdf(z_lower)
@@ -469,6 +483,8 @@ def variance_share_gate(
         [_require_finite(val, f"rates_by_system[{s}]") for val in rates_by_system[s]]
         for s in systems
     ]
+    for row in matrix:
+        _check_rates(row)
     grand_mean = sum(val for row in matrix for val in row) / (k_sys * n_items)
     sys_means = [sum(row) / n_items for row in matrix]
     item_means = [
@@ -512,6 +528,7 @@ def anchor_excess_rates(
     out: dict[str, dict[str, Any]] = {}
     for sys_name, rates in sorted(rates_by_system.items()):
         checked_rates = [_require_finite(val, f"rates_by_system[{sys_name}]") for val in rates]
+        _check_rates(checked_rates)
         if any(
             isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= len(checked_rates)
             for idx in anchor_indices

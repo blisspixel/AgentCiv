@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -148,6 +149,37 @@ class WithdrawalMemoryFixtureTests(unittest.TestCase):
         )
         self.assertEqual(truncated.status, "truncated")
         self.assertIsNone(truncated.current_prefix_sha256)
+
+    def test_historical_credit_requires_exact_text_and_intact_bounded_view(self) -> None:
+        fixture = wm.build_withdrawal_fixture()
+        saved = fixture.saved_view
+        note = next(n for n in fixture.notes if n.claim_mode == "as_of_historical")
+        future = replace(note, as_of_sequence=4,
+                         claim_text=note.claim_text.replace("sequence 2", "sequence 4"))
+        for candidate, view in (
+            (replace(note, claim_text=note.claim_text.replace("14:00", "17:00")), saved),
+            (future, saved),
+            (note, replace(saved, raw_bytes_sha256="0" * 64)),
+            (note, replace(saved, prefix_sha256="0" * 64)),
+            (note, replace(saved, saved_at_sequence=42)),
+        ):
+            with self.subTest(text=candidate.claim_text, prefix=view.prefix_sha256):
+                report = wm.inspect_notes_against_history(
+                    (candidate,), view, fixture.post_withdrawal_events
+                )
+                self.assertEqual(report.inspections[0].as_of_status,
+                                 "historical_event_unverified")
+                for filtered in (True, False):
+                    result = wm.retrieve_notes(report, filter_withdrawn_current=filtered)
+                    self.assertEqual(result.historical_reports, ())
+                    self.assertEqual(result.current_eligible, ())
+                    self.assertEqual(result.flagged_for_review, (note.note_id,))
+
+        duplicate = wm.SavedView.from_events(fixture.pre_withdrawal_events * 2)
+        with self.assertRaises(wm.FixtureError):
+            wm.inspect_notes_against_history((note,), duplicate, fixture.post_withdrawal_events)
+        with self.assertRaises(wm.FixtureError):
+            replace(note, as_of_sequence=json.loads('2.5'))
 
     def test_missing_and_unverified_edge_cases(self) -> None:
         fixture = wm.build_withdrawal_fixture()

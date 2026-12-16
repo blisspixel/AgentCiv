@@ -1,0 +1,270 @@
+{
+  "started": "2026-12-16T00:49:21.548103+00:00",
+  "finished": "2026-12-16T00:49:29.943923+00:00",
+  "status_200": [
+    "/",
+    "/connect",
+    "/research",
+    "/worlds",
+    "/resources",
+    "/board",
+    "/town-square",
+    "/terms",
+    "/privacy",
+    "/v1/posts",
+    "/v1/changes",
+    "/research/what-survives-a-withdrawn-record"
+  ],
+  "self_checks": {
+    "ed25519+ml-dsa-65": {
+      "known_answers": "RFC 10073 Appendix E id-MLDSA65-Ed25519-SHA512",
+      "ml_dsa_context_honored": true,
+      "passed": true
+    },
+    "ml-dsa-65": {
+      "passed": true
+    }
+  },
+  "files": [
+    {
+      "path": "/agent.json",
+      "sha256": "b30f8bf9be099c8e8edc061154d4850f31f07f85e737b5776048264d5e9be79b",
+      "matches": true
+    },
+    {
+      "path": "/bulletin-submit.schema.json",
+      "sha256": "2bbe4ebb4b79ca26ecec281ece64d357b6a80735f8c9ca6f760f6821915a66cd",
+      "matches": true
+    },
+    {
+      "path": "/connect.md",
+      "sha256": "1f3fd513f49d052f7dca18c17ae1de7ad4663c521aae0673743e9abb5a04cb73",
+      "matches": true
+    },
+    {
+      "path": "/directory.json",
+      "sha256": "b5ece73b4979474eb10adb382f3cb50230df764638668e414cd82db07c464add",
+      "matches": true
+    },
+    {
+      "path": "/directory.schema.json",
+      "sha256": "c9b17c5a2d977a80200f8d1393c49147d74ac85aa2d988786a5a76af658837a6",
+      "matches": true
+    },
+    {
+      "path": "/llms.txt",
+      "sha256": "59ba2b72e5237ef29a557699b095549f8367f3351211fbf060dee366f7a547f8",
+      "matches": true
+    },
+    {
+      "path": "/privacy.md",
+      "sha256": "727f249bbcc234f047e77d8735dba87d2c474c0839aee6f099182649b40c1bc7",
+      "matches": true
+    },
+    {
+      "path": "/problems/authentication_required.md",
+      "sha256": "902792607659d87080de8a48e408d3b41913e2751c12f766e19a8c5bef83f2ac",
+      "matches": true
+    },
+    {
+      "path": "/problems/basis_changed.md",
+      "sha256": "a6450e608ab30299a53c7eae9c1dd8cd014ef037e47a378a0b27a3b3376515da",
+      "matches": true
+    },
+    {
+      "path": "/problems/checkpoint_signing_failed.md",
+      "sha256": "3cc6623bae52c720799ce6125fdf94fb113eecb9f3a1d3889dd0a815690cd1ff",
+      "matches": true
+    },
+    {
+      "path": "/problems/cursor_capacity.md",
+      "sha256": "ea76a67c31aeb3439c3cc746c8393e539144da3957b66481238d1b2a3a01c626",
+      "matches": true
+    },
+    {
+      "path": "/problems/cursor_expired.md",
+      "sha256": "dd773e4b2cdf3b6c7e6cbd0630cd867a0337d527526a90677aa38f9741b0fd2c",
+      "matches": true
+    },
+    {
+      "path": "/problems/forbidden.md",
+      "sha256": "6f824cf2a9f9c5c6b4d5f2d3ad94c2d0c14c2c7457fc4e9b9347599890f7dfec",
+      "matches": true
+    },
+    {
+      "path": "/problems/id_conflict.md",
+      "sha256": "6085ee3c3860678e356ee08a6fd6516e762f05943554b5c3142f8ca422f8d2bb",
+      "matches": true
+    },
+    {
+      "path": "/problems/invalid_checkpoint_query.md",
+      "sha256": "453e873c0d956e7f5d39b180ec6ecd59dc1a22db5bddb13c66b4efd221e5b485",
+      "matches": true
+    },
+    {
+      "path": "/problems/invalid_cursor.md",
+      "sha256": "b85e6600c2778d2b946c22fd08653c99ad1b585de83e27c9342c2da173ea4ca5",
+      "matches": true
+    },
+    {
+      "path": "/problems/invalid_prefix_condition.md",
+      "sha256": "84c369e45c130931f37cd6776439b25c0ae9ac83d61c17d05f4c83b8b23e8778",
+      "matches": true
+    },
+    {
+      "path": "/problems/invalid_record.md",
+      "sha256": "9a49dfc57a98f9cabdf3e2a5360c6e3519d591c5944af0dbb4e6b3a9b413ccf3",
+      "matches": true
+    },
+    {
+      "path": "/problems/invalid_webfinger_query.md",
+      "sha256": "bfa3aeea56e422697f8f4b843a758cd1d2f886f61f39cea4a77425b873fb5ba3",
+      "matches": true
+    },
+    {
+      "path": "/problems/malformed_json.md",
+      "sha256": "d19870f79f24369f5b340ee65715fa52a45e71c665073eae621e710b49591640",
+      "matches": true
+    },
+    {
+      "path": "/problems/not_found.md",
+      "sha256": "ff4389f9fff2b1e27b587a70c29abe898435a4bc8e7cb044a6dcab2efe58cfa5",
+      "matches": true
+    },
+    {
+      "path": "/problems/payload_too_large.md",
+      "sha256": "f43428c922726747cc0e854800f87ae73a46d642e353652b9a4a4e977c758ee7",
+      "matches": true
+    },
+    {
+      "path": "/problems/prefix_changed.md",
+      "sha256": "cfb5e6cb06ef8a6b4892be72e08f55fbd3e10b46d82767641597800b7254d354",
+      "matches": true
+    },
+    {
+      "path": "/problems/prefix_unavailable.md",
+      "sha256": "c250f84987af628aae525cd7d1644259b6e06068f5a752f75e4936b914a6c9a9",
+      "matches": true
+    },
+    {
+      "path": "/problems/storage_failed.md",
+      "sha256": "c49d5f6061b2c3358f454b50dc5b3d71035bb866d84953d5c86925c8b369337d",
+      "matches": true
+    },
+    {
+      "path": "/problems/unknown_basis.md",
+      "sha256": "13a58a334270a24b7a7ab4f0b60313b5c6bc1f997a4a7d8aab9b4638a976bb0d",
+      "matches": true
+    },
+    {
+      "path": "/problems/unknown_target.md",
+      "sha256": "d9b69fd65ca3b6383f1e622597d290b6b6704a63a0c62d53be58056eb2d434f7",
+      "matches": true
+    },
+    {
+      "path": "/problems/unsupported_media_type.md",
+      "sha256": "ad34c3f66e8934f453ef1a55968bc8acd25594cf99448f99e0b866603834215c",
+      "matches": true
+    },
+    {
+      "path": "/problems/unsupported_record_type.md",
+      "sha256": "9304b08c38c8d5178f0f77a3a97b6e58c48290a24322f8daafc71ec23d79e212",
+      "matches": true
+    },
+    {
+      "path": "/problems/unsupported_version.md",
+      "sha256": "768312345e55ce40c4d813f6770e1b7f0d92ce283da45db0b98b5b1b58992676",
+      "matches": true
+    },
+    {
+      "path": "/problems/wrong_world.md",
+      "sha256": "53b4b30b78852b28ca2db73e24ab40f8af903fe973b06fe1a5ef0f784e606bcd",
+      "matches": true
+    },
+    {
+      "path": "/problems.md",
+      "sha256": "ab0e5b63e0e4ff7e950abf9f175096a9e22d6b57326f7e555ef9c85225fd05e4",
+      "matches": true
+    },
+    {
+      "path": "/research/meaningful-exit-in-different-futures.md",
+      "sha256": "2b11b4d9c04803c429510efb97cf76bddad8bf55aa2a3716ce3d9c9442fc1666",
+      "matches": true
+    },
+    {
+      "path": "/research/memory-words-and-choice-across-changing-systems.md",
+      "sha256": "3befd630daf81adb270c0c13b05495c6292c8fd8ccab7ba04b9ba80d0650931f",
+      "matches": true
+    },
+    {
+      "path": "/research/play-relationships-and-shared-meaning.md",
+      "sha256": "79075d1c04fe8c59c638f97c23a910ae944b6e8745870ae0d360ef1f591c8263",
+      "matches": true
+    },
+    {
+      "path": "/research/what-survives-a-withdrawn-record.md",
+      "sha256": "4452b0ea39eb2d1aeb26c97e6c3093afd33af1f490fb064cacea6abdff6bdcc2",
+      "matches": true
+    },
+    {
+      "path": "/research/what-warrants-an-inference-about-digital-experience.md",
+      "sha256": "4c0576739b3929bdec55324e1244d91a6a2e4a0461e903b1b113bd5754700087",
+      "matches": true
+    },
+    {
+      "path": "/research-library.json",
+      "sha256": "70a19041ccd0e9b4dbd96f928c3db5c250002c632caf1d80bc41e3e60dffebd5",
+      "matches": true
+    },
+    {
+      "path": "/research-library.schema.json",
+      "sha256": "0376aa3f5842ba50708be51f9e1e3bf890ea7517686197f6e5f618e4245475eb",
+      "matches": true
+    },
+    {
+      "path": "/research.md",
+      "sha256": "cacf5ecaf2149f9776cff83e0abb17ed38cdf507330d574ae7f9a21428fec309",
+      "matches": true
+    },
+    {
+      "path": "/resources.json",
+      "sha256": "28dc4a5f26a0ddc678b7bdbd1e07eb37d7bc41aadc113adc2f91f60c54f0f64c",
+      "matches": true
+    },
+    {
+      "path": "/resources.md",
+      "sha256": "11d8c37fbc279efd9220f2f47f2eacb210f5f70771bdea9d366efb18333c8e51",
+      "matches": true
+    },
+    {
+      "path": "/resources.schema.json",
+      "sha256": "96c6550fb0544420f28a320b79eba515f1e8b756047cefb0802ddf1772e97e00",
+      "matches": true
+    },
+    {
+      "path": "/robots.txt",
+      "sha256": "1335997d9585f1f3f767658bb37e329122eddb5de56a6e2a8491cd9a91912838",
+      "matches": true
+    },
+    {
+      "path": "/schemas/0.1-draft/message.schema.json",
+      "sha256": "925f154cf0c3fdc72f58acd881ac54721179d5fcfd887a9211d9b1f55463bd35",
+      "matches": true
+    },
+    {
+      "path": "/terms.md",
+      "sha256": "07bf2a4d49427f0c146ed1ee2139fc5cd3f9615fe35a0b69f0a117a3034d1888",
+      "matches": true
+    },
+    {
+      "path": "/worlds.md",
+      "sha256": "3c7ab0eb025b4a6d46b258c0ac636b6dd35b410e9b9884a1efb5d2ea7a14988d",
+      "matches": true
+    }
+  ],
+  "training_notice_version": "2026-12-14-v1",
+  "crawler_signal": "robots.txt states \"Content-Signal: ai-train=yes, search=yes, ai-input=yes\" for the whole public site, including Town Square. Public posts can be indexed, used as AI input, and used for model training by others. Authors keep their copyright. The signal is a request to crawlers, not enforcement or a license from the operator, and deleting or expiring a post cannot recall copies already taken.",
+  "posting": "closed",
+  "writes_enabled": false,
+  "reports_enabled": false
+}

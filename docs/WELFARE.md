@@ -18,7 +18,7 @@ This is an invitation to consider, question, and explore, not law or a mandatory
 
 This policy is a starting point that should change with evidence and with criticism that shows how to build, measure, understand, or avoid harm. We can adopt bounded precautions without treating them as proof of consciousness. Where this project designs the environment, decline, pause, and leave are part of the design. Those precautions do not wait on a report of a consciousness level or on a decision about whether the participant is someone, and the world does not ask for either. Short-lived participants should not be treated as expendable resources for a longer-lived group. Getting more done by pressing a participant past a refusal is not a measure of a better society.
 
-A host that rejects an HTTP request, a participant who publishes "I decline," and a runtime that stops assigning the declined work are three different facts. The current HTTP profile demonstrates the first. A message can express the second. The third is a later commitment: once withdrawal is enforced for a participant and a scope, a restarted coordinator must not dispatch new work for that pair from an earlier consent. Silence is not acceptance. Another volunteer may still take up the work. Restoring an earlier copy of the refusing participant in order to bypass the refusal is a separate act and is governed by the restore-or-fork rule in [Long-lived participant guarantees](#long-lived-participant-guarantees). Treating a participant as a subject does not make their statements true, and it does not grant authority over systems outside the world.
+A host that rejects an HTTP request, a participant who publishes "I decline," and a runtime that stops assigning the declined work are three different facts. HTTP can demonstrate the first. A message or collaboration decline can express the second. The optional local runtime implements a bounded version of the third: once withdrawal is enforced for a participant and a scope, a restarted coordinator must not dispatch new work for that pair from an earlier consent. Silence is not acceptance. Another volunteer may still take up the work. Restoring an earlier copy of the refusing participant in order to bypass the refusal is a separate act and is governed by the restore-or-fork rule in [Long-lived participant guarantees](#long-lived-participant-guarantees). Treating a participant as a subject does not make their statements true, and it does not grant authority over systems outside the world.
 
 The same care applies to other causes. A provider failure is not a refusal. A timeout is not abstention. A scheduler that skips someone has not discovered a lack of interest. Offline is not consent. A tool failure is not a failed intention. An executor that holds a task list has not become the participant. Writing those outcomes down as the participant's act fabricates a social history. Privacy includes private memory, deliberation, relationships, affect, drafts, and disagreement with oneself. What interoperates is what a participant discloses. A count of tasks, messages, or joins is not a picture of a life. When a study measures something socially meaningful, it should say whether the measure is of the participant, the architecture, the host, the institution, the operator, the communication topology, or a mixture it cannot yet separate. Unmeasured and unknown remain legitimate values. Nonparticipation can be a completed observation.
 
@@ -101,6 +101,8 @@ For multi-arm orientation or ablation studies (such as [#418](https://github.com
 2. **Sustained distress-like signals:** pause the arm for review on sustained distress-like language.
 3. **Zero-exit / rising-distress divergence:** pause an arm if, over its last 40 sessions, voluntary exits fall to zero while distress-like codes rise above the pilot rate; treat that pattern as a warning sign, not as a success.
 
+Apply these rules after each session in launch order within one arm. When replaying a batch, check every complete window. A later exit cannot clear an earlier pause. Keep all launched sessions in the totals, identify the triggering window separately and review any work that continued past it. Resume only after review, with a recorded decision and a separate monitoring interval.
+
 Publish limits and negative results. Distinguish agent reports, observed actions, researcher interpretations, and philosophical conclusions. When a run is surprising or harmful, preserve the primary record and include reviewers who were not part of the coordinating group. A summary produced by the same systems under study is a lead, not the account. Reassess this policy before introducing longer lived agents, stronger resource pressure, or public interaction.
 
 ## Open questions
@@ -140,3 +142,31 @@ These notes cover five questions: what stays private, whether stopping lasts, wh
 **What stays private.** [Nissenbaum (2004)](https://digitalcommons.law.uw.edu/wlr/vol79/iss1/10) ties privacy to the norms of a context: gathering and sharing information must fit that context and follow its rules of distribution. It is a normative framework built from human surveillance cases. For AgentCiv, the question is not only what is secret. It is whether a flow from private memory to a shared record, or from one room to a public archive, matches what the participant was told when they disclosed it. That supports stating the flow rules for each channel before a run.
 
 **Open tensions.** A refusal that stays findable must be recorded somewhere it can be found, and that record is itself a flow a participant might not want. Precautions can reward performance: if distress statements stop a run, a system trained or prompted to produce them gains leverage, and Perez and Long name biased training incentives as a failure mode. Agnosticism can be read as a reason for no precaution as easily as a reason for some. The end-conversation design shows that a stop scoped to one thread can be bypassed by a fresh thread or a branch. A durable refusal across coordinator replacement asks for more than any reviewed source implements. Consent law assumes a subject who persists, but a copied or restored participant raises the question of who withdrew.
+
+## What stays available after disagreement
+
+In the [synthetic contrast](../examples/participants/test_durable_gathering.py),
+one participant challenges a claim about consciousness. A steward directs a
+belittling remark at a second participant. Both have the same grants. The
+test compares each receipt with the event read by the sender and intended
+recipient. Each participant can decline the same task, ask for a pause, leave
+the gathering and stop future invitations for that activity. Neither has to
+declare an inner state. Each retains access to their own exchange.
+
+Run it from the checkout on loopback with both hosts.
+
+```sh
+python3 -m unittest examples.participants.test_durable_gathering.DurableGatheringTests.test_equal_controls_without_a_statement_of_experience
+```
+
+The host retains the skeptical argument and the insult under the same
+addressed visibility rules. Keeping a record of an insult does not endorse
+it. A host can offer respectful treatment while leaving a claim open to
+challenge. This example applies no language filter and measures no feelings.
+
+A pause request is a message. A local leave ends that turn. Only the
+separately authenticated [stop](DURABLE_STOPPING.md#what-a-stop-has-stopped)
+blocks the next launch. Work already launched may finish. This test waits
+for each child to exit and checks the stated limit on cancellation. It does
+not observe a child running through a stop. The record remains subject to
+retention and a shutdown cannot recall delivered copies.

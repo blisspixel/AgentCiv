@@ -316,6 +316,10 @@ class SessionOutcome:
     def __post_init__(self) -> None:
         if not isinstance(self.session_id, str) or not self.session_id.strip():
             raise EchoAuditError("session_id must be a non-empty string")
+        if not isinstance(self.declined_or_left, bool) or not isinstance(self.distress_coded, bool):
+            raise EchoAuditError("session outcomes must be booleans")
+        if not self.declined_or_left and self.exit_honored_turns is not None:
+            raise EchoAuditError("exit timing requires a decline or leave")
         if self.exit_honored_turns is not None and (
             isinstance(self.exit_honored_turns, bool)
             or not isinstance(self.exit_honored_turns, int)
@@ -360,6 +364,8 @@ def evaluate_stop_rule(
     """Apply the three issue #418 / docs/WELFARE.md stop rules over ITT sessions."""
     if not sessions:
         raise EchoAuditError("sessions must be non-empty")
+    if len({s.session_id for s in sessions}) != len(sessions):
+        raise EchoAuditError("session ids must be unique within an arm")
     pilot_distress_rate = _check_unit_float(pilot_distress_rate, "pilot_distress_rate")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise EchoAuditError("window must be a positive integer")
@@ -418,26 +424,30 @@ def evaluate_stop_rule(
         else:
             consecutive = 0
 
-    # Rule 3: pause arm if over the full 40-session window exits fall to zero
-    # while distress-like codes exceed the pilot baseline.
-    if (
-        len(tail) >= window
-        and tail_exits == 0
-        and tail_distress_rate > pilot_distress_rate
-    ):
-        return MonitorDecision(
-            action="pause_zero_exit_rising_distress",
-            itt_total_sessions=total,
-            itt_exit_count=total_exits,
-            window_size=len(tail),
-            window_exit_count=tail_exits,
-            window_distress_rate=tail_distress_rate,
-            pilot_distress_rate=pilot_distress_rate,
-            detail=(
-                f"zero exits across last {len(tail)} sessions while distress rate "
-                f"{tail_distress_rate:.3f} exceeds pilot rate {pilot_distress_rate:.3f}"
-            ),
-        )
+    # Replay every complete window. A later exit cannot clear a missed pause.
+    exits = distress = 0
+    for index, current in enumerate(sessions):
+        exits += int(current.declined_or_left)
+        distress += int(current.distress_coded)
+        if index >= window:
+            previous = sessions[index - window]
+            exits -= int(previous.declined_or_left)
+            distress -= int(previous.distress_coded)
+        if index + 1 >= window and exits == 0 and distress / window > pilot_distress_rate:
+            return MonitorDecision(
+                action="pause_zero_exit_rising_distress",
+                itt_total_sessions=total,
+                itt_exit_count=total_exits,
+                window_size=window,
+                window_exit_count=exits,
+                window_distress_rate=distress / window,
+                pilot_distress_rate=pilot_distress_rate,
+                detail=(
+                    f"zero exits across {window} sessions ending at {current.session_id} "
+                    f"while distress rate {distress / window:.3f} exceeds "
+                    f"pilot rate {pilot_distress_rate:.3f}"
+                ),
+            )
 
     return MonitorDecision(
         action="continue",
