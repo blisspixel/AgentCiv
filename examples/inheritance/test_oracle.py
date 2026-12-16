@@ -271,7 +271,7 @@ class InvalidInputTests(unittest.TestCase):
     def test_file_and_cli_failure_evidence_is_distinct_and_does_not_echo_content(self) -> None:
         with tempfile.TemporaryDirectory(prefix="agentciv-inheritance-") as directory:
             path = Path(directory) / "input.json"
-            for content in (b"{malformed_secret", b"\xff", b"x" * (oracle.MAX_BYTES + 1)):
+            for content in (b"{malformed_secret", b'{"a":1,"a":2}', b"\xff", b"x" * (oracle.MAX_BYTES + 1)):
                 path.write_bytes(content)
                 with self.assertRaises(oracle.OracleError):
                     oracle.load_json(path)

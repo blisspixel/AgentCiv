@@ -8,7 +8,7 @@
   "required": ["schema_version", "updated", "purpose", "entries"],
   "properties": {
     "schema_version": {"const": 1},
-    "updated": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
     "purpose": {"type": "string", "minLength": 1, "maxLength": 400},
     "entries": {
       "type": "array",
@@ -25,8 +25,8 @@
           "question": {"type": "string", "minLength": 1, "maxLength": 300},
           "summary": {"type": "string", "minLength": 1, "maxLength": 500},
           "evidence_state": {"type": "string", "minLength": 1, "maxLength": 300},
-          "written": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
-          "reviewed": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+          "written": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "reviewed": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
         }
       }
     }

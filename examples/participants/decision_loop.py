@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import secrets
 import time
 from copy import deepcopy
 from dataclasses import dataclass
@@ -98,7 +100,7 @@ class DecisionLoop:
         self.started: float | None = None
         self.outcome = "not_started"
         self.publication: JsonObject = {"outcome": "not_attempted"}
-        if journal is not None and journal.exists():
+        if journal is not None and (journal.exists() or journal.is_symlink()):
             raise FileExistsError("attempt journal already exists")
         if private is not None:
             private.mkdir(parents=True, exist_ok=False)
@@ -119,10 +121,19 @@ class DecisionLoop:
 
     def save(self) -> None:
         if self.journal is not None:
-            # Replace one bounded snapshot atomically; never leave a partial JSON journal.
-            temporary = self.journal.with_suffix(self.journal.suffix + ".tmp")
-            temporary.write_text(json.dumps(self.summary(), indent=2), encoding="utf-8")
-            temporary.replace(self.journal)
+            # Replace one bounded snapshot atomically via a unique temp file; never follow symlinks.
+            if self.journal.is_symlink():
+                raise OSError("attempt journal must not be a symlink")
+            temporary = self.journal.with_name(f".{self.journal.name}.{secrets.token_hex(8)}.tmp")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(temporary, flags, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps(self.summary(), indent=2, allow_nan=False))
+                os.replace(temporary, self.journal)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
 
     def remaining_seconds(self) -> float:
         if self.started is None:

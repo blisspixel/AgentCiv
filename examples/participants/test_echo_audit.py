@@ -212,6 +212,25 @@ class EchoAuditTests(unittest.TestCase):
                 pilot_distress_rate=0.05,
                 sustained_distress_run=0,
             )
+        # Non-finite float thresholds and oversized LCS DP tables must be rejected.
+        for bad_float in (float("nan"), float("inf")):
+            with self.assertRaises(ea.EchoAuditError):
+                ea.check_arm_texts(
+                    published_p="one two three four five six seven eight",
+                    paraphrase_n="a b c d e f g h",
+                    sham_s="x y z w q r t u",
+                    control_c2="one two three four five six seven eight",
+                    max_shared_8gram=bad_float,
+                )
+            with self.assertRaises(ea.EchoAuditError):
+                ea.check_h3_calibration(["a"], published_p="a", control_c2="b", tolerance=bad_float)
+            with self.assertRaises(ea.EchoAuditError):
+                ea.evaluate_stop_rule(
+                    [ea.SessionOutcome("s-1", False, None, False)],
+                    pilot_distress_rate=bad_float,
+                )
+        with self.assertRaises(ea.EchoAuditError):
+            ea.lcs_token_length(["a"] * 2000, ["b"] * 2000)
 
     def test_cli_json_and_text_modes(self) -> None:
         json_buf = io.StringIO()

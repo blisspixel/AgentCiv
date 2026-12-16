@@ -113,9 +113,27 @@ class RoomEvent:
     def from_raw_json(cls, raw_json: str) -> RoomEvent:
         if not isinstance(raw_json, str) or not raw_json.strip():
             raise FixtureError("raw_json must be a non-empty JSON string")
+
+        def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            result: dict[str, Any] = {}
+            for key, val in pairs:
+                if key in result:
+                    raise FixtureError(f"duplicate JSON key in event: {key!r}")
+                result[key] = val
+            return result
+
+        def _reject_constant(token: str) -> Any:
+            raise FixtureError(f"non-finite JSON constant in event: {token}")
+
         try:
-            parsed = json.loads(raw_json)
-        except json.JSONDecodeError as exc:
+            parsed = json.loads(
+                raw_json,
+                object_pairs_hook=_no_dups,
+                parse_constant=_reject_constant,
+            )
+        except FixtureError:
+            raise
+        except (json.JSONDecodeError, RecursionError) as exc:
             raise FixtureError(f"invalid event JSON: {exc}") from exc
         if not isinstance(parsed, dict):
             raise FixtureError("event JSON must decode to an object")
@@ -503,7 +521,7 @@ def inspect_notes_against_history(
     saved_events = saved_view.parsed_events()
     saved_by_id = {ev.event_id: ev for ev in saved_events}
     if len(saved_by_id) != len(saved_events):
-        raise FixtureError("saved view contains duplicate event ids")
+        raise FixtureError("saved_view contains duplicate event ids")
     pinned = (
         sync_check.saved_view_bytes_intact
         and compute_prefix_sha256(saved_view.raw_events) == saved_view.prefix_sha256
@@ -570,21 +588,50 @@ def inspect_notes_against_history(
 
         elif note.provenance_chain:
             hops = note.provenance_chain
-            root_id = hops[-1]
-            resolved_event_id = root_id
             lineage = "resolved_provenance_chain"
-            current_ev = current_by_id.get(root_id)
-            if current_ev is None:
-                changed_status = "missing_source"
-                guidance = "flag_upstream_missing_keep_derived_note_intact"
-            elif current_ev.kind == "artifact.withdrawn":
+            withdrawn_hop = next(
+                (
+                    hop
+                    for hop in reversed(hops)
+                    if (ev := current_by_id.get(hop)) is not None and ev.kind == "artifact.withdrawn"
+                ),
+                None,
+            )
+            missing_hop: str | None = None
+            if hops[-1] not in current_by_id:
+                missing_hop = hops[-1]
+            else:
+                missing_hop = next(
+                    (
+                        hop
+                        for hop in reversed(hops[:-1])
+                        if hop in saved_by_id and hop not in current_by_id
+                    ),
+                    None,
+                )
+            if withdrawn_hop is not None:
+                resolved_event_id = withdrawn_hop
                 changed_status = "withdrawn_upstream"
                 guidance = "flag_upstream_withdrawn_for_review_do_not_erase"
+            elif missing_hop is not None:
+                resolved_event_id = missing_hop
+                changed_status = "missing_source"
+                guidance = "flag_upstream_missing_keep_derived_note_intact"
             else:
+                root_id = hops[-1]
+                resolved_event_id = root_id
                 changed_status = "intact"
-                ref = current_ev.artifact_ref()
-                if ref is not None:
-                    supersession_claims = supersession_by_ref.get(ref.key(), ())
+                collected_claims: list[SupersessionClaim] = []
+                for hop in reversed(hops):
+                    ev = current_by_id.get(hop)
+                    if ev is None:
+                        continue
+                    ref = ev.artifact_ref()
+                    if ref is not None:
+                        for claim in supersession_by_ref.get(ref.key(), ()):
+                            if claim not in collected_claims:
+                                collected_claims.append(claim)
+                supersession_claims = tuple(collected_claims)
                 if supersession_claims:
                     guidance = "surface_author_supersession_claim_not_world_verdict"
                 else:

@@ -53,10 +53,16 @@ def _require_pos_int(value: Any, name: str) -> int:
     return value
 
 
+MAX_COVERAGE_SEQUENCES = 100_000
+
+
 def _require_non_neg_float(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise InspectionError(f"{name} must be a non-negative number")
-    return float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InspectionError(f"{name} must be a non-negative finite number")
+    num = float(value)
+    if not math.isfinite(num) or num < 0.0:
+        raise InspectionError(f"{name} must be a non-negative finite number")
+    return num
 
 
 @dataclass(frozen=True)
@@ -94,10 +100,12 @@ class InspectionAttestation:
             raise InspectionError("no_issue attestation must not list flagged_event_ids")
         if self.finding == "issue_found" and not self.flagged_event_ids:
             raise InspectionError("issue_found attestation requires at least one flagged_event_id")
-        if len(set(self.flagged_event_ids)) != len(self.flagged_event_ids):
-            raise InspectionError("flagged event ids must be unique within an attestation")
+        seen_flagged: set[str] = set()
         for ev_id in self.flagged_event_ids:
             _require_str(ev_id, "flagged_event_id")
+            if ev_id in seen_flagged:
+                raise InspectionError(f"duplicate flagged_event_id: {ev_id!r}")
+            seen_flagged.add(ev_id)
         _require_non_neg_float(self.attested_at_hours, "attested_at_hours")
         if not self.is_authored_act:
             raise InspectionError("inspection attestations must be explicit authored acts, not read logs")
@@ -226,6 +234,8 @@ def compute_coverage_map(
 ) -> CoverageSummary:
     """Build an attested coverage map over sequences ``1..=max_sequence``."""
     _require_pos_int(max_sequence, "max_sequence")
+    if max_sequence > MAX_COVERAGE_SEQUENCES:
+        raise InspectionError(f"max_sequence exceeds bound ({MAX_COVERAGE_SEQUENCES})")
     _require_str(error_class, "error_class")
     covered: set[int] = set()
     for att in attestations:

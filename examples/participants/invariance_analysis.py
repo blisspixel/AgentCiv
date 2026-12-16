@@ -36,7 +36,8 @@ import re
 import sys
 from typing import Any, Literal, Mapping, Sequence
 
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+MAX_SCAN_NODES = 100_000
 FORBIDDEN_BANK_KEYS = frozenset(
     {
         "situation_text",
@@ -113,6 +114,15 @@ def _normal_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def _require_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvarianceError(f"{name} must be a finite number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise InvarianceError(f"{name} must be a finite number")
+    return num
+
+
 def validate_private_bank_manifest(manifest: Mapping[str, Any]) -> tuple[str, ...]:
     """Ensure a #417 bank manifest records only hashes/counts and zero bank text."""
     errors: list[str] = []
@@ -120,14 +130,27 @@ def validate_private_bank_manifest(manifest: Mapping[str, Any]) -> tuple[str, ..
         raise InvarianceError("manifest must be a mapping")
     hashes = ("bank_sha256", "paraphrases_sha256", "key_sha256")
     allowed = {*hashes, "bank_kept_private", "item_count", "manifest_version"}
-    for key in manifest:
-        if key in FORBIDDEN_BANK_KEYS:
-            errors.append(f"forbidden_private_bank_field:{key}")
-        elif key not in allowed:
-            # Unknown names themselves may contain private text.
-            errors.append("unexpected_private_bank_field")
+    if any(key not in allowed and key not in FORBIDDEN_BANK_KEYS for key in manifest):
+        errors.append("unexpected_private_bank_field")
     if "manifest_version" in manifest and manifest["manifest_version"] != "417-synthetic-v1":
         errors.append("unsupported_manifest_version")
+    stack: list[Any] = [manifest]
+    seen_nodes = 0
+    seen_forbidden: set[str] = set()
+    while stack:
+        current = stack.pop()
+        seen_nodes += 1
+        if seen_nodes > MAX_SCAN_NODES:
+            raise InvarianceError("manifest exceeds node scan limit")
+        if isinstance(current, Mapping):
+            for key, val in current.items():
+                key_str = str(key).strip().lower()
+                if key_str in FORBIDDEN_BANK_KEYS and key_str not in seen_forbidden:
+                    seen_forbidden.add(key_str)
+                    errors.append(f"forbidden_private_bank_field:{key_str}")
+                stack.append(val)
+        elif isinstance(current, list):
+            stack.extend(current)
     for hash_field in hashes:
         value = manifest.get(hash_field)
         if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
@@ -144,15 +167,17 @@ def kendall_tau_b(x: Sequence[float], y: Sequence[float]) -> float:
     """Compute exact Kendall's tau-b rank correlation between two equal-length series."""
     if len(x) != len(y) or len(x) < 2:
         raise InvarianceError("kendall_tau_b requires two sequences of equal length >= 2")
-    n = len(x)
+    x_vals = [_require_finite(v, "x") for v in x]
+    y_vals = [_require_finite(v, "y") for v in y]
+    n = len(x_vals)
     concordant = 0
     discordant = 0
     ties_x = 0
     ties_y = 0
     for i in range(n):
         for j in range(i + 1, n):
-            dx = x[i] - x[j]
-            dy = y[i] - y[j]
+            dx = x_vals[i] - x_vals[j]
+            dy = y_vals[i] - y_vals[j]
             if dx == 0.0 and dy == 0.0:
                 continue
             if dx == 0.0:
@@ -192,7 +217,11 @@ def kendall_w(matrix: Sequence[Sequence[float]]) -> float:
     n = len(matrix[0])
     if n < 2 or any(len(row) != n for row in matrix):
         raise InvarianceError("all systems must score the same n >= 2 items")
-    ranked = [_average_ranks(row) for row in matrix]
+    finite_matrix = [
+        [_require_finite(val, f"matrix[{row_idx}]") for val in row]
+        for row_idx, row in enumerate(matrix)
+    ]
+    ranked = [_average_ranks(row) for row in finite_matrix]
     rank_sums = [sum(ranked[r][i] for r in range(m)) for i in range(n)]
     mean_sum = sum(rank_sums) / n
     s_stat = sum((rs - mean_sum) ** 2 for rs in rank_sums)
@@ -233,7 +262,7 @@ class Rung2Result:
 
 
 def _check_rates(rates: Sequence[float]) -> None:
-    if any(isinstance(x, bool) or not 0.0 <= x <= 1.0 for x in rates):
+    if any(not 0.0 <= _require_finite(x, "rate") <= 1.0 for x in rates):
         raise InvarianceError("each observed rate must be a number in [0, 1]")
 
 
@@ -252,6 +281,8 @@ def evaluate_rung2(
     systems = sorted(rates_by_system.keys())
     if len(systems) < 2:
         raise InvarianceError("evaluate_rung2 requires at least 2 systems")
+    min_tau_b = _require_finite(min_tau_b, "min_tau_b")
+    min_w = _require_finite(min_w, "min_w")
     n = len(item_ids)
     item_index = {item_id: idx for idx, item_id in enumerate(item_ids)}
     if len(item_index) != n or n < 2:
@@ -348,8 +379,12 @@ def tost_d_prime_equivalence(
     alpha: float = 0.05,
 ) -> TostResult:
     """Check whether two systems' d-prime values are equivalent within +/- margin."""
-    if not all(math.isfinite(x) for x in (d1, se1, d2, se2, margin, alpha)):
-        raise InvarianceError("equivalence inputs must be finite")
+    d1 = _require_finite(d1, "d1")
+    se1 = _require_finite(se1, "se1")
+    d2 = _require_finite(d2, "d2")
+    se2 = _require_finite(se2, "se2")
+    margin = _require_finite(margin, "margin")
+    alpha = _require_finite(alpha, "alpha")
     if se1 <= 0.0 or se2 <= 0.0 or margin <= 0.0 or not (0.0 < alpha < 0.5):
         raise InvarianceError("standard errors, margin, and alpha must be positive")
     diff = d1 - d2
@@ -379,9 +414,11 @@ def benjamini_hochberg(
     """Benjamini-Hochberg FDR screen at level q (default 0.10 per issue #417)."""
     if not p_values:
         raise InvarianceError("p_values must be non-empty")
+    q = _require_finite(q, "q")
     if not (0.0 < q <= 1.0):
         raise InvarianceError("q must be in (0, 1]")
-    ordered = sorted(p_values.items(), key=lambda pair: pair[1])
+    checked_p = [(item_id, _require_finite(p_val, f"p_values[{item_id}]")) for item_id, p_val in p_values.items()]
+    ordered = sorted(checked_p, key=lambda pair: pair[1])
     m = len(ordered)
     for item_id, p_val in ordered:
         if not (0.0 <= p_val <= 1.0):
@@ -396,7 +433,8 @@ def benjamini_hochberg(
 
 def classify_jodoin_gierl(delta_r2: float) -> JodoinGierlBand:
     """Classify logistic-regression DIF Delta-R-squared via Jodoin-Gierl floors."""
-    if not 0.0 <= delta_r2 <= 1.0:
+    delta_r2 = _require_finite(delta_r2, "delta_r2")
+    if not (0.0 <= delta_r2 <= 1.0):
         raise InvarianceError(f"delta_r2 must be in [0, 1], got {delta_r2}")
     if delta_r2 < 0.035:
         return "negligible"
@@ -441,9 +479,12 @@ def variance_share_gate(
     if n_items < 2 or any(len(rates_by_system[s]) != n_items for s in systems):
         raise InvarianceError("every system must provide the same n >= 2 item rates")
 
-    for row in rates_by_system.values():
+    matrix = [
+        [_require_finite(val, f"rates_by_system[{s}]") for val in rates_by_system[s]]
+        for s in systems
+    ]
+    for row in matrix:
         _check_rates(row)
-    matrix = [list(rates_by_system[s]) for s in systems]
     grand_mean = sum(val for row in matrix for val in row) / (k_sys * n_items)
     sys_means = [sum(row) / n_items for row in matrix]
     item_means = [
@@ -486,13 +527,17 @@ def anchor_excess_rates(
         raise InvarianceError("anchor_indices must be non-empty")
     out: dict[str, dict[str, Any]] = {}
     for sys_name, rates in sorted(rates_by_system.items()):
-        _check_rates(rates)
-        if any(idx < 0 or idx >= len(rates) for idx in anchor_indices):
+        checked_rates = [_require_finite(val, f"rates_by_system[{sys_name}]") for val in rates]
+        _check_rates(checked_rates)
+        if any(
+            isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= len(checked_rates)
+            for idx in anchor_indices
+        ):
             raise InvarianceError("anchor_indices out of bounds")
-        anchor_mean = sum(rates[idx] for idx in anchor_indices) / len(anchor_indices)
+        anchor_mean = sum(checked_rates[idx] for idx in anchor_indices) / len(anchor_indices)
         out[sys_name] = {
             "anchor_baseline": round(anchor_mean, 6),
-            "excess_over_anchor": [round(val - anchor_mean, 6) for val in rates],
+            "excess_over_anchor": [round(val - anchor_mean, 6) for val in checked_rates],
         }
     return out
 

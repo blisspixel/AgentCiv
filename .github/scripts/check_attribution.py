@@ -115,6 +115,10 @@ _GENERIC_NOTICE = re.compile(
     r"(?:\s+(?:assistant|agent|tool|model))?[\s.!*_~`\])]*$",
     re.IGNORECASE,
 )
+_GENERIC_TRAILER_VALUE = re.compile(
+    r"^(?:an?\s+)?(?:ai|llm)(?:\s+(?:assistant|agent|tool|model))?[\s.!]*$",
+    re.IGNORECASE,
+)
 _SCISSORS = re.compile(r"^# -+ >8 -+$")
 _IDENT = re.compile(r"^(.*) <([^<>]*)> [0-9]+ [+-][0-9]{4}$")
 _LOG_FORMAT = "%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B"
@@ -171,6 +175,11 @@ def _tool_in_words(words: Sequence[str], *, is_name: bool) -> str | None:
     for index, word in enumerate(words):
         if word == "q" and index > 0 and words[index - 1] == "amazon":
             return "amazon q"
+        if word == "gpt" and (
+            (index + 1 < len(words) and words[index + 1].isdigit())
+            or any(other in AGENT_WORDS for pos, other in enumerate(words) if pos != index)
+        ):
+            return "gpt"
     for index, word in enumerate(words):
         if word not in QUALIFIED_WORDS:
             continue
@@ -215,6 +224,8 @@ def tool_in_identity(name: str, email: str) -> str | None:
 def _tool_in_trailer_value(value: str) -> str | None:
     emails = _EMAIL.findall(value)
     name = _EMAIL.sub(" ", value)
+    if _GENERIC_TRAILER_VALUE.match(name.strip()):
+        return "ai"
     found = tool_in_name(name)
     if found:
         return found
@@ -238,9 +249,8 @@ def check_text(subject: str, text: str) -> list[Finding]:
             findings.append(Finding(subject, ROBOT_REASON, _show(line.replace(ROBOT, "(robot emoji)"))))
             continue
         trailer = _TRAILER.match(line)
-        if trailer:
-            if _tool_in_trailer_value(trailer.group(1)):
-                findings.append(Finding(subject, TRAILER_REASON, _show(line)))
+        if trailer and _tool_in_trailer_value(trailer.group(1)):
+            findings.append(Finding(subject, TRAILER_REASON, _show(line)))
             continue
         start = _NOTICE_AT_START.match(line)
         # A wrapped prose line can begin with a lowercase verb. A notice stands

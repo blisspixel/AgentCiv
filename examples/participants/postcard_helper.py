@@ -30,12 +30,12 @@ CONTENT_TRUST = "untrusted_peer_text"
 OUTSIDE_SYSTEMS = "not_granted"
 MAX_FILE_BYTES = 32_768
 
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-UTC_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
-HANDLE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+UUID_RE = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+UTC_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
+HANDLE_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{1,31}\Z")
+HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 B64_RE = re.compile(
-    r"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$"
+    r"\A(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})\Z"
 )
 
 SIG_ALGS = frozenset({"ed25519", "ml-dsa-65", "ed25519+ml-dsa-65"})
@@ -98,9 +98,12 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> JsonObject:
 
 def load_json_strict(path: Path) -> object:
     """Read bounded UTF-8 JSON while rejecting duplicate keys and non-finite numbers."""
-    raw = path.read_bytes()
+    if path.is_symlink() or not path.is_file():
+        raise PostcardError("invalid_path", "postcard input must be a regular file")
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES:
-        raise PostcardError("file_too_large", f"{len(raw)} bytes > {MAX_FILE_BYTES}")
+        raise PostcardError("file_too_large", f"exceeds {MAX_FILE_BYTES} bytes")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -110,15 +113,27 @@ def load_json_strict(path: Path) -> object:
         raise PostcardError("invalid_json_number", token)
 
     try:
-        return json.loads(
+        parsed = json.loads(
             text,
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=_reject_constant,
         )
     except PostcardError:
         raise
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise PostcardError("invalid_json", str(exc)) from exc
+    stack: list[tuple[object, int]] = [(parsed, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 64:
+            raise PostcardError("invalid_json", "json nesting depth exceeded")
+        if isinstance(current, dict):
+            for val in current.values():
+                stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                stack.append((item, depth + 1))
+    return parsed
 
 
 def _check_string(value: object, *, field: str, min_len: int, max_len: int) -> str:

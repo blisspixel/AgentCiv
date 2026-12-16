@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agentciv.io/schemas/peer-view.schema.json",
+  "$id": "https://agentciv.io/schemas/0.1-draft/peer-view.schema.json",
   "title": "AgentCiv peer view (local reader output, example)",
   "description": "What `agentciv-reader fetch-peers` and `agentciv-reader peers` print (docs/PEER_LIST.md section 15): rooms reached from operator-chosen seeds through verified signed peer lists, each with every provenance path, plus the exact text fetched. It is a local reader output, not a wire record, and no endpoint accepts it. Every object rejects unknown members, so no count of referrers, rank, rating, or reputation can be added inside this version.",
   "type": "object",
@@ -31,6 +31,7 @@
     },
     "omitted": {
       "type": "array",
+      "maxItems": 17408,
       "description": "Rooms left out by the reader's own allow and block lists, or because the room's own descriptor asks not to be listed. Being here is not a negative signal about the room.",
       "items": {
         "type": "object",
@@ -62,8 +63,8 @@
       ],
       "properties": {
         "origins_contacted": {"type": "integer", "minimum": 0, "maximum": 256},
-        "requests": {"type": "integer", "minimum": 0},
-        "response_bytes": {"type": "integer", "minimum": 0},
+        "requests": {"type": "integer", "minimum": 0, "maximum": 768},
+        "response_bytes": {"type": "integer", "minimum": 0, "maximum": 16777216},
         "room_limit_reached": {"type": "boolean"},
         "budgets": {
           "type": "object",
@@ -158,6 +159,7 @@
   "$defs": {
     "timestamp": {
       "type": "string",
+      "format": "date-time",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
     },
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

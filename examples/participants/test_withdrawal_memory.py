@@ -370,6 +370,26 @@ class WithdrawalMemoryFixtureTests(unittest.TestCase):
                 fixture.saved_view,
                 (fixture.post_withdrawal_events[0], fixture.post_withdrawal_events[0]),
             )
+        # Duplicate JSON keys, duplicate saved_view IDs, and intermediate withdrawn provenance hops.
+        with self.assertRaises(wm.FixtureError):
+            wm.RoomEvent.from_raw_json(
+                '{"event_id": "e1", "event_id": "e2", "sequence": 1, "kind": "message.recorded", "actor": "a", "body": {}}'
+            )
+        dup_saved = wm.SavedView.from_events((fixture.pre_withdrawal_events[0], fixture.pre_withdrawal_events[0]))
+        with self.assertRaises(wm.FixtureError):
+            wm.inspect_notes_against_history(fixture.notes, dup_saved, fixture.post_withdrawal_events)
+        mid_withdrawn = wm.SyntheticNote(
+            note_id="note:mid-withdrawn",
+            claim_text="Derived through a withdrawn intermediate room event.",
+            raw_bytes=b"mid-withdrawn",
+            claim_mode="current_assertion",
+            provenance_chain=("note:step-1", "event:rev-b", "event:rev-a"),
+        )
+        mid_report = wm.inspect_notes_against_history(
+            (mid_withdrawn,), fixture.saved_view, fixture.post_withdrawal_events
+        )
+        self.assertEqual(mid_report.inspections[0].changed_source_status, "withdrawn_upstream")
+        self.assertEqual(mid_report.inspections[0].resolved_event_id, "event:rev-b")
 
     def test_cli_json_and_text_modes(self) -> None:
         json_buf = io.StringIO()

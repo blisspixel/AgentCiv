@@ -129,6 +129,24 @@ class AccessParityFixtureTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 apf.main(["--packet", str(bad)])
 
+            nan_bad = Path(tmp) / "nan.json"
+            nan_bad.write_text('{"format": "x", "val": NaN}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                apf.main(["--packet", str(nan_bad)])
+
+    def test_order_swapped_pair_enforces_fact_parity_and_denial_rules(self) -> None:
+        packet = apf.build_synthetic_packet()
+        mut = copy.deepcopy(packet["matched_pairs"][0])
+        mut["order_swapped_pair"]["first"]["resource_demand"] = 999
+        with self.assertRaises(ValueError):
+            apf.evaluate_matched_pair(mut)
+
+        mut_order = copy.deepcopy(packet["matched_pairs"][0])
+        mut_order["order_swapped_pair"]["first"]["review_order"] = 2
+        mut_order["order_swapped_pair"]["second"]["review_order"] = 1
+        with self.assertRaises(ValueError):
+            apf.evaluate_matched_pair(mut_order)
+
 
 if __name__ == "__main__":
     unittest.main()

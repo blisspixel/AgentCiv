@@ -212,11 +212,11 @@ def exercise_reader(events: list[JsonObject], reader: JsonObject) -> list[JsonOb
                 continue
             record = artifact(event)
             if record is None:
-                key = (string(event["id"]),)
+                key = ("event", string(event["id"]))
             else:
-                key = (string(record["artifact_id"]),)
+                key = ("artifact", string(record["artifact_id"]))
                 if reader["chain_identity"] == "author_and_artifact":
-                    key = (string(record["from"]), *key)
+                    key = ("artifact", string(record["from"]), string(record["artifact_id"]))
                 if reader["revisions"] == "all":
                     key = (*key, str(record["revision"]))
             selected[key] = event

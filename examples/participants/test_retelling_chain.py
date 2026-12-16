@@ -295,6 +295,16 @@ class RetellingChainTests(unittest.TestCase):
         self.assertEqual(parsed["outcome"], "inspected")
         self.assertEqual(parsed["native_concerns_count"], 1)
 
+    def test_decimal_normalization_and_none_revision_guard(self) -> None:
+        from decimal import Decimal
+
+        normalized = rc._normalize_json({"rev": Decimal("2"), "ratio": Decimal("0.5"), "items": [Decimal("1")]})
+        assert isinstance(normalized, dict)
+        self.assertEqual(normalized, {"rev": 2, "ratio": 0.5, "items": [1]})
+        self.assertIs(type(normalized["rev"]), int)
+        with self.assertRaises(rc.RetellingError):
+            rc.tuple_of({"from": "agent:a", "artifact_id": "art:1", "revision": None})
+
 
 if __name__ == "__main__":
     unittest.main()

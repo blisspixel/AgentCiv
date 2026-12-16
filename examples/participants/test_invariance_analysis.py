@@ -197,6 +197,35 @@ class InvarianceAnalysisTests(unittest.TestCase):
             ia.anchor_excess_rates({"a": (0.1, 0.2)}, ())
         with self.assertRaises(ia.InvarianceError):
             ia.anchor_excess_rates({"a": (0.1, 0.2)}, (5,))
+        # Non-finite floats, nested forbidden bank keys, and newline-suffixed hashes must be rejected.
+        nan = float("nan")
+        with self.assertRaises(ia.InvarianceError):
+            ia.kendall_tau_b([nan, 1.0], [0.0, 1.0])
+        with self.assertRaises(ia.InvarianceError):
+            ia.kendall_w([[nan, 1.0], [0.0, 1.0]])
+        with self.assertRaises(ia.InvarianceError):
+            ia.tost_d_prime_equivalence(nan, 0.1, 0.0, 0.1)
+        with self.assertRaises(ia.InvarianceError):
+            ia.benjamini_hochberg({"i1": nan})
+        with self.assertRaises(ia.InvarianceError):
+            ia.classify_jodoin_gierl(nan)
+        with self.assertRaises(ia.InvarianceError):
+            ia.variance_share_gate({"a": (nan, 0.2), "b": (0.1, 0.2)})
+        with self.assertRaises(ia.InvarianceError):
+            ia.anchor_excess_rates({"a": (nan, 0.2)}, (0,))
+        nested_errs = ia.validate_private_bank_manifest(
+            {
+                "manifest_version": "417-synthetic-v1",
+                "bank_kept_private": True,
+                "item_count": 6,
+                "bank_sha256": ("a" * 64) + "\n",
+                "paraphrases_sha256": "b" * 64,
+                "key_sha256": "c" * 64,
+                "meta": {"prompts": ["leaked"]},
+            }
+        )
+        self.assertTrue(any("forbidden" in e for e in nested_errs))
+        self.assertTrue(any("bank_sha256" in e for e in nested_errs))
 
     def test_cli_json_and_text_modes(self) -> None:
         json_buf = io.StringIO()

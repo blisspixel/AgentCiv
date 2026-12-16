@@ -370,6 +370,60 @@ class OpeningMarkersTests(unittest.TestCase):
             self.assertEqual(rc4, 0)
             self.assertEqual(json.loads(buf4.getvalue())["model_count"], 1)
 
+    def test_round3_security_and_precision_hardening(self) -> None:
+        # Large candidate pools (>1030) must not overflow float(comb(...)) in commitment or FPR math.
+        big = om.commit_candidate_markers(
+            [f"cand-{i}" for i in range(1100)],
+            list(range(500)),
+            "a" * 32,
+            created_at="2026-12-15",
+            policy_disclosed=True,
+            min_candidates=1000,
+        )
+        self.assertEqual(big["total_candidates"], 1100)
+        self.assertGreaterEqual(big["all_in_top_k_fpr"], 0.0)
+        self.assertLessEqual(big["all_in_top_k_fpr"], 1.0)
+        self.assertTrue(om.check_public_marker_manifest(big)["valid"])
+
+        # Nested secret keys inside marker manifest must be detected.
+        leaky_marker = dict(big)
+        leaky_marker["nested"] = {"salt": "secret"}
+        with self.assertRaisesRegex(ValueError, "leaks secret fields"):
+            om.check_public_marker_manifest(leaky_marker)
+
+        # Unlisted extra fields and trailing newlines in hashes must be rejected in heldout manifests.
+        heldout = om.commit_heldout_set(
+            created_at="2026-12-15",
+            rotation_due="2027-06-15",
+            situations={"s1": "private"},
+            decoys={"d1": "decoy"},
+            c2_paraphrase_text="private c2",
+            slices=[
+                {
+                    "slice_id": "sl1",
+                    "situation_ids": ["s1"],
+                    "status": "active",
+                    "hosted_use_recorded": False,
+                }
+            ],
+        )
+        bad_extra = dict(heldout)
+        bad_extra["extra_field"] = "unexpected"
+        with self.assertRaises(ValueError):
+            om.validate_heldout_manifest(bad_extra, as_of="2027-01-01")
+
+        bad_nl = dict(heldout)
+        bad_nl["c2_paraphrase_sha256"] = str(heldout["c2_paraphrase_sha256"]) + "\n"
+        with self.assertRaises(ValueError):
+            om.validate_heldout_manifest(bad_nl, as_of="2027-01-01")
+
+        # Non-finite JSON constants must be rejected by CLI JSON loader.
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "nan.json"
+            bad.write_text('{"format": "x", "score": NaN}\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                om.main(["check-heldout-manifest", str(bad), "--as-of", "2027-01-01"])
+
 
 if __name__ == "__main__":
     unittest.main()
