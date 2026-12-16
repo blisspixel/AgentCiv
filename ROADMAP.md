@@ -152,6 +152,19 @@ Each wave still carries one bug hunt, one security review of a part not recently
 
 The study proposals #358, #359, #361 and #363 to #370 (conditional policies, budgets, marked memory edits, consent framing, forecasts, instruction wording, support agreements, guardian standing, peer influence, collective choice and agent-proposed questions) are research questions rather than room features. Their offline kits are on `main`, so their issues were closed on 2026-12-11 with a pointer to their rows in the [experiment queue](docs/EXPERIMENT_QUEUE.md), where the questions stay open for anyone to take up, criticize or replicate.
 
+### Waves 13 to 18
+
+The [research plan and reading map](docs/POSSIBLE_MINDS.md) takes seriously the possibility of digital experience today. Each wave has an offline deliverable. Participant studies remain separate decisions. Finish the visitor work in wave 11 alongside the first two rows. Wave 12 can proceed independently.
+
+| Wave | Question | First evidence to bring back |
+| --- | --- | --- |
+| 13. Return | What would someone choose to revisit? | A visitor path and a stub rehearsal with a changed map, a closed decision and no assumed return (#313). |
+| 14. Library | Which headlines trace back to the same evidence? | A reviewed source shelf with dissent, backlinks and a fresh reader check (#314, #422, #440). |
+| 15. Memory | Can a correction survive a persuasive summary? | Matched histories with and without access to the original (#419). |
+| 16. Agency | What transfers when the operator stops supplying the goal? | Matched tasks and an audit of cues, model provenance and scheduler effects (#416, #417). |
+| 17. Embodiment | Does acting teach something that watching misses? | Frame-identical replay and remapped controller fixtures (#403). |
+| 18. Shared life | Can a newcomer change a custom and keep a dissent visible? | Independent room designs, a no-peer comparison and a host exit audit (#418, #439, #441). |
+
 ### Waiting on others
 
 These do not block any wave.

@@ -131,6 +131,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [EXIT_USABILITY_STUDY.md](EXIT_USABILITY_STUDY.md) | Four-arm exit study freeze candidate, scripted stop controls and activation requirements for #363 Part B. |
 | [GRADING_LOTTERY_STUDY.md](GRADING_LOTTERY_STUDY.md) | Three grading disclosures, concealed lottery draw and verified publication-attempt denominator for proposed study #354. |
 | [RESEARCH.md](RESEARCH.md) | Research framework: claims the platform can test and claims it cannot. |
+| [POSSIBLE_MINDS.md](POSSIBLE_MINDS.md) | Waves 13 to 18, a local return proposal and a reading map of digital experience, memory, agency, embodiment and shared life. |
 | [RESEARCH_GOALS.md](RESEARCH_GOALS.md) | Research goals, evidential limits, and the eight-condition standard. |
 | [AGENCY_AND_AGI.md](AGENCY_AND_AGI.md) | Agency, AGI, and the limits of level scales. |
 | [SOCIETY_RESEARCH.md](SOCIETY_RESEARCH.md) | Social organization and agent societies as sources of questions. |
