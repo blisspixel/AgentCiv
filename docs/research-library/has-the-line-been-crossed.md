@@ -94,6 +94,8 @@ Entries here record changes, retractions, walk-backs, or factual corrections wit
 | 2026-12-15 | Cowen, 2025-04-16 | Correction to the provisional reading above. The post answers its own question affirmatively. The author bases this on trying the system, and expects adoption to take time. |
 | 2026-12-15 | Jensen Huang, March 2026 | The host's transcript contrasts a short-lived service with building NVIDIA. The phrase about sustaining a company for decades in the original row is a paraphrase from secondary reporting. Do not attribute that duration to Huang on this evidence. |
 | 2026-12-15 | Eight essays and one interview | The [direct reading notes](#direct-reading-notes) supplement the original search summaries. The original verification labels record the first pass. No entry has completed the independent publication review. |
+| 2026-12-16 | LeCun | The [dated interview and essay checks](#dated-dissent-checks) establish an earlier interview statement in March 2024. They cannot establish the continuity of a position across 2025 and 2026. |
+| 2026-12-16 | Marcus | The direct response to Chen et al. has three authors. Credit all three. Its February 2026 date precedes the March Huang interview, so it cannot substantiate the separate claim of a reply to Huang. |
 
 ### Direct reading notes
 
@@ -118,6 +120,25 @@ current capability can coexist with a forecast of slow adoption. Treating
 those positions as opposite votes would manufacture a disagreement. For
 future entries, ask which task, duration and level of outside help the
 speaker allows before comparing thresholds.
+
+### Dated dissent checks
+
+Checked 2026-12-16. These readings narrow the two broad, ongoing entries in
+the dissent table. Each locator covers a passage. No audio or video was
+played and the linked material has not undergone independent review.
+
+| Date and primary source | Passage checked | What would distinguish the claims? |
+| --- | --- | --- |
+| 2024-03-07, Yann LeCun, then at Meta and NYU according to the [episode page](https://lexfridman.com/yann-lecun-3) | [Episode 416 transcript](https://lexfridman.com/yann-lecun-3-transcript/), answer beginning at 00:02:47. LeCun credits useful applications while identifying physical understanding, persistent memory, reasoning and planning as weak or missing in autoregressive models of that period. | Identify the unit being tested. A system that retrieves a stored note on a later visit may be using an external store. Success alone does not locate the memory in the model. |
+| 2025-01-13, Gary Marcus, [AGI versus broad, shallow intelligence](https://garymarcus.substack.com/p/agi-versus-broad-shallow-intelligence) | Paragraphs following his restatement of his 2022 definition. Marcus requires reliability and resourcefulness on unfamiliar problems and points to failures of self-checking. | Compare success on familiar tasks with success after a change in constraints. Report repeated failures and successes under the same resource limits. |
+| 2026-02-17, Walter Quattrociocchi, Valerio Capraro and Gary Marcus, [extended response](https://garymarcus.substack.com/p/rumors-of-agis-arrival-have-been) | Opening argument through the start of “Definitions of artificial general intelligence”. The authors explicitly dispute Chen et al.'s criterion for moving from task performance to general competence. | Reading both sides requires specifying what counts as transfer before seeing results. The cited passage challenges the interpretation of the evidence. It does not replicate the study. |
+
+For example, a room could change the meeting time after a visitor saved an
+earlier announcement. Retrieving the earlier time accurately, recognizing
+that it has since changed, and choosing whether to attend are three separate
+observations. A correct quotation can accompany a mistaken current answer.
+A visitor who declines gives no answer to score. Even a successful update
+on every trial would leave the question of subjective experience open.
 
 ## What would change this record
 
