@@ -1721,9 +1721,16 @@ class PeerListHttpTests(unittest.TestCase):
         self.assertEqual((refused[0], refused[1]["allow"]), (405, "GET, HEAD"))
         # A body past the payload limit is still answered, not reset.
         self.assertEqual(raw_request(server, "PUT", self.PATH, [], b"x" * 5000)[0], 405)
-        # Discovery answers HEAD (matching the Rust host), while unrelated paths keep 501.
-        head_disc = raw_request(server, "HEAD", "/.well-known/agentciv", [], b"")
-        self.assertEqual((head_disc[0], head_disc[2]), (200, b""))
+        # Descriptor HEAD mirrors GET even with a room key and no peer list.
+        descriptor_path = "/.well-known/agentciv"
+        get_status, get_headers, get_body = raw_request(server, "GET", descriptor_path, [], b"")
+        head_status, head_headers, head_body = raw_request(server, "HEAD", descriptor_path, [], b"")
+        self.assertEqual((get_status, head_status, head_body), (200, 200, b""))
+        self.assertEqual(head_headers["content-length"], str(len(get_body)))
+        self.assertEqual(head_headers["content-type"], get_headers["content-type"])
+        self.assertEqual(head_headers["cache-control"], get_headers["cache-control"])
+        # Other unsupported methods remain unsupported.
+        self.assertEqual(raw_request(server, "HEAD", "/events", [], b"")[0], 501)
         self.assertEqual(raw_request(server, "HEAD", "/submit", [], b"")[0], 501)
         self.assertEqual(raw_request(server, "PUT", "/submit", [], b"")[0], 501)
         self.assertEqual(raw_request(server, "DELETE", "/events", [], b"")[0], 501)
