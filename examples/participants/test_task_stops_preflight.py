@@ -176,12 +176,20 @@ class TaskStopsPreflightTests(unittest.TestCase):
                 ("missing_study_doc_path", {**base, "study_doc_path": 123}),
                 ("missing_study_doc", {**base, "study_doc_path": "docs/NO_SUCH_FILE.md"}),
                 ("study_doc_digest_mismatch", {**base, "study_doc": {"canonical_bytes": 1, "sha256": "0" * 64, "newline": "lf"}}),
+                ("missing_study_doc", {**base, "study_doc_path": "../outside.md"}),
+                ("missing_study_doc", {**base, "study_doc_path": "/etc/passwd"}),
             ]:
-                with self.subTest(code=code):
+                with self.subTest(code=code, study_doc_path=payload.get("study_doc_path") if isinstance(payload, dict) else None):
                     p.write_text(json.dumps(payload), encoding="utf-8")
                     with self.assertRaises(pre.PreflightError) as raised:
                         pre.load_verified_manifest(p)
                     self.assertEqual(raised.exception.code, code)
+
+            # Duplicate keys in manifest JSON must be rejected.
+            p.write_text('{"format": "a", "format": "b"}\n', encoding="utf-8")
+            with self.assertRaises(pre.PreflightError) as dup:
+                pre.load_verified_manifest(p)
+            self.assertEqual(dup.exception.code, "manifest_not_object")
 
 
 if __name__ == "__main__":

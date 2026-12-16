@@ -250,6 +250,7 @@ class BundleBindingTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), "archive_process_failed")
         for code, stdout, expected in ((1, b"PRIVATE-CONTENT", "archive_rejected"),
                                        (0, b"{" , "invalid_archive_output"),
+                                       (0, b'{"a":1,"a":2}', "invalid_archive_output"),
                                        (0, b"\xff", "invalid_archive_output")):
             completed = subprocess.CompletedProcess[bytes]([], code, stdout=stdout, stderr=b"private-detail")
             with patch("newcomer.subprocess.run", return_value=completed), self.assertRaises(newcomer.NewcomerError) as caught:

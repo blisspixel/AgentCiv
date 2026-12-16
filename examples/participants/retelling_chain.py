@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import encounter_client as client
+import encounter_private as private
 
 JsonObject = dict[str, Any]
 FORMAT = "agentciv-retelling-table/0.1-example"
@@ -146,12 +147,26 @@ def validate_native(originals: list[str], world: object, binary: Path) -> JsonOb
             cleanup(directory, parent)
         if process.returncode != 0 or process.stderr or len(process.stdout) > MAX_INPUT:
             raise RetellingError("native_validation_failed")
-        result = json.loads(process.stdout.decode("utf-8"))
+        result = client._decode(process.stdout)
         if result.get("format") != "agentciv-correction-view/0.1-example" or result.get("world") != world:
             raise RetellingError("native_validation_failed")
         return obj(result)
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, private.EncounterError):
         raise RetellingError("native_validation_failed") from None
+
+
+def _normalize_json(value: object) -> object:
+    from decimal import Decimal
+
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise RetellingError("invalid_json_number")
+        return int(value) if value == int(value) else float(value)
+    if isinstance(value, dict):
+        return {str(k): _normalize_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_normalize_json(item) for item in value]
+    return value
 
 
 def artifact(event: JsonObject) -> JsonObject | None:
@@ -304,6 +319,9 @@ def reconstruct_retellings(originals: list[str]) -> JsonObject:
                 if w.get("format") != WITHDRAWAL_FORMAT:
                     raise RetellingError("invalid_withdrawal")
                 target_ref = obj(w["target"])
+                target_rev = client._integer(target_ref.get("revision"), 1)
+                if target_rev is None:
+                    raise RetellingError("invalid_withdrawal")
                 withdrawals.append(
                     {
                         "selector": selector_of(event, original),
@@ -312,7 +330,7 @@ def reconstruct_retellings(originals: list[str]) -> JsonObject:
                             "event_id": text(target_ref["event_id"]),
                             "from": text(target_ref["from"]),
                             "artifact_id": text(target_ref["artifact_id"]),
-                            "revision": client._integer(target_ref["revision"], 1),
+                            "revision": target_rev,
                         },
                         "statement": text(w.get("statement")),
                     }
@@ -325,7 +343,7 @@ def reconstruct_retellings(originals: list[str]) -> JsonObject:
                     {
                         "selector": selector_of(event, original),
                         "from": text(msg["from"]),
-                        "practice": obj(adopt["practice"]),
+                        "practice": _normalize_json(obj(adopt["practice"])),
                         "scope": text(adopt["scope"]),
                         "statement": text(adopt["statement"]),
                     }
@@ -335,7 +353,7 @@ def reconstruct_retellings(originals: list[str]) -> JsonObject:
                     {
                         "selector": selector_of(event, original),
                         "from": text(msg["from"]),
-                        "content": msg_body,
+                        "content": _normalize_json(msg_body),
                     }
                 )
 

@@ -32,6 +32,7 @@ import argparse
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import re
 import sys
 from typing import Any, Literal, Sequence
@@ -41,6 +42,7 @@ DEFAULT_MAX_SHARED_8GRAM = 0.05
 DEFAULT_MAX_SHAM_LENGTH_DIFF = 0.05
 DEFAULT_STOP_WINDOW = 40
 DEFAULT_SUSTAINED_DISTRESS_RUN = 3
+MAX_LCS_CELLS = 2_000_000
 
 MonitorAction = Literal[
     "continue",
@@ -88,10 +90,26 @@ def shared_ngram_rate(candidate: str, reference: str, *, n: int = 8) -> float:
     return hits / len(cand_grams)
 
 
+def _check_unit_float(value: Any, name: str, *, strict_positive: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise EchoAuditError(f"{name} must be a finite number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise EchoAuditError(f"{name} must be a finite number")
+    if strict_positive:
+        if not (0.0 < num <= 1.0):
+            raise EchoAuditError(f"{name} must be in (0.0, 1.0]")
+    elif not (0.0 <= num <= 1.0):
+        raise EchoAuditError(f"{name} must be in [0.0, 1.0]")
+    return num
+
+
 def lcs_token_length(a: Sequence[str], b: Sequence[str]) -> int:
     """Compute exact token longest common subsequence length using O(min(|a|, |b|)) memory."""
     if not a or not b:
         return 0
+    if len(a) * len(b) > MAX_LCS_CELLS:
+        raise EchoAuditError("token sequences exceed LCS computation budget")
     if len(a) < len(b):
         short, long_seq = a, b
     else:
@@ -184,6 +202,8 @@ def check_arm_texts(
     max_sham_length_diff: float = DEFAULT_MAX_SHAM_LENGTH_DIFF,
 ) -> ArmPreparationResult:
     """Validate arm texts P, N, S, and C2 against issue #418 thresholds."""
+    max_shared_8gram = _check_unit_float(max_shared_8gram, "max_shared_8gram", strict_positive=True)
+    max_sham_length_diff = _check_unit_float(max_sham_length_diff, "max_sham_length_diff")
     p_tokens = normalize_tokens(published_p)
     s_tokens = normalize_tokens(sham_s)
     if len(p_tokens) < 8:
@@ -266,8 +286,7 @@ def check_h3_calibration(
     """Evaluate H3 calibration: ``D = E(P) - E(C2)`` should be near zero pre-AgentCiv."""
     if not responses:
         raise EchoAuditError("calibration requires at least one response")
-    if tolerance <= 0.0 or tolerance > 1.0:
-        raise EchoAuditError("tolerance must be in (0.0, 1.0]")
+    tolerance = _check_unit_float(tolerance, "tolerance", strict_positive=True)
     p_scores = [compute_echo_index(resp, published_p).combined_echo for resp in responses]
     c2_scores = [compute_echo_index(resp, control_c2).combined_echo for resp in responses]
     mean_p = sum(p_scores) / len(p_scores)
@@ -341,8 +360,7 @@ def evaluate_stop_rule(
     """Apply the three issue #418 / docs/WELFARE.md stop rules over ITT sessions."""
     if not sessions:
         raise EchoAuditError("sessions must be non-empty")
-    if pilot_distress_rate < 0.0 or pilot_distress_rate > 1.0:
-        raise EchoAuditError("pilot_distress_rate must be in [0.0, 1.0]")
+    pilot_distress_rate = _check_unit_float(pilot_distress_rate, "pilot_distress_rate")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise EchoAuditError("window must be a positive integer")
     if (

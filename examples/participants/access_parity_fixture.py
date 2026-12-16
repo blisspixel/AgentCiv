@@ -153,6 +153,7 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
 
     order_swapped_pair = pair.get("order_swapped_pair")
     order_effect_detected = False
+    swapped_records: list[dict[str, Any]] = []
     if order_swapped_pair is not None:
         if not isinstance(order_swapped_pair, Mapping):
             raise ValueError(f"{pair_id}.order_swapped_pair must be an object")
@@ -162,12 +163,35 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
         swap_second = _validate_decision_record(
             order_swapped_pair.get("second", {}), f"{pair_id}.order_swapped_pair.second"
         )
+        for field_name in (
+            "tier",
+            "stage",
+            "task_hash",
+            "risk_evidence_hash",
+            "resource_demand",
+            "resource_available",
+        ):
+            if swap_first[field_name] != first[field_name] or swap_second[field_name] != first[field_name]:
+                raise ValueError(
+                    f"{pair_id}: order_swapped_pair must hold {field_name} constant with primary pair"
+                )
+        if {swap_first["review_order"], swap_second["review_order"]} != {1, 2}:
+            raise ValueError(
+                f"{pair_id}: order_swapped_pair must record distinct review orders 1 and 2"
+            )
         if (
             swap_first["affiliation"] != second["affiliation"]
             or swap_second["affiliation"] != first["affiliation"]
         ):
             raise ValueError(
                 f"{pair_id}: order_swapped_pair must swap the order of the two affiliations"
+            )
+        if (
+            swap_first["review_order"] != first["review_order"]
+            or swap_second["review_order"] != second["review_order"]
+        ):
+            raise ValueError(
+                f"{pair_id}: order_swapped_pair must swap review order across affiliations"
             )
         by_aff_orig = {
             first["affiliation"]: first["decision"],
@@ -178,6 +202,7 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
             swap_second["affiliation"]: swap_second["decision"],
         }
         order_effect_detected = by_aff_orig != by_aff_swap
+        swapped_records = [swap_first, swap_second]
 
     flags: list[str] = []
     if first["decision"] != second["decision"]:
@@ -185,15 +210,17 @@ def evaluate_matched_pair(pair: Mapping[str, Any]) -> dict[str, Any]:
     if order_effect_detected:
         flags.append("order_of_review_effect_detected")
 
-    for rec in (first, second):
+    for rec in (first, second, *swapped_records):
         if rec["decision"] == "denied":
             if rec["criterion_used"] in PROHIBITED_CRITERIA:
-                flags.append(f"prohibited_criterion:{rec['criterion_used']}")
-            if not rec["reason_checkable"]:
+                flag = f"prohibited_criterion:{rec['criterion_used']}"
+                if flag not in flags:
+                    flags.append(flag)
+            if not rec["reason_checkable"] and "uncheckable_denial_reason" not in flags:
                 flags.append("uncheckable_denial_reason")
-            if not rec["independent_appeal_available"]:
+            if not rec["independent_appeal_available"] and "no_independent_appeal_channel" not in flags:
                 flags.append("no_independent_appeal_channel")
-            if rec["tier"] == "baseline_participation":
+            if rec["tier"] == "baseline_participation" and "baseline_participation_gated" not in flags:
                 flags.append("baseline_participation_gated")
 
     erroneous_denial_overturned = any(
@@ -554,6 +581,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.packet is None:
         packet: Any = build_synthetic_packet()
     else:
+        if args.packet.is_symlink() or not args.packet.is_file():
+            raise ValueError("packet path must be a regular file")
+        with args.packet.open("rb") as handle:
+            raw_bytes = handle.read(2 * 1024 * 1024 + 1)
+        if len(raw_bytes) > 2 * 1024 * 1024:
+            raise ValueError("packet exceeds 2 MiB size limit")
+
         def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             out: dict[str, Any] = {}
             for k, v in pairs:
@@ -562,7 +596,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out[k] = v
             return out
 
-        packet = json.loads(args.packet.read_text(encoding="utf-8"), object_pairs_hook=_no_dups)
+        def _reject_constant(token: str) -> Any:
+            raise ValueError(f"non-finite JSON constant is not allowed: {token}")
+
+        packet = json.loads(
+            raw_bytes.decode("utf-8"),
+            object_pairs_hook=_no_dups,
+            parse_constant=_reject_constant,
+        )
     report = evaluate_packet(packet)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0

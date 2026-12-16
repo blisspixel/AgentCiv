@@ -141,18 +141,18 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
 
 def run(args: argparse.Namespace, stream: TextIO) -> int:
     watchdog = Watchdog(args.test_timeout, sys.stderr)
-    suite = unittest.TestLoader().discover(args.start_directory, args.pattern, args.top_level_directory)
-
-    class Result(TimedResult):
-        pass
-
-    Result.watchdog = watchdog
-    # typeshed types the result stream as a protocol the base class wraps; the class accepts it.
-    factory = cast("Callable[..., unittest.TextTestResult]", Result)
-    runner = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=factory)
     started = time.perf_counter()
     watchdog.arm()
     try:
+        suite = unittest.TestLoader().discover(args.start_directory, args.pattern, args.top_level_directory)
+
+        class Result(TimedResult):
+            pass
+
+        Result.watchdog = watchdog
+        # typeshed types the result stream as a protocol the base class wraps; the class accepts it.
+        factory = cast("Callable[..., unittest.TextTestResult]", Result)
+        runner = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=factory)
         result = runner.run(suite)
     finally:
         watchdog.cancel()

@@ -777,14 +777,15 @@ def refusal_entry(event: JsonObject) -> JsonObject | None:
         entry["note"] = f"withdrawn at sequence {sequence}; content not shown"
         return entry
     record = body.get(category) if isinstance(body, dict) else None
+    revision = _integer(record.get("revision"), 1) if isinstance(record, dict) else None
     if (not isinstance(body, dict) or set(body) != {category} or not isinstance(record, dict)
         or not _text(record.get("target_from")) or not _text(record.get("artifact_id"))
-        or _integer(record.get("revision"), 1) is None or record.get("from") != event.get("actor")):
+        or revision is None or record.get("from") != event.get("actor")):
         entry["status"] = "malformed"
         return entry
     entry["status"] = "recorded"
     entry["target"] = {"from": record["target_from"], "artifact_id": record["artifact_id"],
-        "revision": record["revision"]}
+        "revision": revision}
     content = record.get("body")
     if isinstance(content, dict) and isinstance(content.get("text"), str):
         entry["text"] = content["text"]
@@ -944,7 +945,7 @@ def _check_targets(current: JsonObject, record: JsonObject) -> None:
             if event.get("kind") != "artifact.recorded":
                 continue
             artifact = _object(_object(event.get("body")).get("artifact_revision"))
-            if all(artifact.get(key) == target.get(key) for key in ("from", "artifact_id", "revision")):
+            if all(_json_equal(artifact.get(key), target.get(key)) for key in ("from", "artifact_id", "revision")):
                 found = True
         if not found:
             raise private.EncounterError("source_unavailable")
@@ -961,8 +962,7 @@ def _basis(
 ) -> None:
     if path is not None:
         loaded = _load_basis_view(path, settings, binary) if previous is None else previous
-        current_rows = {str(_decode(row.encode())["id"]): row for row in _originals(current)}
-        if any(current_rows.get(str(_decode(row.encode())["id"])) != row for row in _originals(loaded)):
+        if _originals(current) != _originals(loaded):
             raise private.EncounterError("stale_private_basis")
     _check_targets(current, record)
 
@@ -973,7 +973,7 @@ def _receipt(raw: bytes, record: JsonObject, settings: JsonObject) -> JsonObject
         or value.get("status") != "recorded" or value.get("world") != settings["world"]
         or value.get("record_id") != record["id"] or not _text(value.get("event_id"))
         or type(value.get("sequence")) is not int or _integer(value.get("sequence")) is None
-        or str(settings["token"]) in str(value)):
+        or _contains_secret(value, str(settings["token"]))):
         raise private.EncounterError("invalid_receipt")
     keys = ("protocol_version", "type", "status", "world", "record_id", "event_id", "sequence")
     result = {key: value[key] for key in keys}
@@ -1025,14 +1025,20 @@ def _verify_readback(record: JsonObject, receipt: JsonObject, before: JsonObject
     if len(found) != 1:
         raise private.EncounterError("stored_record_unavailable")
     event, raw = found[0]
-    if event.get("world") != record["world"] or event.get("sequence") != receipt["sequence"] or event.get("actor") != record["from"]:
+    if (
+        event.get("world") != record["world"]
+        or not _json_equal(event.get("sequence"), receipt["sequence"])
+        or event.get("actor") != record["from"]
+    ):
         raise private.EncounterError("stored_record_changed")
     if record["type"] == "withdrawal":
         prior = next((_decode(span.encode()) for span in _originals(before) if _decode(span.encode()).get("id") == receipt["event_id"]), {})
         target = _object(_object(prior.get("body")).get("artifact_revision"))
-        if (event.get("kind") != "artifact.withdrawn" or event.get("body") != {} or prior.get("sequence") != event.get("sequence")
+        if (event.get("kind") != "artifact.withdrawn" or event.get("body") != {}
+            or not _json_equal(prior.get("sequence"), event.get("sequence"))
             or prior.get("timestamp") != event.get("timestamp") or target.get("from") != record.get("target_from")
-            or target.get("artifact_id") != record.get("artifact_id") or target.get("revision") != record.get("revision")):
+            or target.get("artifact_id") != record.get("artifact_id")
+            or not _json_equal(target.get("revision"), record.get("revision"))):
             raise private.EncounterError("stored_record_changed")
     else:
         if not _matches_authored(record, event, receipt.get("revision")):

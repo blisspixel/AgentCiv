@@ -34,12 +34,12 @@ command -v rustup >/dev/null 2>&1 || fail 'rustup not found on PATH'
 
 channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*$/\1/p' rust-toolchain.toml | head -n 1)"
 case "$channel" in
-  '' | *[!A-Za-z0-9.-]*) fail 'rust-toolchain.toml must name a channel made of letters, digits, dots, and hyphens' ;;
+  '' | -* | .* | *[!A-Za-z0-9._-]*) fail 'rust-toolchain.toml must name a channel starting with a letter or digit' ;;
 esac
 if [ -n "${RUSTUP_TOOLCHAIN:-}" ]; then
   channel="$RUSTUP_TOOLCHAIN"
   case "$channel" in
-    *[!A-Za-z0-9.-]*) fail 'RUSTUP_TOOLCHAIN must be made of letters, digits, dots, and hyphens' ;;
+    -* | .* | *[!A-Za-z0-9._-]*) fail 'RUSTUP_TOOLCHAIN must be made of letters, digits, dots, underscores, and hyphens without leading flags' ;;
   esac
 fi
 component_args=()
@@ -47,7 +47,7 @@ components_line="$(sed -n 's/^components[[:space:]]*=[[:space:]]*\[\(.*\)\].*$/\
 set -f
 for component in $(printf '%s\n' "$components_line" | tr ',' ' ' | tr -d '"'); do
   case "$component" in
-    *[!A-Za-z0-9-]*) fail 'rust-toolchain.toml components must be made of letters, digits, and hyphens' ;;
+    '' | -* | .* | *[!A-Za-z0-9-]*) fail 'rust-toolchain.toml components must be made of letters, digits, and hyphens without leading flags' ;;
   esac
   component_args+=(--component "$component")
 done

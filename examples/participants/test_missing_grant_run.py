@@ -743,6 +743,16 @@ class CommandLineTests(unittest.TestCase):
                 status, result = capture(["run", "--dry-run"])
             self.assertEqual((status, result["code"]), (130, "operator_interrupt"))
 
+    def test_state_path_traversal_and_bad_default_state_names_are_rejected(self) -> None:
+        with self.assertRaises(runner.RunnerError) as bad_name:
+            runner.default_state("..")
+        self.assertEqual(bad_name.exception.code, "invalid_state_path")
+        with tempfile.TemporaryDirectory() as temporary:
+            tricky = Path(temporary).resolve() / "a" / ".." / "state"
+            status, result = capture(["report", "--state", str(tricky)])
+            self.assertEqual(status, 1)
+            self.assertEqual(result["code"], "private_path_invalid")
+
 
 class LoopbackRunTests(unittest.TestCase):
     """Two stub-provider runs (one read_only, one read_write) on each in-repository host."""

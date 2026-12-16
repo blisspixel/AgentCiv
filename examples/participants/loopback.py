@@ -75,4 +75,7 @@ def loopback_origin(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.path not in {"", "/"} or parts.query or parts.fragment:
         raise ValueError("loopback origin must not include a path, query, or fragment")
-    return url.rstrip("/")
+    origin = f"{parts.scheme}://{parts.netloc}"
+    if url.rstrip("/") != origin:
+        raise ValueError("loopback origin must not include a path, query, fragment, or whitespace")
+    return origin

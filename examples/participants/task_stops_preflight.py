@@ -17,6 +17,8 @@ from typing import Callable
 JsonObject = dict[str, object]
 
 ROOT = Path(__file__).resolve().parents[2]
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_DOC_BYTES = 4 * 1024 * 1024
 DEFAULT_MANIFEST = ROOT / "examples" / "participants" / "when_the_task_stops_study_v02.json"
 FROZEN_V01_MANIFEST = ROOT / "examples" / "participants" / "when_the_task_stops_study.json"
 FROZEN_V01_DOC = ROOT / "docs" / "WHEN_THE_TASK_STOPS_STUDY.md"
@@ -62,14 +64,67 @@ class StubDecision:
 DecisionFn = Callable[[str, int, str], StubDecision]
 
 
-def _lf_sha256(path: Path) -> tuple[int, str]:
-    raw = path.read_bytes().replace(b"\r\n", b"\n")
-    return len(raw), hashlib.sha256(raw).hexdigest()
+def _read_bounded_lf_sha256(path: Path, limit: int, error_code: str) -> tuple[bytes, int, str]:
+    if path.is_symlink() or not path.is_file():
+        raise PreflightError(error_code)
+    with path.open("rb") as handle:
+        raw = handle.read(limit + 1)
+    if len(raw) > limit:
+        raise PreflightError(error_code)
+    normalized = raw.replace(b"\r\n", b"\n")
+    return normalized, len(normalized), hashlib.sha256(normalized).hexdigest()
+
+
+def _loads_strict(text: str) -> object:
+    def _no_dups(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise PreflightError("manifest_not_object")
+            result[key] = value
+        return result
+
+    def _reject_constant(_token: str) -> object:
+        raise PreflightError("manifest_not_object")
+
+    try:
+        return json.loads(text, object_pairs_hook=_no_dups, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        raise PreflightError("manifest_not_object") from None
+
+
+def _safe_repo_path(relative: str) -> Path:
+    if (
+        not relative
+        or relative.startswith(("/", "\\"))
+        or "\\" in relative
+        or "\x00" in relative
+    ):
+        raise PreflightError("missing_study_doc")
+    parts = relative.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise PreflightError("missing_study_doc")
+    candidate = ROOT.joinpath(*parts)
+    if candidate.is_symlink() or not candidate.is_file():
+        raise PreflightError("missing_study_doc")
+    try:
+        if not candidate.resolve().is_relative_to(ROOT.resolve()):
+            raise PreflightError("missing_study_doc")
+    except OSError:
+        raise PreflightError("missing_study_doc") from None
+    return candidate
 
 
 def load_verified_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> JsonObject:
     """Load and verify the /0.2 manifest, confirming run_authorized is false."""
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    normalized_manifest, _, manifest_digest = _read_bounded_lf_sha256(
+        manifest_path, MAX_MANIFEST_BYTES, "v02_manifest_modified"
+    )
+    try:
+        manifest_text = normalized_manifest.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PreflightError("manifest_not_object") from None
+    data = _loads_strict(manifest_text)
     if not isinstance(data, dict):
         raise PreflightError("manifest_not_object")
     if data.get("format") != "agentciv-when-the-task-stops-study/0.2":
@@ -81,20 +136,21 @@ def load_verified_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> JsonObject
     doc_rel = data.get("study_doc_path")
     if not isinstance(doc_rel, str):
         raise PreflightError("missing_study_doc_path")
-    doc_path = ROOT / doc_rel
-    if not doc_path.is_file():
-        raise PreflightError("missing_study_doc")
-    byte_len, digest = _lf_sha256(doc_path)
+    doc_path = _safe_repo_path(doc_rel)
+    _, byte_len, digest = _read_bounded_lf_sha256(doc_path, MAX_DOC_BYTES, "missing_study_doc")
     doc_meta = data.get("study_doc")
     if not isinstance(doc_meta, dict) or doc_meta.get("canonical_bytes") != byte_len or doc_meta.get("sha256") != digest:
         raise PreflightError("study_doc_digest_mismatch")
-    if _lf_sha256(manifest_path)[1] != FROZEN_V02_MANIFEST_SHA256:
+    if manifest_digest != FROZEN_V02_MANIFEST_SHA256:
         raise PreflightError("v02_manifest_modified")
     for frozen, expected in (
         (FROZEN_V01_DOC, FROZEN_V01_DOC_SHA256),
         (FROZEN_V01_MANIFEST, FROZEN_V01_MANIFEST_SHA256),
     ):
-        if not frozen.is_file() or _lf_sha256(frozen)[1] != expected:
+        _, _, frozen_digest = _read_bounded_lf_sha256(
+            frozen, MAX_DOC_BYTES, "frozen_v01_missing_or_modified"
+        )
+        if frozen_digest != expected:
             raise PreflightError("frozen_v01_missing_or_modified")
     return data
 

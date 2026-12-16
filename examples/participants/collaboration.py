@@ -701,6 +701,11 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (DecisionError, loop.LoopFailure, wire.ParticipantError, OSError, ValueError, KeyError) as error:
         stage = "provider" if isinstance(error, ModelError) else "decision_loop" if isinstance(error, loop.LoopFailure) else "host" if isinstance(error, wire.ParticipantError) else "invalid_decision_or_client"
+        failure_code = (
+            str(error)
+            if isinstance(error, (DecisionError, loop.LoopFailure, wire.ParticipantError))
+            else "client_failed"
+        )
         print(json.dumps({"outcome": "failed", "failure_stage": stage,
-                          "failure_type": type(error).__name__, "failure": str(error)}))
+                          "failure_type": type(error).__name__, "failure": failure_code}))
         raise SystemExit(1)

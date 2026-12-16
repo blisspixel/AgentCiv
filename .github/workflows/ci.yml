@@ -483,8 +483,8 @@ jobs:
         run: |
           runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c '
             cd "$GITHUB_WORKSPACE"
-            rustup default stable
             bash .github/scripts/install-rust-toolchain.sh
+            rustup default stable
             cargo --version
             cargo build --locked -p agentciv-host -p agentciv-reader -p agentciv-archive'
       - name: Type-check and test Python in a virtual environment

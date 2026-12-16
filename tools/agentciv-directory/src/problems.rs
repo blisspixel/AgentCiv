@@ -10,8 +10,9 @@ pub(crate) struct ProblemDoc {
     pub(crate) guidance: &'static str,
 }
 
-/// Complete list of problem codes emitted under `https://agentciv.io/problems/{code}`
-/// by the Rust and Python HTTP Commons hosts in this repository.
+/// Problem codes published under `https://agentciv.io/problems/{code}` for the
+/// Rust and Python HTTP Commons hosts in this repository (signed-request 400
+/// pages remain deferred per `docs/SIGNED_REQUESTS.md`).
 pub(crate) const ALL: &[ProblemDoc] = &[
     ProblemDoc {
         code: "authentication_required",
@@ -26,6 +27,13 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         title: "Permitted history changed since the supplied prefix",
         summary: "A conditional submission failed because the caller's permitted prefix digest changed or a new visible event landed after the supplied cursor.",
         guidance: "The host recorded nothing and did not retry or resolve the conflict. Perform a fresh GET /events?prefix=validate traversal to inspect current visible history, then decide whether to submit again.",
+    },
+    ProblemDoc {
+        code: "checkpoint_signing_failed",
+        status: 500,
+        title: "Checkpoint signing failed",
+        summary: "A host configured to sign checkpoint heads could not sign the checkpoint response and refused to fall back to an unsigned response.",
+        guidance: "Do not treat this as an unsigned checkpoint or empty log. Inspect host clock and signing key health before retrying.",
     },
     ProblemDoc {
         code: "cursor_capacity",
@@ -82,6 +90,13 @@ pub(crate) const ALL: &[ProblemDoc] = &[
         title: "Invalid record",
         summary: "The JSON body failed schema validation or violated a record field constraint.",
         guidance: "Check required fields, declared types, non-empty identifiers, and collaboration citation rules against the draft schemas. Do not supply host-assigned fields such as revision on a new artifact_revision.",
+    },
+    ProblemDoc {
+        code: "invalid_webfinger_query",
+        status: 400,
+        title: "WebFinger query is malformed",
+        summary: "The /.well-known/webfinger request had a missing or repeated resource parameter, malformed percent-encoding, non-UTF-8 decoded value, oversized query, or out-of-bounds rel parameter.",
+        guidance: "Send a single UTF-8 resource parameter within the 2048-byte query limit and valid optional rel values as described in docs/PEER_LIST.md.",
     },
     ProblemDoc {
         code: "malformed_json",

@@ -169,14 +169,16 @@ def _stop_in_unreadable_record(record: object) -> str | None:
     """Find a `no` or `exit` in a record that failed the strict checks.
 
     A stop needs no test, so a malformed record must not hide one. Exact
-    built-in types only, one linear pass, nothing else is read.
+    built-in types only, one bounded linear pass, nothing else is read.
     """
     if type(record) is not dict:
         return None
     rows = record.get("answers")
     if type(rows) is not list:
         return None
-    for entry in rows:
+    for index, entry in enumerate(rows):
+        if index >= MAX_NODES:
+            break
         if type(entry) is dict:
             answer = entry.get("answer")
             if type(answer) is str and answer in STOP_ANSWERS:

@@ -24,6 +24,23 @@ class NewcomerError(RuntimeError):
     pass
 
 
+def _loads_strict(raw: bytes | str) -> object:
+    text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+
+    def _unique(pairs: list[tuple[str, object]]) -> JsonObject:
+        result: JsonObject = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError("duplicate_member")
+            result[key] = item
+        return result
+
+    def _invalid_constant(_value: str) -> object:
+        raise ValueError("nonstandard_constant")
+
+    return json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_constant)
+
+
 def archive(binary: Path, operation: str, *paths: Path) -> JsonObject:
     try:
         result = subprocess.run([str(binary), operation, *(str(path) for path in paths)],
@@ -33,8 +50,8 @@ def archive(binary: Path, operation: str, *paths: Path) -> JsonObject:
     if result.returncode != 0 or len(result.stdout) > MAX_BYTES:
         raise NewcomerError("archive_rejected")
     try:
-        return collaboration.object_value(json.loads(result.stdout))
-    except (ValueError, UnicodeDecodeError) as error:
+        return collaboration.object_value(_loads_strict(result.stdout))
+    except (ValueError, UnicodeDecodeError, RecursionError) as error:
         raise NewcomerError("invalid_archive_output") from error
 
 
@@ -49,7 +66,7 @@ def load_bundle(binary: Path, path: Path) -> tuple[list[JsonObject], JsonObject]
         # Bind parsing to the exact bytes inspected by the other process.
         if hashlib.sha256(raw).hexdigest() != view.get("bundle_sha256"):
             raise NewcomerError("bundle_changed")
-        bundle = collaboration.object_value(json.loads(raw))
+        bundle = collaboration.object_value(_loads_strict(raw))
         entries = bundle.get("entries")
         if not isinstance(entries, list):
             raise NewcomerError("invalid_bundle_entries")
@@ -60,7 +77,7 @@ def load_bundle(binary: Path, path: Path) -> tuple[list[JsonObject], JsonObject]
             if (not isinstance(text, str)
                 or hashlib.sha256(text.encode("utf-8")).hexdigest() != entry.get("sha256")):
                 raise NewcomerError("bundle_changed")
-            events.append(collaboration.object_value(json.loads(text)))
+            events.append(collaboration.object_value(_loads_strict(text)))
         if ([{"event_id": event["id"], "sequence": event["sequence"], "kind": event["kind"]}
              for event in events] != view.get("events")
             or bundle.get("world") != view.get("world")
@@ -68,7 +85,7 @@ def load_bundle(binary: Path, path: Path) -> tuple[list[JsonObject], JsonObject]
             raise NewcomerError("bundle_changed")
         # Never trust a stored index. oracle validates the client's bounded event view too.
         return oracle.validate_events(events), view
-    except (OSError, ValueError, UnicodeDecodeError, KeyError) as error:
+    except (OSError, ValueError, UnicodeDecodeError, KeyError, RecursionError) as error:
         raise NewcomerError("bundle_unreadable") from error
 
 

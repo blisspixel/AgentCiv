@@ -157,6 +157,62 @@ class InspectionAttestationTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("seed_reveal_verified: True", text_buf.getvalue())
 
+    def test_round3_nonfinite_duplicate_and_out_of_range_guards(self) -> None:
+        with self.assertRaises(ia.InspectionError):
+            ia.InspectionAttestation(
+                attestation_id="att-nan",
+                reviewer="insp-1",
+                reviewer_arm="participants_only",
+                seq_start=1,
+                seq_end=5,
+                error_class="mismatch",
+                finding="no_issue",
+                flagged_event_ids=(),
+                attested_at_hours=float("nan"),
+            )
+        with self.assertRaises(ia.InspectionError):
+            ia.InspectionAttestation(
+                attestation_id="att-dup",
+                reviewer="insp-1",
+                reviewer_arm="participants_only",
+                seq_start=1,
+                seq_end=5,
+                error_class="mismatch",
+                finding="issue_found",
+                flagged_event_ids=("ev-1", "ev-1"),
+                attested_at_hours=2.0,
+            )
+        with self.assertRaises(ia.InspectionError):
+            ia.compute_coverage_map([], max_sequence=ia.MAX_COVERAGE_SEQUENCES + 1, error_class="mismatch")
+        # Flagging a seeded event outside the attestation's inspected [seq_start, seq_end] window
+        # must count as an out-of-window false flag, not a valid detection.
+        seeds = (
+            ia.SeededErrorEntry(
+                seed_id="seed-1",
+                event_id="ev-9",
+                sequence=9,
+                error_class="mismatch",
+                domain_tag="arithmetic",
+                seeded_at_hours=1.0,
+            ),
+        )
+        attestations = (
+            ia.InspectionAttestation(
+                attestation_id="att-oob",
+                reviewer="insp-1",
+                reviewer_arm="participants_only",
+                seq_start=1,
+                seq_end=5,
+                error_class="mismatch",
+                finding="issue_found",
+                flagged_event_ids=("ev-9",),
+                attested_at_hours=3.0,
+            ),
+        )
+        survival = ia.analyze_seeded_survival(seeds, attestations, (), window_end_hours=10.0)
+        self.assertEqual(survival.detected_count, 0)
+        self.assertEqual(survival.false_flag_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

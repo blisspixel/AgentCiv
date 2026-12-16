@@ -177,13 +177,12 @@ class _Win32AclApi:
                 raise EncounterError("private_permissions_invalid")
             if not dacl.value:
                 raise EncounterError("private_permissions_invalid")
-            if directory:
-                control = ctypes.c_uint16(0)
-                revision = ctypes.c_uint32(0)
-                if not self._get_security_descriptor_control(sd, ctypes.byref(control), ctypes.byref(revision)):
-                    raise EncounterError("private_permissions_unavailable")
-                if (control.value & _SE_DACL_PROTECTED) == 0:
-                    raise EncounterError("private_permissions_invalid")
+            control = ctypes.c_uint16(0)
+            revision = ctypes.c_uint32(0)
+            if not self._get_security_descriptor_control(sd, ctypes.byref(control), ctypes.byref(revision)):
+                raise EncounterError("private_permissions_unavailable")
+            if (control.value & _SE_DACL_PROTECTED) == 0:
+                raise EncounterError("private_permissions_invalid")
             acl_info = _AclSizeInformation()
             if not self._get_acl_information(dacl, ctypes.byref(acl_info), ctypes.sizeof(acl_info), _ACL_SIZE_INFORMATION_CLASS):
                 raise EncounterError("private_permissions_unavailable")
@@ -286,13 +285,24 @@ def find_tool(name: str) -> Path | None:
         return None
     return candidate
 
+def _path_in_root(candidate: Path) -> bool:
+    if candidate == ROOT or ROOT in candidate.parents:
+        return True
+    if sys.platform in ("win32", "darwin"):
+        root_folded = str(ROOT).casefold().rstrip("\\/")
+        cand_folded = str(candidate).casefold().rstrip("\\/")
+        if cand_folded == root_folded or cand_folded.startswith(root_folded + os.sep):
+            return True
+    return False
+
+
 def _path(path: Path) -> Path:
     # A ".." after a symbolic link names the link target's parent on POSIX, so the checked
     # (textually normalized) path and the opened path could differ. Refuse it outright.
     if not path.is_absolute() or path.drive.startswith("\\\\") or ".." in path.parts:
         raise EncounterError("private_path_invalid")
     normalized = Path(os.path.abspath(path))
-    if normalized == ROOT or ROOT in normalized.parents:
+    if _path_in_root(normalized):
         raise EncounterError("private_path_in_checkout")
     # Check every existing ancestor without following a link or Windows reparse point.
     for item in (*reversed(normalized.parents), normalized):
@@ -304,6 +314,11 @@ def _path(path: Path) -> Path:
             raise EncounterError("private_path_invalid") from None
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise EncounterError("private_path_link")
+        try:
+            if os.path.samefile(item, ROOT):
+                raise EncounterError("private_path_in_checkout")
+        except OSError:
+            pass
     return normalized
 
 
@@ -358,11 +373,26 @@ def _open_existing(path: Path) -> BinaryIO:
     check_file(path)
     try:
         descriptor = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise EncounterError("private_file_invalid")
+            if sys.platform != "win32":
+                if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+                    raise EncounterError("private_permissions_invalid")
+            else:
+                path_info = path.lstat()
+                if (
+                    getattr(path_info, "st_file_attributes", 0) & 0x400
+                    or not os.path.samestat(info, path_info)
+                ):
+                    raise EncounterError("private_file_invalid")
+        except Exception:
             os.close(descriptor)
-            raise EncounterError("private_file_invalid")
+            raise
         return os.fdopen(descriptor, "r+b")
+    except EncounterError:
+        raise
     except OSError:
         raise EncounterError("private_file_failed") from None
 

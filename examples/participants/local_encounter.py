@@ -95,8 +95,11 @@ def _json(data: bytes) -> JsonObject:
                 raise private.EncounterError("configuration_invalid")
             result[key] = value
         return result
+    def reject_constant(_token: str) -> object:
+        raise private.EncounterError("configuration_invalid")
+
     try:
-        value: object = json.loads(data.decode("utf-8"), object_pairs_hook=pairs)
+        value: object = json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=reject_constant)
     except (ValueError, UnicodeError, RecursionError):
         raise private.EncounterError("configuration_invalid") from None
     if not isinstance(value, dict):
@@ -105,7 +108,7 @@ def _json(data: bytes) -> JsonObject:
 
 
 def _bytes(value: JsonObject) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
 def _identifier(value: object) -> bool:
@@ -1429,7 +1432,7 @@ def main() -> int:
             else:
                 result = encounter_client.submit(args.config, args.record, args.basis, reader_binary=args.reader_binary)
         print(json.dumps(result, ensure_ascii=True))
-        return 0 if result.get("outcome") in ("initialized", "member_added", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed", "forked", "verified") else 1
+        return 0 if result.get("outcome") in ("initialized", "member_added", "notice_configured", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed", "forked", "verified") else 1
     except private.EncounterError as error:
         import encounter_client
         print(json.dumps(encounter_client.format_error(error), ensure_ascii=True))

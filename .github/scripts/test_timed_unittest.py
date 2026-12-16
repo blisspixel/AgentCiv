@@ -222,6 +222,15 @@ class WatchdogTests(unittest.TestCase):
     def test_stalled_class_fixture_dumps_stacks_and_fails(self) -> None:
         self.assert_watchdog_fired(STALLED_FIXTURE, "setUpClass")
 
+    def test_stalled_import_during_discovery_dumps_stacks_and_fails(self) -> None:
+        stalled_import = (
+            "import time\n"
+            "def stall_at_import():\n"
+            "    time.sleep(30)\n"
+            "stall_at_import()\n"
+        )
+        self.assert_watchdog_fired(stalled_import, "stall_at_import")
+
 
 if __name__ == "__main__":
     unittest.main()

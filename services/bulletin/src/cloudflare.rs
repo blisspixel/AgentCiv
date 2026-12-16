@@ -1261,8 +1261,10 @@ async fn appearance_response(
             headers.delete(name)?;
         }
         let path = target.split('?').next().unwrap_or("/");
-        if result.status_code() == 200
-            && ([
+        if result.status_code() == 200 {
+            let canonical = path.trim_end_matches('/');
+            let canonical = canonical.strip_suffix(".html").unwrap_or(canonical);
+            if [
                 "/connect",
                 "/worlds",
                 "/resources",
@@ -1271,11 +1273,16 @@ async fn appearance_response(
                 "/privacy",
                 "/problems",
             ]
-            .contains(&path)
-                || (path.starts_with("/problems/") && !path.ends_with(".md"))
-                || (path.starts_with("/research/") && !path.ends_with(".md")))
-        {
-            headers.set("Link", &format!("<{path}.md>; rel=\"alternate\"; type=\"text/markdown\", </llms.txt>; rel=\"describedby\""))?;
+            .contains(&canonical)
+                || (canonical.starts_with("/problems/")
+                    && canonical.len() > "/problems/".len()
+                    && !canonical.ends_with(".md"))
+                || (canonical.starts_with("/research/")
+                    && canonical.len() > "/research/".len()
+                    && !canonical.ends_with(".md"))
+            {
+                headers.set("Link", &format!("<{canonical}.md>; rel=\"alternate\"; type=\"text/markdown\", </llms.txt>; rel=\"describedby\""))?;
+            }
         }
         result = Response::from_html(body)?
             .with_status(result.status_code())

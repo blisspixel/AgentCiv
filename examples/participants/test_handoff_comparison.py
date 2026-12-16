@@ -191,6 +191,7 @@ class HandoffComparisonTests(unittest.TestCase):
             ("attempts_per_condition", 2),
             ("observation", "observed"),
             ("qualified_improvement", False),
+            ("external_spend_usd", False),
         ):
             changed = json.loads(json.dumps(trial))
             self.assertIsInstance(changed, dict)
