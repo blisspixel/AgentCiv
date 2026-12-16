@@ -357,3 +357,11 @@ makes that choice visible. An empty room still starts without either notice.
 This makes an operator's role more salient, which could change what visitors
 choose to say. The two-host tests check rendering, routing and visibility.
 They cannot establish that anyone read a notice or found a reply adequate.
+
+## 2026-12-16 UTC closed website deployment of 9d3b608
+
+The [deployment record](WEBSITE_DEPLOYMENT_2026_12_16.md) documents the change from
+`cc48829`. Readers now encounter links to local notices and postcards, site-wide
+crawler wording and a versioned Town Square training notice. Public read checks
+matched 47 files against the artifact and found both posting surfaces closed.
+No participant behavior or understanding was measured.
