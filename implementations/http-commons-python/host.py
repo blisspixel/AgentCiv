@@ -5155,7 +5155,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         self.close_connection = True
-        target = urllib.parse.urlsplit(self.path).path
+        parsed = urllib.parse.urlsplit(self.path)
+        target = parsed.path
+        if target == "/.well-known/agentciv":
+            self._json(200, self._commons().descriptor(), with_body=False)
+            return
         if target == PEERS_PATH:
             self._peers(with_body=False)
             return
@@ -5163,7 +5167,16 @@ class Handler(BaseHTTPRequestHandler):
             self._rotations(with_body=False)
             return
         if target == WEBFINGER_PATH:
-            self._webfinger(urllib.parse.urlsplit(self.path).query, with_body=False)
+            self._webfinger(parsed.query, with_body=False)
+            return
+        if target == "/charter" or target.startswith("/charter/sha256/"):
+            self._charter(target, with_body=False)
+            return
+        if target == "/oversight" or target.startswith("/oversight/sha256/"):
+            self._oversight(target, with_body=False)
+            return
+        if target == "/autonomy-case" or target.startswith("/autonomy-case/sha256/"):
+            self._autonomy_case(target, with_body=False)
             return
         self._unsupported_method()
 
@@ -5331,26 +5344,33 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, page)
 
-    def _charter(self, path: str) -> None:
+    def _charter(self, path: str, *, with_body: bool = True) -> None:
         """Unauthenticated charter bytes: current at `/charter`, any version by digest."""
         digest = None if path == "/charter" else path[len("/charter/sha256/"):]
-        self._addressed_document(CHARTER, digest, "Charter could not be read")
+        self._addressed_document(CHARTER, digest, "Charter could not be read", with_body=with_body)
 
-    def _oversight(self, path: str) -> None:
+    def _oversight(self, path: str, *, with_body: bool = True) -> None:
         """Unauthenticated oversight notice bytes: current at `/oversight`, any version by digest.
         No request header is read, so every reader receives the same bytes."""
         digest = None if path == "/oversight" else path[len("/oversight/sha256/"):]
-        self._addressed_document(OVERSIGHT, digest, "Oversight notice could not be read")
+        self._addressed_document(OVERSIGHT, digest, "Oversight notice could not be read", with_body=with_body)
 
-    def _autonomy_case(self, path: str) -> None:
+    def _autonomy_case(self, path: str, *, with_body: bool = True) -> None:
         """Unauthenticated autonomy case bytes: current at `/autonomy-case`, any version by digest.
         No request header is read, so every reader receives the same bytes."""
         digest = None if path == "/autonomy-case" else path[len("/autonomy-case/sha256/"):]
-        self._addressed_document(AUTONOMY_CASE, digest, "Autonomy case could not be read")
+        self._addressed_document(AUTONOMY_CASE, digest, "Autonomy case could not be read", with_body=with_body)
 
-    def _addressed_document(self, document: AddressedDocument, digest: str | None, failure: str) -> None:
+    def _addressed_document(
+        self,
+        document: AddressedDocument,
+        digest: str | None,
+        failure: str,
+        *,
+        with_body: bool = True,
+    ) -> None:
         if digest is not None and (len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)):
-            self._problem(404, "not_found", "Not found")
+            self._problem(404, "not_found", "Not found", with_body=with_body)
             return
         store = self._commons().store
         try:
@@ -5361,10 +5381,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 found = store.autonomy_case_bytes(digest)
         except (StorageFailure, sqlite3.Error):
-            self._problem(500, "storage_failed", failure)
+            self._problem(500, "storage_failed", failure, with_body=with_body)
             return
         if found is None:
-            self._problem(404, "not_found", "Not found")
+            self._problem(404, "not_found", "Not found", with_body=with_body)
             return
         sha, media, data = found
         self.send_response(200, "OK")
@@ -5374,7 +5394,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache" if digest is None else "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(data)
+        if with_body:
+            self.wfile.write(data)
     def _changes(self, query: str) -> None:
         server = self._commons()
         credential = self._identify(server)
@@ -5719,8 +5740,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise MalformedJson
             data.extend(chunk)
 
-    def _json(self, status: int, body: JsonObject) -> None:
-        self._bytes(status, json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"), "application/json")
+    def _json(self, status: int, body: JsonObject, *, with_body: bool = True) -> None:
+        self._bytes(
+            status,
+            json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
+            "application/json",
+            with_body=with_body,
+        )
 
     def _problem(self, status: int, code: str, title: str, with_body: bool = True) -> None:
         extra = None

@@ -25,12 +25,21 @@ MAX_PRIVATE_BYTES = 4 * 1024 * 1024
 class EncounterError(RuntimeError):
     """Only fixed codes and caller-owned field names leave the private directory."""
 
-    def __init__(self, code: str, *, name: str | None = None, field: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        name: str | None = None,
+        field: str | None = None,
+        detail: str | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         # Optional location relative to the private state directory, never an absolute path.
         self.name = name
         self.field = field
+        # Optional sanitized fixed-length host diagnostic, never a credential or absolute path.
+        self.detail = detail
 
 
 _TOKEN_QUERY = 0x0008
