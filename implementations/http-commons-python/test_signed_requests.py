@@ -1721,8 +1721,10 @@ class PeerListHttpTests(unittest.TestCase):
         self.assertEqual((refused[0], refused[1]["allow"]), (405, "GET, HEAD"))
         # A body past the payload limit is still answered, not reset.
         self.assertEqual(raw_request(server, "PUT", self.PATH, [], b"x" * 5000)[0], 405)
-        # Other paths keep what they answered before a list could be served.
-        self.assertEqual(raw_request(server, "HEAD", "/.well-known/agentciv", [], b"")[0], 501)
+        # Discovery answers HEAD (matching the Rust host), while unrelated paths keep 501.
+        head_disc = raw_request(server, "HEAD", "/.well-known/agentciv", [], b"")
+        self.assertEqual((head_disc[0], head_disc[2]), (200, b""))
+        self.assertEqual(raw_request(server, "HEAD", "/submit", [], b"")[0], 501)
         self.assertEqual(raw_request(server, "PUT", "/submit", [], b"")[0], 501)
         self.assertEqual(raw_request(server, "DELETE", "/events", [], b"")[0], 501)
         (self.directory / "plain").mkdir()
