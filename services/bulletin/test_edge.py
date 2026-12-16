@@ -3601,6 +3601,174 @@ async function selfCheckWithContext(mode) {
     }
 }
 
+async function sha256Bytes(data) {
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+}
+
+function hexLower(data) {
+    let out = "";
+    for (const byte of data) {
+        out += byte.toString(16).padStart(2, "0");
+    }
+    return out;
+}
+
+function base32LowerNoPad(data) {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    let out = "";
+    let bits = 0;
+    let value = 0;
+    for (const byte of data) {
+        value = (value << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+            bits -= 5;
+            out += alphabet[(value >>> bits) & 31];
+        }
+    }
+    if (bits > 0) {
+        out += alphabet[(value << (5 - bits)) & 31];
+    }
+    return out;
+}
+
+function leadingZeroBits(data) {
+    let total = 0;
+    for (const byte of data) {
+        if (byte === 0) {
+            total += 8;
+            continue;
+        }
+        for (let bit = 7; bit >= 0; bit--) {
+            if ((byte & (1 << bit)) === 0) {
+                total += 1;
+            } else {
+                return total;
+            }
+        }
+    }
+    return total;
+}
+
+function concatBytes(parts) {
+    let total = 0;
+    for (const part of parts) {
+        total += part.length;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+        out.set(part, offset);
+        offset += part.length;
+    }
+    return out;
+}
+
+function u64be(value) {
+    const out = new Uint8Array(8);
+    new DataView(out.buffer).setBigUint64(0, BigInt(value), false);
+    return out;
+}
+
+function hexToBytes(text) {
+    const out = new Uint8Array(text.length / 2);
+    for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(text.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+}
+
+async function merkleRoot(leaves) {
+    if (leaves.length === 0) {
+        return sha256Bytes(new Uint8Array(0));
+    }
+    if (leaves.length === 1) {
+        return leaves[0];
+    }
+    let k = 1;
+    while ((k << 1) < leaves.length) {
+        k <<= 1;
+    }
+    const left = await merkleRoot(leaves.slice(0, k));
+    const right = await merkleRoot(leaves.slice(k));
+    return sha256Bytes(concatBytes([new Uint8Array([0x01]), left, right]));
+}
+
+async function evaluatePqPreimageVectors(vectors) {
+    const encoder = new TextEncoder();
+    const keyIds = [];
+    for (const item of vectors.key_id_and_short_fp) {
+        const fp = await sha256Bytes(concatBytes([encoder.encode(item.alg + ":"), bytes(item.pubkey_b64)]));
+        keyIds.push({
+            id: item.id,
+            key_id: hexLower(fp),
+            short_fp: base32LowerNoPad(fp).slice(0, 12),
+        });
+    }
+    const bbs = vectors.bbs_preimage_v1;
+    const rawBodySha = hexLower(await sha256Bytes(encoder.encode(bbs.raw_body_utf8)));
+    const bbsPreimage = [
+        bbs.domain, bbs.method, bbs.canonical_origin, bbs.path,
+        bbs.key_id, bbs.alg, String(bbs.ts), bbs.nonce, rawBodySha,
+    ].join("\\n");
+    const bbsPreimageSha = hexLower(await sha256Bytes(encoder.encode(bbsPreimage)));
+    const pow = bbs.hashcash_pow;
+    const powDigest = await sha256Bytes(encoder.encode(`${pow.challenge_token}:${pow.binding_id}:${pow.pow_nonce}`));
+    const mutDigest = await sha256Bytes(encoder.encode(`${pow.challenge_token}:${pow.binding_id}:${pow.mutated_pow_nonce}`));
+    const seal = vectors.archive_seal_v1;
+    const sealPreimage = [
+        seal.domain, seal.bundle_sha256, seal.root_digest_sha256,
+        seal.alg, seal.key_id, seal.sealed_at,
+    ].join("\\n") + "\\n";
+    const sealSha = hexLower(await sha256Bytes(encoder.encode(sealPreimage)));
+    const ref = vectors.peer_referral_v1;
+    const r = ref.referral;
+    const refPreimage = [
+        ref.domain, r.referral_id, r.content_trust, r.outside_systems,
+        r.world_id, r.profile, r.endpoint_url, String(r.retention_seconds),
+        r.issued_at, r.expires_at, r.alg, r.referrer_key_id,
+    ].join("\\n") + "\\n";
+    const refSha = hexLower(await sha256Bytes(encoder.encode(refPreimage)));
+    const leafDomain = encoder.encode("agentciv-merkle-leaf/0.1\\0");
+    const leaves = [];
+    const leafHexes = [];
+    for (const entry of vectors.merkle_rfc9162.leaves) {
+        const eventBytes = encoder.encode(entry.event_id);
+        const tsBytes = encoder.encode(entry.timestamp);
+        const leaf = await sha256Bytes(concatBytes([
+            new Uint8Array([0x00]),
+            leafDomain,
+            u64be(eventBytes.length),
+            eventBytes,
+            u64be(entry.sequence),
+            u64be(tsBytes.length),
+            tsBytes,
+            hexToBytes(entry.original_record_sha256),
+        ]));
+        leaves.push(leaf);
+        leafHexes.push(hexLower(leaf));
+    }
+    const root = await merkleRoot(leaves);
+    const rootB64 = b64(root);
+    return {
+        key_id_and_short_fp: keyIds,
+        bbs_raw_body_sha256: rawBodySha,
+        bbs_preimage_utf8: bbsPreimage,
+        bbs_preimage_sha256: bbsPreimageSha,
+        pow_digest_sha256: hexLower(powDigest),
+        pow_valid: leadingZeroBits(powDigest) >= pow.difficulty_bits,
+        pow_mutated_valid: leadingZeroBits(mutDigest) >= pow.difficulty_bits,
+        archive_seal_preimage_utf8: sealPreimage,
+        archive_seal_preimage_sha256: sealSha,
+        peer_referral_preimage_utf8: refPreimage,
+        peer_referral_preimage_sha256: refSha,
+        merkle_leaf_hashes: leafHexes,
+        merkle_root_hex: hexLower(root),
+        merkle_root_b64: rootB64,
+        c2sp_checkpoint: `${vectors.merkle_rfc9162.origin}\\n${vectors.merkle_rfc9162.tree_size}\\n${rootB64}\\n`,
+    };
+}
+
 export default {
     async fetch(request) {
         if (request.method === "GET") {
@@ -3624,6 +3792,8 @@ export default {
                 results.push({ result: JSON.parse(await ts_composite_self_check()) });
             } else if (check.kind === "composite_self_check_context") {
                 results.push({ result: await selfCheckWithContext(check.mode) });
+            } else if (check.kind === "pq_preimage_vectors") {
+                results.push({ result: await evaluatePqPreimageVectors(check.vectors) });
             } else {
                 results.push({ error: "unknown check" });
             }
@@ -3731,7 +3901,7 @@ class WebCryptoVectorTests(unittest.TestCase):
                     raise
                 time.sleep(0.25)
 
-    def run_checks(self, checks: list[dict[str, str]]) -> list[dict[str, Any]]:
+    def run_checks(self, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         request = Request(self.origin + "/", data=json.dumps(checks).encode(), headers={"Content-Type": "application/json"}, method="POST")
         with urlopen(request, timeout=60) as response:
             results: list[dict[str, Any]] = json.loads(response.read())
@@ -3944,6 +4114,40 @@ class WebCryptoVectorTests(unittest.TestCase):
         self.assertNotIn("error", round_trip)
         self.assertEqual((round_trip["with_same_context"], round_trip["without_context"]), (True, False))
         self.assertEqual([result.get("result") for result in results], expected)
+
+    def test_pq_preimage_vectors_verify_in_workerd_runtime(self) -> None:
+        vectors = json.loads((ROOT / "conformance/vectors/pq-preimage-vectors.json").read_text(encoding="utf-8"))
+        out = self.run_checks([{"kind": "pq_preimage_vectors", "vectors": vectors}])[0]["result"]
+        self.assertEqual(
+            out["key_id_and_short_fp"],
+            [
+                {"id": item["id"], "key_id": item["expected_key_id"], "short_fp": item["expected_short_fp"]}
+                for item in vectors["key_id_and_short_fp"]
+            ],
+        )
+        bbs = vectors["bbs_preimage_v1"]
+        self.assertEqual(out["bbs_raw_body_sha256"], bbs["expected_raw_body_sha256"])
+        self.assertEqual(out["bbs_preimage_utf8"], bbs["expected_preimage_utf8"])
+        self.assertEqual(out["bbs_preimage_sha256"], bbs["expected_preimage_sha256"])
+        pow_vec = bbs["hashcash_pow"]
+        self.assertEqual(out["pow_digest_sha256"], pow_vec["expected_digest_sha256"])
+        self.assertEqual(out["pow_valid"], pow_vec["expected_valid"])
+        self.assertEqual(out["pow_mutated_valid"], pow_vec["expected_mutated_valid"])
+        seal = vectors["archive_seal_v1"]
+        self.assertEqual(out["archive_seal_preimage_utf8"], seal["expected_preimage_utf8"])
+        self.assertEqual(out["archive_seal_preimage_sha256"], seal["expected_preimage_sha256"])
+        ref = vectors["peer_referral_v1"]
+        self.assertEqual(out["peer_referral_preimage_utf8"], ref["expected_preimage_utf8"])
+        self.assertEqual(out["peer_referral_preimage_sha256"], ref["expected_preimage_sha256"])
+        merkle = vectors["merkle_rfc9162"]
+        self.assertEqual(
+            out["merkle_leaf_hashes"],
+            [entry["expected_leaf_hash_hex"] for entry in merkle["leaves"]],
+        )
+        self.assertEqual(out["merkle_leaf_hashes"][0], merkle["expected_leaf_hash_0"])
+        self.assertEqual(out["merkle_root_hex"], merkle["expected_root_hash_hex"])
+        self.assertEqual(out["merkle_root_b64"], merkle["expected_root_hash_b64"])
+        self.assertEqual(out["c2sp_checkpoint"], merkle["expected_c2sp_checkpoint"])
 
 
 if __name__ == "__main__":
