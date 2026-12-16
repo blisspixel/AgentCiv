@@ -1304,6 +1304,164 @@ class LocalEncounterProcessTests(unittest.TestCase):
                 self.assertEqual(config.read_bytes(), initial)
                 self.assertEqual(path.read_bytes(), notice)
 
+    def test_wave11_notices_status_wave10_submit_and_rendering_on_both_hosts(self) -> None:
+        # Dual-host end-to-end: notice --autonomy-case/--charter, status --check-live,
+        # Wave 10 submit + show + show --since + inspect-request with native agentciv-reader.
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                state = root / "room"
+                origin = str(operator.initialize(state, WORLD, [A, B], [C], free_port())["origin"])
+                first = state / "client-01.json"
+                oversight_bytes = (operator.ROOT / "conformance/fixtures/valid/oversight-notice.json").read_bytes()
+                autonomy_bytes = (operator.ROOT / "conformance/fixtures/valid/autonomy-case.json").read_bytes()
+                charter_bytes = b"# Local Room Charter\n\nQuiet and exit are valid outcomes.\n"
+                private.write_new(state / "oversight.json", oversight_bytes)
+                private.write_new(state / "autonomy-case.json", autonomy_bytes)
+                private.write_new(state / "charter.md", charter_bytes)
+                operator.notice(state, oversight="on")
+                operator.notice(state, autonomy_case="on")
+                operator.notice(state, charter="on")
+
+                offline_status = operator.status(
+                    state,
+                    check_live=True,
+                    host_binary=self.host_binary,
+                    reader_binary=self.reader_binary,
+                )
+                self.assertEqual(offline_status["outcome"], "status")
+                self.assertEqual(obj(offline_status["live"])["reachable"], False)
+                self.assertNotIn(str(load(first)["token"]), json.dumps(offline_status))
+
+                argv = operator._host_argv(state / "host.json", host, self.host_binary)
+                owned = operator._start(argv, origin)
+                try:
+                    operator._wait_ready(owned)
+                    live_status = operator.status(
+                        state,
+                        check_live=True,
+                        host_binary=self.host_binary,
+                        reader_binary=self.reader_binary,
+                    )
+                    live = obj(live_status["live"])
+                    self.assertTrue(live["reachable"])
+                    self.assertTrue(live["world_matches"])
+                    docs = obj(live["documents"])
+                    for doc_name in ("charter", "oversight", "autonomy_case"):
+                        self.assertTrue(obj(docs[doc_name])["verified"], f"{host}:{doc_name}")
+
+                    # Initial view before collaboration records.
+                    v0 = client.read(first, reader_binary=self.reader_binary)
+                    v0_path = Path(str(v0["view_path"]))
+                    shown0 = client.show(first, v0_path)
+                    self.assertNotIn('"oversight" to []', shown0)
+                    self.assertNotIn('"charter" to []', shown0)
+                    self.assertNotIn('"autonomy_case" to []', shown0)
+                    self.assertIn(hashlib.sha256(autonomy_bytes).hexdigest(), shown0)
+                    self.assertIn(hashlib.sha256(charter_bytes).hexdigest(), shown0)
+
+                    # Submit commitment + successor_event + grant_event + grant_path.
+                    rec_path = root / "rec.json"
+                    base: JsonObject = {"protocol_version": "0.1-draft", "world": WORLD}
+                    commitment: JsonObject = {
+                        **base,
+                        "type": "commitment",
+                        "id": "sub:commit-1",
+                        "from": A,
+                        "binds": "lineage",
+                        "kind": "protection",
+                        "counterparty": B,
+                        "text": "Keep source notes inspectable across restarts.",
+                    }
+                    rec_path.write_text(json.dumps(commitment), encoding="utf-8")
+                    c_res = client.submit(first, rec_path, reader_binary=self.reader_binary)
+                    self.assertEqual(c_res["outcome"], "recorded", c_res)
+
+                    succ: JsonObject = {
+                        **base,
+                        "type": "successor_event",
+                        "id": "sub:succ-1",
+                        "from": A,
+                        "commitment": c_res["event_id"],
+                        "trigger": "fork",
+                        "successor": A,
+                        "action": "accept",
+                        "text": "Successor keeps the protection.",
+                    }
+                    rec_path.write_text(json.dumps(succ), encoding="utf-8")
+                    s_res = client.submit(first, rec_path, reader_binary=self.reader_binary)
+                    self.assertEqual(s_res["outcome"], "recorded", s_res)
+
+                    grant_ev: JsonObject = {
+                        **base,
+                        "type": "grant_event",
+                        "id": "sub:ge-1",
+                        "from": A,
+                        "kind": "narrowing",
+                        "grant": "sha256:" + "0123456789abcdef" * 4,
+                        "grantee": C,
+                        "effective": "future_only",
+                        "emergency": False,
+                        "decided_by": A,
+                        "reviewer": B,
+                        "reason_code": "scope_review",
+                        "reason_text": "Trim unused scope.",
+                        "evidence": ["sha256:" + "abcdef0123456789" * 4],
+                        "notice_to": [C, A],
+                        "review_due": "2027-06-01T00:00:00Z",
+                        "lesser_measure_considered": "narrow_scope",
+                    }
+                    rec_path.write_text(json.dumps(grant_ev), encoding="utf-8")
+                    ge_res = client.submit(first, rec_path, reader_binary=self.reader_binary)
+                    self.assertEqual(ge_res["outcome"], "recorded", ge_res)
+
+                    grant_path: JsonObject = {
+                        **base,
+                        "type": "grant_path",
+                        "id": "sub:gp-1",
+                        "from": A,
+                        "activity": "activity:merge-docs",
+                        "grantor": A,
+                        "criteria": [{"check": "verified_reversible_actions", "min": 5, "checker": "third_party"}],
+                        "binds_successors": True,
+                        "review_due": "2027-06-01T00:00:00Z",
+                        "on_missed_review": "record_review_not_held",
+                        "never_auto_grant": True,
+                        "family_symmetric": True,
+                        "grants": "nothing",
+                        "notice_to": [C, A],
+                    }
+                    rec_path.write_text(json.dumps(grant_path), encoding="utf-8")
+                    gp_res = client.submit(first, rec_path, reader_binary=self.reader_binary)
+                    self.assertEqual(gp_res["outcome"], "recorded", gp_res)
+
+                    v1 = client.read(first, reader_binary=self.reader_binary)
+                    v1_path = Path(str(v1["view_path"]))
+                    shown1 = client.show(first, v1_path)
+                    self.assertNotIn('"status" to []', shown1)
+                    self.assertIn("Keep source notes inspectable across restarts.", shown1)
+                    self.assertIn("Trim unused scope.", shown1)
+                    self.assertIn("activity:merge-docs", shown1)
+
+                    digest1 = client.show(first, v1_path, since=v0_path)
+                    self.assertIn("commitment.recorded", digest1)
+                    self.assertIn("Keep source notes inspectable across restarts.", digest1)
+                    self.assertIn("Trim unused scope.", digest1)
+                    self.assertIn("activity:merge-docs", digest1)
+                    self.assertIn("status.binding:", digest1)
+
+                    # Inspect the recorded commitment journal with the native agentciv-reader.
+                    inspected = requests.inspect(
+                        first,
+                        Path(str(c_res["journal_path"])),
+                        v1_path,
+                        reader_binary=self.reader_binary,
+                    )
+                    self.assertEqual(inspected["outcome"], "inspected")
+                    self.assertEqual(inspected["evidence_status"], "receipt_correlated_match")
+                finally:
+                    operator._stop_owned(owned)
+
     def test_paged_activities_and_correction_trails_survive_restart_on_both_hosts(self) -> None:
         for host in ("python", "rust"):
             with self.subTest(host=host), tempfile.TemporaryDirectory(prefix="agentciv-return-trails-") as temporary:
@@ -2518,6 +2676,59 @@ class SeedSecurityHardeningTests(unittest.TestCase):
                             journal=link_path,
                         )
                     self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_wave11_stderr_hint_status_notices_wave10_submit_and_rendering(self) -> None:
+        # 1. Verify CLI help text includes read, submit, and status descriptions.
+        with patch.object(sys, "argv", ["local_encounter.py", "--help"]):
+            import io
+            from contextlib import redirect_stdout
+
+            buf = io.StringIO()
+            with redirect_stdout(buf), self.assertRaises(SystemExit) as exited:
+                operator.main()
+            self.assertEqual(exited.exception.code, 0)
+            help_text = buf.getvalue()
+            self.assertIn("fetch permitted room history", help_text)
+            self.assertIn("publish a caller-authored message", help_text)
+            self.assertIn("inspect room configuration, tools, configured notices", help_text)
+
+        # 2. Bounded host stderr diagnostic hint redacts secrets and absolute paths.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            state = root / "room-err"
+            operator.initialize(state, WORLD, [A], [B], free_port())
+            token = str(load(state / "client-01.json")["token"])
+            # Safe error passes through cleanly.
+            owned_ok = operator._start(
+                [sys.executable, "-c", "import sys; sys.stderr.write('planned ending is not in the future\\n'); sys.exit(2)"],
+                "http://127.0.0.1:8787",
+                redact_tokens=(token,),
+                redact_paths=(str(state),),
+            )
+            try:
+                with self.assertRaises(private.EncounterError) as err:
+                    operator._wait_ready(owned_ok)
+                self.assertEqual(err.exception.code, "host_start_failed")
+                self.assertEqual(err.exception.detail, "planned ending is not in the future")
+                formatted = client.format_error(err.exception)
+                self.assertEqual(formatted["detail"], "planned ending is not in the future")
+            finally:
+                operator._stop_owned(owned_ok)
+            # Stderr containing a configured token must be suppressed entirely.
+            owned_secret = operator._start(
+                [sys.executable, "-c", f"import sys; sys.stderr.write('bad {token}\\n'); sys.exit(2)"],
+                "http://127.0.0.1:8787",
+                redact_tokens=(token,),
+                redact_paths=(str(state),),
+            )
+            try:
+                with self.assertRaises(private.EncounterError) as err_s:
+                    operator._wait_ready(owned_secret)
+                self.assertEqual(err_s.exception.code, "host_start_failed")
+                self.assertIsNone(err_s.exception.detail)
+                self.assertNotIn("detail", client.format_error(err_s.exception))
+            finally:
+                operator._stop_owned(owned_secret)
 
 
 if __name__ == "__main__":

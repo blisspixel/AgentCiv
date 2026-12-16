@@ -7,6 +7,15 @@ const FIXTURES: &[&str] = &[
     include_str!("../../../../conformance/fixtures/valid/collaboration-objection.json"),
     include_str!("../../../../conformance/fixtures/valid/collaboration-decline.json"),
     include_str!("../../../../conformance/fixtures/valid/collaboration-withdrawal.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grievance.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grievance-reply.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-commitment.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-successor-event.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-successor-ack.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grant-event.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grant-review.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grant-path.json"),
+    include_str!("../../../../conformance/fixtures/valid/collaboration-grant-path-review.json"),
 ];
 
 fn fixture(index: usize) -> Value {
@@ -60,7 +69,35 @@ fn every_required_field_is_checked_by_its_own_shared_schema() {
                 Err(Error::InvalidRequest),
                 "missing {index} {field}"
             );
-            for wrong in [Value::Null, json!(false), json!([])] {
+            let prop = &schema["properties"][field];
+            let accepts = |kind: &str| {
+                prop["type"] == kind
+                    || prop["type"]
+                        .as_array()
+                        .is_some_and(|types| types.iter().any(|t| t == kind))
+            };
+            let allowed_null = accepts("null");
+            let allowed_bool = accepts("boolean") || prop["const"].is_boolean();
+            let allowed_array = accepts("array");
+            let allowed_object = accepts("object");
+            let mut wrong_values: Vec<Value> = Vec::new();
+            if !allowed_array {
+                wrong_values.push(json!([]));
+            }
+            if !allowed_object {
+                wrong_values.push(json!({}));
+            }
+            if !allowed_null {
+                wrong_values.push(Value::Null);
+            }
+            if !allowed_bool || prop["const"] == json!(true) {
+                wrong_values.push(json!(false));
+            }
+            assert!(
+                !wrong_values.is_empty(),
+                "no wrong value for {index} {field}"
+            );
+            for wrong in wrong_values {
                 let mut request = fixture(index);
                 request[field] = wrong;
                 assert_eq!(
@@ -86,7 +123,10 @@ fn every_required_field_is_checked_by_its_own_shared_schema() {
             request[field] = json!(wrong);
             assert_eq!(check(&request.to_string()), Err(Error::InvalidRequest));
         }
-        if index != 4 {
+        if schema["properties"]
+            .as_object()
+            .is_some_and(|props| props.contains_key("to"))
+        {
             for recipients in [
                 json!([]),
                 json!([""]),
@@ -99,10 +139,15 @@ fn every_required_field_is_checked_by_its_own_shared_schema() {
                 assert_eq!(check(&request.to_string()), Err(Error::InvalidRequest));
             }
         }
-        for body in [Value::Null, json!([]), json!("text"), json!(false)] {
-            let mut request = fixture(index);
-            request["body"] = body;
-            assert_eq!(check(&request.to_string()), Err(Error::InvalidRequest));
+        if schema["properties"]
+            .as_object()
+            .is_some_and(|props| props.contains_key("body"))
+        {
+            for body in [Value::Null, json!([]), json!("text"), json!(false)] {
+                let mut request = fixture(index);
+                request["body"] = body;
+                assert_eq!(check(&request.to_string()), Err(Error::InvalidRequest));
+            }
         }
     }
     for raw in ["null", "[]", "true", "1", "\"source\"", "{}"] {
@@ -298,5 +343,26 @@ fn local_input_and_parser_limits_fail_without_changing_stored_event_bounds() {
 #[test]
 fn trusted_schema_compilation_is_explicitly_offline() {
     assert!(compile(&json!({"$ref":"http://127.0.0.1:1/unregistered-schema"})).is_err());
-    assert_eq!(validators().len(), 5);
+    assert_eq!(validators().len(), 14);
+}
+
+#[test]
+fn wave10_grievance_and_grant_path_edge_cases() {
+    // Grievance reply_within_days rejects fractional and non-positive lexemes.
+    assert_eq!(
+        check(&replaced(fixture(5), &["reply_within_days"], "14")),
+        Ok(())
+    );
+    for bad in ["0", "-1", "1.5", "9007199254740992", "\"14\"", "true"] {
+        assert_eq!(
+            check(&replaced(fixture(5), &["reply_within_days"], bad)),
+            Err(Error::InvalidRequest),
+            "grievance reply_within_days {bad}"
+        );
+    }
+    // Grant path rejects duplicate criteria[].check names.
+    let mut dup_path = fixture(12);
+    let first = dup_path["criteria"][0].clone();
+    dup_path["criteria"] = json!([first.clone(), first]);
+    assert_eq!(check(&dup_path.to_string()), Err(Error::InvalidRequest));
 }

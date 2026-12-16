@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.client import HTTPMessage
 from pathlib import Path
 from types import FrameType
@@ -902,7 +902,8 @@ def verify_lineage(config: Path, view_path: Path, bundle: Path, archive_binary: 
 def _configuration(state: Path) -> JsonObject:
     private.check_directory(state)
     config = _json(private.read_bounded(state / "host.json", CONFIG_BYTES))
-    if (set(config) - {"planned_ending", "oversight_notice_path"} != {"world_id", "title", "database_path", "listen", "visibility", "retention_seconds",
+    optional_keys = {"planned_ending", "oversight_notice_path", "autonomy_case_path", "charter_path", "charter_media_type"}
+    if (set(config) - optional_keys != {"world_id", "title", "database_path", "listen", "visibility", "retention_seconds",
                        "max_payload_bytes", "credentials"}
         or not _identifier(config.get("world_id")) or not _identifier(config.get("title"))
         or config.get("database_path") != str(state / "world.sqlite") or config.get("visibility") != "addressed"
@@ -937,18 +938,36 @@ def _configuration(state: Path) -> JsonObject:
         tokens.add(token)
     if "oversight_notice_path" in config and config["oversight_notice_path"] != str(state / "oversight.json"):
         raise private.EncounterError("configuration_invalid")
+    if "autonomy_case_path" in config and config["autonomy_case_path"] != str(state / "autonomy-case.json"):
+        raise private.EncounterError("configuration_invalid")
+    if "charter_path" in config and config["charter_path"] != str(state / "charter.md"):
+        raise private.EncounterError("configuration_invalid")
+    if "charter_media_type" in config and (
+        "charter_path" not in config or config["charter_media_type"] != "text/markdown"
+    ):
+        raise private.EncounterError("configuration_invalid")
     # A missing or foreign-owned database is not permission to start a new world.
     private.check_file(state / "world.sqlite")
     return config
 
 
 def _check_notices(state: Path, config: JsonObject) -> None:
-    # Only the fixed private file may be published. Hosts validate the wire
+    # Only the fixed private files may be published. Hosts validate the wire
     # schemas and the remaining notice period at each start.
     from encounter_client import _contains_secret
     values: list[object] = []
     if "oversight_notice_path" in config:
         values.append(_json(private.read_bounded(state / "oversight.json", 4096)))
+    if "autonomy_case_path" in config:
+        values.append(_json(private.read_bounded(state / "autonomy-case.json", 8192)))
+    if "charter_path" in config:
+        try:
+            charter_text = private.read_bounded(state / "charter.md", 65536).decode("utf-8")
+        except UnicodeError:
+            raise private.EncounterError("configuration_invalid") from None
+        if not charter_text.strip() or charter_text.startswith("\ufeff") or "\x00" in charter_text:
+            raise private.EncounterError("configuration_invalid")
+        values.append(charter_text)
     if "planned_ending" in config:
         ending = config["planned_ending"]
         if (not isinstance(ending, dict) or set(ending) - {"planned_end", "short_notice_basis"}
@@ -964,12 +983,17 @@ def _check_notices(state: Path, config: JsonObject) -> None:
         raise private.EncounterError("configuration_invalid")
 
 
-def notice(state: Path, *, oversight: str | None = None, planned_end: str | None = None,
+def notice(state: Path, *, oversight: str | None = None, autonomy_case: str | None = None,
+           charter: str | None = None, planned_end: str | None = None,
            short_notice_basis: str | None = None, remove_ending: bool = False) -> JsonObject:
     """Configure the next host start without changing any grant or publishing an event."""
     private.check_directory(state)
-    if (sum((oversight is not None, planned_end is not None, remove_ending)) != 1
-        or (short_notice_basis is not None and planned_end is None) or oversight not in (None, "on", "off")):
+    if (sum((oversight is not None, autonomy_case is not None, charter is not None,
+             planned_end is not None, remove_ending)) != 1
+        or (short_notice_basis is not None and planned_end is None)
+        or oversight not in (None, "on", "off")
+        or autonomy_case not in (None, "on", "off")
+        or charter not in (None, "on", "off")):
         raise private.EncounterError("configuration_invalid")
     with private.lock(state):
         config = _configuration(state)
@@ -977,6 +1001,16 @@ def notice(state: Path, *, oversight: str | None = None, planned_end: str | None
             config["oversight_notice_path"] = str(state / "oversight.json")
         elif oversight == "off":
             config.pop("oversight_notice_path", None)
+        elif autonomy_case == "on":
+            config["autonomy_case_path"] = str(state / "autonomy-case.json")
+        elif autonomy_case == "off":
+            config.pop("autonomy_case_path", None)
+        elif charter == "on":
+            config["charter_path"] = str(state / "charter.md")
+            config["charter_media_type"] = "text/markdown"
+        elif charter == "off":
+            config.pop("charter_path", None)
+            config.pop("charter_media_type", None)
         elif remove_ending:
             config.pop("planned_ending", None)
         else:
@@ -987,6 +1021,151 @@ def notice(state: Path, *, oversight: str | None = None, planned_end: str | None
             raise private.EncounterError("configuration_invalid")
         private.replace_private(state / "host.json", raw)
         return {"outcome": "notice_configured", "restart_required": True, "host_validation_pending": True}
+
+
+def _http_raw(url: str, *, expected_origin: str, max_bytes: int) -> tuple[int, dict[str, str], bytes]:
+    _require_seed_url(url, expected_origin=expected_origin)
+    request = urllib.request.Request(url, headers={"Accept": "*/*"}, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect, DeferredHTTPSHandler)
+    try:
+        with opener.open(request, timeout=5) as response:
+            status_code = int(response.status)
+            headers = {key.lower(): value for key, value in response.headers.items()}
+            payload = response.read(max_bytes + 1)
+    except urllib.error.HTTPError as error:
+        try:
+            status_code = int(error.code)
+            headers = {key.lower(): value for key, value in error.headers.items()}
+            payload = error.read(max_bytes + 1)
+        finally:
+            error.close()
+    if len(payload) > max_bytes:
+        raise ValueError("response_too_large")
+    return status_code, headers, payload
+
+
+def _check_live_document(
+    descriptor: JsonObject,
+    origin: str,
+    *,
+    section_key: str,
+    endpoint_key: str,
+    max_bytes: int,
+) -> JsonObject:
+    section = descriptor.get(section_key)
+    endpoints = descriptor.get("endpoints")
+    if not isinstance(section, dict) or not isinstance(endpoints, dict):
+        return {"advertised": False}
+    sha256_expected = section.get("sha256")
+    version = section.get("version")
+    endpoint = endpoints.get(endpoint_key)
+    result: JsonObject = {"advertised": True, "version": version, "sha256": sha256_expected}
+    if sha256_expected is None:
+        result["active"] = False
+        return result
+    if not isinstance(sha256_expected, str) or not _hex64(sha256_expected) or not isinstance(endpoint, str):
+        result["verified"] = False
+        return result
+    try:
+        http_status, headers, raw = _http_raw(endpoint, expected_origin=origin, max_bytes=max_bytes)
+    except (OSError, ValueError, private.EncounterError):
+        result["verified"] = False
+        return result
+    actual_sha = hashlib.sha256(raw).hexdigest()
+    result["status"] = http_status
+    result["verified"] = (
+        http_status == 200
+        and actual_sha == sha256_expected
+        and headers.get("etag") == f'"{sha256_expected}"'
+    )
+    return result
+
+
+def status(
+    state: Path,
+    *,
+    check_live: bool = False,
+    host_binary: Path | None = None,
+    reader_binary: Path | None = None,
+    archive_binary: Path | None = None,
+) -> JsonObject:
+    """Inspect room config, tools, notices, storage, and optional live discovery without mutating state."""
+    from encounter_client import _contains_secret
+    config = _configuration(state)
+    _check_notices(state, config)
+    storage = _storage_bytes(state, verify=True)
+    origin = "http://" + str(config["listen"])
+    credentials = config["credentials"]
+    assert isinstance(credentials, list)
+    members: list[JsonObject] = [
+        {"principal": item["principal"], "read": item["read"], "write": item["write"]}
+        for item in credentials
+        if isinstance(item, dict)
+    ]
+    tokens = [str(item["token"]) for item in credentials if isinstance(item, dict) and isinstance(item.get("token"), str)]
+    tool_entries: dict[str, JsonObject] = {}
+    for tool_name, explicit in (
+        ("agentciv-host", host_binary),
+        ("agentciv-reader", reader_binary),
+        ("agentciv-archive", archive_binary),
+    ):
+        found = explicit if explicit is not None else private.find_tool(tool_name)
+        available = found is not None and found.is_file()
+        tool_entries[tool_name] = {"available": available, "path": str(found) if available else None}
+    planned_ending = config.get("planned_ending")
+    result: JsonObject = {
+        "outcome": "status",
+        "world": config["world_id"],
+        "origin": origin,
+        "visibility": config["visibility"],
+        "retention_seconds": config["retention_seconds"],
+        "payload_bytes": config["max_payload_bytes"],
+        "members": members,
+        "notices_configured": {
+            "oversight": "oversight_notice_path" in config,
+            "autonomy_case": "autonomy_case_path" in config,
+            "charter": "charter_path" in config,
+            "planned_ending": planned_ending.get("planned_end") if isinstance(planned_ending, dict) else None,
+        },
+        "storage_bytes": storage,
+        "tools": tool_entries,
+    }
+    if check_live:
+        live: JsonObject
+        try:
+            http_status, _, raw = _http_raw(
+                f"{origin}/.well-known/agentciv",
+                expected_origin=origin,
+                max_bytes=CONFIG_BYTES,
+            )
+            descriptor = _json(raw) if http_status == 200 else {}
+            if http_status == 200:
+                live = {
+                    "reachable": True,
+                    "status": http_status,
+                    "world": descriptor.get("id"),
+                    "world_matches": descriptor.get("id") == config["world_id"],
+                    "capabilities": descriptor.get("capabilities") if isinstance(descriptor.get("capabilities"), list) else [],
+                    "documents": {
+                        "charter": _check_live_document(
+                            descriptor, origin, section_key="charter", endpoint_key="charter", max_bytes=65536
+                        ),
+                        "oversight": _check_live_document(
+                            descriptor, origin, section_key="oversight", endpoint_key="oversight", max_bytes=4096
+                        ),
+                        "autonomy_case": _check_live_document(
+                            descriptor, origin, section_key="autonomy_case", endpoint_key="autonomy_case", max_bytes=8192
+                        ),
+                    },
+                }
+            else:
+                live = {"reachable": True, "status": http_status, "world_matches": False}
+        except (OSError, ValueError, private.EncounterError):
+            live = {"reachable": False}
+        if any(_contains_secret(live, token) for token in tokens):
+            raise private.EncounterError("credential_reflected")
+        result["live"] = live
+    return result
 
 
 def add_member(state: Path, principal: str, *, write: bool = True) -> JsonObject:
@@ -1102,21 +1281,67 @@ def _storage_bytes(state: Path, *, verify: bool = False) -> int:
     return total
 
 
+MAX_HOST_STDERR_BYTES = 4096
+MAX_HOST_DETAIL_CHARS = 240
+_ABSOLUTE_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:[\\/]|\\\\[^\s\\]+\\|(?:^|[\s'\"(])/(?:Users|home|tmp|var|private|etc|root|opt|mnt)/)"
+)
+
+
 @dataclass
 class OwnedHost:
     process: subprocess.Popen[bytes]
     ready: threading.Event
     reader: threading.Thread
+    stderr_reader: threading.Thread | None = None
+    stderr_chunks: list[bytes] = field(default_factory=list)
+    stderr_lock: threading.Lock = field(default_factory=threading.Lock)
+    redact_tokens: tuple[str, ...] = ()
+    redact_paths: tuple[str, ...] = ()
 
 
-def _start(argv: list[str], origin: str) -> OwnedHost:
+def _host_stderr_hint(host: OwnedHost) -> str | None:
+    if host.stderr_reader is not None and host.stderr_reader.is_alive():
+        host.stderr_reader.join(timeout=0.5)
+    with host.stderr_lock:
+        raw = b"".join(host.stderr_chunks)
+    if not raw:
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    cleaned = " ".join("".join(ch if (ord(ch) >= 32 and ord(ch) != 127) else " " for ch in text).split())
+    if not cleaned:
+        return None
+    for secret in host.redact_tokens:
+        if secret and secret in cleaned:
+            return None
+    if "Bearer " in cleaned:
+        return None
+    for private_path in host.redact_paths:
+        if private_path:
+            cleaned = cleaned.replace(private_path, "<state>")
+    if _ABSOLUTE_PATH_RE.search(cleaned):
+        return None
+    if len(cleaned) > MAX_HOST_DETAIL_CHARS:
+        cleaned = cleaned[: MAX_HOST_DETAIL_CHARS - 3].rstrip() + "..."
+    return cleaned
+
+
+def _start(
+    argv: list[str],
+    origin: str,
+    *,
+    redact_tokens: tuple[str, ...] = (),
+    redact_paths: tuple[str, ...] = (),
+) -> OwnedHost:
     try:
         process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, cwd=ROOT, umask=0o077 if os.name != "nt" else -1)
+            stderr=subprocess.PIPE, cwd=ROOT, umask=0o077 if os.name != "nt" else -1)
     except OSError:
         raise private.EncounterError("host_start_failed") from None
     ready = threading.Event()
     expected = f"discovery {origin}/.well-known/agentciv".encode("ascii")
+    stderr_chunks: list[bytes] = []
+    stderr_lock = threading.Lock()
 
     def drain() -> None:
         pipe = process.stdout
@@ -1143,10 +1368,32 @@ def _start(argv: list[str], origin: str) -> OwnedHost:
         finally:
             pipe.close()
 
+    def drain_stderr() -> None:
+        pipe = process.stderr
+        if pipe is None:
+            return
+        retained = 0
+        try:
+            while True:
+                chunk = pipe.read(256)
+                if not chunk:
+                    break
+                if retained < MAX_HOST_STDERR_BYTES:
+                    keep = chunk[: MAX_HOST_STDERR_BYTES - retained]
+                    with stderr_lock:
+                        stderr_chunks.append(keep)
+                    retained += len(keep)
+        except OSError:
+            pass
+        finally:
+            pipe.close()
+
     reader = threading.Thread(target=drain, daemon=True)
-    owned = OwnedHost(process, ready, reader)
+    stderr_reader = threading.Thread(target=drain_stderr, daemon=True)
+    owned = OwnedHost(process, ready, reader, stderr_reader, stderr_chunks, stderr_lock, redact_tokens, redact_paths)
     try:
         reader.start()
+        stderr_reader.start()
     except (RuntimeError, KeyboardInterrupt):
         _stop_owned(owned)
         raise private.EncounterError("host_start_failed") from None
@@ -1167,6 +1414,10 @@ def _stop_owned(host: OwnedHost) -> None:
             host.reader.join(timeout=1)
         elif process.stdout is not None:
             process.stdout.close()
+        if host.stderr_reader is not None and host.stderr_reader.is_alive():
+            host.stderr_reader.join(timeout=1)
+        elif process.stderr is not None:
+            process.stderr.close()
     except (OSError, subprocess.SubprocessError):
         raise private.EncounterError("host_cleanup_failed") from None
 
@@ -1175,7 +1426,7 @@ def _wait_ready(host: OwnedHost) -> None:
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if host.process.poll() is not None:
-            raise private.EncounterError("host_start_failed")
+            raise private.EncounterError("host_start_failed", detail=_host_stderr_hint(host))
         if host.ready.wait(0.1):
             return
     raise private.EncounterError("host_start_timeout")
@@ -1199,8 +1450,15 @@ def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
         origin = "http://" + str(config["listen"])
         if not _port_available(str(config["listen"])):
             raise private.EncounterError("port_in_use")
+        credentials = config["credentials"]
+        redact_tokens = tuple(
+            str(item["token"])
+            for item in (credentials if isinstance(credentials, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("token"), str)
+        )
+        redact_paths = tuple(dict.fromkeys((str(state), str(state.resolve()))))
         with _terminate_as_interrupt():
-            owned = _start(argv, origin)
+            owned = _start(argv, origin, redact_tokens=redact_tokens, redact_paths=redact_paths)
             try:
                 _wait_ready(owned)
                 print(json.dumps({"outcome": "serving", "world": config["world_id"], "origin": origin,
@@ -1210,7 +1468,7 @@ def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
                 reason = "session_limit"
                 while time.monotonic() < deadline:
                     if owned.process.poll() is not None:
-                        raise private.EncounterError("host_exited")
+                        raise private.EncounterError("host_exited", detail=_host_stderr_hint(owned))
                     if _storage_bytes(state) >= max_storage_bytes:
                         reason = "storage_soft_cutoff"
                         break
@@ -1258,9 +1516,20 @@ def main() -> int:
     notices.add_argument("--state", required=True, type=Path)
     choice = notices.add_mutually_exclusive_group(required=True)
     choice.add_argument("--oversight", choices=("on", "off"), help="publish or retire the private oversight.json")
+    choice.add_argument("--autonomy-case", choices=("on", "off"), help="publish or retire the private autonomy-case.json")
+    choice.add_argument("--charter", choices=("on", "off"), help="publish or retire the private charter.md")
     choice.add_argument("--planned-end", help="UTC YYYY-MM-DDTHH:MM:SSZ, informational only")
     choice.add_argument("--remove-ending", action="store_true")
     notices.add_argument("--short-notice-basis", help="public reason required for less than 30 days")
+    room_status = commands.add_parser(
+        "status",
+        help="inspect room configuration, tools, configured notices, and optional live discovery",
+    )
+    room_status.add_argument("--state", required=True, type=Path)
+    room_status.add_argument("--check-live", action="store_true", help="also fetch /.well-known/agentciv and SHA-256 verify advertised notices")
+    room_status.add_argument("--host-binary", type=Path)
+    room_status.add_argument("--reader-binary", type=Path)
+    room_status.add_argument("--archive-binary", type=Path)
     forking = commands.add_parser(
         "fork",
         help="start a new private room whose first message cites a parent archive bundle's root digest",
@@ -1304,7 +1573,7 @@ def main() -> int:
         ),
     )
     hosting.add_argument("--max-storage-bytes", type=int, default=67108864)
-    reading = commands.add_parser("read")
+    reading = commands.add_parser("read", help="fetch permitted room history into a new private saved view")
     reading.add_argument("--config", required=True, type=Path)
     reading.add_argument("--save", type=Path)
     reading.add_argument("--reader-binary", type=Path)
@@ -1358,7 +1627,7 @@ def main() -> int:
     inspecting.add_argument("--prior", type=Path, help="optional earlier complete view for one withdrawal target")
     inspecting.add_argument("--config", required=True, type=Path)
     inspecting.add_argument("--reader-binary", type=Path)
-    submission = commands.add_parser("submit")
+    submission = commands.add_parser("submit", help="publish a caller-authored message or collaboration JSON record")
     submission.add_argument("--config", required=True, type=Path)
     submission.add_argument("--record", required=True, type=Path)
     submission.add_argument("--basis", type=Path)
@@ -1392,8 +1661,23 @@ def main() -> int:
                 raise private.EncounterError("configuration_invalid")
             result = verify_lineage(args.config, args.view, args.verify_lineage, args.archive_binary)
         elif args.command == "notice":
-            result = notice(args.state, oversight=args.oversight, planned_end=args.planned_end,
-                            short_notice_basis=args.short_notice_basis, remove_ending=args.remove_ending)
+            result = notice(
+                args.state,
+                oversight=args.oversight,
+                autonomy_case=args.autonomy_case,
+                charter=args.charter,
+                planned_end=args.planned_end,
+                short_notice_basis=args.short_notice_basis,
+                remove_ending=args.remove_ending,
+            )
+        elif args.command == "status":
+            result = status(
+                args.state,
+                check_live=args.check_live,
+                host_binary=args.host_binary,
+                reader_binary=args.reader_binary,
+                archive_binary=args.archive_binary,
+            )
         elif args.command == "member":
             result = add_member(args.state, args.principal, write=not args.read_only)
         elif args.command == "serve":
@@ -1432,7 +1716,7 @@ def main() -> int:
             else:
                 result = encounter_client.submit(args.config, args.record, args.basis, reader_binary=args.reader_binary)
         print(json.dumps(result, ensure_ascii=True))
-        return 0 if result.get("outcome") in ("initialized", "member_added", "notice_configured", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed", "forked", "verified") else 1
+        return 0 if result.get("outcome") in ("initialized", "member_added", "notice_configured", "status", "stopped", "read", "synced", "recorded", "compared", "inspected", "offers", "listed", "forked", "verified") else 1
     except private.EncounterError as error:
         import encounter_client
         print(json.dumps(encounter_client.format_error(error), ensure_ascii=True))

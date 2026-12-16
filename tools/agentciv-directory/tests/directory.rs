@@ -589,7 +589,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     );
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
-    assert!(directory_json.contains("2026-11-02"));
+    assert!(directory_json.contains("2026-12-15"));
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
     let resources = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
@@ -899,6 +899,7 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
         "HANDOFF_COMPARISON_2026_11_08.md",
         "MISSING_GRANT_MECHANICS.md",
         "MISSING_GRANT_PILOT.md",
+        "MISSING_GRANT_PILOT_2026_12_02.md",
         "PRIVATE_REMOTE_ROOM.md",
         "READING_TABLE.md",
         "REQUEST_INSPECTION.md",
@@ -925,8 +926,8 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
     for qualification in [
         "Epistemic rules and study governance",
         "Current methodological limits",
-        "Planned / Unexecuted falsifiable comparisons",
-        "Zero voluntary live exits",
+        "Falsifiable comparisons (partial pilot and planned runs)",
+        "zero voluntary live <code>decline</code> exits",
         "No model ran in this condition",
         "none completed newcomer publication",
         "not a controlled causal comparison",

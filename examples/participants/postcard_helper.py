@@ -338,6 +338,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "init":
+        if args.output.is_symlink() or args.output.parent.is_symlink():
+            print(f"refused: symlink path is not allowed: {args.output}", file=sys.stderr)
+            return 2
         if args.output.exists() and not args.force:
             print(f"refused: output already exists: {args.output} (pass --force to overwrite)", file=sys.stderr)
             return 2

@@ -5426,6 +5426,51 @@ class SecurityAuditRegressionTests(HostDirectoryCase):
             self.assertFalse(store.consume_signature_nonce("k1", "n1", 1600, 1000))
             self.assertTrue(store.consume_signature_nonce("k1", "n1", 1601, 1001))
 
+    def test_head_parity_for_discovery_and_addressed_documents(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            charter = directory / "charter.md"
+            charter.write_text("# Room Charter\n\nQuiet is valid.\n", encoding="utf-8")
+            oversight = directory / "oversight.json"
+            oversight.write_bytes((ROOT / "conformance/fixtures/valid/oversight-notice.json").read_bytes())
+            autonomy = directory / "autonomy-case.json"
+            autonomy.write_bytes((ROOT / "conformance/fixtures/valid/autonomy-case.json").read_bytes())
+            server = self.track(
+                host.start_server(
+                    config(
+                        directory,
+                        charter_path=charter,
+                        oversight_notice_path=oversight,
+                        autonomy_case_path=autonomy,
+                    )
+                )
+            )
+            charter_sha = hashlib.sha256(charter.read_bytes()).hexdigest()
+            oversight_sha = hashlib.sha256(oversight.read_bytes()).hexdigest()
+            autonomy_sha = hashlib.sha256(autonomy.read_bytes()).hexdigest()
+            paths = (
+                "/.well-known/agentciv",
+                "/charter",
+                f"/charter/sha256/{charter_sha}",
+                "/oversight",
+                f"/oversight/sha256/{oversight_sha}",
+                "/autonomy-case",
+                f"/autonomy-case/sha256/{autonomy_sha}",
+                f"/charter/sha256/{'0' * 64}",
+                "/oversight/sha256/not-hex",
+                f"/autonomy-case/sha256/{'f' * 64}",
+            )
+            for path in paths:
+                with self.subTest(path=path):
+                    get_status, get_headers, get_body = request("GET", f"{server.origin}{path}")
+                    head_status, head_headers, head_body = request("HEAD", f"{server.origin}{path}")
+                    self.assertEqual(head_status, get_status)
+                    self.assertEqual(head_body, b"")
+                    self.assertEqual(head_headers.get("content-type"), get_headers.get("content-type"))
+                    self.assertEqual(head_headers.get("content-length"), str(len(get_body)))
+                    self.assertEqual(head_headers.get("etag"), get_headers.get("etag"))
+                    self.assertEqual(head_headers.get("cache-control"), get_headers.get("cache-control"))
+
 
 if __name__ == "__main__":
     unittest.main()

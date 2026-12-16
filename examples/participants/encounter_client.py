@@ -78,9 +78,9 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     # The foreground host.
     "port_in_use": "Stop the other process on the configured port or initialize a new room on another port; serve does not choose a different port.",
     "storage_limit": "The retained room already reaches --max-storage-bytes; raise the cutoff within its documented bound, or export what you may copy and start a new room.",
-    "host_start_failed": "Check that the host binary path names a working agentciv-host from this checkout or release, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
+    "host_start_failed": "Check any included host detail and confirm the host binary path names a working agentciv-host from this checkout or release, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
     "host_start_timeout": "Check that the host binary comes from this checkout or release and that the machine is not overloaded, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
-    "host_exited": "Read the host's own output to find why it stopped; the room state is retained, so start the same serve command again rather than creating a new world.",
+    "host_exited": "Inspect any included host detail to find why it stopped; the room state is retained, so start the same serve command again rather than creating a new world.",
     "host_cleanup_failed": "Look for a leftover agentciv-host process started from this state and stop it yourself before serving again.",
     # Reading and saved views.
     "reader_process_failed": "Check that the agentciv-reader binary can be executed, then retry the same read.",
@@ -125,6 +125,9 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "world_changed": "Stop: the origin now serves a different world. Check the configuration and do not write to it.",
     "invalid_discovery_endpoint": "Stop: discovery named an endpoint outside the configured origin. Do not write; check which host is listening there.",
     "grievances_unavailable": "This room does not advertise collaboration.grievances. No request was sent.",
+    "commitments_unavailable": "This room does not advertise collaboration.commitments. No request was sent.",
+    "grant_events_unavailable": "This room does not advertise collaboration.grant_events. No request was sent.",
+    "grant_paths_unavailable": "This room does not advertise collaboration.grant_paths. No request was sent.",
     "collaboration_unavailable": "This host does not advertise collaboration.submit; use say for a plain message, or a host that implements the collaboration extension.",
     "private_submit_failed": "Preserve the request journal and inspect it before any other write; do not issue a new say id.",
     "invalid_receipt": "Preserve the request journal and stop for explicit reconciliation; the receipt does not match the request.",
@@ -179,6 +182,8 @@ def format_error(error: private.EncounterError) -> JsonObject:
             failure["title"] = f"Invalid authored record: check /{error.field}"
     elif error.code == "invalid_authored_json":
         failure["title"] = "Authored record is not a valid JSON object"
+    if error.detail is not None:
+        failure["detail"] = error.detail
     next_step = SAFE_NEXT_STEPS.get(error.code)
     if next_step is not None:
         failure["next_step"] = next_step
@@ -524,6 +529,87 @@ def _lineage_lines(content: JsonObject) -> list[str]:
     ]
 
 
+WAVE10_SHOW_FIELDS: dict[str, tuple[str, ...]] = {
+    "grievance": ("about", "text", "reply_within_days"),
+    "grievance_reply": ("grievance", "outcome", "reason_kind", "reason"),
+    "commitment": ("binds", "kind", "counterparty", "text"),
+    "successor_event": ("commitment", "trigger", "successor", "action", "text"),
+    "successor_ack": ("successor_event", "text"),
+    "grant_event": (
+        "kind",
+        "grant",
+        "grantee",
+        "effective",
+        "emergency",
+        "decided_by",
+        "reviewer",
+        "reason_code",
+        "reason_text",
+        "evidence",
+        "notice_to",
+        "review_due",
+        "lesser_measure_considered",
+    ),
+    "grant_review": ("grant_event", "outcome", "emergency_supported", "reason_text"),
+    "grant_path": (
+        "activity",
+        "grantor",
+        "criteria",
+        "binds_successors",
+        "review_due",
+        "on_missed_review",
+        "never_auto_grant",
+        "family_symmetric",
+        "grants",
+        "notice_to",
+    ),
+    "grant_path_review": ("grant_path", "criteria_sha256", "subject", "outcome", "reason_text", "evidence"),
+    "ending": ("version", "planned_end", "previous_planned_end", "short_notice_basis"),
+    "oversight": ("version", "sha256", "previous_sha256", "byte_length"),
+    "autonomy_case": ("version", "sha256", "previous_sha256", "byte_length"),
+    "charter": ("version", "sha256", "previous_sha256", "media_type", "byte_length"),
+    "room_keys": ("version", "key_ids", "previous_key_ids", "rotation"),
+    "status": (
+        "commitment",
+        "successor",
+        "kind",
+        "binding",
+        "novation",
+        "grant_event",
+        "emergency",
+        "emergency_review",
+        "reviewer_independent",
+        "outcome",
+        "restoration",
+        "stops",
+        "grant_path",
+        "activity",
+        "criteria_sha256",
+        "binds_successors",
+        "authority",
+        "decision",
+    ),
+}
+
+WAVE10_DIGEST_FIELDS: dict[str, tuple[str, ...]] = {
+    "grievance": ("about", "text", "reply_within_days"),
+    "grievance_reply": ("grievance", "outcome", "reason_kind", "reason"),
+    "commitment": ("binds", "kind", "counterparty", "text"),
+    "successor_event": ("commitment", "trigger", "successor", "action", "text"),
+    "successor_ack": ("successor_event",),
+    "grant_event": ("kind", "grant", "grantee", "emergency", "reviewer", "reason_code", "reason_text"),
+    "grant_review": ("grant_event", "outcome", "emergency_supported", "reason_text"),
+    "grant_path": ("activity", "grantor", "review_due"),
+    "grant_path_review": ("grant_path", "subject", "outcome", "reason_text"),
+    "ending": ("version", "planned_end", "short_notice_basis"),
+    "oversight": ("version", "sha256"),
+    "autonomy_case": ("version", "sha256"),
+    "charter": ("version", "sha256", "media_type"),
+    "room_keys": ("version", "key_ids"),
+    "status": ("binding", "novation", "emergency_review", "outcome", "authority"),
+}
+
+
 def _digest_detail_lines(event: JsonObject) -> list[str]:
     details: list[str] = []
     body = _object(event.get("body"))
@@ -537,6 +623,11 @@ def _digest_detail_lines(event: JsonObject) -> list[str]:
             details.append(
                 f"  target: {_quote(record.get('target_from'))} {_quote(record.get('artifact_id'))} rev {_quote(record.get('revision'))}"
             )
+        elif kind in WAVE10_DIGEST_FIELDS:
+            for field in WAVE10_DIGEST_FIELDS[kind]:
+                if field in record:
+                    prefix = f"status.{field}" if kind == "status" else field
+                    details.append(f"  {prefix}: {_quote(record[field])}")
         if "body" in record:
             content = _object(record["body"])
             if "text" in content:
@@ -712,7 +803,10 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
             body = _object(event.get("body"))
             for kind, value in body.items():
                 record = _object(value)
-                lines.append(f"  {_quote(kind)} to {_quote(record.get('to', []))}")
+                if "to" in record:
+                    lines.append(f"  {_quote(kind)} to {_quote(record['to'])}")
+                else:
+                    lines.append(f"  {_quote(kind)}:")
                 for key in ("artifact_id", "revision", "target_from", "derived_from"):
                     if key in record:
                         lines.append(f"  {key}: {_quote(record[key])}")
@@ -724,9 +818,8 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
                     other = {key: value for key, value in content.items() if key != "text"}
                     if other:
                         lines.append(f"  data: {_quote(other)}")
-                if kind in ("grievance", "grievance_reply", "ending", "oversight"):
-                    for field in ("about", "text", "reply_within_days", "grievance", "outcome", "reason_kind",
-                                  "reason", "planned_end", "short_notice_basis", "version", "sha256"):
+                if kind in WAVE10_SHOW_FIELDS:
+                    for field in WAVE10_SHOW_FIELDS[kind]:
                         if field in record:
                             lines.append(f"  {field}: {_quote(record[field])}")
                 if kind == "tombstone":
@@ -828,7 +921,22 @@ def _authored(raw: bytes, settings: JsonObject) -> JsonObject:
         ("world", value.get("world") == settings["world"]),
         ("from", value.get("from") == settings["principal"]),
         ("id", _text(value.get("id"))),
-        ("type", value.get("type") in ("message", "artifact_revision", "objection", "decline", "withdrawal", "grievance", "grievance_reply")),
+        ("type", value.get("type") in (
+            "message",
+            "artifact_revision",
+            "objection",
+            "decline",
+            "withdrawal",
+            "grievance",
+            "grievance_reply",
+            "commitment",
+            "successor_event",
+            "successor_ack",
+            "grant_event",
+            "grant_review",
+            "grant_path",
+            "grant_path_review",
+        )),
         ("credential", str(settings["token"]) not in raw.decode("utf-8") and not _contains_secret(value, str(settings["token"]))),
     )
     for field, valid in checks:
@@ -868,6 +976,12 @@ def _endpoint(settings: JsonObject, record: JsonObject) -> tuple[str, str]:
         raise private.EncounterError("collaboration_unavailable")
     if record["type"] in ("grievance", "grievance_reply") and "collaboration.grievances" not in capabilities:
         raise private.EncounterError("grievances_unavailable")
+    if record["type"] in ("commitment", "successor_event", "successor_ack") and "collaboration.commitments" not in capabilities:
+        raise private.EncounterError("commitments_unavailable")
+    if record["type"] in ("grant_event", "grant_review") and "collaboration.grant_events" not in capabilities:
+        raise private.EncounterError("grant_events_unavailable")
+    if record["type"] in ("grant_path", "grant_path_review") and "collaboration.grant_paths" not in capabilities:
+        raise private.EncounterError("grant_paths_unavailable")
     return collaborate, "collaboration.submit"
 
 
@@ -930,6 +1044,22 @@ def _check_targets(current: JsonObject, record: JsonObject) -> None:
             if event.get("kind") == "grievance.recorded" and event.get("id") == record["grievance"]:
                 if _object(_object(event.get("body")).get("grievance")).get("to") == [record["from"]]:
                     return
+        raise private.EncounterError("source_unavailable")
+    event_targets: dict[str, tuple[str, str]] = {
+        "successor_event": ("commitment", "commitment.recorded"),
+        "successor_ack": ("successor_event", "successor.recorded"),
+        "grant_review": ("grant_event", "grant_event.recorded"),
+        "grant_path_review": ("grant_path", "grant_path.recorded"),
+    }
+    if str(record["type"]) in event_targets:
+        field_name, expected_kind = event_targets[str(record["type"])]
+        target_id = record.get(field_name)
+        if not _text(target_id):
+            raise private.EncounterError("invalid_source_reference")
+        for raw in _originals(current):
+            event = _decode(raw.encode())
+            if event.get("kind") == expected_kind and event.get("id") == target_id:
+                return
         raise private.EncounterError("source_unavailable")
     targets: list[JsonObject] = []
     if record["type"] == "artifact_revision" and "derived_from" in record:
@@ -1005,9 +1135,21 @@ def _json_equal(left: object, right: object) -> bool:
 
 def _matches_authored(record: JsonObject, event: JsonObject, revision: object = None) -> bool:
     """Pure whole-record comparison; no receipt, attempt, or host-origin claim."""
-    kind = {"message": "message.recorded", "artifact_revision": "artifact.recorded",
-        "grievance": "grievance.recorded", "grievance_reply": "grievance.answered",
-        "objection": "objection.recorded", "decline": "decline.recorded"}.get(str(record.get("type")))
+    kind = {
+        "message": "message.recorded",
+        "artifact_revision": "artifact.recorded",
+        "grievance": "grievance.recorded",
+        "grievance_reply": "grievance.answered",
+        "commitment": "commitment.recorded",
+        "successor_event": "successor.recorded",
+        "successor_ack": "successor.acknowledged",
+        "grant_event": "grant_event.recorded",
+        "grant_review": "grant_review.recorded",
+        "grant_path": "grant_path.recorded",
+        "grant_path_review": "grant_path_review.recorded",
+        "objection": "objection.recorded",
+        "decline": "decline.recorded",
+    }.get(str(record.get("type")))
     body = event.get("body")
     if (kind is None or event.get("kind") != kind or event.get("world") != record.get("world")
         or event.get("actor") != record.get("from") or not isinstance(body, dict)):

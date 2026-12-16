@@ -15,6 +15,15 @@ const SCHEMAS: &[&str] = &[
     include_str!("../../../schemas/collaboration-objection.schema.json"),
     include_str!("../../../schemas/collaboration-decline.schema.json"),
     include_str!("../../../schemas/collaboration-withdrawal.schema.json"),
+    include_str!("../../../schemas/collaboration-grievance.schema.json"),
+    include_str!("../../../schemas/collaboration-grievance-reply.schema.json"),
+    include_str!("../../../schemas/collaboration-commitment.schema.json"),
+    include_str!("../../../schemas/collaboration-successor-event.schema.json"),
+    include_str!("../../../schemas/collaboration-successor-ack.schema.json"),
+    include_str!("../../../schemas/collaboration-grant-event.schema.json"),
+    include_str!("../../../schemas/collaboration-grant-review.schema.json"),
+    include_str!("../../../schemas/collaboration-grant-path.schema.json"),
+    include_str!("../../../schemas/collaboration-grant-path-review.schema.json"),
 ];
 
 fn compile(schema: &Value) -> Result<jsonschema::Validator> {
@@ -55,12 +64,21 @@ pub fn check(raw: &str) -> Result<()> {
         "objection" => 2,
         "decline" => 3,
         "withdrawal" => 4,
+        "grievance" => 5,
+        "grievance_reply" => 6,
+        "commitment" => 7,
+        "successor_event" => 8,
+        "successor_ack" => 9,
+        "grant_event" => 10,
+        "grant_review" => 11,
+        "grant_path" => 12,
+        "grant_path_review" => 13,
         _ => return Err(Error::InvalidRequest),
     };
     if !validators()[schema].is_valid(&request) {
         return Err(Error::InvalidRequest);
     }
-    let revision = match kind {
+    let positive_int = match kind {
         "artifact_revision" => {
             if request.get("revision").is_some() {
                 return Err(Error::InvalidRequest);
@@ -70,10 +88,25 @@ pub fn check(raw: &str) -> Result<()> {
                 .map(|_| &["derived_from", "revision"][..])
         }
         "objection" | "decline" | "withdrawal" => Some(&["revision"][..]),
+        "grievance" => Some(&["reply_within_days"][..]),
         _ => None,
     };
-    if revision.is_some_and(|path| exact_integer_field(raw, path).is_none_or(|value| value == 0)) {
+    if positive_int
+        .is_some_and(|path| exact_integer_field(raw, path).is_none_or(|value| value == 0))
+    {
         return Err(Error::InvalidRequest);
+    }
+    if kind == "grant_path"
+        && let Some(criteria) = request.get("criteria").and_then(Value::as_array)
+    {
+        let mut seen = std::collections::HashSet::new();
+        for item in criteria {
+            if let Some(name) = item.get("check").and_then(Value::as_str)
+                && !seen.insert(name)
+            {
+                return Err(Error::InvalidRequest);
+            }
+        }
     }
     Ok(())
 }

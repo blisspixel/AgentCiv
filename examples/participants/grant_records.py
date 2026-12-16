@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -1197,6 +1198,73 @@ def signed_grant_id(preimage: str) -> str:
     return "sha256:" + hashlib.sha256(preimage.encode("ascii")).hexdigest()
 
 
+_SIGNED_PRINCIPAL_RE = re.compile(r"\A[a-z][a-z0-9._-]{0,31}:[A-Za-z0-9._:/-]{1,95}\Z")
+_SIGNED_COMMAND_RE = re.compile(r"\A/[A-Za-z0-9._:/-]{1,255}\Z")
+_SIGNED_LOG_RE = re.compile(r"\A[A-Za-z0-9._:/-]{1,128}\Z")
+_ED25519_P = 2**255 - 19
+_ED25519_D = (-121665 * pow(121666, _ED25519_P - 2, _ED25519_P)) % _ED25519_P
+_ED25519_SQRT_M1 = pow(2, (_ED25519_P - 1) // 4, _ED25519_P)
+_ED25519_L = 2**252 + 27742317777372353535851937790883648493
+
+
+def _edwards_add(left: tuple[int, int], right: tuple[int, int]) -> tuple[int, int]:
+    p = _ED25519_P
+    x1, y1 = left
+    x2, y2 = right
+    t = _ED25519_D * x1 * x2 * y1 * y2 % p
+    return (
+        (x1 * y2 + x2 * y1) * pow(1 + t, p - 2, p) % p,
+        (y1 * y2 + x1 * x2) * pow(1 - t, p - 2, p) % p,
+    )
+
+
+def _ed25519_point_is_strong(raw: bytes) -> bool:
+    p = _ED25519_P
+    if len(raw) != 32:
+        return False
+    y = int.from_bytes(raw, "little") & ((1 << 255) - 1)
+    sign = raw[31] >> 7
+    if y >= p:
+        return False
+    xx = (y * y - 1) * pow(_ED25519_D * y * y + 1, p - 2, p) % p
+    x = pow(xx, (p + 3) // 8, p)
+    if (x * x - xx) % p:
+        x = x * _ED25519_SQRT_M1 % p
+    if (x * x - xx) % p or (x == 0 and sign):
+        return False
+    if x & 1 != sign:
+        x = p - x
+    point = (x, y)
+    for _ in range(3):
+        point = _edwards_add(point, point)
+    return point != (0, 1)
+
+
+def _ed25519_signature_is_strict(pubkey: bytes, signature: bytes) -> bool:
+    if len(signature) != 64:
+        return False
+    if not _ed25519_point_is_strong(pubkey):
+        return False
+    if not _ed25519_point_is_strong(signature[:32]):
+        return False
+    scalar_s = int.from_bytes(signature[32:], "little")
+    return scalar_s < _ED25519_L
+
+
+def _signed_principal(value: object) -> str:
+    item = _text(value, 128)
+    if _SIGNED_PRINCIPAL_RE.match(item) is None:
+        raise GrantRecordError("invalid_principal")
+    return item
+
+
+def _signed_human(value: object, code: str, invariant: str | None = None) -> str:
+    item = _signed_principal(value)
+    if not is_human_principal(item):
+        raise GrantRecordError(code, invariant)
+    return item
+
+
 def default_grant_verifiers() -> dict[str, SignatureVerifier]:
     """Load available Ed25519, ML-DSA-65, and RFC 10073 composite verifiers from optional `cryptography`."""
     try:
@@ -1207,6 +1275,8 @@ def default_grant_verifiers() -> dict[str, SignatureVerifier]:
     failures = (InvalidSignature, UnsupportedAlgorithm, ValueError, TypeError)
 
     def check_ed25519(pubkey: bytes, signature: bytes, message: bytes) -> bool:
+        if not _ed25519_signature_is_strict(pubkey, signature):
+            return False
         try:
             ed25519.Ed25519PublicKey.from_public_bytes(pubkey).verify(signature, message)
         except failures:
@@ -1231,14 +1301,16 @@ def default_grant_verifiers() -> dict[str, SignatureVerifier]:
             return False
         if len(signature) != SIGNED_ALG_SIZES["ed25519+ml-dsa-65"][1]:
             return False
+        ed_pubkey = pubkey[_MLDSA65_PUBKEY_BYTES:]
+        ed_sig = signature[_MLDSA65_SIG_BYTES:]
+        if not _ed25519_signature_is_strict(ed_pubkey, ed_sig):
+            return False
         rep = _COMPOSITE_PREFIX + _COMPOSITE_LABEL + b"\x00" + hashlib.sha512(message).digest()
         try:
             mldsa.MLDSA65PublicKey.from_public_bytes(pubkey[:_MLDSA65_PUBKEY_BYTES]).verify(
                 signature[:_MLDSA65_SIG_BYTES], rep, _COMPOSITE_LABEL
             )
-            ed25519.Ed25519PublicKey.from_public_bytes(pubkey[_MLDSA65_PUBKEY_BYTES:]).verify(
-                signature[_MLDSA65_SIG_BYTES:], rep
-            )
+            ed25519.Ed25519PublicKey.from_public_bytes(ed_pubkey).verify(ed_sig, rep)
         except failures:
             return False
         return True
@@ -1310,21 +1382,23 @@ def _parse_and_verify_signed_grant(
 
         identifier = _sha(record["grant_id"])
         parent = None if record["parent"] is None else _sha(record["parent"])
-        grantor = _principal(record["grantor"])
-        grantee = _principal(record["grantee"])
+        grantor = _signed_principal(record["grantor"])
+        grantee = _signed_principal(record["grantee"])
         seat = _seat(record["seat"])
+        _signed_principal(seat[1])
+        _signed_principal(seat[2])
         semantics = _text(record["semantics"], 64)
         if semantics == "impersonation":
             raise GrantRecordError("impersonation_not_permitted")
         if semantics != "delegation":
             raise GrantRecordError("invalid_value")
         humans = _unique([
-            _human(raw, "accountable_human_not_human", "I4")
+            _signed_human(raw, "accountable_human_not_human", "I4")
             for raw in _rows(record["accountable_human"], MAX_HUMANS, 1)
         ])
         scope = _obj(record["scope"], frozenset({"commands"}))
         commands = _unique([_text(raw) for raw in _rows(scope["commands"], MAX_COMMANDS, 1)])
-        if any(not cmd.startswith("/") or "*" in cmd for cmd in commands):
+        if any(_SIGNED_COMMAND_RE.match(cmd) is None for cmd in commands):
             raise GrantRecordError("invalid_value")
 
         caveats = _obj(record["caveats"], frozenset({"pure", "conserved"}))
@@ -1339,7 +1413,7 @@ def _parse_and_verify_signed_grant(
         exp = _time(pure["exp"])
         if nbf >= exp:
             raise GrantRecordError("invalid_window")
-        world = _principal(pure["world"])
+        world = _signed_principal(pure["world"])
         max_body = _whole(pure["max_body_bytes"], 1, MAX_COUNT) if "max_body_bytes" in pure else None
         conserved: dict[str, int] = {}
         for name, raw in _obj(caveats["conserved"], frozenset(), CONSERVED_CAVEATS).items():
@@ -1351,6 +1425,8 @@ def _parse_and_verify_signed_grant(
         depth = _whole(record["redelegate_depth"], 0, MAX_CHAIN)
         revocation = _obj(record["revocation"], frozenset({"log", "rid"}))
         log = _text(revocation["log"], 128)
+        if _SIGNED_LOG_RE.match(log) is None:
+            raise GrantRecordError("invalid_value")
         rid = _sha(revocation["rid"])
         evidence = _sha(record["evidence"])
 
@@ -1403,7 +1479,10 @@ def _parse_and_verify_signed_grant(
 def _parse_signed_ledger(value: object) -> _Ledger:
     record = _obj(value, frozenset({"format", "operator_key_ids", "reservations", "used"}))
     _format(record["format"], SIGNED_LEDGER_VERSION)
-    keys = _unique([_hex64(raw) for raw in _rows(record["operator_key_ids"], 16, 1)])
+    try:
+        keys = _unique([_hex64(raw) for raw in _rows(record["operator_key_ids"], 16, 1)])
+    except GrantRecordError:
+        raise GrantRecordError("ledger_invalid") from None
     reservations: dict[tuple[str, str], tuple[str, int]] = {}
     for raw in _rows(record["reservations"], MAX_ROWS):
         row = _obj(raw, frozenset({"parent", "child", "caveat", "amount"}))

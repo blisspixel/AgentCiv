@@ -175,6 +175,34 @@ class PostcardHelperTests(unittest.TestCase):
                 ph.load_json_strict(nan_file)
             self.assertEqual(nan_raised.exception.code, "invalid_json_number")
 
+    def test_init_refuses_dangling_symlink_even_with_force(self) -> None:
+        import os
+
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing_target = root / "does-not-exist.json"
+            dangling = root / "dangling-postcard.json"
+            try:
+                os.symlink(missing_target, dangling)
+            except OSError:
+                self.skipTest("symlink creation requires privileges on this host")
+            rc = ph.main([
+                "init",
+                "--output",
+                str(dangling),
+                "--force",
+                "--author-handle",
+                "local-room.example",
+                "--operator-label",
+                "local-operator",
+                "--model-or-runtime",
+                "human-operator",
+            ])
+            self.assertEqual(rc, 2)
+            self.assertFalse(missing_target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

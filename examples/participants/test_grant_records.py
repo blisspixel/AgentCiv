@@ -1294,6 +1294,57 @@ class SignedGrantCredentialVectorTests(unittest.TestCase):
             self.assertEqual(rebuilt, expected_preimage)
             self.assertEqual(gr.signed_grant_id(rebuilt), grant["grant_id"])
 
+    def test_strict_ed25519_edges_regex_bounds_and_ledger_invalid(self) -> None:
+        raw: Json = json.loads(self.SIGNED_VECTORS.read_text(encoding="utf-8"))
+        accepted = next(c for c in raw["cases"] if c["id"] == "ed25519-two-link-narrowed-accepted")
+        verifiers = gr.default_grant_verifiers()
+        if "ed25519" in verifiers:
+            check_ed = verifiers["ed25519"]
+            # Small-order points (all-zero identity and order-2 point) must be rejected.
+            for small_order in (bytes(32), b"\x01" + bytes(31), b"\xec" + b"\xff" * 30 + b"\x7f"):
+                self.assertFalse(check_ed(small_order, bytes(64), b"msg"))
+            # Non-canonical S >= L must be rejected even if the signature bytes otherwise decode.
+            good_grant = accepted["chain"]["grants"][0]
+            import base64
+
+            good_pk = base64.b64decode(good_grant["grantor_pubkey_b64"])
+            good_sig = base64.b64decode(good_grant["signature_b64"])
+            preimage = accepted["preimages_utf8"][0].encode("utf-8")
+            self.assertTrue(check_ed(good_pk, good_sig, preimage))
+            s_val = int.from_bytes(good_sig[32:], "little")
+            non_canonical_s = (s_val + gr._ED25519_L).to_bytes(32, "little")
+            self.assertFalse(check_ed(good_pk, good_sig[:32] + non_canonical_s, preimage))
+
+        # Invalid principal, command, and log formats fail with Rust-matched codes.
+        bad_principal = copy.deepcopy(accepted)
+        bad_principal["chain"]["grants"][0]["grantee"] = "BAD:principal"
+        res_p = gr.verify_signed_chain(
+            bad_principal["chain"], bad_principal["ledger"], bad_principal["revocations"], bad_principal["now"], verifiers
+        )
+        self.assertEqual((res_p["outcome"], res_p["code"]), ("refused", "invalid_principal"))
+
+        bad_command = copy.deepcopy(accepted)
+        bad_command["chain"]["grants"][0]["scope"]["commands"] = ["no-leading-slash"]
+        res_c = gr.verify_signed_chain(
+            bad_command["chain"], bad_command["ledger"], bad_command["revocations"], bad_command["now"], verifiers
+        )
+        self.assertEqual((res_c["outcome"], res_c["code"]), ("refused", "invalid_value"))
+
+        bad_log = copy.deepcopy(accepted)
+        bad_log["chain"]["grants"][0]["revocation"]["log"] = "bad log!"
+        res_l = gr.verify_signed_chain(
+            bad_log["chain"], bad_log["ledger"], bad_log["revocations"], bad_log["now"], verifiers
+        )
+        self.assertEqual((res_l["outcome"], res_l["code"]), ("refused", "invalid_value"))
+
+        # Malformed operator_key_ids in the ledger must raise ledger_invalid (matching Rust).
+        bad_ledger = copy.deepcopy(accepted["ledger"])
+        bad_ledger["operator_key_ids"] = [""]
+        res_ledger = gr.verify_signed_chain(
+            accepted["chain"], bad_ledger, accepted["revocations"], accepted["now"], verifiers
+        )
+        self.assertEqual((res_ledger["outcome"], res_ledger["code"]), ("refused", "ledger_invalid"))
+
 
 if __name__ == "__main__":
     unittest.main()
