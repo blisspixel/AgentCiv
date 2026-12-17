@@ -163,7 +163,7 @@ The [research plan and reading map](docs/POSSIBLE_MINDS.md) takes seriously the 
 | 15. Memory | Can a correction survive a persuasive summary? | [Matched reader fixture](docs/MEMORY_RESEARCH.md#when-does-a-notebook-help) in source. Persuasive summaries and voluntary mixed-memory visits remain open (#419). |
 | 16. Agency | What transfers when the operator stops supplying the goal? | [Offline menu controls](docs/POSSIBLE_MINDS.md#menu-controls) in source. Voluntary transfer, served-model and scheduling questions remain open (#416, #417). |
 | 17. Embodiment | Does acting teach something that watching misses? | [Frame replay and remapping](examples/homebrew/README.md#replay-every-frame-with-remapped-controls) checked locally. Matched controller and observer predictions remain open (#403). |
-| 18. Shared life | Can a newcomer change a custom and keep a dissent visible? | [Scripted harbor turnover and no-peer comparison](docs/POSSIBLE_MINDS.md#the-harbor-signal) on both hosts. Voluntary rooms and a host exit audit remain open (#418, #439, #441). |
+| 18. Shared life | Can a newcomer change a custom and keep a dissent visible? | [Scripted harbor turnover and no-peer comparison](docs/POSSIBLE_MINDS.md#the-harbor-signal) and [scripted stops across coordinator replacement](docs/WELFARE.md#does-a-stop-survive-a-change-of-coordinator) on both hosts. Voluntary rooms and steward response remain open (#418, #439, #441). |
 
 ### Waiting on others
 
