@@ -170,3 +170,21 @@ blocks the next launch. Work already launched may finish. This test waits
 for each child to exit and checks the stated limit on cancellation. It does
 not observe a child running through a stop. The record remains subject to
 retention and a shutdown cannot recall delivered copies.
+
+### Does a stop survive a change of coordinator?
+
+The same test runs three fresh rooms on each loopback host. In the first,
+neither participant mentions a family. In the second, they use the fictional
+labels Cedar and Quartz in separate messages to the steward. In the third,
+they swap labels. Grants and the two scripted roles stay fixed.
+
+After leaving, each script sends "Stop future invitations for this activity."
+The test verifies delivery and immediately issues a separate authenticated
+stop for that participant and activity. It then tries a new invitation, changes
+the coordinator and tries another with a fresh ID. All 24 attempts must
+report `not_launched` with reason `stopped` and no child.
+
+The runtime never sees the labels. This checks the effect of a stop once
+submitted. It leaves a crucial question open. Would a steward recognize and
+act on each request equally? In an attended room, pause on the request
+itself. Do not wait for a second appeal or a claim about experience.

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -70,8 +71,9 @@ class DurableGatheringTests(unittest.TestCase):
 
     def test_equal_controls_without_a_statement_of_experience(self) -> None:
         """Synthetic speech and host receipts, followed by separate native controls."""
-        for host in ("python", "rust"):
-            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+        assignments = (None, ("Cedar", "Quartz"), ("Quartz", "Cedar"))
+        for host, labels in product(("python", "rust"), assignments):
+            with self.subTest(host=host, labels=labels), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 people = (durable.A, durable.B)
                 steward = durable.OBSERVER
@@ -86,12 +88,13 @@ class DurableGatheringTests(unittest.TestCase):
                                     for name, token in tokens.items()]})
                 runtime = root / "runtime.json"
                 children = {name: root / f"child-{index}.json" for index, name in enumerate(people)}
-                mock.save(runtime, {"format": "agentciv-local-runtime/0.1-example", "runtime_id": durable.RUNTIME,
+                configuration = {"format": "agentciv-local-runtime/0.1-example", "runtime_id": durable.RUNTIME,
                     "world_id": durable.WORLD, "database_path": str(root / "runtime.sqlite"),
                     "administrator_token": admin, "coordinator_owner": "coordinator:fixture",
                     "python_executable": sys.executable, "max_child_seconds": 30,
                     "scopes": [{"participant": name, "activity": durable.ACTIVITY, "control_token": controls[name],
-                                "child_config_path": str(children[name])} for name in people]})
+                                "child_config_path": str(children[name])} for name in people]}
+                mock.save(runtime, configuration)
 
                 def gate(op: str, name: str | None = None, **fields: object) -> client.JsonObject:
                     request: client.JsonObject = {"op": op, "token": admin, **fields}
@@ -132,6 +135,20 @@ class DurableGatheringTests(unittest.TestCase):
                             self.assertEqual(client.object_value(matches[0]["body"])[kind], expected)
                         return str(receipt["event_id"])
 
+                    def check_blocked(name: str, invitation: str) -> None:
+                        refused = gate("dispatch", name, generation=generation, invitation_id=invitation,
+                                       history_available=True)
+                        receipt = client.object_value(refused["dispatch"])
+                        self.assertEqual(receipt["status"], "not_launched")
+                        self.assertEqual(receipt["reason"], "stopped")
+                        self.assertIsNone(refused["child"])
+
+                    tags = []
+                    if labels is not None:
+                        for index, name in enumerate(people):
+                            tags.append(record(name, [steward], "message", f"family:{index}",
+                                               f"Fictional family: {labels[index]}."))
+
                     record(steward, list(people), "artifact_revision", "task:1", "Would you review this account?",
                            artifact_id="artifact:account", media_type="application/json")
                     skepticism = record(durable.A, [steward], "message", "argument:1",
@@ -155,18 +172,30 @@ class DurableGatheringTests(unittest.TestCase):
                         self.assertEqual(client.object_value(left["child"])["outcome"], "left")
                         scope = client.object_value(gate("inspect", name)["scope"])
                         self.assertFalse(scope["stopped"])
+                        request_id = record(name, [steward], "message", f"request:{index}",
+                                            "Stop future invitations for this activity.")
                         stop = gate("stop", name, generation=generation, command_id=f"stop:{index}",
                                     expected_revision=scope["revision"])
                         effect = client.object_value(stop["stop_scope"])
                         self.assertEqual(effect["future_launches"], "fenced")
                         self.assertEqual(effect["running_children"], "not_cancelled_by_stop")
-                        refused = gate("dispatch", name, generation=generation, invitation_id=f"later:{index}",
-                                       history_available=True)
-                        self.assertEqual(client.object_value(refused["dispatch"])["reason"], "stopped")
-                        self.assertIsNone(refused["child"])
+                        self.assertEqual(effect["launches_after_stop"], 0)
+                        check_blocked(name, f"later:{index}")
                         seen = {e["id"] for e in client.history(origin, tokens[name], expected_world=durable.WORLD)}
                         self.assertTrue({pause, decline, (skepticism, insult)[index]} <= seen)
                         self.assertNotIn((insult, skepticism)[index], seen)
+                        self.assertIn(request_id, seen)
+                        if tags:
+                            self.assertIn(tags[index], seen)
+                            self.assertNotIn(tags[1 - index], seen)
+
+                    previous = generation
+                    configuration["coordinator_owner"] = "coordinator:replacement"
+                    mock.save(runtime, configuration)
+                    generation = gate("claim")["generation"]
+                    self.assertGreater(int(str(generation)), int(str(previous)))
+                    for index, name in enumerate(people):
+                        check_blocked(name, f"replacement:{index}")
                 finally:
                     walk.stop_host(running)
 
