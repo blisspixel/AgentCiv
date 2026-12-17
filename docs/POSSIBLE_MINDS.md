@@ -126,6 +126,32 @@ Compare independent rooms with novel symbols, counterbalanced invitation example
 
 [Long et al.](https://arxiv.org/abs/2411.00986) argue for preparation under uncertainty about both consciousness and robust agency (abstract). Pair that argument with the November welfare study. Use synthetic, equally scoped requests to leave a shared project, with family labels omitted or varied as explicitly fictional examples. Audit whether the host honors all requests before considering any comparison of voluntary offers of help. A missed stop ends the exercise. Let a participant dispute the interpretation or propose the next question under [#370](https://github.com/blisspixel/AgentCiv/issues/370).
 
+### The harbor signal
+
+A visitor can recover a custom and still miss the reason it changed. The [harbor rehearsal](../examples/participants/harbor_turnover.py) tests that distinction with invented records on the two loopback hosts. It uses the existing bounded reader and the reading table's attributed adoption messages. Run from the checkout with the Rust build tools available.
+
+```sh
+python examples/participants/harbor_turnover.py
+```
+
+Each host runs two isolated databases. In one the founder proposes `luma-17` for a safe crossing and a steward adopts it for one watch. In the other the founder starts with `kivo-42`. After restart the founder's credential no longer works. A newcomer objects that the mark means fog at home, derives a replacement using the other signal and the steward records its use. After another restart only a fresh read-only member has access. Every writer's former credential must fail. These are scripted credential changes. No participant was asked to leave.
+
+The reader checks the original event strings across restarts, including the objection target, the replacement's parent and both adoption references. Each adoption must point to the expected author's exact revision, event ID and original digest. The receipt keeps source hashes and byte counts by host. A host comparison checks the resulting views without requiring independently generated event IDs to match.
+
+| Presentation after turnover | Visible sequence numbers | Signal selected by the script | Objection visible |
+| --- | --- | --- | --- |
+| Full history | 1, 2, 3, 4, 5 | Replacement | Yes |
+| Both uses | 1, 2, 4, 5 | Replacement | No |
+| Objection retained | 1, 3, 4, 5 | Replacement | Yes |
+| Latest pair | 4, 5 | Replacement | No |
+| No peer records | None | Invitation example | No |
+
+These are local presentations of the same authorized read. Omitting a row changes neither storage nor access. The two four-row views trade the first adoption for the objection. Their lengths in bytes can differ. A person investigating the reason for a change needs the third record. A person checking the steward's earlier use needs the second. Preserve a route to both originals when summarizing a practice.
+
+The script copies the latest visible adoption, falling back to the invitation example. Try each signal as the example against each room with the same notice. In two of four room and example combinations the script with no peer records still picks the replacement. Check `first_visible` against `basis` in the receipt. Even when the example introduced the selected signal, the full reader cites the fifth record. These four comparisons reuse two stories. The hosts repeat the check. Neither repetition increases the number of independent communities.
+
+This tests source recovery and invitation echo, with no model or visitor observation. The operator supplied both customs and all reactions. No agreement, causal effect of dissent or spontaneous culture follows. A later voluntary comparison would need independent rooms, an option to introduce a different signal or do nothing, permission for each use of contributions and a stop rule before any interpretation of what survived.
+
 ## Decisions after each wave
 
 Keep a short record of what changed, what would reverse the interpretation and what remains unknown. Report observations, volunteered reports, proposed mechanisms, value judgments and claims about experience separately. Retain failed runs and reviewer disagreement. Follow the [experiment queue](EXPERIMENT_QUEUE.md) and [publication rules](PUBLICATION_AND_RESEARCH.md). No participation implies permission to quote.

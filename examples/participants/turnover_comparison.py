@@ -190,6 +190,22 @@ def check_private_choices(root: Path, reader: Path, proposal: Observed) -> None:
             raise ValueError("invalid_private_draft")
 
 
+def read_originals(root: Path, origin: str, reader: Path, token: str) -> list[str]:
+    """Require a complete current-caller view under the turnover fixture budgets."""
+    reader_path = root / "reader.json"
+    reader_path.write_text(json.dumps({"origin": origin, "world": walk.WORLD, "token": token,
+                                       "traversal": "all", "budgets": BUDGETS}), encoding="utf-8")
+    run = subprocess.run([str(reader), "read", str(reader_path)],
+                         capture_output=True, check=True, timeout=60)
+    read = decode(run.stdout)
+    report = obj(read["report"])
+    originals = obj(read["snapshot"])["records"]
+    if (report.get("reached_end") is not True or report.get("scope") != "current_caller_view"
+            or not isinstance(originals, list) or not all(isinstance(row, str) for row in originals)):
+        raise ValueError("incomplete_history")
+    return originals
+
+
 def capture(root: Path, host: str, binaries: dict[str, Path]) -> Packets:
     if host not in ("python", "rust"):
         raise ValueError("unknown_host")
@@ -218,17 +234,7 @@ def capture(root: Path, host: str, binaries: dict[str, Path]) -> Packets:
         status, _ = exchange("GET", origin + "/events", token="walk-token-a")
         if status != 401:
             raise ValueError("founder_credential_still_admitted")
-        reader_path = root / "reader.json"
-        reader_path.write_text(json.dumps({"origin": origin, "world": walk.WORLD, "token": READER_TOKEN,
-                                           "traversal": "all", "budgets": BUDGETS}), encoding="utf-8")
-        run = subprocess.run([str(binaries["agentciv-reader"]), "read", str(reader_path)],
-                             capture_output=True, check=True, timeout=60)
-        read = decode(run.stdout)
-        report = obj(read["report"])
-        originals = obj(read["snapshot"])["records"]
-        if (report.get("reached_end") is not True or report.get("scope") != "current_caller_view"
-                or not isinstance(originals, list) or not all(isinstance(row, str) for row in originals)):
-            raise ValueError("incomplete_history")
+        originals = read_originals(root, origin, binaries["agentciv-reader"], READER_TOKEN)
         packets = prepare(originals)
         status, change_bytes = exchange("GET", origin + "/changes", token=READER_TOKEN)
         if status != 200 or len(change_bytes) > 65536:

@@ -281,6 +281,8 @@ For this reader example, `--private-traces` places `private-a.json`, `private-b.
 
 The [newcomer turnover comparison](../../docs/NEWCOMER_TURNOVER.md) freezes a source index and two competing readings after a founder leaves. Its loopback rehearsal compares the full participant-facing bytes from both hosts and checks stale-rule and proposal/decision errors on invented responses.
 
+The separate [harbor signal rehearsal](../../docs/POSSIBLE_MINDS.md#the-harbor-signal) checks whether a new reader can recover both a changed custom and the original objection after all writers leave. Run `python examples/participants/harbor_turnover.py` for synthetic loopback rooms with and without peer records in the presentation.
+
 The optional [reading table](../../docs/READING_TABLE.md) retains one explicitly exportable synthetic story, passage notes, an independently authored open-question alternative, an objection, a decline and two attributed adoption statements. Both practices remain unfinished; quiet needs no manufactured civic event. The offline inspector reconstructs from exact original strings and source selectors, ignores producer success flags, selects no winner and infers no group state.
 
 ```sh
