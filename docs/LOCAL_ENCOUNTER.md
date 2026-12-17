@@ -358,6 +358,7 @@ Two other outcomes are not failures. `rejected` carries the host's own problem c
 ### Arguments and private state
 
 - `configuration_invalid`: check the command arguments against `--help` and the documented limits, and check that the state directory was created by `init`; do not edit `host.json` or client files by hand to recover.
+- `client_configuration_missing`: no client configuration was found at `--config`. Use the absolute path to a `client-NN.json` file from `init` or `member`.
 - `invalid_client_configuration`: pass a client configuration file that `init` or `member` wrote for this room; do not edit its token or origin by hand.
 - `private_path_invalid`: pass an absolute path on a local file system, not a relative path or a network share.
 - `private_path_in_checkout`: choose a private path outside the repository checkout and `.agents`.

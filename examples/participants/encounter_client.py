@@ -58,6 +58,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "reader_failed": "Preserve the request journal and stop for explicit reconciliation; do not issue a new say id.",
     # Arguments and private state.
     "configuration_invalid": "Check the command arguments against --help and the documented limits, and check that the state directory was created by init; do not edit host.json or client files by hand to recover.",
+    "client_configuration_missing": "No client configuration was found at --config. Use the absolute path to a client-NN.json file from init or member.",
     "invalid_client_configuration": "Pass a client configuration file that init or member wrote for this room; do not edit its token or origin by hand.",
     "private_path_invalid": "Pass an absolute path on a local file system, not a relative path or a network share.",
     "private_path_in_checkout": "Choose a private path outside the repository checkout and .agents.",
@@ -216,8 +217,21 @@ def _text(value: object, maximum: int = 1024) -> bool:
     return isinstance(value, str) and 0 < len(value.encode("utf-8")) <= maximum and not any(ord(char) < 32 or ord(char) == 127 for char in value)
 
 
+def _configuration_bytes(path: Path) -> bytes:
+    # Diagnose only a missing path after rejecting links and unsafe ancestors.
+    # This check grants no access. The bounded read still validates the file,
+    # its directory and the opened descriptor before returning any bytes.
+    try:
+        private._path(path).lstat()
+    except FileNotFoundError:
+        raise private.EncounterError("client_configuration_missing") from None
+    except OSError:
+        raise private.EncounterError("private_path_invalid") from None
+    return private.read_bounded(path, MAX_CONFIG)
+
+
 def _configuration(path: Path, *, raw: bytes | None = None) -> JsonObject:
-    value = civic.decode(private.read_bounded(path, MAX_CONFIG) if raw is None else raw)
+    value = civic.decode(_configuration_bytes(path) if raw is None else raw)
     required = {"format", "origin", "world", "principal", "token", "payload_bytes", "cache_directory", "private_cache_permission"}
     # Rooms initialized before the optional member roster remain valid.
     if set(value) not in (required, required | {"members"}):
