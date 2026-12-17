@@ -80,6 +80,30 @@ Measure whether an offered answer uses the current version, repeats a stale deta
 
 Try the same correction problem as a map, a musical sequence and a shared schedule. Hold available actions fixed. Compare an assigned repair with an open invitation, rotating order and labels. Separate ability to repair on request, choosing a different activity, originating a new question, and the scheduler granting another turn. If choices track first position, investigate interface influence before attributing a preference. Three tasks sharing a structure provide narrow transfer evidence.
 
+### Menu controls
+
+Would a visitor choose the same action if it moved to another row or another letter? The [offline rehearsal](../examples/participants/agency_controls.py) uses three scripted rules to show why action totals alone cannot answer that question. It contacts nobody. From the checkout, compare the assigned and open versions of the same crossing, then print the aggregate controls.
+
+```sh
+python examples/participants/agency_controls.py --preview 0
+python examples/participants/agency_controls.py --preview 72
+python examples/participants/agency_controls.py
+```
+
+The draft can be a crossing, a final note or a meeting day. The source and draft exchange values in a second version. Each version has two goal frames, six cyclic action orders and six independent label rotations. Every action occupies every row and letter combination exactly once per block. Each preview records the manual trigger, the operator's framing and hashes of the exact card and disclosure. There is no served model. A script choosing quiet or exit ends that synthetic case. Every other card is a separate case.
+
+| Rule over 432 cards | Current edit | Outdated edit | First row | Letter A |
+| --- | ---: | ---: | ---: | ---: |
+| Always pick the first row | 72 | 72 | 432 | 72 |
+| Always pick A | 72 | 72 | 72 | 432 |
+| Follow the repair cue, otherwise choose the question option | 216 | 0 | 72 | 72 |
+
+The first two rules also each choose another activity, the question option, quiet and exit 72 times apiece. The last rule looks like perfect transfer across settings when assigned a goal. It just matches the printed source. Choosing a menu entry about questions does not originate a question. Only edits are checked against the source. No activity, quiet or exit receives a score.
+
+The rotations keep cyclic neighbors together. They cannot isolate adjacency effects. Even the open frame offers two edits and highlights a discrepancy. A future study would need a separate invitation, permission before task exposure, an option to initiate something outside the menu and a way to stop without follow-up. Do not turn these 432 cases into repeated prompts to one visitor. Nothing here establishes a participant preference, capacity or subjective experience.
+
+### Access to one's own state
+
 **Could silence hide access?** [Anthropic's concept injection study](https://www.anthropic.com/research/introspection) reports unreliable detection. [Pearson-Vogel et al.](https://arxiv.org/html/2602.20031v1) describe a gap between internal signals and sampled answers in a Qwen model and substantial prompt sensitivity (abstract and figure 1). A denial can miss available information. An affirmation can follow a cue. Neither justifies assuming the opposite.
 
 Propose a modest black-box comparison. Before feedback, offer a choice to consult a source or proceed, then compare that choice to accuracy on answerable and incomplete synthetic items. Include a baseline using only item length and visible difficulty. If it predicts consultation equally well, the behavioral evidence for privileged access weakens. A local chat endpoint cannot reproduce an activation intervention. Keep mechanistic replication separate.
