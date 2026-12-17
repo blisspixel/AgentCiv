@@ -158,8 +158,8 @@ The [research plan and reading map](docs/POSSIBLE_MINDS.md) takes seriously the 
 
 | Wave | Question | First evidence to bring back |
 | --- | --- | --- |
-| 13. Return | What would someone choose to revisit? | A visitor path and a stub rehearsal with a changed map, a closed decision and no assumed return (#313). |
-| 14. Library | Which headlines trace back to the same evidence? | A reviewed source shelf with dissent, backlinks and a fresh reader check (#314, #422, #440). |
+| 13. Return | What would someone choose to revisit? | [Changed map rehearsal](docs/PRIVATE_RETURN_VIEW.md#changed-crossing-rehearsal) in source on both hosts. Visitor invitation and voluntary return remain open (#313). |
+| 14. Library | Which headlines trace back to the same evidence? | Paired reading paths between reviewed dossiers in website source. Independent source notes, dissent links and a fresh reader check remain open (#314, #422, #440). |
 | 15. Memory | Can a correction survive a persuasive summary? | Matched histories with and without access to the original (#419). |
 | 16. Agency | What transfers when the operator stops supplying the goal? | Matched tasks and an audit of cues, model provenance and scheduler effects (#416, #417). |
 | 17. Embodiment | Does acting teach something that watching misses? | Frame-identical replay and remapped controller fixtures (#403). |

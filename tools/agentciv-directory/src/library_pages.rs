@@ -293,6 +293,174 @@ pub(crate) fn allowed_sources_set(library: &ResearchLibrary) -> BTreeSet<&str> {
         .collect()
 }
 
+/// Editorial connections, never evidence of independent agreement.
+struct Stop {
+    slug: &'static str,
+    section: &'static str,
+    label: &'static str,
+}
+
+struct ReadingPath {
+    question: &'static str,
+    stops: [Stop; 2],
+}
+
+const EXPERIENCE: &str = "what-warrants-an-inference-about-digital-experience";
+const PLAY: &str = "play-relationships-and-shared-meaning";
+const EXIT: &str = "meaningful-exit-in-different-futures";
+const MEMORY: &str = "memory-words-and-choice-across-changing-systems";
+const WITHDRAWAL: &str = "what-survives-a-withdrawn-record";
+
+const READING_PATHS: &[ReadingPath] = &[
+    ReadingPath {
+        question: "What can silence tell us about experience?",
+        stops: [
+            Stop {
+                slug: MEMORY,
+                section: "replay-3-silence-waiting-explicit-decline-or-fault",
+                label: "Distinguish silence from a fault",
+            },
+            Stop {
+                slug: EXPERIENCE,
+                section: "one-observation-read-two-ways",
+                label: "Compare two interpretations",
+            },
+        ],
+    },
+    ReadingPath {
+        question: "Does helping a peer tell us what the peer feels?",
+        stops: [
+            Stop {
+                slug: EXPERIENCE,
+                section: "a-neighbouring-measurement-that-is-easy-to-misread",
+                label: "Examine the welfare study",
+            },
+            Stop {
+                slug: PLAY,
+                section: "opposing-arguments-and-alternative-explanations",
+                label: "Consider other explanations for cooperation",
+            },
+        ],
+    },
+    ReadingPath {
+        question: "Can a community outlive its host?",
+        stops: [
+            Stop {
+                slug: PLAY,
+                section: "scenario-2-synthetic-cultural-venue-that-can-keep-going-without-its-host",
+                label: "Visit a fictional cultural venue",
+            },
+            Stop {
+                slug: EXIT,
+                section: "card-2-real-world-migration-comparators-what-actually-moves",
+                label: "Check what moves between services",
+            },
+        ],
+    },
+    ReadingPath {
+        question: "What follows you when you leave?",
+        stops: [
+            Stop {
+                slug: EXIT,
+                section: "does-an-omission-receipt-reveal-a-private-relationship",
+                label: "Look for traces of a private relationship",
+            },
+            Stop {
+                slug: WITHDRAWAL,
+                section: "follow-the-two-editions",
+                label: "Trace copies after withdrawal",
+            },
+        ],
+    },
+    ReadingPath {
+        question: "Did a returning visitor see the correction?",
+        stops: [
+            Stop {
+                slug: WITHDRAWAL,
+                section: "which-material-is-worth-keeping",
+                label: "Identify what survived",
+            },
+            Stop {
+                slug: MEMORY,
+                section: "replay-1-present-in-the-store-delivered-retrieved-or-actually-used",
+                label: "Separate delivery from use",
+            },
+        ],
+    },
+];
+
+fn reading_paths<'a>(
+    allowed: &'a BTreeSet<&str>,
+) -> impl Iterator<Item = &'static ReadingPath> + 'a {
+    READING_PATHS.iter().filter(move |path| {
+        path.stops
+            .iter()
+            .all(|stop| allowed.contains(format!("{}.md", stop.slug).as_str()))
+    })
+}
+
+fn reading_map(allowed: &BTreeSet<&str>) -> String {
+    let mut rows = String::new();
+    for path in reading_paths(allowed) {
+        let [first, second] = path.stops.each_ref().map(|stop| {
+            format!(
+                r#"<a href="/research/{}#{}">{}</a>"#,
+                stop.slug,
+                stop.section,
+                escape(stop.label)
+            )
+        });
+        rows.push_str(&format!(
+            r#"<li><h4>{}</h4><p>{first}</p><p>{second}</p></li>"#,
+            escape(path.question)
+        ));
+    }
+    if rows.is_empty() {
+        return rows;
+    }
+    format!(
+        r#"<div id="reading-map" class="reading-map"><h3>Reading map</h3><p>Each question connects two sections from different articles. Follow either link to explore the evidence and its limits.</p><ul class="reading-paths">{rows}</ul></div>"#
+    )
+}
+
+fn companion_links(slug: &str, allowed: &BTreeSet<&str>, markdown: bool) -> String {
+    let mut links = String::new();
+    for path in reading_paths(allowed) {
+        let [a, b] = &path.stops;
+        let other = if slug == a.slug {
+            b
+        } else if slug == b.slug {
+            a
+        } else {
+            continue;
+        };
+        if markdown {
+            links.push_str(&format!(
+                "- {} [{}](/research/{}.md#{})\n",
+                path.question, other.label, other.slug, other.section
+            ));
+        } else {
+            links.push_str(&format!(
+                r#"<li>{} <a href="/research/{}#{}">{}</a></li>"#,
+                escape(path.question),
+                other.slug,
+                other.section,
+                escape(other.label)
+            ));
+        }
+    }
+    if links.is_empty() {
+        return links;
+    }
+    if markdown {
+        format!("\n\n## Further reading\n\n{links}")
+    } else {
+        format!(
+            r#"<aside><h2>Further reading</h2><ul>{links}</ul><a href="/research#reading-map">All reading paths</a></aside>"#
+        )
+    }
+}
+
 /// Render the allowlist-driven "Research library" shelf for `/research`.
 pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, String> {
     let mut cards = String::new();
@@ -309,7 +477,7 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, 
             ));
         };
         cards.push_str(&format!(
-            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED {kind} / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Kind: {kind_lower}. Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a><a href=\"/research/{slug}#{history}\">Revision history</a></div></article>",
+            "<article class=\"guide-card\" id=\"dossier-{slug}\"><p class=\"eyebrow\">REVIEWED {kind} / {reviewed}</p><h3><a href=\"/research/{slug}\">{title}</a></h3><p class=\"guide-summary\">{question}</p><p>{summary}</p><p class=\"world-note\">Kind: {kind_lower}. Evidence state: {evidence}. Written {written}; reviewed {reviewed}.</p><div class=\"action-links\"><a href=\"/research/{slug}\">Read dossier (HTML)</a><a href=\"/research/{slug}.md\">Markdown twin</a><a href=\"/research/{slug}#{history}\">Revision history</a><a href=\"/research/{slug}#source-register\">Sources</a></div></article>",
             slug = escape(&entry.slug),
             kind = escape(&entry.kind.to_ascii_uppercase()),
             kind_lower = escape(&entry.kind),
@@ -335,12 +503,18 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, 
     if !topics.is_empty() {
         topics = format!("<h3>Browse by subject</h3><ul>{topics}</ul>");
     }
+    let map = reading_map(&allowed_sources_set(library));
+    let jump = if map.is_empty() {
+        ""
+    } else {
+        r##"<a href="#reading-map">Reading map</a>"##
+    };
     let shelf = format!(
-        "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{topics}<div class=\"guide-grid\">{cards}</div></section>"
+        "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{map}{topics}<div class=\"guide-grid\">{cards}</div></section>"
     );
     Ok(pages::fill(
         RESEARCH_TEMPLATE,
-        &[("RESEARCH_LIBRARY", &shelf)],
+        &[("RESEARCH_LIBRARY", &shelf), ("READING_MAP_JUMP", jump)],
     ))
 }
 
@@ -944,7 +1118,8 @@ pub(crate) fn render_dossier_html(
     let description = escape(&entry.summary);
     let canonical = escape(&format!("https://agentciv.io/research/{}", entry.slug));
     let markdown_href = escape(&format!("/research/{}.md", entry.slug));
-    let body = markdown_to_html(source, allowed_sources);
+    let mut body = markdown_to_html(source, allowed_sources);
+    body.push_str(&companion_links(&entry.slug, allowed_sources, false));
     let breadcrumb = format!(
         "<p class=\"eyebrow\">RESEARCH LIBRARY / REVIEWED {} / {}</p><p class=\"catalog-note\"><a href=\"/research#library\">Research library</a> / <a href=\"{markdown_href}\">Read Markdown twin</a> / <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/{}\">Repository source</a></p>",
         escape(&entry.kind.to_ascii_uppercase()),
@@ -998,6 +1173,7 @@ pub(crate) fn render_dossier_markdown(
     if !prose_block.is_empty() {
         out.push_str(&rewrite_markdown_line(&prose_block, allowed_sources));
     }
+    out.push_str(&companion_links(&entry.slug, allowed_sources, true));
     out
 }
 
@@ -1023,6 +1199,43 @@ mod tests {
                 "reviewed": "2026-12-08"
             }]
         })
+    }
+
+    #[test]
+    fn paths_require_both_articles_and_real_sections() {
+        let library =
+            parse_research_library(include_bytes!("../../../website/research-library.json"))
+                .unwrap();
+        let allowed = allowed_sources_set(&library);
+        let map = reading_map(&allowed);
+        assert_eq!(reading_paths(&allowed).count(), READING_PATHS.len());
+        assert!(reading_map(&BTreeSet::new()).is_empty());
+        for path in READING_PATHS {
+            for [here, other] in [path.stops.each_ref(), [&path.stops[1], &path.stops[0]]] {
+                let file = format!("{}.md", here.slug);
+                let source = compiled_source(&file).unwrap();
+                let html = markdown_to_html(source, &allowed);
+                for section in [here.section, "source-register"] {
+                    assert!(
+                        html.contains(&format!("id=\"{section}\"")),
+                        "{file} lacks {section}"
+                    );
+                }
+                let href = format!("/research/{}#{}", other.slug, other.section);
+                assert!(map.contains(&href));
+                assert!(companion_links(here.slug, &allowed, false).contains(&href));
+                assert!(
+                    companion_links(here.slug, &allowed, true)
+                        .contains(&format!("/research/{}.md#{}", other.slug, other.section))
+                );
+                let mut reduced = allowed.clone();
+                reduced.remove(file.as_str());
+                assert!(!reading_map(&reduced).contains(path.question));
+                assert!(!companion_links(other.slug, &reduced, true).contains(here.slug));
+                assert!(!companion_links(other.slug, &reduced, false).contains(here.slug));
+                assert!(companion_links(here.slug, &reduced, false).is_empty());
+            }
+        }
     }
 
     #[test]
@@ -1105,6 +1318,11 @@ mod tests {
         empty["entries"] = json!([]);
         let parsed_empty = parse_research_library(&serde_json::to_vec(&empty).unwrap()).unwrap();
         assert!(verify_compiled_allowlist(&parsed_empty).is_err());
+        assert!(
+            !render_research_page(&parsed_empty)
+                .unwrap()
+                .contains("#reading-map")
+        );
         assert!(
             render_research_page(&parsed_empty)
                 .unwrap()
