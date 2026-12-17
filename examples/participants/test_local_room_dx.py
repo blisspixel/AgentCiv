@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "http-commons"))
 import encounter_client as client  # noqa: E402
 import encounter_private as private  # noqa: E402
+import encounter_request as requests  # noqa: E402
 import local_encounter as operator  # noqa: E402
 
 JsonObject = dict[str, object]
@@ -116,7 +117,56 @@ class LocalRoomBudgetDiagnosticTests(unittest.TestCase):
 
 
 class LocalRoomSafeNextStepTests(unittest.TestCase):
+    def test_missing_config_before_parent_permissions_without_disclosing_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            config, _ = _make_config(root)
+            for directory in (config.parent, root, root / "absent"):
+                missing = directory / "private-name-03.json"
+                with self.subTest(directory=directory), \
+                        patch.object(sys, "argv", ["local_encounter.py", "read", "--config", str(missing)]), \
+                        patch.object(private, "_permissions", side_effect=AssertionError("checked absent file")), \
+                        patch.object(client, "_binary", side_effect=AssertionError("launched reader")), \
+                        patch("builtins.print") as printed:
+                    self.assertEqual(operator.main(), 1)
+                    self.assertEqual(json.loads(printed.call_args.args[0]), {
+                        "outcome": "failed", "code": "client_configuration_missing",
+                        "next_step": client.SAFE_NEXT_STEPS["client_configuration_missing"],
+                    })
+                    self.assertFalse(missing.exists())
+
+    def test_inspector_distinguishes_missing_config_from_missing_journal(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config, _ = _make_config(Path(temporary).resolve())
+            missing = config.with_name("missing.json")
+            with self.assertRaisesRegex(private.EncounterError, "client_configuration_missing"):
+                requests.inspect(missing, missing, missing)
+            with self.assertRaisesRegex(private.EncounterError, "private_file_invalid"):
+                requests.inspect(config, missing, missing)
+
+    def test_config_preflight_preserves_path_and_permission_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            config, _ = _make_config(root)
+            with patch.object(private, "_path", return_value=config), \
+                    patch.object(Path, "lstat", side_effect=PermissionError), \
+                    self.assertRaisesRegex(private.EncounterError, "private_path_invalid"):
+                client.read(config)
+            with self.assertRaisesRegex(private.EncounterError, "private_path_invalid"):
+                client.read(Path("relative-missing.json"))
+            with self.assertRaisesRegex(private.EncounterError, "private_path_in_checkout"):
+                client.read(operator.ROOT / "missing-config.json")
+            with patch.object(private, "_permissions", side_effect=private.EncounterError("private_permissions_invalid")), \
+                    self.assertRaisesRegex(private.EncounterError, "private_permissions_invalid"):
+                client.read(config)
+            if sys.platform != "win32":
+                link = root / "dangling"
+                link.symlink_to(root / "absent")
+                with self.assertRaisesRegex(private.EncounterError, "private_path_link"):
+                    client.read(link)
+
     STABLE_CODES = (
+        "client_configuration_missing",
         "host_unreachable",
         "host_read_timeout",
         "reader_binary_not_found",

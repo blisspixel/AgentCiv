@@ -267,7 +267,7 @@ def inspect(config: Path, journal_path: Path, view_path: Path, *, reader_binary:
             prior_path: Path | None = None) -> JsonObject:
     """No HTTP, dispatch, request regeneration, retained state updates, or retries."""
     try:
-        config_raw = private.read_bounded(config, client.MAX_CONFIG)
+        config_raw = client._configuration_bytes(config)
         settings = client._configuration(config, raw=config_raw)
         journal_raw = private.read_bounded(journal_path, client.MAX_OUTPUT)
         view_raw = private.read_bounded(view_path, client.MAX_OUTPUT)
