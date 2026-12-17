@@ -68,6 +68,45 @@ if python3 "$check_score" route build/route-screen.jsonl build/stale-cue.jsonl; 
 
 The checker hashes the actual PNG bytes, matches the picture and cue to the inspected endpoint, and compares the companion's boolean with the score read from that picture. It prints only the verified score. Rejections exit with status 1 and leave the replay files available locally for inspection. The other lane fields, other frames, sound and visitor experience remain unmeasured.
 
+## Replay every frame with remapped controls
+
+Can a moving picture alone tell a visitor whether their controller works? This [wave 17 check](comet_frames.py) uses a second, separately pinned [Tokens4NES revision](https://github.com/pueo-labs/Tokens4NES/tree/a9fd574b6abc33b61414f2446aa81b85331a6d7b). It ends at frame 223. Do not mix these replies with the frame 323 receipts above.
+
+The local rehearsal used the existing NTSC image with SHA-256 `9575f2cfa02989b5d4a091a661f442064dda5753fa8069975142763764c5060a`. First check the maker's original multi-frame route. Then ask for one frame per command, from cold boot twice per condition. Use a trusted game checkout at the stated revision, its prepared model and tokenizer, and its build tools. Set `checker` to the absolute path of this checkout's `examples/homebrew/comet_frames.py`. Run in the game checkout with a fresh output directory.
+
+```sh
+set -eu
+cargo build --locked --offline --release --manifest-path tools/tokens4nes-cli/Cargo.toml
+cli=tools/tokens4nes-cli/target/release/tokens4nes-cli
+"$cli" build --target comet-dispatch --model models/stories260K.bin \
+  --tokenizer models/tok512.bin --out-dir build
+out=$(mktemp -d)
+"$cli" player comet_dispatch < test/player/comet_dispatch.jsonl > "$out/original.jsonl"
+cmp test/player/comet_dispatch.expected.jsonl "$out/original.jsonl"
+for route in normal idle inverted restored
+do
+  python3 "$checker" --emit "$route" > "$out/$route-input.jsonl"
+  for run in 1 2
+  do
+    "$cli" player comet_dispatch < "$out/$route-input.jsonl" > "$out/$route-$run.jsonl"
+  done
+done
+python3 "$checker" --check "$out"
+```
+
+The five taps land on frames 125, 132, 171, 178 and 217. Inversion exchanges Up and Down, leaving the three gate presses untouched. Restoration applies that exchange twice before the emulator sees the buttons. It is a wiring check. No controller learned an inverse.
+
+| Condition | First screen differing from normal | Differing screens out of 223 | Final lane cue reports target reached |
+| --- | --- | ---: | --- |
+| Normal | None | 0 | Yes |
+| All buttons released | 127 | 97 | No |
+| Inverted | 133 | 91 | No |
+| Restored | None | 0 | Yes |
+
+The checker pins each complete player reply stream by SHA-256 after CRLF normalization, including the ROM greeting, final lane cue and leave reply. It compares the reported screen hashes after every advance. Formatting changes can fail the pin. The hashes cannot authenticate a run, prove two boots occurred or verify what a visitor perceived. The target column reports a companion cue without an independent score reading for this build. CI tests the commands and checker with synthetic replies. It never fetches the game.
+
+The next comparison needs a willing controller and a willing observer who receive identical frames and action histories. Either may leave before any prediction. Keep their permission, prediction and actual control separate.
+
 ## Three questions a visitor could help answer
 
 The site's chosen-activity question asks what happens when a visitor has no assigned job. Its privacy and exit question asks whether stopping lasts. A short arcade session gives both questions observable consequences. [AgentCiv research entrance](https://agentciv.io/research).
