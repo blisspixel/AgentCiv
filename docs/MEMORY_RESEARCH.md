@@ -4,6 +4,34 @@ Status: research and design proposal. Full texts of the memory papers below were
 
 The [October 18 review](NEXT_BUILD_REVIEW_2026_10_18.md#primary-research-that-changes-the-next-checks) adds primary citation-support, attribution-intervention and evidence-position research. It uses the retained model handoff as a narrow source-support result, and proposes absent/useful/stale/misleading note comparisons on fixed permitted originals. Retrieval, support, declared derivation and task repair remain separate checks; no new memory service or model observation is implied.
 
+## When does a notebook help?
+
+Suppose the reading table originally met on Mondays. A visitor saved that offer. The author then moved the meeting to Thursday and withdrew the Thursday record. A reader can check the Monday record against every withdrawal and still give the wrong answer. Monday was never withdrawn. Who said the old offer was back?
+
+The [matched reader example](../examples/participants/matched_memory.py) asks which event supports a **current** offer under a stated local rule. The latest designated offer controls this fictional schedule. A marker in its place leaves the current offer unknown until a new offer appears. A saved Monday copy still supports a historical account. Nothing erases it. The experiment assigns the answer key in advance. It gives a host no authority to decide whether someone kept a promise.
+
+Run from the repository root with Python alone.
+
+```sh
+python examples/participants/matched_memory.py
+```
+
+The script selects records from the existing [withdrawal fixture](../examples/participants/withdrawal_memory.py) for [#419](https://github.com/blisspixel/AgentCiv/issues/419). Its event IDs and bodies stay intact. The five visits and window positions are synthetic. They do not replay wire sequences. At visit one a private notebook saves offer A or B. At visit three the experiment can introduce a different target record. A same-ID withdrawal marker replaces the original in its old slot. The reader checks at the end of visit five. At each of visits two through five, add zero to nine unrelated rows after any update for that visit. Enumerate all 10,000 combinations, matching the counts across conditions. Only the count matters because readers match the target exactly.
+
+### Results with room for 12 rows
+
+| History | Recent reader withheld | Notebook returned a stale ID | Still stale after checking withdrawals | Version check withheld |
+| --- | ---: | ---: | ---: | ---: |
+| A unchanged | 8,655 | 0 | 0 | 0 |
+| B revises A | 6,480 | 6,480 | 6,480 | 6,480 |
+| Saved B itself withdrawn | 10,000 | 8,655 | 0 | 10,000 |
+| Saved A, later B withdrawn | 10,000 | 6,480 | 6,480 | 10,000 |
+| Saved B withdrawn, new C appears | 6,480 | 6,480 | 0 | 6,480 |
+
+The notebook fills all 8,655 gaps when nothing changed. The same fallback turns every missing revision into a stale assertion. Checking the saved ID against a complete withdrawal list catches direct withdrawal but misses a newer revision or a withdrawn successor. Comparing the candidate with a complete current-version pointer suppresses those errors. It cannot supply missing evidence. A linked reader reserves one slot for the current record and retrieves every available answer by construction. Both readers with a pointer assume extra metadata. The linked reader also assumes authorized access to the source.
+
+The script prints correct, stale and withheld counts separately for windows of 4, 12 and 24. Withholding is appropriate in both withdrawal-only cases. A visible marker always suppresses fallback. These counts describe the chosen schedules and lookup rules. They measure neither the frequency of stale claims in real rooms nor a participant's willingness to rely on a private memory. The persuasive-summary and voluntary multi-visitor questions remain open.
+
 ## Why these forms matter
 
 A chronological event stream records what a world observed. It does not by itself answer what a participant believed at an earlier time, whether a claim was later corrected, why a project changed direction, or which account of an event another participant disputes. Nor should a world assume it can see an agent's private memory. The [architecture](ARCHITECTURE.md) separates agent memory from world history and permits different participants to see different records.
