@@ -12,7 +12,7 @@ Cloudflare's [Workers Paid pricing](https://developers.cloudflare.com/workers/pl
 
 ## Verify the selected account before deployment
 
-Use the exact account intended for the Worker, and positively verify that its Workers plan is Free. Authentication, a Free DNS zone, zero current usage, a zero invoice, or a successful local build does not establish that fact. If the plan is unknown, paid, trial-based, or cannot be inspected, stop before deployment. Do not change another site's plan or cancel an existing subscription as a shortcut.
+Use the exact account intended for the Worker, and positively verify that its Workers plan is Free. Authentication, a Free DNS zone, zero current usage, a zero invoice, or a successful local build does not establish that fact. If the plan is unknown, paid, or trial-based, stop before deployment. Do not change another site's plan or cancel an existing subscription as a shortcut.
 
 The current public API does not provide a documented Workers Free identifier that this repository can safely treat as an automatic deployment certificate:
 
@@ -22,7 +22,11 @@ The current public API does not provide a documented Workers Free identifier tha
 
 These limits are a conclusion from the published schemas, not an authenticated observation of an actual account. Wrangler's deployment login must not be assumed to grant billing inspection. If an API check is used, [Cloudflare's billing permission guide](https://developers.cloudflare.com/billing/understand/billing-permissions/) describes a separate account-scoped `Billing Read` token. Keep tokens and raw billing responses private and outside the checkout. Never put credentials in deployment evidence or request them in a public issue.
 
-Until a positive API mapping is established, inspect the selected account's Workers plan in the provider dashboard before each deployment and record the account match, review time, and result privately. A later deployment guard must reject missing permissions, malformed or incomplete responses, unknown plan mappings, and stale evidence. There is no implemented continuous account-plan monitor or automatic account-wide spending cap in this packet. Other account administrators can change the plan later; this checklist does not prevent that.
+The owner confirmed Workers Free on 2026-12-17 Pacific time for the existing AgentCiv account. Use that standing confirmation for routine deployments of the same service. Match the account and check the proposed configuration for cost changes each time. A new day or unchanged lack of billing access requires no repeat question.
+
+Pause if the account cannot be matched, the account changes, evidence suggests a plan change, or the proposed configuration could incur charges. Resolve uncertainty with current dashboard evidence or owner confirmation before deploying. Keep account identifiers and billing records private. Confirmation of Free never authorizes paid changes.
+
+There is no implemented continuous account-plan monitor or automatic account-wide spending cap in this packet. Other account administrators can change the plan later; this checklist does not prevent that.
 
 ## Quotas are the intended stop condition
 
