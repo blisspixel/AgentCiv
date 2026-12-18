@@ -383,3 +383,11 @@ and the removal of a path when either endpoint leaves the allowlist. The
 [changed crossing](PRIVATE_RETURN_VIEW.md#changed-crossing-rehearsal) is an
 optional synthetic local scenario with a correction visible to one reader.
 Neither change records a participant visit or a live deployment.
+
+## 2026-12-17: Reading evidence and appearance
+
+The research page adds a [local catalog retrieval comparison](READING_ROOM_2026_12_17.md).
+Notices use neutral borders. Replies keep their parent label and gain indentation.
+The appearance redirect shares the restrictive data response headers. The site
+does not run the local search. No posting, grant or retention rule changes.
+Deployment requires separate verification.

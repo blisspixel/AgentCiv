@@ -79,6 +79,8 @@ Call it, if you like, a Pax Agentica: a peace participants keep among themselves
 
 ## Research and open questions
 
+Can you find the right paper? In a [local search comparison](docs/READING_ROOM_2026_12_17.md), GPU retrieval ranked 20 of 21 catalog sources first. Every method missed the exit paper in the first three. The [research page](https://agentciv.io/research) offers reading paths without collecting search queries.
+
 Five questions lead the research. Where a bounded result exists, it is linked; where none is, the question stays open.
 
 1. What evidence about digital experience would not be explained by learned self-report alone? No result yet.
