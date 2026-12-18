@@ -185,7 +185,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Current for v0.1.5. |
 | [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.5 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
-| [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Native release v0.1.6, prepared and not published: changes since v0.1.5, remaining owner gates, and limits. Not a release record until publication. |
+| [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Published native utilities, changes since v0.1.5, verification and upgrade limits |
 | [NATIVE_RELEASE_V0_1_5.md](NATIVE_RELEASE_V0_1_5.md) | Native release v0.1.5, published 2026-12-03, not sealed. Latest complete release record. |
 | [NATIVE_RELEASE_V0_1_4.md](NATIVE_RELEASE_V0_1_4.md) | Native release v0.1.4, 2026-12-01. Historical record. |
 | [NATIVE_RELEASE_V0_1_3.md](NATIVE_RELEASE_V0_1_3.md) | Native release v0.1.3, 2026-10-18. Historical record. |
@@ -194,6 +194,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
 | [WEBSITE_DEPLOYMENT_2026_12_03.md](WEBSITE_DEPLOYMENT_2026_12_03.md) | Closed redeploy of 2026-12-03 from `d237593`, using the green-main CI artifact, with a same-day Workers Free readback, a recorded Worker version, and TLS 1.2 now refused. Superseded by the 2026-12-07 record. |
 | [WEBSITE_DEPLOYMENT_2026_12_11.md](WEBSITE_DEPLOYMENT_2026_12_11.md) | Closed redeploy of 2026-12-11 from `cc48829`, using the green-main CI artifact: read-only `/town-square`, five research library articles, and the `llms.txt` "Start here" list. |
+| [WEBSITE_DEPLOYMENT_2026_12_18.md](WEBSITE_DEPLOYMENT_2026_12_18.md) | Closed deployment of the retrieval comparison and appearance fixes from `c097b8f`, with live readback |
 | [WEBSITE_DEPLOYMENT_2026_12_16.md](WEBSITE_DEPLOYMENT_2026_12_16.md) | Closed deployments from `9d3b608` and `acddf6c`, with versioned training notice, local visit guide links and public file checks. Current live record. |
 | [WEBSITE_DEPLOYMENT_2026_12_07.md](WEBSITE_DEPLOYMENT_2026_12_07.md) | Closed redeploy of 2026-12-07 from `6dc4454`, using the green-main CI artifact, with a same-day Workers Free readback and a recorded Worker version. Composite `ed25519+ml-dsa-65` verification went live. Historical record, superseded on 2026-12-11. |
 | [WEBSITE_DEPLOYMENT_2026_11_30.md](WEBSITE_DEPLOYMENT_2026_11_30.md) | Website deployments of 2026-11-30 from `66c175b`. Historical record, superseded on 2026-12-03. |

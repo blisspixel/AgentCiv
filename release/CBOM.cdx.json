@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
   "serialNumber": "urn:uuid:f8882174-7a34-4a52-8648-0a67dfc88bfd",
-  "version": 1,
+  "version": 2,
   "metadata": {
-    "timestamp": "2026-12-05T00:00:00Z",
+    "timestamp": "2026-12-18T04:51:48Z",
     "component": {
       "type": "application",
       "bom-ref": "agentciv",
@@ -17,7 +17,7 @@
       },
       {
         "name": "agentciv:latest-release",
-        "value": "v0.1.5"
+        "value": "v0.1.6"
       }
     ]
   },
@@ -1741,6 +1741,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1780,6 +1784,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1817,6 +1825,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1856,6 +1868,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1896,6 +1912,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1934,6 +1954,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -1973,6 +1997,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2013,6 +2041,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2051,6 +2083,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2089,6 +2125,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2128,6 +2168,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2165,6 +2209,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2317,6 +2365,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2356,6 +2408,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2393,6 +2449,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2431,6 +2491,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2438,7 +2502,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:peer-list-reader-ml-dsa-65",
       "name": "ML-DSA-65",
-      "description": "Behind the reader's pq-seal feature: opt-in for source builds; release build enabled on main, ships with v0.1.6.",
+      "description": "Behind the reader's pq-seal feature: opt-in for source builds; enabled in v0.1.6 release builds.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2470,6 +2534,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2477,7 +2545,7 @@
       "type": "cryptographic-asset",
       "bom-ref": "crypto:peer-list-reader-composite",
       "name": "ML-DSA-65-Ed25519-SHA-512",
-      "description": "The contract's recommended room key, behind the reader's pq-seal feature: opt-in for source builds; release build enabled on main, ships with v0.1.6.",
+      "description": "The contract's recommended room key, behind the reader's pq-seal feature: opt-in for source builds; enabled in v0.1.6 release builds.",
       "cryptoProperties": {
         "assetType": "algorithm",
         "algorithmProperties": {
@@ -2507,6 +2575,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2588,6 +2660,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2628,6 +2704,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
@@ -2666,6 +2746,10 @@
         {
           "name": "agentciv:status",
           "value": "tested"
+        },
+        {
+          "name": "agentciv:status",
+          "value": "released"
         }
       ]
     },
