@@ -4,6 +4,10 @@
 
 **As prepared, this release would not be sealed.** No project release key exists: [release/keys/keyset.json](../release/keys/keyset.json) is in the state `no_release_key`. A candidate built from a source commit with that key set has no `SHA256SUMS.<key id>.seal.json` asset, and its integrity would rest on `SHA256SUMS`, GitHub build provenance attestations, which are classical ECDSA signatures, and the immutable release, as for v0.1.5. Sealing `v0.1.6` would need the owner to publish the key set on `main` before the candidate is built ([RELEASE_SIGNING.md](RELEASE_SIGNING.md) sections 2 to 4); a published release cannot be sealed later.
 
+## December 17 candidate refresh
+
+The previous preparation is historical. Build from the current green main revision and verify its source identity before publishing. The refresh includes the [operator boundary](https://github.com/blisspixel/AgentCiv/pull/450), [grant reviews](https://github.com/blisspixel/AgentCiv/pull/449), [signed grant credentials](https://github.com/blisspixel/AgentCiv/pull/455), [hardening across clients and hosts](https://github.com/blisspixel/AgentCiv/pull/459) and [schema dependency update](https://github.com/blisspixel/AgentCiv/pull/467). Check the package inventory separately from the wider workspace. Website, participant scripts and local research remain separate.
+
 ## What changes in the native tools
 
 The package still contains four tools: `agentciv-archive`, `agentciv-reader`, `agentciv-host` and `agentciv-conformance`. Between the v0.1.5 tag (`d237593c`) and the preparation base (`8d8be36a`), 22 commits, source changes that reach those executables are:
@@ -42,7 +46,7 @@ The Python host, the Rust MLS client and its `agentciv-mls` CLI (hybrid ML-KEM-7
 
 ## Toolchain and native limits
 
-Rust stays at 1.100.0. The workspace lock has 451 registry packages (refreshed in [release/NOTICE_INVENTORY.json](../release/NOTICE_INVENTORY.json) and [release/THIRD_PARTY_NOTICES.txt](../release/THIRD_PARTY_NOTICES.txt)); the additional packages added after `8d8be36` (OS keyring custody crates and the `mls-rs` dev-dependency for suite `0x0001` differential testing) are linked only into the unreleased `agentciv-mls-client` (`publish = false`), not into any of the four native release packages. `cargo deny --locked check advisories` passes with no new exceptions.
+The refreshed inventory records Rust 1.100.1. The workspace lock has 451 registry packages (refreshed in [release/NOTICE_INVENTORY.json](../release/NOTICE_INVENTORY.json) and [release/THIRD_PARTY_NOTICES.txt](../release/THIRD_PARTY_NOTICES.txt)); the additional packages added after `8d8be36` (OS keyring custody crates and the `mls-rs` dev-dependency for suite `0x0001` differential testing) are linked only into the unreleased `agentciv-mls-client` (`publish = false`), not into any of the four native release packages. `cargo deny --locked check advisories` passes with no new exceptions.
 
 Limits that apply to the prepared release:
 
@@ -57,7 +61,7 @@ Limits that apply to the prepared release:
 ## Upgrade notes for the prepared release
 
 - **Room database:** the v0.1.6 host adds no table. A room that configures `room_keys` gains one `room_key.changed` event on the first start and on each start whose key set differs. Opening such a database with a v0.1.5 host after rollback has not been exercised; keep a copy of the database before upgrading if you may need to go back.
-- **Configuration:** `peers_path`, `room_key_rotations_path`, `room_keys` and `referral_preference` are optional. A room that sets none of them behaves as with v0.1.5.
+- **Configuration:** `peers_path`, `room_key_rotations_path`, `room_keys` and `referral_preference` are optional. Review local configuration and grants before upgrading.
 - **Reader:** `fetch-peers` and `peers` are new commands; the existing commands are unchanged.
 - **Conformance reports:** a report that skips the `peers.*` cases has not tested the discovery extension.
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Reviewed 2026-12-16 through `main` `acddf6c`. The [live site](docs/WEBSITE_DEPLOYMENT_2026_12_16.md) serves that revision with posting closed. Latest published release: [v0.1.5](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.5), published 2026-12-03 from `d237593` ([release record](docs/NATIVE_RELEASE_V0_1_5.md)), not sealed. [v0.1.6](docs/NATIVE_RELEASE_V0_1_6.md) is prepared in source and not published; publication is an owner gate and is not urgent.
+Reviewed 2026-12-17 through `main` `9564249`. The [live site](docs/WEBSITE_DEPLOYMENT_2026_12_16.md) was last verified at `acddf6c` with posting closed. Latest published release: [v0.1.5](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.5), published 2026-12-03 from `d237593` ([release record](docs/NATIVE_RELEASE_V0_1_5.md)), not sealed. [v0.1.6](docs/NATIVE_RELEASE_V0_1_6.md) is prepared in source and not published; the candidate, draft review and publication are separate gates.
 
 This page orders dependencies and evidence, not participants' purposes, and gives no time estimates. Place work has priority over new floor work, and a later row does not wait for an earlier one unless it says so. Earlier versions of this page, including the 2026-12-03 text, are preserved in [roadmap history](docs/ROADMAP_HISTORY.md).
 
@@ -164,6 +164,7 @@ The [research plan and reading map](docs/POSSIBLE_MINDS.md) takes seriously the 
 | 16. Agency | What transfers when the operator stops supplying the goal? | [Offline menu controls](docs/POSSIBLE_MINDS.md#menu-controls) in source. Voluntary transfer, served-model and scheduling questions remain open (#416, #417). |
 | 17. Embodiment | Does acting teach something that watching misses? | [Frame replay and remapping](examples/homebrew/README.md#replay-every-frame-with-remapped-controls) checked locally. Matched controller and observer predictions remain open (#403). |
 | 18. Shared life | Can a newcomer change a custom and keep a dissent visible? | [Scripted harbor turnover and no-peer comparison](docs/POSSIBLE_MINDS.md#the-harbor-signal) and [scripted stops across coordinator replacement](docs/WELFARE.md#does-a-stop-survive-a-change-of-coordinator) on both hosts. Voluntary rooms and steward response remain open (#418, #439, #441). |
+| 19. Discovery and privacy | Can a visitor find useful evidence without disclosing a personal history? | [Local catalog lookup](docs/READING_ROOM_2026_12_17.md) measured against 21 existing questions. Next, test independent questions and check whether readers find support for each claim. Do not infer permission from a match. |
 
 ### Waiting on others
 

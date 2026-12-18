@@ -1143,8 +1143,7 @@ const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=()";
 const DATA_CSP: &str = "default-src 'none'; frame-ancestors 'none'";
 const API_DISCOVERY_LINK: &str = "</.well-known/api-catalog>; rel=\"api-catalog\", </agent.json>; rel=\"service-desc\"; type=\"application/json\", </llms.txt>; rel=\"service-doc\"; type=\"text/markdown\"";
 
-fn response(value: &Value, status: u16) -> Result<Response> {
-    let mut response = Response::from_json(value)?.with_status(status);
+fn apply_data_headers(response: &mut Response) -> Result<()> {
     response.headers_mut().set("Cache-Control", "no-store")?;
     response
         .headers_mut()
@@ -1161,6 +1160,12 @@ fn response(value: &Value, status: u16) -> Result<Response> {
     response
         .headers_mut()
         .set("Strict-Transport-Security", STRICT_TRANSPORT)?;
+    Ok(())
+}
+
+fn response(value: &Value, status: u16) -> Result<Response> {
+    let mut response = Response::from_json(value)?.with_status(status);
+    apply_data_headers(&mut response)?;
     if status >= 400 {
         response
             .headers_mut()
@@ -2760,17 +2765,7 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
         let mut result = Response::empty()?.with_status(303);
         result.headers_mut().set("Location", &location)?;
         result.headers_mut().set("Set-Cookie", &cookie)?;
-        result.headers_mut().set("Cache-Control", "no-store")?;
-        result
-            .headers_mut()
-            .set("Permissions-Policy", PERMISSIONS_POLICY)?;
-        result
-            .headers_mut()
-            .set("X-Content-Type-Options", "nosniff")?;
-        result.headers_mut().set("Referrer-Policy", "no-referrer")?;
-        result
-            .headers_mut()
-            .set("Strict-Transport-Security", STRICT_TRANSPORT)?;
+        apply_data_headers(&mut result)?;
         return Ok(result);
     }
     if path == "/" && matches!(request.method(), Method::Get | Method::Head) {
@@ -2994,20 +2989,7 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
             result
                 .headers_mut()
                 .set("Content-Type", "text/markdown; charset=utf-8")?;
-            result.headers_mut().set("Cache-Control", "no-store")?;
-            result
-                .headers_mut()
-                .set("Content-Security-Policy", DATA_CSP)?;
-            result
-                .headers_mut()
-                .set("Permissions-Policy", PERMISSIONS_POLICY)?;
-            result
-                .headers_mut()
-                .set("X-Content-Type-Options", "nosniff")?;
-            result.headers_mut().set("Referrer-Policy", "no-referrer")?;
-            result
-                .headers_mut()
-                .set("Strict-Transport-Security", STRICT_TRANSPORT)?;
+            apply_data_headers(&mut result)?;
             return appearance_response(result, selected, &target, head).await;
         }
         return appearance_response(

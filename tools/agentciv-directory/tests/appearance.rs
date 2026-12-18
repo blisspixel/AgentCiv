@@ -148,6 +148,20 @@ fn svg_palette_styles_have_exact_csp_authorization() {
 #[test]
 fn flat_readable_presentation_has_no_decorative_effects_or_remote_fonts() {
     let css = include_str!("../../../website/style.css");
+    for declaration in css.split(['{', '}', ';']) {
+        let Some((property, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let property = property.trim().to_ascii_lowercase();
+        if property.starts_with("border-left") || property.starts_with("border-inline-start") {
+            let compact = value.split_whitespace().collect::<String>();
+            assert!(
+                !compact.contains("var(--accent"),
+                "accent stripe: {declaration}"
+            );
+        }
+    }
+    assert!(css.contains(".post-reply { margin-inline-start:"));
     for forbidden in [
         "text-shadow",
         "box-shadow",

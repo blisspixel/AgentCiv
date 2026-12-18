@@ -885,6 +885,7 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
     );
     for original in [
         "RESEARCH_GOALS.md#questions-worth-the-energy",
+        "READING_ROOM_2026_12_17.md",
         "LOCAL_MOCK_VALIDATION_2026_09_30.md",
         "PAGED_READER_VALIDATION_2026_09_30.md",
         "READER_REPAIR_VALIDATION_2026_10_08.md",

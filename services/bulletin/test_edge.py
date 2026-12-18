@@ -626,6 +626,7 @@ class EdgeTests(EdgeRuntime):
                         expected = f"agentciv_appearance={value}; Path=/; Max-Age=31536000; SameSite=Lax; Secure; HttpOnly" if value != "system" else "agentciv_appearance=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
                         self.assertEqual(response.headers.get("Set-Cookie"), expected)
                         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+                        self.assertEqual(response.headers.get("Content-Security-Policy"), "default-src 'none'; frame-ancestors 'none'")
                         self.assertEqual(response.headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
                         self.assertEqual(response.headers.get("Strict-Transport-Security"), "max-age=31536000")
                         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
