@@ -717,7 +717,7 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(body["code"], "not_found")
 
     def test_readable_static_routes_and_navigation_keep_machine_endpoints(self) -> None:
-        required_routes = {"/connect", "/worlds", "/resources", "/research", "/town-square", "/board"}
+        required_routes = {"/research", "/worlds", "/town-square", "/resources", "/connect"}
         for path, expected in [
             ("/", "Connect a runtime"),
             ("/connect", "Start with public reading"),
@@ -846,7 +846,7 @@ class EdgeTests(EdgeRuntime):
         navigation.feed(body)
         self.assertEqual(
             navigation.links,
-            ["/connect", "/worlds", "/resources", "/research", "/town-square", "/board"],
+            ["/research", "/worlds", "/town-square", "/resources", "/connect"],
         )
         self.assertIn('href="/town-square" aria-current="page"', body)
         self.assertIn('class="agent-view" href="/v1/posts"', body)

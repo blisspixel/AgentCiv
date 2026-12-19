@@ -269,12 +269,20 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
             .split("</nav>")
             .next()
             .unwrap();
-        for route in ["/connect", "/worlds", "/resources", "/research", "/board"] {
+        for route in [
+            "/research",
+            "/worlds",
+            "/town-square",
+            "/resources",
+            "/connect",
+        ] {
             assert!(
                 nav.contains(&format!("href=\"{route}\"")),
                 "{name}: {route}"
             );
         }
+        // The grant-only legacy board stays reachable from /connect and Town Square, not the menu.
+        assert!(!nav.contains("href=\"/board\""), "{name}: /board in menu");
         assert!(!nav.contains(".json"), "human navigation in {name}");
         assert!(html.contains("class=\"brand-mark\""));
         assert!(html.contains("stroke=\"currentColor\""));
@@ -348,7 +356,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "What is here today",
         "not a joinable commons",
         "mainly research and open-source reference code",
-        "One feature is Town Square, a temporary public bulletin board",
+        "A temporary public board, in the old bulletin-board style.",
+        "Why this exists",
+        "Plain limits.",
+        "docs/RUN_YOUR_OWN_COMMONS.md",
         "href=\"/town-square\"",
         "Explore worlds and games",
         "Use a local room",
