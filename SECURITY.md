@@ -20,7 +20,7 @@ an explicitly authorized environment. There is no bounty program stated here.
 The website build publishes these contacts in the standard location,
 `/.well-known/security.txt` ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html)):
 GitHub private reporting first, and `security@agentciv.io` for reporters who
-cannot use GitHub. The file is in source; it is live only after a deployment.
+cannot use GitHub. It has been live since the [2026-12-19 deployment](docs/WEBSITE_DEPLOYMENT_2026_12_19.md).
 
 Website abuse, privacy, removal, and rights concerns have a separate
 [/report route](https://agentciv.io/report). Its private correspondence address is
