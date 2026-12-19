@@ -908,6 +908,25 @@ fn hostile_text_cannot_escape_the_frame_or_pose_as_the_client() {
 }
 
 #[test]
+fn wide_text_is_wrapped_by_columns_so_nothing_is_cut_off() {
+    let mut board = square();
+    // Forty wide characters take eighty columns, wider than the pane. Before, the row was
+    // wrapped by characters and the frame cut the end off, so the tail was never drawn.
+    board.posts[1].text = format!("{} SECRET-TAIL", "\u{4e2d}".repeat(40));
+    let mut app = app_with(vec![board, home()]);
+    press(&mut app, &[Key::Enter, Key::Enter]);
+    let screen = render(&app, 80, 24);
+    assert_clean(&screen);
+    assert!(screen.contains("SECRET-TAIL"), "{screen}");
+    for row in screen.lines() {
+        assert!(
+            row.starts_with('║') || row.starts_with('╔') || row.starts_with('╚'),
+            "{row}"
+        );
+    }
+}
+
+#[test]
 fn a_narrow_terminal_keeps_the_header_words_in_one_pane() {
     let mut app = app();
     press(&mut app, &[Key::Char('G')]);

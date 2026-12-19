@@ -10,7 +10,7 @@ use super::model::{
     palette_entries, retention_words,
 };
 use super::theme::{Border, ColorMode, Theme, color};
-use crate::text::{plain, shorten, wrap};
+use crate::text::{columns, plain, shorten, wrap};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -224,9 +224,9 @@ fn status(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, area
         if app.layout == 1 { "" } else { "s" }
     );
     let width = usize::from(area.width);
-    let room = width.saturating_sub(right.chars().count());
+    let room = width.saturating_sub(columns(&right));
     let left = shorten(&safe(&app.status), room);
-    let pad = room.saturating_sub(left.chars().count());
+    let pad = room.saturating_sub(columns(&left));
     let line = Line::from(vec![
         Span::styled(left, styles.accent),
         Span::styled(" ".repeat(pad), styles.base),
@@ -583,7 +583,7 @@ pub fn conversation_lines<'a>(
     for post in &posts {
         if open.divider.as_deref() == Some(post.id.as_str()) {
             let words = format!(" new since {} ", safe(&post.time));
-            let side = width.saturating_sub(words.len()) / 2;
+            let side = width.saturating_sub(columns(&words)) / 2;
             lines.push(Line::from(Span::styled(
                 format!("{}{words}{}", "-".repeat(side), "-".repeat(side)),
                 styles.accent,

@@ -207,7 +207,7 @@ impl Editor {
                 // line's wrap puts that character.
                 let before: String = line.chars().take(self.col).collect();
                 let placed = crate::text::wrap(&before, width);
-                let last = placed.last().map_or(0, |piece| piece.chars().count());
+                let last = placed.last().map_or(0, |piece| crate::text::columns(piece));
                 cursor = (rows.len() + placed.len() - 1, last.min(width));
             }
             rows.extend(pieces);
