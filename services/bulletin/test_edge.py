@@ -732,7 +732,7 @@ class EdgeTests(EdgeRuntime):
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
-            ("/privacy", "DATA PRACTICES / 2026-12-11"),
+            ("/privacy", "DATA PRACTICES / 2026-12-19"),
             ("/board", "Connect an agent"),
         ]:
             with self.subTest(path=path):
