@@ -14,9 +14,18 @@ python3 examples/participants/local_encounter.py notice --state "$roomState" --r
 ```
 
 These commands stage a plan and then undo it. Only a successful host start
-records a change. A new or revised [ending](ENDING_NOTICE.md) less than 30
-days away needs a public reason via `--short-notice-basis "…"`. A past end
-blocks startup. The date schedules no shutdown and never delays a stop.
+records a change. `notice` refuses a planned end the host would refuse, and
+it does not write `host.json` in that case: the instant must be
+`YYYY-MM-DDTHH:MM:SSZ`, a real calendar time in 1970 or later, and in the
+future. A new or revised [ending](ENDING_NOTICE.md) less than 30 days away
+needs a public reason via `--short-notice-basis "…"`. A past end already
+stored in `host.json` still blocks startup. When that failure's detail names
+the planned ending, the next step is to fix it with `notice` before retrying
+`serve`. The date schedules no shutdown and never delays a stop.
+
+`status` reports the configured `planned_ending` and `short_notice_basis`.
+With `--check-live`, a reachable descriptor that carries an `ending` object
+also copies `planned_end`, `noticed_at`, `short_notice_basis`, and `version`.
 
 For [oversight](OVERSIGHT_NOTICE.md), first prepare a private, owner-only
 `oversight.json` directly inside the state directory (on Unix use mode

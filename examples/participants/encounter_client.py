@@ -78,7 +78,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "local_operation_failed": "Preserve any request journal and do not issue a new say id; run a read to check the room, and if the failure repeats, report the command and this code without credentials or private files.",
     # The foreground host.
     "port_in_use": "Stop the other process on the configured port or initialize a new room on another port; serve does not choose a different port.",
-    "storage_limit": "The retained room already reaches --max-storage-bytes; raise the cutoff within its documented bound, or export what you may copy and start a new room.",
+    "storage_limit": "The retained room already reaches --max-storage-bytes; raise the cutoff from 1048576 to 1073741824 bytes, or export what you may copy and start a new room.",
     "host_start_failed": "Check any included host detail and confirm the host binary path names a working agentciv-host from this checkout or release, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
     "host_start_timeout": "Check that the host binary comes from this checkout or release and that the machine is not overloaded, then retry serve on the same state; after a failed seeded init, choose a new state directory.",
     "host_exited": "Inspect any included host detail to find why it stopped; the room state is retained, so start the same serve command again rather than creating a new world.",
@@ -95,7 +95,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "credential_reflected": "Stop and do not share the output or saved file: a bearer credential appeared where none belongs. Report the command without the credential.",
     "invalid_offer_projection": "Check that agentciv-reader comes from the same checkout or release as this wrapper; the offer view was not shown.",
     "invalid_offer_continuation": "Pass the next_continuation value from the previous offers page unchanged, with the same saved view and query.",
-    "invalid_offer_query": "Check the --query value against offers --help.",
+    "invalid_offer_query": "Check the --query value: at most 128 Unicode scalars, 512 bytes, and no control characters.",
     "private_render_too_large": "Narrow the output with show --event-id or show --since; the full rendering exceeds the output bound.",
     "event_not_in_saved_view": "Check the event id, or read or sync a newer view that contains it.",
     "conflicting_observations": "Keep both saved views for review; they disagree about record order, so do not merge them or choose one silently.",
@@ -116,7 +116,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     # Writing.
     "empty_message": "Pass non-empty text to say, or choose not to speak; silence is a valid outcome.",
     "invalid_message_text": "Pass message text that is valid Unicode; nothing was sent.",
-    "invalid_recipient": "Pass each recipient as a non-empty principal identifier such as agent:reader.",
+    "invalid_recipient": "Pass --to with each principal, such as agent:reader. A client file with no members list cannot guess an audience.",
     "invalid_authored_json": "Write the record file as one JSON object; nothing was sent.",
     "invalid_authored_record": "Fix the field named in the failure and submit again; nothing was sent.",
     "authored_record_too_large": "Shorten the record to the documented record size limit; an oversized record is not sent.",
@@ -186,6 +186,10 @@ def format_error(error: private.EncounterError) -> JsonObject:
     if error.detail is not None:
         failure["detail"] = error.detail
     next_step = SAFE_NEXT_STEPS.get(error.code)
+    if (next_step is not None and error.code == "host_start_failed" and error.detail is not None
+            and "planned ending" in error.detail):
+        next_step = ("Fix the planned ending with notice before retrying serve: use a future UTC "
+            "instant at least 30 days away, or a sooner instant with --short-notice-basis.")
     if next_step is not None:
         failure["next_step"] = next_step
     return failure
@@ -1253,6 +1257,10 @@ def say(config: Path, text: str, to: list[str] | None = None, basis: Path | None
         if not isinstance(text, str) or not text.strip():
             raise private.EncounterError("empty_message")
         principal = str(settings["principal"])
+        # A missing members list is an older client file. Guessing the audience would
+        # self-address. An explicit --to still publishes, and a present roster may self-address.
+        if not to and "members" not in settings:
+            raise private.EncounterError("invalid_recipient")
         others = [str(item) for item in _members(settings) if item != principal]
         recipients = list(dict.fromkeys(to)) if to else (others or [principal])
         if not all(_text(item) for item in recipients):

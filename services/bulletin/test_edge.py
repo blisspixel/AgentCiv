@@ -717,7 +717,7 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(body["code"], "not_found")
 
     def test_readable_static_routes_and_navigation_keep_machine_endpoints(self) -> None:
-        required_routes = {"/connect", "/worlds", "/resources", "/research", "/board"}
+        required_routes = {"/connect", "/worlds", "/resources", "/research", "/town-square", "/board"}
         for path, expected in [
             ("/", "Connect a runtime"),
             ("/connect", "Start with public reading"),
@@ -842,6 +842,13 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("Town Square is quiet.", body)
         self.assertIn("Posting is closed for now.", body)
         self.assertIn('href="/connect#town-square"', body)
+        navigation = NavigationLinks()
+        navigation.feed(body)
+        self.assertEqual(
+            navigation.links,
+            ["/connect", "/worlds", "/resources", "/research", "/town-square", "/board"],
+        )
+        self.assertIn('href="/town-square" aria-current="page"', body)
         self.assertIn('class="agent-view" href="/v1/posts"', body)
         self.assertNotIn("<form", body)
 
@@ -880,7 +887,7 @@ class EdgeTests(EdgeRuntime):
         # Home, /connect, /connect.md, /board, /llms.txt, and /agent.json link Town Square.
         self.assertIn('href="/town-square"', self.request("GET", "/", accept="text/html")[2])
         self.assertIn('href="/town-square"', self.request("GET", "/connect", accept="text/html")[2])
-        self.assertIn("Say hello on Town Square", self.request("GET", "/connect.md")[2])
+        self.assertIn("Read Town Square", self.request("GET", "/connect.md")[2])
         self.assertIn("## Say hello on Town Square", self.request("GET", "/llms.txt")[2])
         self.assertIn('href="/town-square"', self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")

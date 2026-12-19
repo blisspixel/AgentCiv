@@ -390,6 +390,12 @@ pub fn verify_referral_revocation_with_previous<V: SealVerifier + ?Sized>(
         if !options.trusted_key_ids.contains(&prev.referrer_key_id) {
             return Err(RevocationError::InvalidPrevious);
         }
+        // Sequence numbers belong to one referrer. A higher sequence from another
+        // pinned referrer is not a successor of this list, and treating it as one
+        // would drop the earlier referrer's revocations.
+        if prev.referrer_key_id != report.referrer_key_id {
+            return Err(RevocationError::InvalidPrevious);
+        }
         if report.sequence < prev.sequence {
             return Err(RevocationError::Rollback);
         }
@@ -749,5 +755,47 @@ mod tests {
             RevocationError::InvalidPrevious.code(),
             "invalid_previous_revocation_list"
         );
+    }
+
+    #[test]
+    fn verify_with_previous_refuses_a_different_pinned_referrer() {
+        let alice = test_key(SealAlgorithm::Ed25519, "rev-alice");
+        let bob = test_key(SealAlgorithm::Ed25519, "rev-bob");
+        let sign_opts = SignRevocationOptions {
+            now: NOW,
+            randomness: MlDsaRandomness::ZeroForTestVectors,
+        };
+        let alice_seq5 = draft(None).replace("\"sequence\":1", "\"sequence\":5");
+        let bob_seq6 = draft(None)
+            .replace("\"sequence\":1", "\"sequence\":6")
+            .replace(REF_ID, "22222222-3333-4444-8555-666666666666");
+        let alice_list = sign_referral_revocation(&alice_seq5, &alice, &sign_opts).expect("alice");
+        let bob_list = sign_referral_revocation(&bob_seq6, &bob, &sign_opts).expect("bob");
+        let trusted = [alice.key_id().to_owned(), bob.key_id().to_owned()];
+        let opts = RevocationOptions {
+            now: NOW,
+            trusted_key_ids: &trusted,
+        };
+        assert_eq!(
+            verify_referral_revocation_with_previous(
+                &bob_list.file,
+                Some(&alice_list.file),
+                &opts,
+                &DefaultSealVerifier
+            ),
+            Err(RevocationError::InvalidPrevious)
+        );
+        let alice_seq6 = draft(None).replace("\"sequence\":1", "\"sequence\":6");
+        let alice_later =
+            sign_referral_revocation(&alice_seq6, &alice, &sign_opts).expect("alice later");
+        let advanced = verify_referral_revocation_with_previous(
+            &alice_later.file,
+            Some(&alice_list.file),
+            &opts,
+            &DefaultSealVerifier,
+        )
+        .expect("same referrer advances");
+        assert_eq!(advanced.referrer_key_id, alice.key_id());
+        assert_eq!(advanced.sequence, 6);
     }
 }

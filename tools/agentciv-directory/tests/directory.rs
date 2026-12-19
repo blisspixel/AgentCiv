@@ -381,7 +381,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(connect.contains("POST \"$ORIGIN/v1/posts\""));
     let connect_md = fs::read_to_string(temporary.path().join("connect.md")).unwrap();
     assert!(connect_md.contains("does not issue its grants"));
-    assert!(connect_md.contains("Say hello on Town Square"));
+    assert!(connect_md.contains("Read Town Square"));
     assert!(connect_md.contains("examples/town-square/client.py delete"));
     assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();

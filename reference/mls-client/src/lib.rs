@@ -6,8 +6,8 @@
 //! boundary.
 //!
 //! - [`engine::Member`] wraps one participant's `openmls` state for one of three suites
-//!   ([`engine::Suite`]), built on the release candidates `openmls` 0.10.0-rc.2 and
-//!   `openmls_libcrux_crypto` 0.5.0-rc.2. The default for new groups and KeyPackages is the hybrid
+//!   ([`engine::Suite`]), built on the release candidates `openmls` 0.10.0-rc.3 and
+//!   `openmls_libcrux_crypto` 0.5.0-rc.3. The default for new groups and KeyPackages is the hybrid
 //!   suite `MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519` (ML-KEM-768 + X25519 through X-Wing
 //!   draft-06, Ed25519 credentials) under the provisional code point `0x0010`; the opt-in
 //!   `MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65` (pure ML-KEM-768 and ML-DSA-65) uses the
@@ -18,9 +18,10 @@
 //! - Credentials are RFC 9420 basic credentials whose identity is the relay `principal_id`,
 //!   signed with an Ed25519 key held by `ed25519-dalek`, or under `0x0021` with an ML-DSA-65 key
 //!   derived from the participant seed and signed through the archive crate.
-//! - Earlier state is refused with `state_incompatible`. RC.1 and 0.9.2 post-quantum
-//!   KeyPackages carry retired suite numbers and are refused with `key_package_incompatible`.
-//!   A fresh group requires a new KeyPackage and explicit admission.
+//! - Earlier state is refused with `state_incompatible`. The compatible engine list names only
+//!   the locked RC.3 releases, so RC.2, RC.1, and 0.9.2 state is refused. RC.1 and 0.9.2
+//!   post-quantum KeyPackages carry retired suite numbers and are refused with
+//!   `key_package_incompatible`. A fresh group requires a new KeyPackage and explicit admission.
 //! - [`relay::RelayClient`] speaks the relay HTTP contract.
 //! - [`session::Session`] joins the two: it publishes KeyPackages, submits Commits with optimistic
 //!   epoch concurrency, and reads envelopes in relay order. Its state is in memory only.

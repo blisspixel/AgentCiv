@@ -384,6 +384,14 @@ class SayRosterWarningTests(unittest.TestCase):
             self.assertEqual(stderr_buf.getvalue(), "")
             self.assertNotIn("warnings", result)
 
+    def test_say_without_roster_requires_to_before_publish(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config_path, _ = _make_config(Path(temporary).resolve(), members=None)
+            with patch.object(client, "_publish") as publish, self.assertRaises(private.EncounterError) as caught:
+                client.say(config_path, "hello")
+            self.assertEqual(caught.exception.code, "invalid_recipient")
+            publish.assert_not_called()
+
     def test_say_never_echoes_bearer_token_in_roster_warning(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             config_path, settings = _make_config(Path(temporary).resolve(), members=[WRITER, READER])
@@ -394,6 +402,99 @@ class SayRosterWarningTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "invalid_authored_record")
             self.assertEqual(caught.exception.field, "credential")
             self.assertNotIn(token, stderr_buf.getvalue())
+
+
+class NoticeAndStatusTests(unittest.TestCase):
+    def test_notice_rejects_past_impossible_and_short_endings_without_writing(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary).resolve() / "room"
+            operator.initialize(state, WORLD, [WRITER], [READER], 8791)
+            config = state / "host.json"
+            initial = config.read_bytes()
+            past = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            soon = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            refused = (
+                (past, None),
+                ("2027-02-30T00:00:00Z", None),
+                ("2027-06-01T25:00:00Z", None),
+                (soon, None),
+                ("2027-02-30T00:00:00Z", "calendar"),
+            )
+            for planned_end, basis in refused:
+                with self.subTest(planned_end=planned_end, basis=basis):
+                    with self.assertRaises(private.EncounterError) as caught:
+                        operator.notice(state, planned_end=planned_end, short_notice_basis=basis)
+                    self.assertEqual(caught.exception.code, "configuration_invalid")
+                    self.assertEqual(config.read_bytes(), initial)
+            far = (datetime.now(UTC) + timedelta(days=31)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            recorded = operator.notice(state, planned_end=far)
+            self.assertEqual(recorded["outcome"], "notice_configured")
+            stored = json.loads(config.read_bytes())
+            ending = stored["planned_ending"]
+            assert isinstance(ending, dict)
+            self.assertEqual(ending["planned_end"], far)
+            self.assertIsNone(ending["short_notice_basis"])
+            operator.notice(state, planned_end=soon, short_notice_basis="Venue closes.")
+            stored = json.loads(config.read_bytes())
+            ending = stored["planned_ending"]
+            assert isinstance(ending, dict)
+            self.assertEqual(ending["planned_end"], soon)
+            self.assertEqual(ending["short_notice_basis"], "Venue closes.")
+
+    def test_status_reports_basis_and_copies_live_ending_fields(self) -> None:
+        from datetime import UTC, datetime, timedelta
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary).resolve() / "room"
+            operator.initialize(state, WORLD, [WRITER], [READER], 8792)
+            soon = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            operator.notice(state, planned_end=soon, short_notice_basis="Venue closes.")
+            offline = operator.status(state)
+            notices = offline["notices_configured"]
+            assert isinstance(notices, dict)
+            self.assertEqual(notices["planned_ending"], soon)
+            self.assertEqual(notices["short_notice_basis"], "Venue closes.")
+            descriptor = {
+                "id": WORLD,
+                "capabilities": ["world.ending"],
+                "ending": {
+                    "planned_end": soon,
+                    "noticed_at": "2026-12-16T00:00:00Z",
+                    "short_notice_basis": "Venue closes.",
+                    "version": 1,
+                    "extra": {"ignored": True},
+                },
+                "endpoints": {},
+            }
+            raw = json.dumps(descriptor).encode("utf-8")
+            with patch.object(operator, "_http_raw", return_value=(200, {}, raw)):
+                report = operator.status(state, check_live=True)
+            live = report["live"]
+            assert isinstance(live, dict)
+            self.assertEqual(live["ending"], {
+                "planned_end": soon,
+                "noticed_at": "2026-12-16T00:00:00Z",
+                "short_notice_basis": "Venue closes.",
+                "version": 1,
+            })
+            malformed = dict(descriptor)
+            malformed["ending"] = {"planned_end": soon, "version": True}
+            raw = json.dumps(malformed).encode("utf-8")
+            with patch.object(operator, "_http_raw", return_value=(200, {}, raw)):
+                report = operator.status(state, check_live=True)
+            live = report["live"]
+            assert isinstance(live, dict)
+            self.assertNotIn("ending", live)
+
+    def test_host_start_failed_names_notice_when_the_detail_is_a_planned_ending(self) -> None:
+        ordinary = client.format_error(private.EncounterError("host_start_failed"))
+        self.assertEqual(ordinary["next_step"], client.SAFE_NEXT_STEPS["host_start_failed"])
+        refused = client.format_error(private.EncounterError(
+            "host_start_failed", detail="planned ending is not in the future"))
+        step = refused["next_step"]
+        assert isinstance(step, str)
+        self.assertIn("notice", step)
+        self.assertNotEqual(step, client.SAFE_NEXT_STEPS["host_start_failed"])
 
 
 if __name__ == "__main__":
