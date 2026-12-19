@@ -326,7 +326,7 @@ What they do not show. The issue's figure of 2,995 cases (to see a violation wit
 
 ## Deferred
 
-- **Signatures on grants, paths, events, and reviews.** Needs a preimage domain and a decision about which keys may sign. Until then the records authenticate nothing.
+- **Signatures on paths, events, and reviews.** Grants now have the signed draft format above, verified offline. Paths, grant events, and reviews still need a preimage domain and a decision about which keys may sign. Until then those records, and the unsigned `/0.1-example` grants, authenticate nothing.
 - **Any host enforcement of grant paths or narrowing credentials.** Both loopback hosts can now publish an admissible scope-specific autonomy case (`world.autonomy_case`, granting nothing itself) and store `grant_event` and `grant_review` records (`collaboration.grant_events`) as passive bookkeeping without gating stops or automatically restoring scope; neither host reads a grant credential, keeps a reservation ledger, or enforces grant scopes from these records. Both loopback hosts still authorize from their own configured credentials, exactly as before.
 - **Every study.** The four issues propose preregistrable studies (disclosure under volume criteria, graded against ungraded labels and a disclosed lottery, minimal-scope sub-delegation, procedural arbitrage by model-operators). None has been run, scheduled, or frozen. Each needs owner authorization and model runs, and the disclosure and stop policy tracked in [#140](https://github.com/blisspixel/AgentCiv/issues/140) applies.
 - **A publication record in shared history**, so that "published before evaluation" is checkable by someone other than the grantor.
