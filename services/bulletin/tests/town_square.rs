@@ -4773,8 +4773,10 @@ fn registration_and_report_proof_of_work_is_kept_apart_from_the_post_tiers() {
         }),
         DIFFICULTY_REGISTER_BITS + 2
     );
-    assert!(DIFFICULTY_REGISTER_BITS > DIFFICULTY_BASELINE_BITS);
-    assert!(DIFFICULTY_REPORT_BITS > DIFFICULTY_BASELINE_BITS);
+    const {
+        assert!(DIFFICULTY_REGISTER_BITS > DIFFICULTY_BASELINE_BITS);
+        assert!(DIFFICULTY_REPORT_BITS > DIFFICULTY_BASELINE_BITS);
+    }
 
     let db = setup_store();
     let store = TownSquareStore::new(&db);
