@@ -36,3 +36,6 @@ conformance/fixtures/valid/archive-bundle.json text eol=lf
 
 # Frozen openmls 0.9.2 client state and KeyPackage fixtures; tests check their SHA-256.
 reference/mls-client/tests/fixtures/** -text
+
+# Board screen snapshots are compared as LF text on every host.
+tools/agentciv-board/tests/snapshots/*.txt text eol=lf

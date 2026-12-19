@@ -12,6 +12,10 @@
 //! view and never change who can read a post. Text from a post is shown as plain text,
 //! is never run, and no link in it is fetched or opened. Unread state is local: reading,
 //! leaving and restarting post nothing and tell no participant.
+//!
+//! [`screen`] is the optional full-screen face over the same core: a pure update function,
+//! a ratatui drawing, one input thread and one board thread that polls only while the
+//! screen is open. Posting from it goes through the same preview and typed confirmation.
 
 pub mod backend;
 pub mod cli;
@@ -23,6 +27,7 @@ pub mod keys;
 pub mod post;
 pub mod profiles;
 pub mod render;
+pub mod screen;
 pub mod session;
 pub mod state;
 pub mod text;

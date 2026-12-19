@@ -21,7 +21,7 @@ pub struct Draft {
 }
 
 /// What the visitor typed, before validation.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DraftInput {
     pub text: String,
     pub to: Vec<String>,

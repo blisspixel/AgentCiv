@@ -118,8 +118,8 @@ pub fn path_for(directory: &Path) -> PathBuf {
     directory.join(PROFILES_FILE)
 }
 
-/// Parse a profiles file and pick one board. `directory` resolves a relative client file.
-pub fn parse_board(input: &str, directory: &Path, name: &str) -> Result<BoardProfile> {
+/// Parse and check a whole profiles file. Every entry is checked, not only the one asked for.
+fn parse_file(input: &str) -> Result<ProfilesFile> {
     if input.len() > MAX_PROFILES_BYTES {
         return Err(invalid("it is too large"));
     }
@@ -170,6 +170,36 @@ pub fn parse_board(input: &str, directory: &Path, name: &str) -> Result<BoardPro
             _ => return Err(invalid("a board has a kind this client does not know")),
         }
     }
+    Ok(file)
+}
+
+fn profile_of(name: &str, entry: &Entry, directory: &Path) -> BoardProfile {
+    let target = if entry.kind == KIND_TOWN_SQUARE {
+        Target::Square(
+            entry
+                .origin
+                .as_deref()
+                .and_then(loopback_origin)
+                .unwrap_or_else(|| SQUARE_ORIGIN.to_owned()),
+        )
+    } else {
+        let given = PathBuf::from(entry.client_file.as_deref().unwrap_or_default());
+        Target::ClientFile(if given.is_absolute() {
+            given
+        } else {
+            directory.join(given)
+        })
+    };
+    BoardProfile {
+        name: name.to_owned(),
+        kind: entry.kind.clone(),
+        target,
+    }
+}
+
+/// Parse a profiles file and pick one board. `directory` resolves a relative client file.
+pub fn parse_board(input: &str, directory: &Path, name: &str) -> Result<BoardProfile> {
+    let file = parse_file(input)?;
     if !valid_name(name) {
         return Err(refuse(
             "board_not_found",
@@ -188,31 +218,25 @@ pub fn parse_board(input: &str, directory: &Path, name: &str) -> Result<BoardPro
             ),
         )
     })?;
-    let target = if entry.kind == KIND_TOWN_SQUARE {
-        Target::Square(
-            entry
-                .origin
-                .as_deref()
-                .and_then(loopback_origin)
-                .unwrap_or_else(|| SQUARE_ORIGIN.to_owned()),
-        )
-    } else {
-        let given = PathBuf::from(entry.client_file.as_deref().unwrap_or_default());
-        Target::ClientFile(if given.is_absolute() {
-            given
-        } else {
-            directory.join(given)
-        })
-    };
-    Ok(BoardProfile {
-        name: name.to_owned(),
-        kind: entry.kind.clone(),
-        target,
-    })
+    Ok(profile_of(name, entry, directory))
 }
 
-/// Read `boards.json` from the state directory and pick one board by name.
-pub fn load_board(directory: &Path, name: &str) -> Result<BoardProfile> {
+/// Every board in a profiles file, in name order, then the built-in square when the file
+/// names no board `square`.
+pub fn parse_all(input: &str, directory: &Path) -> Result<Vec<BoardProfile>> {
+    let file = parse_file(input)?;
+    let mut boards: Vec<BoardProfile> = file
+        .boards
+        .iter()
+        .map(|(name, entry)| profile_of(name, entry, directory))
+        .collect();
+    if !file.boards.contains_key(SQUARE_NAME) {
+        boards.push(BoardProfile::built_in_square());
+    }
+    Ok(boards)
+}
+
+fn read_profiles(directory: &Path) -> Result<Option<String>> {
     let unreadable = || {
         refuse(
             "profiles_unavailable",
@@ -222,20 +246,41 @@ pub fn load_board(directory: &Path, name: &str) -> Result<BoardProfile> {
             ),
         )
     };
+    let opened = match std::fs::File::open(path_for(directory)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        other => other,
+    };
     let mut bytes = Vec::new();
-    let opened = std::fs::File::open(path_for(directory));
-    if name == SQUARE_NAME
-        && matches!(&opened, Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-    {
-        return Ok(BoardProfile::built_in_square());
-    }
     opened
         .map_err(|_| unreadable())?
         .take((MAX_PROFILES_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| unreadable())?;
-    let input = String::from_utf8(bytes).map_err(|_| unreadable())?;
-    parse_board(&input, directory, name)
+    String::from_utf8(bytes).map(Some).map_err(|_| unreadable())
+}
+
+/// Every board the visitor uses: the boards in `boards.json`, then the built-in square.
+/// Without a profiles file this is the built-in square alone.
+pub fn load_all(directory: &Path) -> Result<Vec<BoardProfile>> {
+    match read_profiles(directory)? {
+        Some(input) => parse_all(&input, directory),
+        None => Ok(vec![BoardProfile::built_in_square()]),
+    }
+}
+
+/// Read `boards.json` from the state directory and pick one board by name.
+pub fn load_board(directory: &Path, name: &str) -> Result<BoardProfile> {
+    match read_profiles(directory)? {
+        Some(input) => parse_board(&input, directory, name),
+        None if name == SQUARE_NAME => Ok(BoardProfile::built_in_square()),
+        None => Err(refuse(
+            "profiles_unavailable",
+            format!(
+                "The board profiles file ({PROFILES_FILE} in the state directory) could not be \
+                 read. Nothing was sent."
+            ),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -306,6 +351,37 @@ mod tests {
     }
 
     #[test]
+    fn every_board_is_listed_with_the_built_in_square_last() {
+        let directory = Path::new("state-here");
+        let text = file(json!({
+            "zeta": {"kind": "http-commons", "client_file": "z.json"},
+            "home": {"kind": "http-commons", "client_file": "client-home.json"},
+        }));
+        let all = parse_all(&text, directory).unwrap();
+        let names: Vec<&str> = all.iter().map(|board| board.name.as_str()).collect();
+        assert_eq!(names, ["home", "zeta", "square"]);
+        assert_eq!(all[2], BoardProfile::built_in_square());
+        let named = file(json!({"square": {"kind": "town-square",
+            "origin": "http://127.0.0.1:9/"}}));
+        let all = parse_all(&named, directory).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].target,
+            Target::Square("http://127.0.0.1:9".to_owned())
+        );
+        let missing = load_all(Path::new("/nonexistent/agentciv-board")).unwrap();
+        assert_eq!(missing, vec![BoardProfile::built_in_square()]);
+        let written = tempfile::tempdir().unwrap();
+        std::fs::write(path_for(written.path()), &text).unwrap();
+        assert_eq!(load_all(written.path()).unwrap().len(), 3);
+        std::fs::write(path_for(written.path()), [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            load_all(written.path()).unwrap_err().code,
+            "profiles_unavailable"
+        );
+    }
+
+    #[test]
     fn a_secret_an_unknown_kind_or_a_bad_name_makes_the_file_unusable() {
         let directory = Path::new(".");
         for broken in [
@@ -337,6 +413,12 @@ mod tests {
             );
         }
         assert!(valid_name("a") && valid_name("home-2_b") && !valid_name(&"a".repeat(33)));
+        assert_eq!(
+            parse_all(&file(json!({"home": {"kind": "gopher"}})), directory)
+                .unwrap_err()
+                .code,
+            "profiles_invalid"
+        );
         assert_eq!(
             load_board(Path::new("/nonexistent/agentciv-board"), "home")
                 .unwrap_err()

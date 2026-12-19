@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "60ec8547440f300e4f4a58d6ff681d836a1b459af4376623c011fc81ed9c43f0",
+  "source_lock_sha256": "aa5a5f8ece8f503a1aad4c474cb67928fbf470c570a97636f344b0ecdc639b70",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "2475eee436d32a5bc34f0063e21bf38196552f2b44e28c931e6ce76acb20a4f6",
-  "scope": "All 454 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
+  "scope": "All 490 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
@@ -16,14 +16,14 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 454,
-    "available_crate_sources": 454,
-    "crate_source_notice_files": 759,
+    "locked_registry_packages": 490,
+    "available_crate_sources": 490,
+    "crate_source_notice_files": 817,
     "compiler_notice_files": 21,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1542,
-    "additional_original_source_headers": 708,
-    "source_notice_sections_including_headers": 1519,
+    "total_embedded_source_sections": 1616,
+    "additional_original_source_headers": 724,
+    "source_notice_sections_including_headers": 1593,
     "non_crate_notice_sections": 2
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -296,6 +296,41 @@
       ],
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "approx",
+      "version": "0.5.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6",
+      "source_available": true,
+      "license": "Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "78766a0a5bf02b991509fcd5423e2b845f526f28ea6b670f8b77bcbe531ac3d1"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5",
+          "byte_offset": 22430297,
+          "byte_length": 11560,
+          "kind": "license_text"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "502f1999b588a0cc8d5575e9d2d847d5ae17f983cf87b72b9fa8be54c5507695",
+          "sha256": "32a22462b31492940862dc039a830210ba36dec241ea2ee9a865a7845bcc166d",
+          "byte_offset": 22441916,
+          "byte_length": 609,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
@@ -2599,6 +2634,39 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "by_address",
+      "version": "1.2.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "64fa3c856b712db6612c019f14756e64e4bcea13337a6b33b696333a9eaa2d06",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "482a78ea0af555ed73bd12e935fcf443ccce89732fa9078d0750adea9c318418"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22442573,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "daa94322de7eab889e055932396160395bd8e3af82f56ae8c419d3049111da72",
+          "byte_offset": 22453465,
+          "byte_length": 1056,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "bytecount",
       "version": "0.6.9",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -2689,6 +2757,32 @@
           "sha256": "45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42",
           "byte_offset": 20258922,
           "byte_length": 1055,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "castaway",
+      "version": "0.2.4",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "dec551ab6e7578819132c713a93c022a05d60159dc86e7a7050223577484c55a",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "1d5126d5f7c2aba1db2d849f14c026097332ee1d74ba7ca08a481fe21d9941bc"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "f98e09091d5ae02b2f2ec1ead4f7f28c4c44d1cb98b078739ba67091637e170c",
+          "byte_offset": 22454560,
+          "byte_length": 1075,
           "kind": "license_text"
         }
       ],
@@ -3168,6 +3262,32 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "compact_str",
+      "version": "0.9.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "9dfdd1c2274d9aa354115b09dc9a901d6c5576818cdf70d14cae2bdb47df00ab",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "2fcf142d3b9e7f72c5bb244d4c63df8fe6c2b27ea9e0573819ee9b7894a7fccf"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "0d52feec79589df30138dad3800323fe5686b764b73347330a2dfef8ac83efe8",
+          "byte_offset": 22455677,
+          "byte_length": 1073,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "const-oid",
       "version": "0.10.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -3199,6 +3319,32 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "convert_case",
+      "version": "0.10.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "8bf4cf0dc14cd346830d2031ce1ae4d2d5abdc59a6af1779dfcb20d4622bb926"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "aed7b1758e35afa0cd0fde059d61950747ca11cd0e5e169cb21c11608daed772",
+          "byte_offset": 22456794,
+          "byte_length": 1062,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "core-foundation",
@@ -3717,6 +3863,58 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained."
     },
     {
+      "name": "crossterm",
+      "version": "0.29.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d8b9f2e4c67f833b660cdb0a3523065869fb35570177239812ed4c905aeff87b",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "78b5e8b5cd6660067195979533e61d4b33c375c74613f24180efd94c86f7d295"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "aca4760f2a5eba9ce9d4448fe7cd3fcf98245a8315ede59ebd0c6085dd542e61",
+          "byte_offset": 22457897,
+          "byte_length": 1083,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "crossterm_winapi",
+      "version": "0.9.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "acdd7c62a3665c7f6830a51635d9ac9b23ed385797f70a83bb8bafe9c572ab2b",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "4a7473a47a9755850c0ffc5f20d2c03f835023e01b2631757b3f078e52442dc3"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "aca4760f2a5eba9ce9d4448fe7cd3fcf98245a8315ede59ebd0c6085dd542e61",
+          "byte_offset": 22459027,
+          "byte_length": 1083,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "crypto-bigint",
       "version": "0.7.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4093,6 +4291,32 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "darling",
+      "version": "0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "6be744d88a2c998aad4727cf276baeb414166a99dfb4b8fa8715298bee3fc7fa"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "8ea93490d74a5a1b1af3ff71d786271b3f1e5f0bea79ac16e02ec533cef040d6",
+          "byte_offset": 22460149,
+          "byte_length": 1067,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "darling_core",
       "version": "0.20.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4119,6 +4343,32 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "darling_core",
+      "version": "0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "6837e2cf7485aaae18f86181d2f0e9a7ed297a025e220aeabf63fdebd3a2ddff",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "0a3f738d117944d035979586a44e8b8bec663798facaaae2a620559ff11323fe"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "8ea93490d74a5a1b1af3ff71d786271b3f1e5f0bea79ac16e02ec533cef040d6",
+          "byte_offset": 22461260,
+          "byte_length": 1067,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "darling_macro",
       "version": "0.20.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4135,6 +4385,32 @@
           "filename": "LICENSE",
           "sha256": "8ea93490d74a5a1b1af3ff71d786271b3f1e5f0bea79ac16e02ec533cef040d6",
           "byte_offset": 21478145,
+          "byte_length": 1067,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "darling_macro",
+      "version": "0.24.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "921d0e4bf10de02a9cbae1cc2410d257886ee1af36f71d52c0152d7e8ed1fd0f"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "8ea93490d74a5a1b1af3ff71d786271b3f1e5f0bea79ac16e02ec533cef040d6",
+          "byte_offset": 22462372,
           "byte_length": 1067,
           "kind": "license_text"
         }
@@ -4272,6 +4548,58 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "derive_more",
+      "version": "2.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "f11dd5e6c080995c76e0916fc4e573b57457d145aff5c26e7bdcf243481a014c"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "8a35369f3ca263b3c62fbb5032947e53b6bfebc6c8a4d1bb982de1c069f6fba5",
+          "byte_offset": 22463481,
+          "byte_length": 1080,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "derive_more-impl",
+      "version": "2.1.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "a9c5ce200f3ea3822be272c1af53129a992b9e31f51b08c928ff340740d7c1c5"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "8a35369f3ca263b3c62fbb5032947e53b6bfebc6c8a4d1bb982de1c069f6fba5",
+          "byte_offset": 22464608,
+          "byte_length": 1080,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "digest",
       "version": "0.10.7",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -4369,6 +4697,48 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "document-features",
+      "version": "0.2.12",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "ce5e67dd19f5d6113fef8be2ccf49186c044fc3cd7cb50db5f397b20cc9aaa21"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+          "byte_offset": 22465744,
+          "byte_length": 10280,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "aa893340d14b9844625be6a50ac644169a01b52f0211cbf81b09e1874c8cd81d",
+          "byte_offset": 22476077,
+          "byte_length": 1082,
+          "kind": "license_text"
+        },
+        {
+          "filename": "lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "4b137510dcedb04a4c630fbb3ecd98f8cf5695ae22b17b6d52c6cc2d8028538c",
+          "sha256": "5a21ffc77d892e36df510e76d1b9cb538389c17e182ccd5c0f3fbcb04babb05c",
+          "byte_offset": 22477226,
+          "byte_length": 95,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "dunce",
@@ -7005,6 +7375,39 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "indoc",
+      "version": "2.0.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "1e96f5d2cbc475e6eb8bc6041d3871b869581439ccc0fd6b999ef024798fd1e6"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "byte_offset": 22477364,
+          "byte_length": 9723,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "byte_offset": 22487127,
+          "byte_length": 1023,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "inout",
       "version": "0.2.6",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -7029,6 +7432,32 @@
           "sha256": "a07fcacc3c60de4dc0fab10ac9d6aaba7379974e28451c99da7f7df09c25b28c",
           "byte_offset": 20412626,
           "byte_length": 1115,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "instability",
+      "version": "0.3.14",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "4c3b5acc1e2fd9375041a388da33d1eb8aed5f7a8c0dd3543e3ea2805adfbe20",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "b058d159818a349bfc198aeba1484fd217a4bebc94aff11d98a6f2931e463276"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE.md",
+          "sha256": "0352320d9929e862c1f07b59caacc3cd1bbacfec0ad4136bf4c89d4ca8939781",
+          "byte_offset": 22488196,
+          "byte_length": 1114,
           "kind": "license_text"
         }
       ],
@@ -7538,6 +7967,39 @@
           "sha256": "3b4f73047906835fba5005acdf68f25a460b9ee298dae710f22b435d335a6f7b",
           "byte_offset": 21153104,
           "byte_length": 1070,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "kasuari",
+      "version": "0.4.13",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "72f14c90e40a6133f4805b83542a7ed7364f56070b447f56e7f4e90297122209",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "7d9cad98986fa711ee6556a7c659839921806b05f651cf6690b4b68c97849418"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "000b4962e6b27176a0ff89cce4be555b16472cafb5671eb2804a8fdac6854793",
+          "byte_offset": 22489356,
+          "byte_length": 11357,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "74a7056189235b49336669da4e67ad1b315de4ed17e93df751f48c3fab403812",
+          "byte_offset": 22500756,
+          "byte_length": 1109,
           "kind": "license_text"
         }
       ],
@@ -9156,7 +9618,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
@@ -10429,6 +10891,48 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "line-clipping",
+      "version": "0.3.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "e752191d037c44ad111a8caa762921926658402f01cc1253f7bef2020ece4f5e",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "b2016f3e2aa2470c532ef4770c5961899ec8423ba150e3dde21d5fc471ead2e3"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "86f2767527a034d6b9cb8bd98676925e58ed75bf805d234dc2a71a54150cbad1",
+          "byte_offset": 22501916,
+          "byte_length": 11343,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "520a93f9b172b4c8d2a7ab6f0da1f5f987eba7270ab64a02972095cd87df7fc4",
+          "byte_offset": 22513307,
+          "byte_length": 1070,
+          "kind": "license_text"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 11,
+          "source_file_sha256": "30ca118c5a64715aedc94aec0ae666ae956c54a254db3e3afc898f07d3257c65",
+          "sha256": "c088de4d5e8d645ceaf37d38ec36f0aa28951ca45f7d154cbc72910e95d29412",
+          "byte_offset": 22514444,
+          "byte_length": 2142,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "linux-raw-sys",
       "version": "0.12.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -10500,6 +11004,39 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "litrs",
+      "version": "1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "0c7461491f0e87d88ce3661139f686606d9c8f5eae0cffc5a74f9a74dedd7e3a"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "byte_offset": 22516629,
+          "byte_length": 9723,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "7dc1552e88f49132cb358b1b962fc5e79fa42d70bcbb88c526d33e45b8e98036",
+          "byte_offset": 22526392,
+          "byte_length": 1062,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "lock_api",
@@ -10595,6 +11132,59 @@
           "sha256": "0372df70e5652415fa6fdb9147e8f7efd878ce606b5890678def629645b78104",
           "byte_offset": 20475931,
           "byte_length": 471,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "lru",
+      "version": "0.18.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "758b9a8c2f2f943da8f226cc941b5ceb809d7f311f29398730420c425e0d4e81"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "061dc50af2cd9340703daf61978af3200cf681b12ea67a323c33ba109a23a45e",
+          "byte_offset": 22527489,
+          "byte_length": 1071,
+          "kind": "license_text"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 16,
+          "source_file_sha256": "06d9834d3477d2c5e45c3cb77dd7a9beda3aad052c7d53f22f2159134af7a3b1",
+          "sha256": "07957d386ea6f17cfd8f559320c9cfe29fbd0abd8ff7d25d142853c7d446605a",
+          "byte_offset": 22528618,
+          "byte_length": 38,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 507,
+          "source_file_sha256": "06d9834d3477d2c5e45c3cb77dd7a9beda3aad052c7d53f22f2159134af7a3b1",
+          "sha256": "1f740f54ce95dfa2880d870a7e4828a417a885fabc1b1080bdaf691026237c2a",
+          "byte_offset": 22528715,
+          "byte_length": 133,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 641,
+          "source_file_sha256": "06d9834d3477d2c5e45c3cb77dd7a9beda3aad052c7d53f22f2159134af7a3b1",
+          "sha256": "fc829d09fda472fae620b79bb77658f4604ec38608659651c86b12d3d8f2434b",
+          "byte_offset": 22528907,
+          "byte_length": 482,
           "kind": "original_source_header"
         }
       ],
@@ -12023,6 +12613,39 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "num_threads",
+      "version": "0.1.8",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "1539253b15feac44a2e84d731dc48ca46653d39e01dd880123045a8503762054"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-Apache",
+          "sha256": "c69b72788ec261765e460532016b4bb78372f238e449b5e70e3268ec1e18fd15",
+          "byte_offset": 22529438,
+          "byte_length": 11342,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "b4bf94a9fceb8846320fda938ee53fc16b506572609da5cf1d2d289a5597a8f8",
+          "byte_offset": 22540826,
+          "byte_length": 1055,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "once_cell",
       "version": "1.21.4",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -12405,6 +13028,105 @@
           "byte_offset": 21232241,
           "byte_length": 369,
           "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "palette",
+      "version": "0.7.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "ddeed8580d347d2abf3dcf06a5f0b3dc020258338526b277847cd4248a70fc64",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "0e9187e46b925b58d61eeca17a34b3f6fbbf4da5bccff719bd9aa972c3ec47bd"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22541926,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "be1313a4b07ab509c80083966cdd209a7d81d75cd57fcea24441fc9041ccf184",
+          "byte_offset": 22552815,
+          "byte_length": 1080,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "palette_derive",
+      "version": "0.7.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "88537020289b719d81be994ccf1bbf4990f477e2f69ee52fe3e45f43a02e56be",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "9bda0742b294364c5c8ce0b3a91a208bd3864b2e22ad61d4fe45f8e8b978017c"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22553947,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "be1313a4b07ab509c80083966cdd209a7d81d75cd57fcea24441fc9041ccf184",
+          "byte_offset": 22564843,
+          "byte_length": 1080,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "palette_math",
+      "version": "0.7.7",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "6e6eb142958d64335fb0e345c5b9ead2ecd6fc438c307e9d7d3c4fd428dbaf12",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "7f3497b07639afc1d95af51ffa1762c0d9e03515f484c97de4695fbc12bfd12c"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22565973,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE_MIT",
+          "sha256": "be1313a4b07ab509c80083966cdd209a7d81d75cd57fcea24441fc9041ccf184",
+          "byte_offset": 22576867,
+          "byte_length": 1080,
+          "kind": "license_text"
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
@@ -14159,6 +14881,110 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "ratatui",
+      "version": "0.30.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "3274ba0a2c5e1bcad2a2005d20f4dc59dad26b2eb0940fb094500dba4099d57d",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "21f7aeab8c165a15744702b6e0a563c1fe7899738ae041696db28069be248657"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "50eb43e8d742c9c61a9391e42b2184fce54dbd1893a1bb1c85b8c9ee217ab1f5",
+          "byte_offset": 22577986,
+          "byte_length": 1132,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "ratatui-core",
+      "version": "0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "cbb175c433c8e28a809d1f5773a2ae96e68c0ce40db865cbab1020bf33ae479c",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "ba34c802d26ec0b8c22bb7e6fd9b736de53d49f999f6806e166bfb1f7c8aad39"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "50eb43e8d742c9c61a9391e42b2184fce54dbd1893a1bb1c85b8c9ee217ab1f5",
+          "byte_offset": 22579161,
+          "byte_length": 1132,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "ratatui-crossterm",
+      "version": "0.1.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "567584a3b0e6a8203c23de40b4861497266725eb5363dbfd18a1edd603cca9f0",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "f6ec0798ee70510d0e4e3db78655f9083bc682f7fec6bcc5bb94c73f557abda9"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "50eb43e8d742c9c61a9391e42b2184fce54dbd1893a1bb1c85b8c9ee217ab1f5",
+          "byte_offset": 22580341,
+          "byte_length": 1132,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "ratatui-widgets",
+      "version": "0.3.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "66e3d19bcc9130ca376277d93b60767ff121ace3be06f5f95f81dd68956407d1",
+      "source_available": true,
+      "license": "MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "8a7ee8e4c04aecb49b16233ee26d72db62b388971683bf8f960a39d57c44b65a"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE",
+          "sha256": "50eb43e8d742c9c61a9391e42b2184fce54dbd1893a1bb1c85b8c9ee217ab1f5",
+          "byte_offset": 22581519,
+          "byte_length": 1132,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "rayon",
       "version": "1.12.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -15612,7 +16438,7 @@
         }
       ],
       "notice_status": "source_notice_files_found_review_required",
-      "included_in_native_windows_metadata": false,
+      "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
@@ -16435,6 +17261,72 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "signal-hook",
+      "version": "0.3.18",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2",
+      "source_available": true,
+      "license": "Apache-2.0/MIT",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "5ecc0eb9026d26282c8b97c83a2de34d9e4d75fd19bf277b4528000e328a2928"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22582701,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c",
+          "byte_offset": 22593595,
+          "byte_length": 1068,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "signal-hook-mio",
+      "version": "0.2.5",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "b75a19a7a740b25bc7944bdee6172368f988763b744e3d4dfe753f6b4ece40cc",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "1b9a8cc9284915eb7083413404e1aeecb87c1540764100c0b39df8aafcc32d26"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22594716,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c",
+          "byte_offset": 22605613,
+          "byte_length": 1068,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "signal-hook-registry",
@@ -18139,6 +19031,39 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "static_assertions",
+      "version": "1.1.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "6531dbe3d557e427f9e3510e50cdf3de751a319eece11c9a937b35cfab8744c4"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "byte_offset": 22606736,
+          "byte_length": 11358,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "ea084a2373ebc1f0902c09266e7bf25a05ab3814c1805bb017ffa7308f90c061",
+          "byte_offset": 22618146,
+          "byte_length": 1072,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "string_cache",
       "version": "0.9.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -19267,6 +20192,180 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "unicode-segmentation",
+      "version": "1.14.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "a2a99a124c73ab0d5319fb9ce7b1d3abd4f2e059d61f5b8eeff4ffa94f7162ba"
+      },
+      "source_notices": [
+        {
+          "filename": "COPYRIGHT",
+          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+          "byte_offset": 22619272,
+          "byte_length": 321,
+          "kind": "copyright_or_authors_notice"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22619652,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+          "byte_offset": 22630555,
+          "byte_length": 1071,
+          "kind": "license_text"
+        },
+        {
+          "filename": "src/grapheme.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "4089e1e2416a463b5e48cd315dfedeee292ba59a747571a85c70dd57c225c278",
+          "sha256": "f3e4452a50490fd9b5f1c5fea4cd3ed45a7ada46f81ddf2dd66bfab28a742b51",
+          "byte_offset": 22631705,
+          "byte_length": 471,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "3f5ddecddefa2caea4182b51bb5075a856ae542277a50c10a1a2216c54d86aac",
+          "sha256": "b6adbd1aa47e52ff23227e30ec16807c5a5b8b8bd416394051ca11e776b611ca",
+          "byte_offset": 22632250,
+          "byte_length": 471,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/tables.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "a27dfe678b927a1112c8ab12e282dbc411d1f6559f17d43f8eab39cec698834f",
+          "sha256": "ec69a93290dc42c3f177906f27e8665533c60ebb1cae9260316776d09934dd67",
+          "byte_offset": 22632798,
+          "byte_length": 471,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "unicode-truncate",
+      "version": "2.0.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "16b380a1238663e5f8a691f9039c73e1cdae598a30e9855f541d29b08b53e9a5",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "2065df8a3dfdea1455e87d531302898a28f64dfd2fe5ab615686e1a60f5d35ae"
+      },
+      "source_notices": [
+        {
+          "filename": "COPYRIGHT",
+          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+          "byte_offset": 22633318,
+          "byte_length": 321,
+          "kind": "copyright_or_authors_notice"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22633693,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "fa226a5c235dafc28fc9303b03f6bf5f7483c31d8355a031ebd6963ffeb65b95",
+          "byte_offset": 22644591,
+          "byte_length": 1085,
+          "kind": "license_text"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "867665920e2570d8bb957b8010f31a8c98cb4e4fa9035c80236d00f1e4261f82",
+          "sha256": "351e393043c7482c28de2a419097ab603346fc199c2ac8b1a10eb2386ac4482a",
+          "byte_offset": 22645745,
+          "byte_length": 439,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "unicode-width",
+      "version": "0.2.3",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "3bdbce895d315bfe10aa05aa2f1c282069a9e6184bb6d98950f5c5bdd660af10"
+      },
+      "source_notices": [
+        {
+          "filename": "COPYRIGHT",
+          "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+          "byte_offset": 22646230,
+          "byte_length": 321,
+          "kind": "copyright_or_authors_notice"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "byte_offset": 22646602,
+          "byte_length": 10847,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+          "byte_offset": 22657497,
+          "byte_length": 1071,
+          "kind": "license_text"
+        },
+        {
+          "filename": "benches/benches.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "066d361583f911883791fd313c02556a2faf2854470dbbae328a6513ae035bb6",
+          "sha256": "2e2f50240bb6b9740e20cfcbd770139f485a055088e4bbf6f48fc4e6214c38d0",
+          "byte_offset": 22658642,
+          "byte_length": 471,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lookup.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "ddd04e3fe8cd9860b3f5033892a87bc0a09016d8007a6d0f58e9a17068dcdb08",
+          "sha256": "b9fdb6236d40d2d5d0c5b86398fd40725a953b5bfe55d5978808841c123ac689",
+          "byte_offset": 22659182,
+          "byte_length": 471,
+          "kind": "original_source_header"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "universal-hash",
       "version": "0.6.1",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -20309,6 +21408,115 @@
       "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
+      "name": "winapi",
+      "version": "0.3.9",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419",
+      "source_available": true,
+      "license": "MIT/Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "d25b7c71c515a1869c75b3ff957bf845386bec03bcb407532e3726919f0b36c7"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "byte_offset": 22659697,
+          "byte_length": 11357,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "ce7bc3499fee93d5022ef430d5e4201e79a6d9154f3974e42f41349f0569e09b",
+          "byte_offset": 22671095,
+          "byte_length": 1073,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "winapi-i686-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6",
+      "source_available": true,
+      "license": "MIT/Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "9652222664ffc7e2a26fdcdebdce0917a455b39d8fbcbf451bf0b011a3067bf7"
+      },
+      "source_notices": [
+        {
+          "filename": "build.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "4344ce95f51197e1377429cd9ef7a8e3f97d39546776705857991f2f9416f545",
+          "sha256": "72f9dd4f441e55dbd746f776e04290d076584f469e9d0c964b152bf909029ad3",
+          "byte_offset": 22672245,
+          "byte_length": 383,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "79212a91f610f8a77aa6ed4cc77212c2531eeb35630388bf07323cc328fcca42",
+          "sha256": "9b0a59b4c5af60f46f79d2adbe433e07189d076972b8d33e9abca077dc10ccf7",
+          "byte_offset": 22672707,
+          "byte_length": 378,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "byte_offset": 22674142,
+          "byte_length": 11357,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-APACHE",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "5b19674a1db628a475850a131956ed49521b744e3dda8f5a94141f9aba681219",
+          "byte_offset": 22685632,
+          "byte_length": 1068,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-MIT",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "The published archive has no license file. Supplemented by hand with the winapi-rs repository root license files at fabf3269896206909b884e6f4651f201e30a0337, the last commit to change either file before this crate was published on 2018-01-18; the next change, fa4e2c5 on 2018-06-07, only widened the MIT copyright year and added these files to the import library crates. The crate manifest names that repository and MIT/Apache-2.0."
+    },
+    {
       "name": "winapi-util",
       "version": "0.1.11",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -20347,6 +21555,82 @@
       "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "winapi-x86_64-pc-windows-gnu",
+      "version": "0.4.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f",
+      "source_available": true,
+      "license": "MIT/Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "a88605a11db5def9b6cf73398e83b3edb72228cb43ea935729fac5cd33cec22c"
+      },
+      "source_notices": [
+        {
+          "filename": "build.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "b4ab421e1dc98159dd4440813cdaf7d9ea98278324bc6118d0f7cf378933f371",
+          "sha256": "72f9dd4f441e55dbd746f776e04290d076584f469e9d0c964b152bf909029ad3",
+          "byte_offset": 22673164,
+          "byte_length": 383,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "src/lib.rs",
+          "source_byte_offset": 0,
+          "source_file_sha256": "79212a91f610f8a77aa6ed4cc77212c2531eeb35630388bf07323cc328fcca42",
+          "sha256": "9b0a59b4c5af60f46f79d2adbe433e07189d076972b8d33e9abca077dc10ccf7",
+          "byte_offset": 22673628,
+          "byte_length": 378,
+          "kind": "original_source_header"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "byte_offset": 22686838,
+          "byte_length": 11357,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-APACHE",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "5b19674a1db628a475850a131956ed49521b744e3dda8f5a94141f9aba681219",
+          "byte_offset": 22698330,
+          "byte_length": 1068,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-MIT",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": false,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "The published archive has no license file. Supplemented by hand with the winapi-rs repository root license files at fabf3269896206909b884e6f4651f201e30a0337, the last commit to change either file before this crate was published on 2018-01-18; the next change, fa4e2c5 on 2018-06-07, only widened the MIT copyright year and added these files to the import library crates. The crate manifest names that repository and MIT/Apache-2.0."
     },
     {
       "name": "windows-link",
@@ -27479,5 +28763,80 @@
       "non_crate_sources[1].source_notices[0]"
     ],
     "append_method": "One section was appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. The license text is the copy published at https://www.unicode.org/license.txt, identical to the copy in tools/agentciv-board/src/confusables.rs."
+  },
+  "automated_refresh_2026_12_19_4": {
+    "refreshed": "2026-12-19",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "60ec8547440f300e4f4a58d6ff681d836a1b459af4376623c011fc81ed9c43f0",
+    "current_lock_sha256": "aa5a5f8ece8f503a1aad4c474cb67928fbf470c570a97636f344b0ecdc639b70",
+    "previous_notices_sha256": "2475eee436d32a5bc34f0063e21bf38196552f2b44e28c931e6ce76acb20a4f6",
+    "previous_notices_bytes": 22430261,
+    "current_notices_bytes": 22674007,
+    "new_or_updated_packages": [
+      "approx:0.5.1",
+      "by_address:1.2.1",
+      "castaway:0.2.4",
+      "compact_str:0.9.1",
+      "convert_case:0.10.0",
+      "crossterm:0.29.0",
+      "crossterm_winapi:0.9.1",
+      "darling:0.24.1",
+      "darling_core:0.24.1",
+      "darling_macro:0.24.1",
+      "derive_more:2.1.1",
+      "derive_more-impl:2.1.1",
+      "document-features:0.2.12",
+      "indoc:2.0.9",
+      "instability:0.3.14",
+      "kasuari:0.4.13",
+      "line-clipping:0.3.8",
+      "litrs:1.1.0",
+      "lru:0.18.5",
+      "num_threads:0.1.8",
+      "palette:0.7.7",
+      "palette_derive:0.7.7",
+      "palette_math:0.7.7",
+      "ratatui:0.30.2",
+      "ratatui-core:0.1.2",
+      "ratatui-crossterm:0.1.2",
+      "ratatui-widgets:0.3.2",
+      "signal-hook:0.3.18",
+      "signal-hook-mio:0.2.5",
+      "static_assertions:1.1.0",
+      "unicode-segmentation:1.14.0",
+      "unicode-truncate:2.0.1",
+      "unicode-width:0.2.3",
+      "winapi:0.3.9",
+      "winapi-i686-pc-windows-gnu:0.4.0",
+      "winapi-x86_64-pc-windows-gnu:0.4.0"
+    ],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [
+      "winapi-i686-pc-windows-gnu:0.4.0",
+      "winapi-x86_64-pc-windows-gnu:0.4.0"
+    ],
+    "native_windows_membership_changed": [
+      "libm:0.2.16",
+      "rustversion:1.0.23"
+    ],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "notice_review_2026_12_19_winapi_gnu_import_libraries": {
+    "reviewed": "2026-12-19",
+    "packages": [
+      "winapi-i686-pc-windows-gnu:0.4.0",
+      "winapi-x86_64-pc-windows-gnu:0.4.0"
+    ],
+    "reason": "ratatui 0.30 brings crossterm 0.29, whose Windows backend depends on winapi 0.3.9, which locks these two import library crates for the windows-gnu targets. Their 0.4.0 archives carry no license file and no .cargo_vcs_info.json, so the refresh recorded two release blockers. They are not part of the native Windows (MSVC) release metadata.",
+    "method": "Upstream file history for LICENSE-MIT and LICENSE-APACHE in retep998/winapi-rs, read through the GitHub API: the only commits touching them are fabf326 (2016-10-29) and fa4e2c5 (2018-06-07, MIT year only). Both crates were published on 2018-01-18, between the two, so the bytes in effect at publication are the bytes at fabf326 whatever the exact publishing commit. The LICENSE-APACHE bytes match the locked winapi 0.3.9 archive (sha256 b40930bb...).",
+    "previous_notices_sha256": "560827d4b9599421f1a533722dea558ea3988333cdbfb2a3de18d12d35166555",
+    "previous_notices_bytes": 22674007,
+    "current_notices_bytes": 22699399,
+    "append_method": "Four sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged.",
+    "release_blockers_cleared": 2
   }
 }

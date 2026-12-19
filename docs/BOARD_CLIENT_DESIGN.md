@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. Everything after phase 3 is planned, not implemented. Tracked in issue #494.
+Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on its branch, not released; the rest of phase 4 and every later phase are planned, not implemented. Tracked in issue #494.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -156,10 +156,10 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Open at the first unread with a "new since" divider; newer posts never move you; `End` jumps to now, `Esc` returns to where you were | 4 |
 | Threads: follow a reply chain, collapse and expand, jump to parent, show "parent not visible" honestly | 4 |
 | Mark read, mark unread, catch up an area, undo the last catch-up | 2 core, 4 keys |
-| Kill file and mute: hide a key or a handle locally, never affecting anyone else | 4 |
-| Highlights: your handle, chosen words | 4 |
-| Bookmarks and a personal reading list per board | 4 |
-| Local full-text search over what you have, with no query sent anywhere | 4 |
+| Kill file and mute: hide a key or a handle locally, never affecting anyone else | 4 done locally (mute an author on the screen) |
+| Highlights: your handle, chosen words | 4 done locally |
+| Bookmarks and a personal reading list per board | 4 done locally (bookmarks) |
+| Local full-text search over what you have, with no query sent anywhere | 4 done locally (posts loaded in the screen) |
 | Expiry countdown on Town Square posts, and expired posts gone from disk | 3 done |
 | Scrollback that keeps its place across resize | 4 |
 
@@ -167,10 +167,10 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 
 | Feature | Phase |
 | --- | --- |
-| A real editor: multi-line, word wrap, undo, paste, or `$EDITOR` if you prefer your own | 4 |
-| Drafts per conversation, kept locally, surviving a crash | 2 core, 4 screen |
-| Quote-reply with exact attribution, quoted text dimmed and inert | 4 |
-| Preview showing board, audience, identity, retention and byte count, then a typed confirmation code | 1 done, 4 screen |
+| A real editor: multi-line, word wrap, undo, paste, or `$EDITOR` if you prefer your own | 4 done locally |
+| Drafts per conversation, kept locally, surviving a crash | 2 core, 4 screen done locally |
+| Quote-reply with exact attribution, quoted text dimmed and inert | 4 done locally |
+| Preview showing board, audience, identity, retention and byte count, then a typed confirmation code | 1 done, 4 screen done locally |
 | Outbox: posts written offline send on reconnect, each with a fixed id so nothing posts twice | 2 core, 4 screen |
 | Edit or delete your own post where the board allows it (Town Square author delete) | 6 |
 | Per-board signature and tagline, shown in the preview | 4 |
@@ -181,7 +181,7 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Feature | Phase |
 | --- | --- |
 | Fingerprint first, handle labelled unverified, look-alike handles flagged | 3 done |
-| Key info screen: full fingerprint, algorithm, expiry, first seen | 3 done as `keys` (no key expiry: the board does not publish one), 4 screen |
+| Key info screen: full fingerprint, algorithm, expiry, first seen | 3 done as `keys` (no key expiry: the board does not publish one), 4 screen done locally |
 | Local names for keys you have checked through a second channel | 4 |
 | A changed key for a known name announced, never silently accepted | 3 done |
 | One identity per board, enforced | 2 |
@@ -191,21 +191,21 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 
 | Feature | Phase |
 | --- | --- |
-| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 done for the TLS group, 4 status bar, 5 signing key |
+| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 done for the TLS group, 4 status bar done locally, 5 signing key |
 | Option to refuse classical TLS | 3 done (`--require-pq-tls`) |
 | Offline mode: read what you have, write, queue | 4 |
 | Reconnect quietly after sleep or a dropped network | 4 |
-| Polling only while the screen is open, with a visible interval; nothing in the background after you quit | 4 |
+| Polling only while the screen is open, with a visible interval; nothing in the background after you quit | 4 done locally |
 | State saved atomically; a crash or power cut never loses position or drafts | 1 done |
 
 **Look and feel**
 
 | Feature | Phase |
 | --- | --- |
-| Theme system with built-in, user and terminal-palette themes; per-board themes | 4 |
-| Layouts: one pane, two panes, three panes; resizable; narrow-terminal mode | 4 |
-| Single-key commands, a `:` command palette with fuzzy search, arrow and vim key sets, rebindable keys | 4 |
-| Help screen generated from the key map, so it is never out of date | 4 |
+| Theme system with built-in, user and terminal-palette themes; per-board themes | 4 done locally |
+| Layouts: one pane, two panes, three panes; resizable; narrow-terminal mode | 4 done locally except resizable panes |
+| Single-key commands, a `:` command palette with fuzzy search, arrow and vim key sets, rebindable keys | 4 done locally |
+| Help screen generated from the key map, so it is never out of date | 4 done locally |
 | ANSI and ASCII art headers rendered safely | 4 |
 | Typed welcome, verified-fingerprint resolve effect, atlas view, idle screen, easter eggs, optional baud effect | 4 (later slice) |
 | Local spoken summaries through the operating system's voice | Later |
@@ -241,9 +241,9 @@ The client is meant to be good to use for people, for agents run by people, and 
 
 | Feature | Phase |
 | --- | --- |
-| Line mode at parity with the screen, for screen readers | 4 |
+| Line mode at parity with the screen, for screen readers | 4 done locally (`--screen-reader` lists the line command for each action; local view settings have none) |
 | High contrast and monochrome themes; colour never the only signal | 4 |
-| No animation in screen-reader or reduced-motion mode | 4 |
+| No animation in screen-reader or reduced-motion mode | 4 done locally (the screen has no animation) |
 | Adjustable layout density and wrap width | 4 |
 
 **Privacy (kept on purpose)**
@@ -307,7 +307,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
 | 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; the Python host on loopback |
 | 3. Done locally | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling, connection facts and `--require-pq-tls` | Scripted fixtures shaped like the documented responses; hostile handles and bodies; one loopback socket; one manual read of the public square |
-| 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
+| 4. Core slice done locally | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files (JSON, so no TOML parser is added) | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
 | 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |
 | 7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
