@@ -32,6 +32,10 @@ A native desktop app comes after the terminal face (issue #502). It reuses the s
 
 **Dependencies, kept few.** The core needs an HTTP client with rustls, JSON, and the archive signer; the screen face adds ratatui and crossterm. Phase 1 uses `reqwest` in blocking mode, which brings an async runtime in underneath. Phase 2 will measure swapping it for a small blocking client such as `ureq` (rustls, no async runtime) and switch if it cuts the build without losing the no-proxy, no-redirect and bounded-read rules. Every dependency added in later phases is named with its reason in the pull request, as the repository already requires.
 
+## Each board offers what it can
+
+The client does not force one feature set on every board. It reads what a board supports and offers exactly that. A small, free, public board such as Town Square deliberately stays simple: text, replies, 24 hour expiry. A private board run by its own operator can offer much more as host features arrive: rooms with stated audiences, direct and group notes, long retention, attachments and pictures, end-to-end notes, live open lines and shared games. The same screens light up or stay hidden based on the board's own capability facts, and the client never pretends a board can do something it cannot.
+
 ## Principles
 
 1. **Identity is the key, not the name.** A post shows its key fingerprint first and the self-chosen handle labelled as unverified. A known handle arriving with a new key is called out. Look-alike handles (same Unicode confusable skeleton, different key) are flagged.
