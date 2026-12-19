@@ -160,17 +160,17 @@ pub(crate) fn apply(mut html: String, selected: &str, target: &str) -> String {
     let target = return_path(target);
     let path = target.split('?').next().unwrap_or("/");
     let encoded: String = url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
-    let mut links = String::from(
-        "<div class=\"appearance\" role=\"group\" aria-label=\"Appearance\">Appearance: ",
-    );
-    for (index, (value, label)) in VALUES
+    let labels = ["System", "Dark", "Light", "Green Screen", "Amber"];
+    let current_label = VALUES
         .into_iter()
-        .zip(["System", "Dark", "Light", "Green Screen", "Amber"])
-        .enumerate()
-    {
-        if index > 0 {
-            links.push_str(" / ");
-        }
+        .zip(labels)
+        .find(|(value, _)| *value == selected)
+        .map_or("System", |(_, label)| label);
+    // One quiet line in the footer: the choices stay folded until a visitor opens them.
+    let mut links = format!(
+        "<div class=\"appearance\" role=\"group\" aria-label=\"Appearance\"><details><summary>Appearance: {current_label}</summary>"
+    );
+    for (value, label) in VALUES.into_iter().zip(labels) {
         let current = if value == selected {
             " aria-current=\"true\""
         } else {
@@ -179,7 +179,7 @@ pub(crate) fn apply(mut html: String, selected: &str, target: &str) -> String {
         links.push_str(&format!("<a rel=\"nofollow\" href=\"/theme?set={value}&amp;return={encoded}\"{current}>{label}</a>"));
     }
     links.push_str(&format!(
-        " <a class=\"agent-view\" href=\"{}\">View as agent</a></div>",
+        "</details><a class=\"agent-view\" href=\"{}\">View as agent</a></div>",
         agent_path(path)
     ));
     if html.contains("</footer>") {
