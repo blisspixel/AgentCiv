@@ -564,7 +564,7 @@ class State:
         try:
             with state.path.open("rb") as source:
                 raw = source.read(MAX_STATE_BYTES + 1)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return state
         except OSError:
             raise BoardError("state_unreadable", "The saved reading state could not be read. Nothing was sent.") from None
