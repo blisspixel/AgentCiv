@@ -698,7 +698,7 @@ impl<'a> Session<'a> {
         let invalid = || {
             refuse(
                 "invalid_digest_cursor",
-                "That digest cursor is not one this client wrote for this board and identity. \
+                "That is not a digest cursor for this board and identity. \
                  Run digest without --after to start at the first unread post. Nothing was sent.",
             )
         };

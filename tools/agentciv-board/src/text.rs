@@ -345,7 +345,8 @@ pub fn clean_line(value: &str, maximum: usize) -> bool {
 /// characters, none for combining marks and other zero-width characters, and one more
 /// for an emoji presentation selector after a narrow character, which a terminal may draw
 /// two columns wide. Counting a character wider than a terminal draws it only makes a row
-/// shorter, so every doubtful case counts wide.
+/// shorter. East Asian ambiguous-width characters count as one column, as ratatui counts
+/// them.
 fn char_columns(previous: Option<char>, character: char) -> usize {
     use unicode_width::UnicodeWidthChar;
     if character == VARIATION_SELECTOR_16 {
