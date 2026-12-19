@@ -224,6 +224,44 @@ pub fn export_theme(directory: &Path, name: &str, text: &str) -> Result<PathBuf,
         .map_err(|_| format!("themes/{name}.json could not be written."))
 }
 
+/// Split an editor setting into a program and its arguments. Words are separated by
+/// white space; a double-quoted part (and on Unix a single-quoted part) keeps its spaces,
+/// so `"C:\Program Files\Editor\ed.exe" --wait` names one program. There is no other
+/// escaping, so a Windows path keeps its backslashes. No shell is involved: the program
+/// runs directly, and the draft's path is passed as one more argument. On Windows a
+/// program ending in `.cmd` or `.bat` is run by the standard library through `cmd.exe`
+/// with its own argument escaping, which refuses an argument it cannot pass safely.
+pub fn editor_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    for character in command.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            Some(_) => current.push(character),
+            None if character == '"' || (cfg!(unix) && character == '\'') => {
+                quote = Some(character);
+                started = true;
+            }
+            None if character.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            None => {
+                current.push(character);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(current);
+    }
+    words
+}
+
 /// Run one external editor on `text` and return what it saved. The file is owner-only in
 /// the state directory and removed afterwards.
 fn external_editor(
@@ -239,12 +277,14 @@ fn external_editor(
     let path = directory.join("screen-draft-edit.txt");
     store::write_private(&path, text.as_bytes())
         .map_err(|_| "The draft could not be written for your editor.".to_owned())?;
-    let mut words = command.split_whitespace();
-    let program = words.next().unwrap_or_default();
-    let status = std::process::Command::new(program)
-        .args(words)
-        .arg(&path)
-        .status();
+    let words = editor_words(&command);
+    let status = match words.split_first() {
+        Some((program, rest)) => std::process::Command::new(program)
+            .args(rest)
+            .arg(&path)
+            .status(),
+        None => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+    };
     let read = std::fs::read(&path);
     let _ = std::fs::remove_file(&path);
     match status {
@@ -637,6 +677,50 @@ mod tests {
             "kept text"
         );
         assert!(!directory.path().join("screen-draft-edit.txt").exists());
+    }
+
+    #[test]
+    fn an_editor_setting_keeps_a_quoted_program_path_whole() {
+        assert_eq!(
+            editor_words(r#""C:\Program Files\Ed\ed.exe" --wait"#),
+            [r"C:\Program Files\Ed\ed.exe", "--wait"]
+        );
+        assert_eq!(editor_words("  vim   -n "), ["vim", "-n"]);
+        assert_eq!(editor_words(r#"ed "" x"#), ["ed", "", "x"]);
+        assert_eq!(editor_words(r#"a"b c"d"#), ["ab cd"]);
+        assert!(editor_words("   ").is_empty());
+        if cfg!(unix) {
+            assert_eq!(editor_words("'my editor' -w"), ["my editor", "-w"]);
+        } else {
+            assert_eq!(editor_words(r"C:\O'Brien\ed.exe"), [r"C:\O'Brien\ed.exe"]);
+        }
+        let directory = tempfile::tempdir().unwrap();
+        // A program in a folder with a space in its name, named by a quoted path. On
+        // Windows it is a .cmd file, which the standard library runs through cmd.exe.
+        let folder = directory.path().join("my editor");
+        std::fs::create_dir(&folder).unwrap();
+        let script = if cfg!(windows) {
+            let script = folder.join("edit.cmd");
+            std::fs::write(&script, "@echo edited> %1\r\n").unwrap();
+            script
+        } else {
+            let script = folder.join("edit.sh");
+            std::fs::write(&script, "#!/bin/sh\nprintf edited > \"$1\"\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            script
+        };
+        let setting = format!("\"{}\"", script.display());
+        let edited = external_editor(directory.path(), "before", Some(setting)).unwrap();
+        assert_eq!(edited.trim_end(), "edited");
+        assert!(
+            external_editor(directory.path(), "x", Some("\"\"".to_owned()))
+                .unwrap_err()
+                .contains("did not finish")
+        );
     }
 
     #[test]
