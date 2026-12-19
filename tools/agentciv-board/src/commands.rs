@@ -344,12 +344,38 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "keys",
-        forms: &[Form {
-            arguments: "",
-            summary: "author keys seen on a signed board (local only)",
-        }],
-        flags: &[],
-        positional: (0, 0),
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "author keys seen on a signed board, and your own signing key",
+            },
+            Form {
+                arguments: "show [--key KEY_FILE]",
+                summary: "your signing key: fingerprint, comparison form, how to register it",
+            },
+            Form {
+                arguments: "new --out KEY_FILE [--alg ALG]",
+                summary: "make a key file on this machine; needs no board",
+            },
+        ],
+        flags: &[
+            flag(
+                "--out",
+                Some("KEY_FILE"),
+                "keys new: where to write the key file; an existing file is never replaced",
+            ),
+            flag(
+                "--alg",
+                Some("ALG"),
+                "keys new: ed25519+ml-dsa-65 (default, recommended), ed25519 or ml-dsa-65",
+            ),
+            flag(
+                "--key",
+                Some("KEY_FILE"),
+                "keys show: a key file to show, in place of the board's",
+            ),
+        ],
+        positional: (0, 1),
         writes: Writes::LocalState,
         network: false,
         needs_board: true,

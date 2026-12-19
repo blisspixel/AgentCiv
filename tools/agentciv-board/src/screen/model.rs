@@ -28,6 +28,10 @@ pub struct ConnectionFacts {
     pub word: String,
     pub protocol: Option<String>,
     pub group: Option<String>,
+    /// How this client authenticates here: `token`, `key ALG fp:...`, or none.
+    pub credential: Option<String>,
+    /// True when the key is not offered by the board or its registration is ending.
+    pub credential_warning: bool,
 }
 
 impl ConnectionFacts {
@@ -44,7 +48,38 @@ impl ConnectionFacts {
                 .to_owned(),
             protocol: text("tls_protocol"),
             group: text("key_exchange_group"),
+            credential: Self::credential(&value["authentication"]),
+            credential_warning: value["authentication"]["method"] == "signed_request"
+                && (value["authentication"]["offered_by_board"] != true
+                    || matches!(
+                        value["authentication"]["key_expiry"].as_str(),
+                        Some("expired" | "expires_soon")
+                    )),
         }
+    }
+
+    fn credential(auth: &Value) -> Option<String> {
+        let text = |key: &str| shorten(&plain(auth[key].as_str().unwrap_or("?"), false), 24);
+        match auth["method"].as_str() {
+            Some("bearer_token") => Some("token".to_owned()),
+            Some("signed_request") => Some(format!("key {} {}", text("alg"), text("fingerprint"))),
+            _ => None,
+        }
+    }
+
+    /// The credential as the overview's sentence.
+    pub fn credential_long(&self) -> Option<String> {
+        let credential = self.credential.as_deref()?;
+        Some(match credential {
+            "token" => "bearer token (not shown)".to_owned(),
+            key => {
+                let mut line = format!("signed requests, {key}, no token sent");
+                if self.credential_warning {
+                    line.push_str("; see welcome");
+                }
+                line
+            }
+        })
     }
 
     /// A short form for the status bar. The second value is true for a warning.

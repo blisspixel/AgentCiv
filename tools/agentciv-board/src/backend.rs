@@ -52,6 +52,23 @@ pub struct Connection {
     pub scheme: String,
     /// What the TLS handshake negotiated, when the transport could observe it.
     pub tls: Option<crate::tls::TlsFacts>,
+    /// How this client authenticates to the board.
+    pub credential: Credential,
+}
+
+/// The credential this client sends, as facts: never the token or a private key.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Credential {
+    /// `none` (empty reads as none), `bearer_token` or `signed_request`.
+    pub method: &'static str,
+    /// For a signed request: the key's algorithm and key id.
+    pub alg: Option<String>,
+    pub key_id: Option<String>,
+    /// Whether the board's discovery offers signed requests with this algorithm.
+    pub offered: bool,
+    /// The `not_after` the client file states for the key, and how it stands at discovery.
+    pub not_after: Option<i64>,
+    pub expiry: Option<&'static str>,
 }
 
 /// What discovery found. Fetching it never sends a credential.

@@ -31,6 +31,7 @@ pub mod profiles;
 pub mod render;
 pub mod screen;
 pub mod session;
+pub mod signing;
 pub mod state;
 pub mod text;
 pub mod time;

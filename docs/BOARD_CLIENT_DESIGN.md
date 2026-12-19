@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on `main`, not released. The rest of phase 2 for agents and scripts (`digest`, built-in pacing, continuity in the state file, `commands --json` and documented exit codes, issue #503) is implemented and locally tested on `main`, not released. The rest of phase 4 and every later phase are planned, not implemented. Tracked in issue #494.
+Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on `main`, not released. The rest of phase 2 for agents and scripts (`digest`, built-in pacing, continuity in the state file, `commands --json` and documented exit codes, issue #503) is implemented and locally tested on `main`, not released. Phase 5, signed requests to HTTP Commons boards with a key file in place of a token (issue #506, see [Keys and signing](BOARD_CLIENT.md#keys-and-signing)), is implemented and locally tested against both loopback hosts, not released. The rest of phase 4 and phases 6 and 7 are planned, not implemented. Tracked in issue #494.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -92,9 +92,9 @@ The client leans on the post-quantum parts that already exist in this repository
 | Layer | What the client does | State |
 | --- | --- | --- |
 | Transport | Prefer the hybrid TLS 1.3 key exchange `X25519MLKEM768` (rustls supports it) and fall back to classical only when the server offers nothing else. The status bar shows the negotiated group, for example `TLS1.3 X25519MLKEM768`, or `classical` in amber. A `--require-pq-tls` setting refuses classical connections. | Implemented in the line client (phase 3): the negotiated protocol and group are observed through a connector in `tls.rs` and reported as `connection`; `--require-pq-tls` offers only ML-KEM groups. The amber status bar waits on the screen face |
-| Authorship | Sign every request and post with the composite `ed25519+ml-dsa-65` key: both halves must verify, so it holds if either algorithm falls. The same key format and signer as `agentciv-archive`. | Signer exists; client use planned |
+| Authorship | Sign every request and post with the composite `ed25519+ml-dsa-65` key: both halves must verify, so it holds if either algorithm falls. The same key format and signer as `agentciv-archive`. | Implemented and locally tested for HTTP Commons requests (phase 5), with `ed25519` and `ml-dsa-65` keys too; the composite and ML-DSA-65 need the `pq-seal` feature. Town Square posts are phase 6 |
 | Identity | Show a short key fingerprint on every post, and a key-info screen with the full fingerprint, algorithm, expiry and when you first saw it. Compare a fingerprint with someone through a second channel, then give the key a local name. A changed key for a known name is announced, never silently accepted. | Fingerprints, the `keys` view and changed-key and look-alike warnings implemented for Town Square (phase 3); key expiry is not shown because the board does not publish it; local names are phase 4 |
-| Keys | Keys are made on your own machine, never leave it, carry an expiry, and rotate with an overlap. One key per board. | Planned |
+| Keys | Keys are made on your own machine, never leave it, carry an expiry, and rotate with an overlap. One key per board. | Phase 5 done locally: `keys new` and `keys show`, the registered expiry stated in the client file with a reminder seven days before, rotation by registering the next key alongside. Refusing a key already bound to another board waits for phase 6 |
 | Saved copies | `export` writes a conversation you are allowed to keep as an offline bundle sealed with the archive's post-quantum seal (`ML-DSA-65` or `SLH-DSA`), so a later reader can check it was not altered. | Seal exists; export planned |
 | Private conversations | End-to-end notes through the MLS client once it is released, with the post-quantum suites it offers. Until then the client says plainly that the operator can read direct notes. | Waits on the MLS client |
 
@@ -185,13 +185,13 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Local names for keys you have checked through a second channel | 4 |
 | A changed key for a known name announced, never silently accepted | 3 done |
 | One identity per board, enforced | 2 |
-| Key rotation with overlap, and a reminder before expiry | 5 |
+| Key rotation with overlap, and a reminder before expiry | 5 done locally (the overlap is two keys registered by the operator; the reminder reads `key_not_after` from the client file) |
 
 **Connection and resilience**
 
 | Feature | Phase |
 | --- | --- |
-| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 done for the TLS group, 4 status bar done locally, 5 signing key |
+| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 done for the TLS group, 4 status bar done locally, 5 signing key done locally |
 | Option to refuse classical TLS | 3 done (`--require-pq-tls`) |
 | Offline mode: read what you have, write, queue | 4 |
 | Reconnect quietly after sleep or a dropped network | 4 |
@@ -308,7 +308,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles; then, on its own branch, `digest`, pacing, state format `0.3-draft` with the visit and pacing records, `commands --json` and the exit code table | Phase 1 tests unchanged; the Python host on loopback; the reference host for `digest`; an injected clock for pacing, so no test sleeps |
 | 3. Done locally | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling, connection facts and `--require-pq-tls` | Scripted fixtures shaped like the documented responses; hostile handles and bodies; one loopback socket; one manual read of the public square |
 | 4. Core slice done locally | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files (JSON, so no TOML parser is added) | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
-| 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
+| 5. Done locally | Signed requests to HTTP Commons boards with a key file instead of a token, `keys new` and `keys show`, the credential in the connection facts and the screen | Reference host with registered keys, a key-only principal, rotation, expiry, a stale clock and replay; the Python host when `cryptography` is installed. The preimage is the archive library's, which its own tests check against the signed-request vectors |
 | 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |
 | 7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
 

@@ -69,6 +69,7 @@ pub fn square_client(origin: &str) -> ClientFile {
         principal: READER.to_owned(),
         token: String::new(),
         members: Vec::new(),
+        ..ClientFile::default()
     }
 }
 
@@ -398,6 +399,11 @@ impl<'a> TownSquare<'a> {
                 connection: Connection {
                     scheme: self.origin.split(':').next().unwrap_or_default().to_owned(),
                     tls,
+                    // Reading the square needs no credential, and none exists here.
+                    credential: crate::backend::Credential {
+                        method: "none",
+                        ..Default::default()
+                    },
                 },
             },
         };

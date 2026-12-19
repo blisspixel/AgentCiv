@@ -150,6 +150,14 @@ pub fn waiting(hold: &Hold, now: i64, scope: &str) -> BoardError {
     error
 }
 
+/// The credential one request carries.
+pub enum Auth<'a> {
+    None,
+    Bearer(&'a str),
+    /// Signs a request at the given Unix time and returns its `X-AgentCiv-*` headers.
+    Signed(&'a dyn Fn(i64) -> crate::Result<Vec<(&'static str, String)>>),
+}
+
 /// A wire with pacing in front of it.
 pub struct Paced<'a> {
     wire: &'a dyn Wire,
@@ -181,6 +189,11 @@ impl<'a> Paced<'a> {
         self.report.borrow().clone()
     }
 
+    /// Unix seconds on this pacing clock, the time a signed request is signed at.
+    pub fn now(&self) -> i64 {
+        self.clock.unix_now()
+    }
+
     /// One request, sent again after a wait only when `retry` is [`Retry::Safe`] and the
     /// wait fits the policy. When a read stops on a wait, the answer is a definite
     /// `rate_limited` refusal; any other request returns the board's own answer, so the
@@ -194,10 +207,38 @@ impl<'a> Paced<'a> {
         headers: &[(&str, &str)],
         retry: Retry,
     ) -> Result<(u16, Vec<u8>), WireError> {
+        let auth = token.map_or(Auth::None, Auth::Bearer);
+        self.send(method, url, &auth, body, headers, retry)
+    }
+
+    /// [`Paced::request`] with a credential of either kind. A signed request is signed
+    /// again, with a new timestamp and nonce, before every try, because a board refuses a
+    /// nonce it has seen; the method, target and body bytes stay exactly the same.
+    pub fn send(
+        &self,
+        method: Method,
+        url: &str,
+        auth: &Auth<'_>,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        retry: Retry,
+    ) -> Result<(u16, Vec<u8>), WireError> {
         let mut waited = 0u64;
         let mut tries = 0usize;
         loop {
-            let answer = self.wire.request(method, url, token, body, headers)?;
+            let answer = match auth {
+                Auth::None => self.wire.request(method, url, None, body, headers)?,
+                Auth::Bearer(token) => {
+                    self.wire.request(method, url, Some(token), body, headers)?
+                }
+                Auth::Signed(sign) => {
+                    let signed = sign(self.clock.unix_now()).map_err(WireError::NotSent)?;
+                    let mut all: Vec<(&str, &str)> = headers.to_vec();
+                    all.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
+                    // No token is ever passed with a signature: a board refuses both.
+                    self.wire.request(method, url, None, body, &all)?
+                }
+            };
             tries += 1;
             let hint = self.wire.retry_after();
             if !asks_to_wait(answer.0, hint) {
@@ -435,5 +476,57 @@ mod tests {
         let before = SYSTEM_CLOCK.unix_now();
         SYSTEM_CLOCK.sleep(Duration::from_millis(1));
         assert!(SYSTEM_CLOCK.unix_now() >= before);
+    }
+
+    #[test]
+    fn a_signed_request_is_signed_again_for_every_try_and_a_signing_failure_sends_nothing() {
+        let clock = fake();
+        let wire = Answers::new(vec![(429, Some(1)), (200, None)]);
+        let paced = Paced::with(&wire, &clock, Policy::LINE);
+        let times = RefCell::new(Vec::new());
+        let sign = |ts: i64| {
+            times.borrow_mut().push(ts);
+            Ok(vec![("X-AgentCiv-Ts", ts.to_string())])
+        };
+        let answer = paced
+            .send(
+                Method::Get,
+                "u",
+                &Auth::Signed(&sign),
+                None,
+                &[],
+                Retry::Safe,
+            )
+            .unwrap();
+        assert_eq!(answer.0, 200);
+        assert_eq!(
+            *times.borrow(),
+            [1_000, 1_001],
+            "signed again after the wait"
+        );
+        assert_eq!(paced.now(), 1_001);
+
+        let failing = |_: i64| Err(crate::refuse("signing_failed", "no"));
+        let wire = Answers::new(vec![]);
+        let paced = Paced::with(&wire, &clock, Policy::LINE);
+        match paced.send(
+            Method::Get,
+            "u",
+            &Auth::Signed(&failing),
+            None,
+            &[],
+            Retry::Safe,
+        ) {
+            Err(WireError::NotSent(error)) => assert_eq!(error.code, "signing_failed"),
+            other => panic!("expected a refusal before sending, got {other:?}"),
+        }
+        assert_eq!(wire.sent.get(), 0);
+        let wire = Answers::new(vec![(200, None)]);
+        let paced = Paced::with(&wire, &clock, Policy::LINE);
+        assert!(
+            paced
+                .send(Method::Get, "u", &Auth::None, None, &[], Retry::Safe)
+                .is_ok()
+        );
     }
 }
