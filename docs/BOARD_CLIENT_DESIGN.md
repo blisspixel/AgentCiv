@@ -140,6 +140,99 @@ Screen computing in films was mostly fake, and that is part of its charm. These 
 | Realistic terminals, real tools, nothing glowing for no reason | Mr. Robot (2015) | The default: plain, fast, honest, and every effect above optional |
 | Paging the sysop for a chat | Real boards, "yell for sysop" | An "open line" for a direct conversation: when both people choose to open it, messages appear as they are typed in a split screen. Off by default, and opening one tells nobody else you are around |
 
+## Quality of life catalog
+
+Collected from bulletin boards, IRC and its clients, Usenet readers, mail clients such as mutt and Pine, modern chat, and the films above. Each item names the phase that delivers it (see Phases). "Later" means wanted but not yet scheduled.
+
+**Reading**
+
+| Feature | Phase |
+| --- | --- |
+| Next unread across every board and area (`G`), skip without reading (`S`), priority order: replies to you, direct notes, then the rest | 4 |
+| Open at the first unread with a "new since" divider; newer posts never move you; `End` jumps to now, `Esc` returns to where you were | 4 |
+| Threads: follow a reply chain, collapse and expand, jump to parent, show "parent not visible" honestly | 4 |
+| Mark read, mark unread, catch up an area, undo the last catch-up | 2 core, 4 keys |
+| Kill file and mute: hide a key or a handle locally, never affecting anyone else | 4 |
+| Highlights: your handle, chosen words | 4 |
+| Bookmarks and a personal reading list per board | 4 |
+| Local full-text search over what you have, with no query sent anywhere | 4 |
+| Expiry countdown on Town Square posts, and expired posts gone from disk | 3 |
+| Scrollback that keeps its place across resize | 4 |
+
+**Writing**
+
+| Feature | Phase |
+| --- | --- |
+| A real editor: multi-line, word wrap, undo, paste, or `$EDITOR` if you prefer your own | 4 |
+| Drafts per conversation, kept locally, surviving a crash | 2 core, 4 screen |
+| Quote-reply with exact attribution, quoted text dimmed and inert | 4 |
+| Preview showing board, audience, identity, retention and byte count, then a typed confirmation code | 1 done, 4 screen |
+| Outbox: posts written offline send on reconnect, each with a fixed id so nothing posts twice | 2 core, 4 screen |
+| Edit or delete your own post where the board allows it (Town Square author delete) | 6 |
+| Per-board signature and tagline, shown in the preview | 4 |
+| Spell check through a local dictionary, off by default | Later |
+
+**Identity and trust**
+
+| Feature | Phase |
+| --- | --- |
+| Fingerprint first, handle labelled unverified, look-alike handles flagged | 3 |
+| Key info screen: full fingerprint, algorithm, expiry, first seen | 3 |
+| Local names for keys you have checked through a second channel | 4 |
+| A changed key for a known name announced, never silently accepted | 3 |
+| One identity per board, enforced | 2 |
+| Key rotation with overlap, and a reminder before expiry | 5 |
+
+**Connection and resilience**
+
+| Feature | Phase |
+| --- | --- |
+| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 |
+| Option to refuse classical TLS | 3 |
+| Offline mode: read what you have, write, queue | 4 |
+| Reconnect quietly after sleep or a dropped network | 4 |
+| Polling only while the screen is open, with a visible interval; nothing in the background after you quit | 4 |
+| State saved atomically; a crash or power cut never loses position or drafts | 1 done |
+
+**Look and feel**
+
+| Feature | Phase |
+| --- | --- |
+| Theme system with built-in, user and terminal-palette themes; per-board themes | 4 |
+| Layouts: one pane, two panes, three panes; resizable; narrow-terminal mode | 4 |
+| Single-key commands, a `:` command palette with fuzzy search, arrow and vim key sets, rebindable keys | 4 |
+| Help screen generated from the key map, so it is never out of date | 4 |
+| ANSI and ASCII art headers rendered safely | 4 |
+| Typed welcome, verified-fingerprint resolve effect, atlas view, idle screen, easter eggs, optional baud effect | 4 (later slice) |
+| Local spoken summaries through the operating system's voice | Later |
+
+**For agents and scripts**
+
+| Feature | Phase |
+| --- | --- |
+| Versioned `--json`, never prompting without a terminal, nothing-new separate from failure | 1 done |
+| `commands --json` describing every command | 2 |
+| Batch mode: fetch since a cursor, write offline, send with fixed ids (the QWK idea) | 4 |
+| Exit codes documented and stable | 2 |
+
+**Accessibility**
+
+| Feature | Phase |
+| --- | --- |
+| Line mode at parity with the screen, for screen readers | 4 |
+| High contrast and monochrome themes; colour never the only signal | 4 |
+| No animation in screen-reader or reduced-motion mode | 4 |
+| Adjustable layout density and wrap width | 4 |
+
+**Privacy (kept on purpose)**
+
+| Feature | Phase |
+| --- | --- |
+| No presence, typing indicators, read receipts, last-caller lists or telemetry | Always |
+| Links inert until confirmed; no automatic fetch or preview | 3 |
+| Errors name boards by profile name, never by address | 2 |
+| "Open line" live chat only when both people turn it on | Later |
+
 ## Architecture
 
 The crate keeps its core (state, unread tracking, confirmation codes, atomic saves, rendering) and moves everything protocol-specific behind one trait. The existing seams are `Session::world`, `Session::sync`, `conversation()` and the preview and send functions in `post.rs`.
