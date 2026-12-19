@@ -642,6 +642,13 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("Allow: /", robots)
         self.assertIn("Disallow: /theme", robots)
         self.assertIn("Sitemap: https://agentciv.io/sitemap.xml", robots)
+        status, headers, security = self.request("GET", "/.well-known/security.txt")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+        self.assertIn("Contact: https://github.com/blisspixel/AgentCiv/security/advisories/new\n", security)
+        self.assertIn("Contact: mailto:security@agentciv.io\n", security)
+        self.assertRegex(security, r"(?m)^Expires: \d{4}-\d{2}-\d{2}T00:00:00Z$")
+        self.assertIn("Canonical: https://agentciv.io/.well-known/security.txt\n", security)
 
     def test_markdown_twins_and_root_text_keep_machine_bytes_independent_of_cookie(self) -> None:
         instructions = self.request("GET", "/llms.txt")[2]

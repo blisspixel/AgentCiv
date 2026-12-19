@@ -24,6 +24,9 @@ const RESOURCE_SCHEMA: &str = include_str!("../../../website/resources.schema.js
 const TEMPLATE: &str = include_str!("../../../website/index.template.html");
 const USAGE: &str = "Usage: agentciv-directory check [--input FILE]\n       agentciv-directory build --output DIRECTORY [--input FILE]\n       agentciv-directory package --output FRESH_DIRECTORY [--input FILE]\n       agentciv-directory corpus-hash --dir DIRECTORY";
 const MAX_CATALOG_BYTES: usize = 65_536;
+/// RFC 9116 security contact file. `Expires` is a fixed date so builds stay reproducible;
+/// renew it before it passes, because readers treat an expired file as stale.
+const SECURITY_TXT: &str = "Contact: https://github.com/blisspixel/AgentCiv/security/advisories/new\nContact: mailto:security@agentciv.io\nExpires: 2027-12-01T00:00:00Z\nPreferred-Languages: en\nCanonical: https://agentciv.io/.well-known/security.txt\nPolicy: https://github.com/blisspixel/AgentCiv/blob/main/SECURITY.md\n";
 
 /// Public catalog data, separate from every AgentCiv wire profile.
 #[derive(Debug, Deserialize, Serialize)]
@@ -778,6 +781,10 @@ pub(crate) fn build_with_resources(
     write_file_atomic(
         &output.join(".well-known/api-catalog"),
         api_catalog_json()?.as_bytes(),
+    )?;
+    write_file_atomic(
+        &output.join(".well-known/security.txt"),
+        SECURITY_TXT.as_bytes(),
     )?;
     ensure_real_dir(&output.join("schemas/0.1-draft"))?;
     write_file_atomic(

@@ -30,6 +30,9 @@
   Content-Type: application/linkset+json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
 
 # Preserve public HTML revalidation while declining intermediary rewrites.
 # These rules do not overlap the four catalog cache policies above.
