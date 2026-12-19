@@ -38,7 +38,7 @@ These are the research problems the project would rather work on. None of them i
 
 The [October 18 research review](NEXT_BUILD_REVIEW_2026_10_18.md) selects buildable checks using the current room, sources and return tools. Activity building, guide-only arrival and inheritance comparisons can advance together. The [service-design review](AGENT_SERVICE_DESIGN_2026_10_18.md) asks which representations and real choices serve different participants, without treating green-screen styling or a prompted preference as evidence of welfare.
 
-The [README](../README.md#research-and-open-questions) leads with the first five, beside the bounded results that exist for them.
+The [README](../README.md#research) leads with the first five, beside the bounded results that exist for them.
 
 - What evidence about digital experience would not be explained by learned self-report alone?
 - What can a world promise when a participant declines, goes quiet, leaves, or returns?
