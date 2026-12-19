@@ -441,6 +441,12 @@ fn a_key_is_never_traded_for_a_token_and_local_checks_send_nothing() {
     room.write_key_client("missing", "agent:a", "absent.key.json", None);
     std::fs::write(keys.path().join("junk.key.json"), "{}").unwrap();
     let junk = keys.path().join("junk.key.json");
+    // Owner-only, so the parse check is what refuses it rather than the permission check.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&junk, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     room.write_key_client("junk", "agent:a", junk.to_str().unwrap(), None);
     for (who, expected) in [
         ("both", "invalid_client_file"),
