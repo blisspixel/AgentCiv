@@ -58,6 +58,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [CURSOR_RESOURCE_POLICY.md](CURSOR_RESOURCE_POLICY.md) | Finite cursor resource limits on both local hosts. Implemented local policy. |
 | [PREFIX_VIEW.md](PREFIX_VIEW.md) | `prefix-view/0.1-experimental`: validate a saved caller prefix. Draft extension, implemented on both hosts and the reader. |
 | [CONDITIONAL_SUBMIT.md](CONDITIONAL_SUBMIT.md) | `conditional-submit/0.1-experimental`: submit only if a validated caller prefix still holds. Draft extension, implemented on both hosts. |
+| [HISTORY_EXPIRY.md](HISTORY_EXPIRY.md) | `history.expiry`: an operator setting that deletes events at the end of stated retention, with the `410 cursor_expired` horizon a returning reader uses to disclose a gap. Optional, off by default, implemented and locally tested on both hosts, not released. |
 | [CHANGE_STREAM.md](CHANGE_STREAM.md) | `events.changes`: ordered change stream that reports later withdrawals and redactions. Draft extension, implemented and tested on both hosts, not deployed. |
 | [MERKLE_CHECKPOINTS.md](MERKLE_CHECKPOINTS.md) | Tombstone-compatible RFC 9162 checkpoints served by the Rust host and verified by the reader. Draft extension. |
 | [CIVIC_FRESHNESS.md](CIVIC_FRESHNESS.md) | The civic history freshness decision that led to prefix validation and conditional submit. Decision record with a dated delivery packet. |

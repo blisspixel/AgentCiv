@@ -4,6 +4,8 @@ use super::*;
 
 /// Bounded public observation against a fresh disposable world with an 8-30s window.
 /// The operator must keep the local host clock steady. This is not an exact-clock test.
+/// When discovery advertises `history.expiry` it also observes the deletion that follows
+/// (docs/HISTORY_EXPIRY.md); otherwise those cases are optional skips.
 pub fn run_retention(discovery: &str, writer: (&str, &str), reader: (&str, &str)) -> Report {
     let mut cases = Vec::new();
     if let Err(detail) = observe(discovery, writer, reader, &mut cases) {
@@ -56,6 +58,10 @@ fn observe(
         }
     }
     cases.push(Case::passed("retention.setup"));
+    let expiry = expiry_setup(&client, &discovery, &world, &events, reader.1)?;
+    if expiry.is_some() {
+        cases.push(Case::passed("expiry.descriptor"));
+    }
     let mut requests = Vec::new();
     let mut message = roundtrip_message(world_id, writer.0);
     message["id"] = json!("message:retention");
@@ -176,6 +182,162 @@ fn observe(
         }
     }
     cases.push(Case::passed("retention.no_duplicate"));
+    match expiry {
+        Some(expiry) => observe_expiry(
+            &client, &events, world_id, reader.1, &expiry, seconds, started, &receipts, cases,
+        ),
+        None => {
+            for id in EXPIRY_CASES {
+                cases.push(Case::skipped_optional(
+                    id,
+                    "history.expiry is not advertised; enforced expiry was not tested",
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// The optional `history.expiry` cases, in report order.
+pub const EXPIRY_CASES: [&str; 3] = ["expiry.descriptor", "expiry.deleted", "expiry.cursor"];
+
+struct ExpirySetup {
+    delay: u64,
+    cursor: String,
+    changes: Option<(Url, String)>,
+}
+
+/// Check the advertised expiry and take cursors before anything is recorded.
+fn expiry_setup(
+    client: &Client,
+    discovery: &Url,
+    world: &Value,
+    events: &Url,
+    token: &str,
+) -> Result<Option<ExpirySetup>, String> {
+    let advertised = advertises(world, "history.expiry");
+    let member = &world["history"]["expiry"];
+    if !advertised {
+        if member.is_null() {
+            return Ok(None);
+        }
+        return Err("history.expiry is described but not advertised".to_owned());
+    }
+    let delay = member["max_delay_seconds"]
+        .as_u64()
+        .filter(|delay| (1..=30).contains(delay))
+        .ok_or("history.expiry needs max_delay_seconds of 1 to 30 for this observation")?;
+    let page = read_events(client, events, token, None)?;
+    if page.status() != StatusCode::OK {
+        return Err("expiry setup could not read the empty view".to_owned());
+    }
+    let cursor = read_json(page, "application/json")?["next_cursor"]
+        .as_str()
+        .ok_or("expiry setup cursor missing")?
+        .to_owned();
+    let changes = if advertises(world, "events.changes") {
+        let url = endpoint_url(discovery, world, "changes")?;
+        let response = client
+            .get(url.clone())
+            .header(ACCEPT, "application/json")
+            .bearer_auth(token)
+            .send()
+            .map_err(|_| "change stream request failed")?;
+        let token = read_json(response, "application/json")?["next_cursor"]
+            .as_str()
+            .ok_or("change cursor missing")?
+            .to_owned();
+        Some((url, token))
+    } else {
+        None
+    };
+    Ok(Some(ExpirySetup {
+        delay,
+        cursor,
+        changes,
+    }))
+}
+
+fn advertises(world: &Value, capability: &str) -> bool {
+    world["capabilities"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item == capability))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn observe_expiry(
+    client: &Client,
+    events: &Url,
+    world_id: &str,
+    token: &str,
+    expiry: &ExpirySetup,
+    retention: u64,
+    started: Instant,
+    receipts: &[Value],
+    cases: &mut Vec<Case>,
+) -> Result<(), String> {
+    // Every original was recorded after `started`; wait out retention, the advertised delay,
+    // and a two-second coarse-clock margin.
+    let wait = Duration::from_secs(retention + expiry.delay + 2).saturating_sub(started.elapsed());
+    std::thread::sleep(wait);
+    let history = read_complete_history(client, events, world_id, token)?;
+    let deleted: Vec<&Value> = receipts
+        .iter()
+        .map(|receipt| &receipt["event_id"])
+        .collect();
+    if history.iter().any(|event| deleted.contains(&&event["id"])) {
+        return Err("an event past retention and the advertised delay was still served".to_owned());
+    }
+    let mut case = Case::passed("expiry.deleted");
+    case.evidence = Some(
+        json!({"advertised_delay_seconds": expiry.delay, "deleted_event_ids": deleted, "elapsed_milliseconds": started.elapsed().as_millis()}),
+    );
+    cases.push(case);
+    let through = receipts
+        .iter()
+        .filter_map(|receipt| receipt["sequence"].as_u64())
+        .max()
+        .ok_or("original sequence missing")?;
+    expect_history_expired(
+        read_events(client, events, token, Some(&expiry.cursor))?,
+        through,
+    )?;
+    if let Some((url, cursor)) = &expiry.changes {
+        let mut url = url.clone();
+        url.query_pairs_mut().append_pair("after", cursor);
+        let response = client
+            .get(url)
+            .header(ACCEPT, "application/json")
+            .bearer_auth(token)
+            .send()
+            .map_err(|_| "change stream request failed")?;
+        expect_history_expired(response, through)?;
+    }
+    cases.push(Case::passed("expiry.cursor"));
+    Ok(())
+}
+
+fn expect_history_expired(response: Response, through: u64) -> Result<(), String> {
+    if response.status() != StatusCode::GONE {
+        return Err(format!(
+            "a cursor from before expired history returned {}",
+            response.status()
+        ));
+    }
+    let problem = read_json(response, "application/problem+json")?;
+    validate(PROBLEM_SCHEMA, &problem)?;
+    if problem["code"] != "cursor_expired"
+        || problem["status"] != 410
+        || problem["history_expired"] != true
+        || !problem["expired_through_sequence"]
+            .as_u64()
+            .is_some_and(|horizon| horizon >= through)
+    {
+        return Err(
+            "expired history needs cursor_expired with history_expired and a horizon at or above the deleted events"
+                .to_owned(),
+        );
+    }
     Ok(())
 }
 

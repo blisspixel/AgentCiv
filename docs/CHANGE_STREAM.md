@@ -56,7 +56,7 @@ The host applies the `/events` rules in the same order:
 - Change cursors share each principal's cursor quota; exhausting it is `429 cursor_capacity`.
 - Responses use `Cache-Control: no-store`.
 
-The local hosts keep change rows as long as their event rows, which they never delete.
+The local hosts keep change rows as long as their event rows. They delete neither unless the operator turns on [enforced history expiry](HISTORY_EXPIRY.md), which removes an event's change rows with it and answers a change cursor that still needed one with `410 cursor_expired` and the expiry horizon.
 
 ## Migration
 

@@ -39,6 +39,16 @@ from typing import TypeGuard
 JsonObject = dict[str, object]
 
 PAGE_LIMIT = 100
+# Optional enforced history expiry (`history.expiry`, docs/HISTORY_EXPIRY.md): the most events,
+# and separately the most retry records, one transaction deletes, and the longest wait between
+# passes.
+EXPIRY_BATCH = 500
+MAX_EXPIRY_INTERVAL_SECONDS = 3600
+# The next event sequence: above every stored event and every event expiry deleted.
+NEXT_SEQUENCE_SQL = """SELECT MAX(
+    COALESCE((SELECT MAX(sequence) FROM events), 0),
+    COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'expired_through_sequence'), 0)
+) + 1"""
 MAX_CURSOR_OWNERS = 128
 MAX_CURSORS_PER_OWNER = 4096
 MAX_CURSOR_OWNER_BYTES = 1024
@@ -196,6 +206,14 @@ class ReadForbidden(Exception):
 
 class CursorExpired(Exception):
     pass
+
+
+class HistoryExpired(CursorExpired):
+    """History the cursor still needed was deleted by enforced expiry."""
+
+    def __init__(self, through: int) -> None:
+        super().__init__(through)
+        self.through = through
 
 
 class PrefixChanged(Exception):
@@ -1967,6 +1985,9 @@ class HostConfig:
     room_key_rotations_path: Path | None = None
     # Optional `discovery.webfinger`: answer `/.well-known/webfinger` for this world only.
     webfinger: bool = False
+    # Optional `history.expiry`: delete events past `retention_seconds` at startup and then at
+    # least every `min(retention_seconds, 3600)` seconds. False, the default, keeps every event.
+    enforce_expiry: bool = False
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -2151,6 +2172,8 @@ def load_config(path: Path) -> HostConfig:
             raise ConfigError("configuration file is not valid JSON")
         if not isinstance(file.get("webfinger", False), bool):
             raise ConfigError("configuration file is not valid JSON")
+        if not isinstance(file.get("enforce_expiry", False), bool):
+            raise ConfigError("configuration file is not valid JSON")
         rotations_path = file.get("room_key_rotations_path")
         config = HostConfig(
             world_id=file["world_id"],
@@ -2181,6 +2204,7 @@ def load_config(path: Path) -> HostConfig:
             referral_preference=file.get("referral_preference"),
             room_key_rotations_path=None if rotations_path is None else Path(rotations_path),
             webfinger=file.get("webfinger", False),
+            enforce_expiry=file.get("enforce_expiry", False),
         )
     except ConfigError:
         raise
@@ -3154,6 +3178,9 @@ class Store:
         self._sync_charter(charter)
         self._sync_oversight(notice)
         self._sync_autonomy_case(autonomy_case)
+        # Enforced expiry runs its first pass before anything is served.
+        if self.config.enforce_expiry:
+            self.expire()
         self._startup_synced = True
 
     def _read_charter(self) -> bytes | None:
@@ -3361,7 +3388,7 @@ class Store:
         if now is None:
             now = self.clock()
         timestamp = unix_to_rfc3339(now)
-        sequence = int(connection.execute("SELECT COALESCE(MAX(sequence), 0) + 1 FROM events").fetchone()[0])
+        sequence = int(connection.execute(NEXT_SEQUENCE_SQL).fetchone()[0])
         event_id = "event:" + secrets.token_hex(16)
         event: JsonObject = {
             "protocol_version": PROTOCOL_VERSION, "type": "event", "id": event_id,
@@ -3443,6 +3470,9 @@ class Store:
         connection.execute("PRAGMA journal_mode=WAL").fetchall()
         connection.execute("PRAGMA synchronous=FULL").fetchall()
         connection.execute("PRAGMA busy_timeout=5000")
+        if self.config.enforce_expiry:
+            # Deleted rows are overwritten in the database file, not left in free pages.
+            connection.execute("PRAGMA secure_delete=ON")
         return connection
 
     def _sync_policy(self) -> None:
@@ -3562,10 +3592,17 @@ class Store:
             CREATE INDEX IF NOT EXISTS artifact_chains
                 ON events(actor, json_extract(message_json, '$.artifact_id'), json_extract(message_json, '$.revision'))
                 WHERE json_extract(message_json, '$.type') = 'artifact_revision';
+            -- The highest revision enforced expiry deleted from each chain, so a number is never reused.
+            CREATE TABLE IF NOT EXISTS artifact_high_water (
+                actor TEXT NOT NULL,
+                artifact_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                PRIMARY KEY (actor, artifact_id)
+            );
             """
         )
 
-        for table, column, kind in (("cursors", "prefix_sha256", "TEXT"), ("cursor_owners", "view_revision", "INTEGER"), ("cursor_owners", "view_fingerprint", "TEXT"), ("cursors", "feed", "TEXT")):
+        for table, column, kind in (("cursors", "prefix_sha256", "TEXT"), ("cursor_owners", "view_revision", "INTEGER"), ("cursor_owners", "view_fingerprint", "TEXT"), ("cursors", "feed", "TEXT"), ("cursors", "horizon", "INTEGER")):
             columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table})")}
             if column not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
@@ -3653,9 +3690,7 @@ class Store:
             )
         if condition is not None:
             self._check_prefix_condition(connection, principal, condition)
-        sequence_row = connection.execute(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events"
-        ).fetchone()
+        sequence_row = connection.execute(NEXT_SEQUENCE_SQL).fetchone()
         if sequence_row is None:
             raise StorageFailure
         sequence = int(sequence_row[0])
@@ -4340,10 +4375,12 @@ class Store:
 
     def _next_revision(self, connection: sqlite3.Connection, principal: str, artifact_id: str) -> int:
         row = connection.execute("""
-            SELECT COALESCE(MAX(json_extract(message_json, '$.revision')), 0) FROM events
-            WHERE json_extract(message_json, '$.type') = 'artifact_revision'
-              AND actor = ? AND json_extract(message_json, '$.artifact_id') = ?
-            """, (principal, artifact_id)).fetchone()
+            SELECT MAX(
+              COALESCE((SELECT MAX(json_extract(message_json, '$.revision')) FROM events
+                WHERE json_extract(message_json, '$.type') = 'artifact_revision'
+                  AND actor = :actor AND json_extract(message_json, '$.artifact_id') = :artifact), 0),
+              COALESCE((SELECT revision FROM artifact_high_water WHERE actor = :actor AND artifact_id = :artifact), 0))
+            """, {"actor": principal, "artifact": artifact_id}).fetchone()
         return int(row[0]) + 1
 
     def _require_visible_revision(
@@ -4393,9 +4430,7 @@ class Store:
         """Append one collaboration event. `record` is the stored body; `routing`, when given, is
         the lookup copy that read visibility and target checks consult instead of `record`.
         `status`, when given, is the host's succession status stored beside the record."""
-        sequence_row = connection.execute(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events"
-        ).fetchone()
+        sequence_row = connection.execute(NEXT_SEQUENCE_SQL).fetchone()
         if sequence_row is None:
             raise StorageFailure
         sequence = int(sequence_row[0])
@@ -4484,7 +4519,7 @@ class Store:
             if not after:
                 raise InvalidCursor
             row = connection.execute(
-                "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ? AND feed IS NULL",
+                "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ? AND feed IS NULL",
                 (after,),
             ).fetchone()
             if row is None:
@@ -4494,6 +4529,7 @@ class Store:
             if int(row["revision"]) != revision:
                 raise CursorExpired
             start = int(row["last_sequence"])
+            self._check_history(connection, None, start, row["horizon"], whole_prefix=prefix)
             saved_prefix = row["prefix_sha256"]
         validated_prefix = self._prefix_digest(connection, principal, visibility, start) if prefix else None
         if prefix and after is not None:
@@ -4573,7 +4609,7 @@ class Store:
             if not after:
                 raise InvalidCursor
             row = connection.execute(
-                "SELECT principal, last_sequence, revision FROM cursors WHERE token = ? AND feed = 'changes'",
+                "SELECT principal, last_sequence, revision, horizon FROM cursors WHERE token = ? AND feed = 'changes'",
                 (after,),
             ).fetchone()
             if row is None:
@@ -4583,6 +4619,7 @@ class Store:
             if int(row["revision"]) != revision:
                 raise CursorExpired
             start = int(row["last_sequence"])
+            self._check_history(connection, "changes", start, row["horizon"], whole_prefix=False)
         rows = connection.execute(
             """
             SELECT changes.change_seq, changes.change, changes.changed_unix,
@@ -4651,11 +4688,12 @@ class Store:
         if owner is not None and owner[0] is not None:
             revision = int(owner[0])
         row = connection.execute(
-            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ? AND feed IS NULL",
+            "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ? AND feed IS NULL",
             (condition.cursor,),
         ).fetchone()
         if row is None or row["principal"] != principal or int(row["revision"]) != revision:
             raise CursorExpired
+        self._check_history(connection, None, int(row["last_sequence"]), row["horizon"], whole_prefix=True)
         saved_prefix = row["prefix_sha256"]
         if saved_prefix is None:
             raise PrefixUnavailable
@@ -4688,10 +4726,14 @@ class Store:
 
     def _cursor_at(self, connection: sqlite3.Connection, principal: str, revision: int, last_sequence: int,
                    prefix: str | None = None, feed: str | None = None) -> str:
-        """`feed` is None for event cursors and "changes" for the change stream; the feeds never mix."""
+        """`feed` is None for event cursors and "changes" for the change stream; the feeds never mix.
+
+        The expiry horizon at issue is part of a cursor's identity, so a token from before an
+        expiry is never handed out again after it. Before any expiry it stays NULL."""
+        issued = self._horizon(connection, "expired_through_change" if feed else "expired_through_sequence") or None
         saved = connection.execute(
-            "SELECT token FROM cursors WHERE principal = ? AND revision = ? AND last_sequence = ? AND prefix_sha256 IS ? AND feed IS ? LIMIT 1",
-            (principal, revision, last_sequence, prefix, feed),
+            "SELECT token FROM cursors WHERE principal = ? AND revision = ? AND last_sequence = ? AND prefix_sha256 IS ? AND feed IS ? AND horizon IS ? LIMIT 1",
+            (principal, revision, last_sequence, prefix, feed, issued),
         ).fetchone()
         if saved is not None:
             return str(saved[0])
@@ -4705,12 +4747,103 @@ class Store:
         token = secrets.token_urlsafe(24)
         connection.execute(
                 """
-                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (token, principal, last_sequence, revision, prefix, feed),
+                (token, principal, last_sequence, revision, prefix, feed, issued),
         )
         return token
+
+    def _horizon(self, connection: sqlite3.Connection, key: str) -> int:
+        value = self._meta(connection, key)
+        return 0 if value is None else int(value)
+
+    def _check_history(self, connection: sqlite3.Connection, feed: str | None, position: int,
+                       issued: object, *, whole_prefix: bool) -> None:
+        """Raise `HistoryExpired` when history this cursor still needed was deleted after it was
+        issued. `position` is the event sequence, or the change row for the change feed; a cursor
+        with a saved prefix needs every earlier event as well."""
+        current = self._horizon(connection, "expired_through_change" if feed else "expired_through_sequence")
+        before = int(issued) if isinstance(issued, int) else 0
+        if before < current and (whole_prefix or position < current):
+            raise HistoryExpired(self._horizon(connection, "expired_through_sequence"))
+
+    def expire(self, now: int | None = None) -> int:
+        """Delete history past retention as of `now` (the store clock by default). Each batch is
+        its own transaction, so requests interleave with a long backlog. Returns the number of
+        events deleted. Called only when the operator enabled `enforce_expiry`."""
+        moment = self.clock() if now is None else now
+        events = 0
+        deleted_any = False
+        while True:
+            with self._lock:
+                connection = self._connect()
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    batch_events, batch_retries = self._expire_batch(connection, moment)
+                    connection.execute("COMMIT")
+                except sqlite3.Error as error:
+                    _rollback(connection)
+                    raise StorageFailure from error
+                finally:
+                    connection.close()
+            events += batch_events
+            deleted_any = deleted_any or batch_events + batch_retries > 0
+            if batch_events < EXPIRY_BATCH and batch_retries < EXPIRY_BATCH:
+                break
+        if deleted_any:
+            # Best effort: move overwritten pages into the database file and empty the log.
+            with self._lock:
+                connection = self._connect()
+                try:
+                    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                except sqlite3.Error:
+                    pass
+                finally:
+                    connection.close()
+        return events
+
+    def _expire_batch(self, connection: sqlite3.Connection, now: int) -> tuple[int, int]:
+        retention = int(self._required_meta(connection, "retention_seconds"))
+        # Expired means created + retention <= now: the half-open retry window, applied to events.
+        cutoff = now - retention
+        boundary = None
+        count = 0
+        for row in connection.execute(
+            "SELECT sequence, created_unix FROM events ORDER BY sequence ASC LIMIT ?", (EXPIRY_BATCH,)
+        ).fetchall():
+            # Deletion follows sequence order and stops at the first retained event.
+            if int(row["created_unix"]) > cutoff:
+                break
+            boundary = int(row["sequence"])
+            count += 1
+        if boundary is not None:
+            connection.execute(
+                """
+                INSERT INTO artifact_high_water (actor, artifact_id, revision)
+                SELECT actor, json_extract(message_json, '$.artifact_id'), MAX(json_extract(message_json, '$.revision'))
+                FROM events
+                WHERE sequence <= ? AND json_extract(message_json, '$.type') = 'artifact_revision'
+                  AND json_extract(message_json, '$.artifact_id') IS NOT NULL
+                GROUP BY actor, json_extract(message_json, '$.artifact_id')
+                ON CONFLICT(actor, artifact_id) DO UPDATE SET revision = MAX(revision, excluded.revision)
+                """,
+                (boundary,),
+            )
+            change = connection.execute(
+                "SELECT MAX(change_seq) FROM changes WHERE event_sequence <= ?", (boundary,)
+            ).fetchone()[0]
+            connection.execute("DELETE FROM changes WHERE event_sequence <= ?", (boundary,))
+            connection.execute("DELETE FROM events WHERE sequence <= ?", (boundary,))
+            if boundary > self._horizon(connection, "expired_through_sequence"):
+                self._put_meta(connection, "expired_through_sequence", str(boundary))
+            if change is not None and int(change) > self._horizon(connection, "expired_through_change"):
+                self._put_meta(connection, "expired_through_change", str(int(change)))
+        retries = connection.execute(
+            "DELETE FROM retries WHERE rowid IN (SELECT rowid FROM retries WHERE created_unix <= ? LIMIT ?)",
+            (cutoff, EXPIRY_BATCH),
+        ).rowcount
+        return count, int(retries)
 
     def consume_signature_nonce(self, key_id: str, nonce: str, expires_unix: int, now_unix: int) -> bool:
         """Record a verified request's nonce; False when this key already used it.
@@ -4795,6 +4928,11 @@ def json_content_type(value: str | None) -> bool:
         return False
     media = value.split(";", 1)[0].strip()
     return media.lower() == "application/json"
+
+
+def expiry_interval(retention_seconds: int) -> int:
+    """The pass interval and advertised `max_delay_seconds`: the retention period, at most an hour."""
+    return max(1, min(retention_seconds, MAX_EXPIRY_INTERVAL_SECONDS))
 
 
 def problem(status: int, code: str, title: str) -> JsonObject:
@@ -4914,6 +5052,18 @@ class CommonsServer(ThreadingHTTPServer):
         except (ConfigError, StorageFailure):
             self.server_close()
             raise
+        if config.enforce_expiry:
+            # The startup pass already ran in `sync_startup`; later passes wait a full interval.
+            threading.Thread(target=self._expire_periodically, name="agentciv-python-expiry", daemon=True).start()
+
+    def _expire_periodically(self) -> None:
+        interval = expiry_interval(self.config.retention_seconds)
+        while not self._stopping.wait(interval):
+            try:
+                self.store.expire()
+            except StorageFailure:
+                # A failed pass is retried at the next interval.
+                continue
 
     def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         """Wait for a free slot before serving, but never past a stop."""
@@ -4981,6 +5131,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "events.prefix.validate",
                 "submit.prefix.condition",
                 "events.changes",
+                *(["history.expiry"] if self.config.enforce_expiry else []),
             ],
             "endpoints": {
                 "events": f"{self.origin}/events",
@@ -4991,6 +5142,9 @@ class CommonsServer(ThreadingHTTPServer):
             "history": {
                 "visibility": self.config.visibility,
                 "retention_seconds": self.config.retention_seconds,
+                # `history.expiry` appears only while enforced expiry is on.
+                **({"expiry": {"max_delay_seconds": expiry_interval(self.config.retention_seconds)}}
+                   if self.config.enforce_expiry else {}),
             },
             "authentication": {
                 "events": "bearer",
@@ -5327,8 +5481,8 @@ class Handler(BaseHTTPRequestHandler):
         except InvalidCursor:
             self._problem(400, "invalid_cursor", "Cursor is malformed")
             return
-        except CursorExpired:
-            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+        except CursorExpired as error:
+            self._cursor_expired(error)
             return
         except PrefixChanged:
             self._problem(410, "prefix_changed", "Earlier permitted history changed")
@@ -5411,8 +5565,8 @@ class Handler(BaseHTTPRequestHandler):
         except InvalidCursor:
             self._problem(400, "invalid_cursor", "Cursor is malformed")
             return
-        except CursorExpired:
-            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+        except CursorExpired as error:
+            self._cursor_expired(error)
             return
         except CursorCapacity:
             self._problem(429, "cursor_capacity", "Caller cursor capacity is exhausted")
@@ -5491,8 +5645,8 @@ class Handler(BaseHTTPRequestHandler):
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
             return
-        except CursorExpired:
-            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+        except CursorExpired as error:
+            self._cursor_expired(error)
             return
         except PrefixUnavailable:
             self._problem(410, "prefix_unavailable", "Earlier permitted history could not be validated")
@@ -5598,8 +5752,8 @@ class Handler(BaseHTTPRequestHandler):
         except InvalidPrefixCondition:
             self._problem(400, "invalid_prefix_condition", "Conditional prefix headers are malformed or incomplete")
             return
-        except CursorExpired:
-            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+        except CursorExpired as error:
+            self._cursor_expired(error)
             return
         except PrefixUnavailable:
             self._problem(410, "prefix_unavailable", "Earlier permitted history could not be validated")
@@ -5748,14 +5902,24 @@ class Handler(BaseHTTPRequestHandler):
             with_body=with_body,
         )
 
-    def _problem(self, status: int, code: str, title: str, with_body: bool = True) -> None:
+    def _cursor_expired(self, error: CursorExpired) -> None:
+        """`410 cursor_expired`; when enforced expiry deleted the history, two extra members let
+        a returning reader disclose the gap (docs/HISTORY_EXPIRY.md)."""
+        if isinstance(error, HistoryExpired):
+            self._problem(410, "cursor_expired", "Earlier history has expired",
+                          members={"history_expired": True, "expired_through_sequence": error.through})
+        else:
+            self._problem(410, "cursor_expired", "Cursor can no longer resume")
+
+    def _problem(self, status: int, code: str, title: str, with_body: bool = True,
+                 members: JsonObject | None = None) -> None:
         extra = None
         if status == 401:
             challenge = BOTH_CHALLENGES if self._commons().signing_keys else 'Bearer realm="agentciv"'
             extra = [("WWW-Authenticate", challenge)]
         self._bytes(
             status,
-            json.dumps(problem(status, code, title), allow_nan=False).encode("utf-8"),
+            json.dumps({**problem(status, code, title), **(members or {})}, allow_nan=False).encode("utf-8"),
             "application/problem+json",
             extra,
             with_body,

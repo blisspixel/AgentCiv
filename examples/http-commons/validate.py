@@ -237,6 +237,9 @@ def checked_lifecycle(text: str, returncode: int, phase: str) -> dict[str, objec
 
 
 RETENTION_CASES = {"retention.setup", "retention.recorded", "retention.minimum_history", "retention.retry_inside", "retention.reuse_after", "retention.no_duplicate"}
+# The optional `history.expiry` cases (docs/HISTORY_EXPIRY.md): passed where a world enforces
+# expiry, optional skips where it does not.
+EXPIRY_CASES = frozenset({"expiry.descriptor", "expiry.deleted", "expiry.cursor"})
 INTERRUPTION_CASES = {
     "race-prepare": {"collaborate.concurrent_retry", "collaborate.concurrent_conflict", "collaborate.concurrent_retry_sequence", "race_recovery.checkpoint"},
     "race-verify": {"restart.same_id_retry", "restart.same_id_conflict"},
@@ -245,7 +248,11 @@ INTERRUPTION_CASES = {
 }
 
 
-def checked_bounded(text: str, returncode: int, scope: str, expected: set[str]) -> dict[str, object]:
+def checked_bounded(
+    text: str, returncode: int, scope: str, expected: set[str], optional: frozenset[str] = frozenset(),
+) -> dict[str, object]:
+    """Every case in `expected` passed as required; every case in `optional` is an optional skip,
+    such as the expiry cases of a world that does not advertise `history.expiry`."""
     try:
         parsed: object = json.loads(text)
     except json.JSONDecodeError as error:
@@ -260,10 +267,14 @@ def checked_bounded(text: str, returncode: int, scope: str, expected: set[str]) 
     for item in raw_cases:
         case = object_of(item)
         case_id = case.get("id")
-        if not isinstance(case_id, str) or case_id in seen or case.get("status") != "passed" or case.get("required") is not True:
+        if not isinstance(case_id, str):
+            raise ValidationFailure("bounded case failed, duplicated, or was skipped")
+        wanted = ("skipped", False) if case_id in optional else ("passed", True)
+        if case_id in seen or (case.get("status"), case.get("required")) != wanted:
             raise ValidationFailure("bounded case failed, duplicated, or was skipped")
         seen.add(case_id)
-    if seen != expected or report.get("summary") != {"passed": len(seen), "failed": 0, "skipped": 0}:
+    summary = {"passed": len(expected), "failed": 0, "skipped": len(optional)}
+    if seen != expected | optional or report.get("summary") != summary:
         raise ValidationFailure("bounded inventory or summary was incomplete")
     return report
 
@@ -592,18 +603,27 @@ def run_lifecycle(
                 "reports": reports}
 
 
-def run_retention(label: str, argv_for: Callable[[Path], list[str]], runner: Path) -> dict[str, object]:
+def run_retention(
+    label: str, argv_for: Callable[[Path], list[str]], runner: Path, enforce_expiry: bool = False,
+) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="agentciv-retention-") as temporary:
         config, environment = configure(Path(temporary), "members")
         settings = object_of(json.loads(config.read_text(encoding="utf-8")))
         settings["retention_seconds"] = 8
+        actions = ["fresh_disposable_world", "retention_seconds_8", "steady_local_clock"]
+        if enforce_expiry:
+            settings["enforce_expiry"] = True
+            actions.append("enforce_expiry")
         config.write_text(json.dumps(settings), encoding="utf-8")
         host = walk.start_host(argv_for(config))
         try:
             discovery = walk.wait_until_ready(host) + "/.well-known/agentciv"
-            result = subprocess.run([str(runner), "--discovery", discovery, "--principal", "agent:abc123", "--reader", "agent:reader", "--retention-window-test"], cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60, check=False)
-            report = checked_bounded(result.stdout, result.returncode, "bounded-retention", RETENTION_CASES)
-            return {"implementation": label, "operator_actions": ["fresh_disposable_world", "retention_seconds_8", "steady_local_clock"], "report": report}
+            result = subprocess.run([str(runner), "--discovery", discovery, "--principal", "agent:abc123", "--reader", "agent:reader", "--retention-window-test"], cwd=ROOT, env=environment, capture_output=True, text=True, timeout=90, check=False)
+            if enforce_expiry:
+                report = checked_bounded(result.stdout, result.returncode, "bounded-retention", RETENTION_CASES | EXPIRY_CASES)
+            else:
+                report = checked_bounded(result.stdout, result.returncode, "bounded-retention", RETENTION_CASES, EXPIRY_CASES)
+            return {"implementation": label, "operator_actions": actions, "report": report}
         finally:
             walk.stop_host(host)
 
@@ -793,6 +813,8 @@ def main() -> int:
             print(f"passed {label} lifecycle", file=sys.stderr)
             retention.append(run_retention(label, argv_for, runner))
             print(f"passed {label} bounded retention", file=sys.stderr)
+            retention.append(run_retention(label, argv_for, runner, enforce_expiry=True))
+            print(f"passed {label} bounded retention with enforced expiry", file=sys.stderr)
             peers_expiry.append(run_peers_expiry(label, argv_for, runner, archive))
             print(f"passed {label} bounded peer list expiry", file=sys.stderr)
         peer_walk = run_peer_walk(host_path, archive, reader)

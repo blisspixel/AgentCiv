@@ -46,6 +46,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
+        enforce_expiry: false,
     }
 }
 
@@ -797,7 +798,53 @@ async fn public_retention_observes_history_retry_and_later_id_reuse() {
     .await
     .expect("retention runner");
     assert!(report.passed(), "{report:?}");
-    assert_eq!(report.cases.len(), 6);
+    assert_eq!(report.cases.len(), 9);
+    // Without `history.expiry` its cases are optional skips that say what was not tested.
+    let skipped: Vec<_> = report
+        .cases
+        .iter()
+        .filter(|case| case.status == CaseStatus::Skipped)
+        .map(|case| (case.id, case.required))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("expiry.descriptor", false),
+            ("expiry.deleted", false),
+            ("expiry.cursor", false)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn public_retention_observes_enforced_expiry_when_advertised() {
+    let directory = tempdir().expect("temp");
+    let mut settings = config(directory.path(), Visibility::Members);
+    // Wide enough for the inside-window margin above; the observation then waits out the
+    // retention period and the advertised delay, both 16 seconds here.
+    settings.retention_seconds = 16;
+    settings.max_payload_bytes = 4096;
+    settings.enforce_expiry = true;
+    let running = start_test_host(settings).await.expect("start");
+    let discovery = running.discovery.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        agentciv_conformance::run_retention(
+            &discovery,
+            ("agent:abc123", "token-writer"),
+            ("agent:reader", "token-reader"),
+        )
+    })
+    .await
+    .expect("retention runner");
+    assert!(report.passed(), "{report:?}");
+    assert_eq!(report.cases.len(), 9);
+    assert!(
+        report
+            .cases
+            .iter()
+            .all(|case| case.status == CaseStatus::Passed),
+        "{report:?}"
+    );
 }
 
 fn exercise_refusals(base: &str) -> String {

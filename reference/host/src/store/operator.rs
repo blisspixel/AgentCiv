@@ -32,11 +32,7 @@ pub(super) fn append_at(
 ) -> Result<String, StoreError> {
     let timestamp = unix_to_rfc3339(now).ok_or(StoreError::Storage)?;
     let sequence: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events",
-            [],
-            |row| row.get(0),
-        )
+        .query_row(super::expiry::NEXT_SEQUENCE_SQL, [], |row| row.get(0))
         .map_err(|_| StoreError::Storage)?;
     let id: String = conn
         .query_row("SELECT 'event:' || lower(hex(randomblob(16)))", [], |row| {

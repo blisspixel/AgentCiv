@@ -398,6 +398,27 @@ class ReportTests(unittest.TestCase):
                 with self.assertRaises(validate.ValidationFailure):
                     validate.checked_bounded(text, code, scope, expected)
 
+    def test_bounded_retention_accepts_expiry_cases_only_as_optional_skips(self) -> None:
+        expected, optional = validate.RETENTION_CASES, validate.EXPIRY_CASES
+        rows = [{"id": case_id, "status": "passed", "required": True} for case_id in sorted(expected)]
+        rows += [{"id": case_id, "status": "skipped", "required": False} for case_id in sorted(optional)]
+        payload: dict[str, object] = {"profile": "http-commons/0.1-draft", "runner_scope": "bounded-retention", "cases": rows,
+                                      "summary": {"passed": len(expected), "failed": 0, "skipped": len(optional)}}
+        self.assertEqual(validate.checked_bounded(json.dumps(payload), 0, "bounded-retention", expected, optional), payload)
+        with self.assertRaises(validate.ValidationFailure):
+            validate.checked_bounded(json.dumps(payload), 0, "bounded-retention", expected | optional)
+        for mutation in ("required", "passed", "missing"):
+            broken = json.loads(json.dumps(payload))
+            last = broken["cases"][-1]
+            if mutation == "required":
+                last["required"] = True
+            elif mutation == "passed":
+                last["status"] = "passed"
+            else:
+                broken["cases"].pop()
+            with self.subTest(mutation=mutation), self.assertRaises(validate.ValidationFailure):
+                validate.checked_bounded(json.dumps(broken), 0, "bounded-retention", expected, optional)
+
     def test_source_identity_includes_new_code_and_discloses_dirty_state(self) -> None:
         identity = evidence.source_identity()
         hashes = identity["source_sha256"]

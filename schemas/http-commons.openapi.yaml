@@ -267,7 +267,7 @@ paths:
                 status: 403
                 code: forbidden
         "410":
-          description: Cursor expired (`cursor_expired`) or validated prefix changed/unavailable (`prefix_changed`, `prefix_unavailable`)
+          description: Cursor expired (`cursor_expired`) or validated prefix changed/unavailable (`prefix_changed`, `prefix_unavailable`). Under `history.expiry`, a cursor that needed deleted history adds `history_expired` and `expired_through_sequence` (docs/HISTORY_EXPIRY.md).
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -850,7 +850,7 @@ paths:
                 status: 403
                 code: forbidden
         "410":
-          description: Cursor expired after a visibility, retention, or read-grant change (`cursor_expired`)
+          description: Cursor expired after a visibility, retention, or read-grant change (`cursor_expired`). Under `history.expiry`, a cursor that needed deleted change rows adds `history_expired` and `expired_through_sequence` (docs/HISTORY_EXPIRY.md).
           headers:
             Cache-Control:
               $ref: "#/components/headers/CacheControlNoStore"
@@ -1539,6 +1539,17 @@ components:
               type: integer
               minimum: 1
               maximum: 9007199254740991
+            expiry:
+              type: object
+              description: Present with the `history.expiry` capability (docs/HISTORY_EXPIRY.md). The host deletes each event at most `max_delay_seconds` after its timestamp plus `retention_seconds`, and never before.
+              required:
+                - max_delay_seconds
+              properties:
+                max_delay_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 86400
+              additionalProperties: true
           additionalProperties: true
         authentication:
           type: object
@@ -2985,4 +2996,11 @@ components:
             (`auth.signature`), `cursor_capacity`, `storage_failed`.
         detail:
           type: string
+        history_expired:
+          const: true
+          description: Present on `410 cursor_expired` when enforced expiry (`history.expiry`) deleted history the cursor still needed.
+        expired_through_sequence:
+          type: integer
+          minimum: 1
+          description: With `history_expired`. Every event at or below this world-wide sequence has been deleted; it is not a count of events the caller could see.
       additionalProperties: true
