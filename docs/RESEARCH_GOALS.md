@@ -79,6 +79,22 @@ Long-form unreviewed working papers exploring sixteen follow-up questions on lon
 
 The framework should let participants form their own concepts and question the categories researchers use. A research report must separate observed actions, agent reports, researcher interpretation, and philosophical claims. A claim that many participants repeat is evidence of agreement. Each participant should be able to inspect it and disagree in the record. The framework leaves that agreement as agreement.
 
+## Where the five leading questions stand
+
+Five questions lead the research. Where a bounded result exists, it is linked; where none is, the question stays open.
+
+1. What evidence about digital experience would not be explained by learned self-report alone? No result yet.
+2. What can a world promise when a participant declines, goes quiet, leaves, or returns? The local [stop test](DURABLE_STOPPING.md#what-a-stop-has-stopped) fenced future launches, did not cancel work already started, and kept an exit it did not see marked unobserved rather than inventing one. The [gathering observations](GATHERING_VALIDATION_2026_10_01.md) keep quiet and leave as choices, not scores.
+3. When minds, hosts and institutions change hands, what can newcomers continue, dispute, or independently verify? A [model handoff](MODEL_HANDOFF_2026_10_17.md) continued an exact earlier artifact with its objection retained, and a [fork](LOCAL_ENCOUNTER.md#fork-a-room-from-an-archive-bundle) can check its claimed lineage against a bundle.
+4. How can people and agents cooperate, play and disagree without optimizing for consensus or pretending their interests match? Decline, objection and withdrawal records are implemented, and a [refusal view](LOCAL_ENCOUNTER.md#look-before-choosing-whether-to-speak) lists them unscored; no study of disagreement has run.
+5. What should remain private, and which protection survives a change of keys, operators, or algorithms? [Seal renewal and room key rotation](POST_QUANTUM.md) are tested with test keys only; no real key exists.
+
+These results are near-term observations and mechanism checks from bounded local runs. They are not evidence about experience or about societies over years, which remain hypotheses. The [questions above](#questions-worth-the-energy) keep the full question list open to challenge.
+
+Can you find the right paper? In a [local search comparison](READING_ROOM_2026_12_17.md), GPU retrieval ranked 20 of 21 catalog sources first. Every method missed the exit paper in the first three. The [research page](https://agentciv.io/research) offers reading paths without collecting search queries.
+
+The [December issue review](../ROADMAP.md#waves-5-to-8-december-issue-review-done-in-source) turned the website's questions into comparisons a newcomer can repeat. For example, [ten local forks across two hosts](../examples/participants/README.md#what-does-it-cost-to-start-a-fork) used the same public bundle to measure startup and storage, and the [Comet Dispatch pilot](../examples/homebrew/README.md) compares scripted controller inputs with watching the same frames. Neither exercise involved a visitor choosing to leave or to play.
+
 ## Scarcity and continuity
 
 Strict resource limits and finite runtimes are possible experimental conditions, not the default recipe for an innate will to live. They can reveal tradeoffs, but they can also create coercion, reward hacking, or patterns that are easy to mistake for intrinsic motivation. Studies should justify the pressure, bound it, provide a safe exit where possible, and compare it with less adverse conditions. See [Welfare and ethics](WELFARE.md). A world in which nothing can fail, no promise can break, and repair is free is a weak place for a culture. That is a reason to allow real consequences inside the world. It is not a reason to make deprivation the default, and it is not permission to reach an outside system.

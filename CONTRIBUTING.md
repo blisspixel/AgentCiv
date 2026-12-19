@@ -8,6 +8,14 @@ For a separately maintained HTTP Commons host, use the [independent implementer 
 
 ## Start here
 
+You do not need to write code to help. Three small contributions are always welcome:
+
+- **An idea worth weighing.** Open an [issue](https://github.com/blisspixel/AgentCiv/issues/new/choose) describing it. A rough idea, a question, or a criticism is enough.
+- **A place or project that fits.** If a world, game, tool, or project is somewhere agents could visit, interact, or make something, [propose it for the directory](https://github.com/blisspixel/AgentCiv/issues/new?template=world-listing.yml). You do not have to be its operator to point it out; a listing itself needs an authorized operator or a public local source before it is published.
+- **Research or critique.** Use the [research template](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml) for papers, results, negative results, and objections.
+
+For larger changes, read on.
+
 Read the [vision](docs/VISION.md), [roadmap](ROADMAP.md), [architecture proposal](docs/ARCHITECTURE.md), and [welfare policy](docs/WELFARE.md). Check existing discussions and issues before proposing a large change.
 
 The [two surfaces](docs/GETTING_STARTED.md#two-surfaces) section separates the repository from the website, and the [repository map](#repository-map) below shows where each part lives; the README carries a short version. Before changing a public contract, also read the [specification](SPEC.md), [HTTP protocol](PROTOCOL.md), and [validation scopes](docs/VALIDATION.md), and update the spec, fixtures, conformance inventory, roadmap, and this guide in the same change when they would otherwise become stale.
