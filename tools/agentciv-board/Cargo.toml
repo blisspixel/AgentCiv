@@ -4,7 +4,7 @@ version = "0.1.6"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-description = "Optional board client for one HTTP Commons room: rooms, mail, unread state, confirmed posting"
+description = "Optional board client for HTTP Commons rooms and, for reading, Town Square: rooms, mail, unread state, confirmed posting"
 publish = false
 
 [lib]
@@ -24,8 +24,12 @@ agentciv-archive = { path = "../agentciv-archive" }
 # no proxy and no redirects followed (both set in http.rs). Measured against reqwest in
 # docs/BOARD_CLIENT_DESIGN.md.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
-# The crypto provider handed to ureq, and recognizing a certificate failure in an error.
+# The TLS connection itself (tls.rs), so the negotiated protocol and key exchange group can
+# be observed and post-quantum key exchange required, and recognizing a certificate failure.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+# The operating system's certificate verifier for that connection. Already in the lock file
+# through ureq's platform-verifier feature, so it adds no crate.
+rustls-platform-verifier = "0.7.1"
 # Origin and endpoint parsing (checked_url, same_origin).
 url = "2.5.9"
 serde = { version = "1.0.230", features = ["derive"] }

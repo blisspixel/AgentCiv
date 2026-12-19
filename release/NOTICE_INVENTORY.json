@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "e6d699f010afe49483050b84149c342db7b772a1723d42a2fa286f93c9876dcd",
+  "source_lock_sha256": "60ec8547440f300e4f4a58d6ff681d836a1b459af4376623c011fc81ed9c43f0",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "f7b59ee0a2199df707f5f7afd9f2634b38323616a9e9054e92f1eeb55411ce62",
-  "scope": "All 454 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "2475eee436d32a5bc34f0063e21bf38196552f2b44e28c931e6ce76acb20a4f6",
+  "scope": "All 454 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
@@ -24,7 +24,7 @@
     "total_embedded_source_sections": 1542,
     "additional_original_source_headers": 708,
     "source_notice_sections_including_headers": 1519,
-    "non_crate_notice_sections": 1
+    "non_crate_notice_sections": 2
   },
   "workspace_packages_excluded_from_third_party_inventory": [
     {
@@ -22467,6 +22467,30 @@
       "deployed_artifacts": [
         "agentciv Worker bundle (services/bulletin), not a release binary; the license text is in the Rust source comment above the inline JavaScript and in release/THIRD_PARTY_NOTICES.txt"
       ]
+    },
+    {
+      "name": "Unicode confusables.txt data subset (UTS #39)",
+      "license": "Unicode-3.0 (Unicode License V3)",
+      "origin": [
+        "https://www.unicode.org/Public/security/latest/confusables.txt Version 18.0.0, dated 2026-08-06: single code point sources in Basic Latin, IPA Extensions, Greek, Cyrillic (U+0370 to U+052F) and fullwidth ASCII forms whose lowercased prototype is ASCII letters, digits, _ or -",
+        "https://www.unicode.org/license.txt"
+      ],
+      "embedded_in": [
+        "tools/agentciv-board/src/confusables.rs"
+      ],
+      "release_binaries": [],
+      "source_notices": [
+        {
+          "filename": "Unicode License V3 (confusables.txt data subset)",
+          "kind": "license_text",
+          "byte_offset": 22427921,
+          "byte_length": 2338,
+          "sha256": "6067107c0065ae8a45925387fc23ce325a4c9c53fd5b54f9523a38a4bb804399"
+        }
+      ],
+      "deployed_artifacts": [
+        "none; agentciv-board is not released or deployed"
+      ]
     }
   ],
   "notice_review_2026_12_02_rfc_test_vectors": {
@@ -27426,5 +27450,34 @@
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_19_3": {
+    "refreshed": "2026-12-19",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "e6d699f010afe49483050b84149c342db7b772a1723d42a2fa286f93c9876dcd",
+    "current_lock_sha256": "60ec8547440f300e4f4a58d6ff681d836a1b459af4376623c011fc81ed9c43f0",
+    "previous_notices_sha256": "f7b59ee0a2199df707f5f7afd9f2634b38323616a9e9054e92f1eeb55411ce62",
+    "previous_notices_bytes": 22427835,
+    "current_notices_bytes": 22427835,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "notice_review_2026_12_19_unicode_confusables": {
+    "reviewed": "2026-12-19",
+    "reason": "The board client's look-alike handle check (issue #504) embeds 169 entries derived from the Unicode confusables.txt data file in agentciv-board source. The Unicode License V3 asks that its copyright and permission notice appear with all copies or in associated documentation. agentciv-board is not a release binary today. Cargo.lock and the toolchain are unchanged by this section.",
+    "previous_notices_sha256": "f7b59ee0a2199df707f5f7afd9f2634b38323616a9e9054e92f1eeb55411ce62",
+    "previous_notices_bytes": 22427835,
+    "current_notices_bytes": 22430261,
+    "new_sections": [
+      "non_crate_sources[1].source_notices[0]"
+    ],
+    "append_method": "One section was appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. The license text is the copy published at https://www.unicode.org/license.txt, identical to the copy in tools/agentciv-board/src/confusables.rs."
   }
 }

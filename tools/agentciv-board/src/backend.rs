@@ -7,10 +7,10 @@
 //!
 //! The trait is shaped for two kinds of board. A private HTTP Commons board (implemented
 //! in [`crate::http_commons`]) reads with a credential, never removes a post, and resolves
-//! an uncertain send by resending identical bytes. Town Square (planned, not implemented)
-//! reads anonymously, expires every post, reports removals through a changes feed, needs a
+//! an uncertain send by resending identical bytes. Town Square reads anonymously, expires every post, reports removals through a changes feed, needs a
 //! fresh proof for every attempt, and lets an author delete a post. The rule that a retry
-//! never chooses a new id holds on both.
+//! never chooses a new id holds on both. The Town Square backend
+//! ([`crate::town_square`]) implements reading only; posting is phase 6.
 
 use crate::BoardError;
 use crate::Result;
@@ -45,9 +45,20 @@ pub struct Capabilities {
     pub accepted_algorithms: Vec<String>,
 }
 
+/// What this client observed about the connection that fetched the board's description.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Connection {
+    /// `https`, or `http` on a loopback address.
+    pub scheme: String,
+    /// What the TLS handshake negotiated, when the transport could observe it.
+    pub tls: Option<crate::tls::TlsFacts>,
+}
+
 /// What discovery found. Fetching it never sends a credential.
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
+    /// `http-commons` or `town-square`.
+    pub kind: &'static str,
     pub title: String,
     pub profile: String,
     /// The board's own visibility word, shown as data.
@@ -57,6 +68,9 @@ pub struct BoardInfo {
     pub retention_seconds: Option<i64>,
     pub max_payload_bytes: Option<i64>,
     pub capabilities: Capabilities,
+    /// Notices in the board's own words (name, text), shown as data and never followed.
+    pub board_notices: Vec<(&'static str, String)>,
+    pub connection: Connection,
 }
 
 /// Where the next read starts. `after` is opaque to the core.

@@ -1,12 +1,15 @@
 //! Replaceable wire adapter. No proxy, no redirect, bounded reads, and a clear split
 //! between "nothing was sent" and "the outcome is unknown".
 
+use crate::tls::{ObservedTls, TlsFacts};
 use crate::{BoardError, refuse};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ureq::Timeout;
 use ureq::config::AutoHeaderValue;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, TcpConnector};
 
 pub const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 pub const REQUEST_TIMEOUT_SECONDS: u64 = 30;
@@ -39,6 +42,18 @@ pub trait Wire {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> Result<(u16, Vec<u8>), WireError>;
+
+    /// What the last TLS handshake negotiated, when this wire can observe it.
+    fn tls_facts(&self) -> Option<TlsFacts> {
+        None
+    }
+
+    /// Refuse every later connection that does not use a post-quantum key exchange,
+    /// including plain `http`. Returns false when this wire cannot enforce it, so the
+    /// caller refuses instead of pretending.
+    fn require_post_quantum(&self) -> bool {
+        false
+    }
 }
 
 /// How a transport failure is reported.
@@ -129,6 +144,16 @@ pub fn wire_error(error: ureq::Error) -> WireError {
 
 pub struct HttpWire {
     timeout: Duration,
+    require_post_quantum: AtomicBool,
+    facts: Arc<Mutex<Option<TlsFacts>>>,
+}
+
+pub fn post_quantum_refusal() -> BoardError {
+    refuse(
+        "pq_tls_unavailable",
+        "--require-pq-tls is on and this connection could not use a post-quantum key \
+         exchange (such as X25519MLKEM768), so nothing was sent. Plain http is refused too.",
+    )
 }
 
 impl Default for HttpWire {
@@ -139,25 +164,22 @@ impl Default for HttpWire {
 
 impl HttpWire {
     pub fn new(timeout: Duration) -> Self {
-        Self { timeout }
+        Self {
+            timeout,
+            require_post_quantum: AtomicBool::new(false),
+            facts: Arc::new(Mutex::new(None)),
+        }
     }
 
     fn agent(&self, https: bool) -> ureq::Agent {
-        // A plain loopback agent trusts no certificate, so it never consults the platform
-        // verifier and cannot complete a TLS handshake.
-        let roots = if https {
-            RootCerts::PlatformVerifier
-        } else {
-            RootCerts::Specific(Arc::new(Vec::new()))
-        };
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(roots)
-            .unversioned_rustls_crypto_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .build();
-        ureq::Agent::config_builder()
+        // TCP, then rustls through the observing connector in tls.rs: the operating
+        // system's certificate verifier, the aws-lc-rs provider, and the negotiated
+        // protocol and group recorded. A plain loopback URL never reaches TLS.
+        let connector = ().chain(TcpConnector::default()).chain(ObservedTls::new(
+            self.require_post_quantum.load(Ordering::SeqCst),
+            self.facts.clone(),
+        ));
+        let config = ureq::Agent::config_builder()
             // No proxy from the environment or anywhere else.
             .proxy(None)
             // Zero redirects: a 3xx answer is returned as is and never followed.
@@ -169,9 +191,8 @@ impl HttpWire {
             .user_agent(AutoHeaderValue::None)
             .accept(AutoHeaderValue::None)
             .accept_encoding(AutoHeaderValue::None)
-            .tls_config(tls)
-            .build()
-            .into()
+            .build();
+        ureq::Agent::with_parts(config, connector, DefaultResolver::default())
     }
 }
 
@@ -184,6 +205,13 @@ impl Wire for HttpWire {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> Result<(u16, Vec<u8>), WireError> {
+        let strict = self.require_post_quantum.load(Ordering::SeqCst);
+        if strict && !url.starts_with("https://") {
+            return Err(WireError::NotSent(post_quantum_refusal()));
+        }
+        if let Ok(mut slot) = self.facts.lock() {
+            *slot = None;
+        }
         let agent = self.agent(url.starts_with("https://"));
         let bearer = token.map(|token| format!("Bearer {token}"));
         let mut extra: Vec<(&str, &str)> = vec![("Accept", "application/json")];
@@ -211,7 +239,12 @@ impl Wire for HttpWire {
                 request.call()
             }
         };
-        let mut response = answer.map_err(wire_error)?;
+        let mut response = answer.map_err(|error| match wire_error(error) {
+            WireError::NotSent(refused) if strict && refused.code == "tls_failed" => {
+                WireError::NotSent(post_quantum_refusal())
+            }
+            other => other,
+        })?;
         let status = response.status().as_u16();
         // One byte over the bound is an error, so a larger answer is never used.
         let bytes = response
@@ -221,6 +254,15 @@ impl Wire for HttpWire {
             .read_to_vec()
             .map_err(|_| WireError::Uncertain)?;
         Ok((status, bytes))
+    }
+
+    fn tls_facts(&self) -> Option<TlsFacts> {
+        self.facts.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn require_post_quantum(&self) -> bool {
+        self.require_post_quantum.store(true, Ordering::SeqCst);
+        true
     }
 }
 

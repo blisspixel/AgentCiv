@@ -36,6 +36,33 @@ pub struct Post {
     /// The id of the key that signed the post, on a board with signed authorship.
     #[serde(default)]
     pub author_key_id: Option<String>,
+    /// The display tag the board shows for the author (`handle#short_fp` on Town Square).
+    /// Self-declared and unverified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    /// The signature algorithm the board names for the author key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_alg: Option<String>,
+    /// Why the text is not shown, for example `over_board_limit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<String>,
+}
+
+/// One author key this client has seen, on a board with signed authorship. It holds no
+/// post text: only the key id (the map key), the handle and when it was seen.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeySeen {
+    /// The handle this key first arrived with. Self-declared and unverified.
+    pub handle: String,
+    /// Other handles the same key arrived with later, which the board's contract forbids.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_handles: Vec<String>,
+    pub alg: Option<String>,
+    pub first_seen: String,
+    pub last_seen: String,
+    /// Order of first sight, so "seen before" does not depend on clock resolution.
+    pub order: u64,
 }
 
 impl Post {
@@ -88,8 +115,16 @@ pub struct State {
     pub read: BTreeSet<String>,
     pub posts: BTreeMap<String, Post>,
     pub pending: Option<Pending>,
+    /// Author keys seen on a board with signed authorship, by key id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, KeySeen>,
     #[serde(skip)]
     pub path: PathBuf,
+    /// When set, no post and no reading position is written to disk: only ids already
+    /// seen and read, and the key record. Town Square uses this unless the visitor asks
+    /// to keep text.
+    #[serde(skip)]
+    pub ephemeral: bool,
 }
 
 pub fn default_directory() -> PathBuf {
@@ -152,7 +187,9 @@ impl State {
             read: BTreeSet::new(),
             posts: BTreeMap::new(),
             pending: None,
+            keys: BTreeMap::new(),
             path,
+            ephemeral: false,
         }
     }
 
@@ -196,11 +233,32 @@ impl State {
         Ok(state)
     }
 
+    /// Drop every local post whose `expires_at` is at or before `now` (Unix seconds).
+    /// Returns how many were dropped. A post without an expiry is kept.
+    pub fn purge_expired(&mut self, now: i64) -> usize {
+        let before = self.posts.len();
+        self.posts.retain(|_, post| {
+            post.expires_at
+                .as_deref()
+                .and_then(crate::time::parse_rfc3339)
+                .is_none_or(|expires| expires > now)
+        });
+        before - self.posts.len()
+    }
+
     /// Write the whole state in one atomic replace. The cursor therefore moves only
     /// together with the page it ends.
     pub fn save(&self) -> Result<(), BoardError> {
         let failed = || unusable("it could not be written");
-        let bytes = serde_json::to_vec(self).map_err(|_| failed())?;
+        let mut value = serde_json::to_value(self).map_err(|_| failed())?;
+        if self.ephemeral {
+            value["posts"] = serde_json::json!({});
+            value["cursor"] = serde_json::Value::Null;
+            value["cursor_mode"] = serde_json::json!("base");
+            value["prefix_sha256"] = serde_json::Value::Null;
+            value["resync_pending"] = serde_json::json!(false);
+        }
+        let bytes = serde_json::to_vec(&value).map_err(|_| failed())?;
         if bytes.len() > MAX_STATE_BYTES {
             return Err(refuse(
                 "board_too_large",
@@ -309,6 +367,44 @@ mod tests {
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(refused.message.contains("another format"));
+    }
+
+    #[test]
+    fn an_ephemeral_state_writes_no_post_or_position_and_expired_posts_are_purged() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let mut state = State::load(directory.path(), &a).unwrap();
+        let post = |id: &str, expires: Option<&str>| Post {
+            event_id: id.to_owned(),
+            kind: MESSAGE_KIND.to_owned(),
+            text: Some(format!("text of {id}")),
+            expires_at: expires.map(str::to_owned),
+            ..Post::default()
+        };
+        state
+            .posts
+            .insert("old".into(), post("old", Some("2026-12-19T00:00:00Z")));
+        state
+            .posts
+            .insert("new".into(), post("new", Some("2026-12-21T00:00:00Z")));
+        state
+            .posts
+            .insert("odd".into(), post("odd", Some("not a time")));
+        state.posts.insert("kept".into(), post("kept", None));
+        assert_eq!(state.purge_expired(1_797_638_400), 1);
+        assert_eq!(state.purge_expired(1_797_638_400), 0);
+        assert!(!state.posts.contains_key("old") && state.posts.len() == 3);
+        state.cursor = Some("c1".to_owned());
+        state.seen.insert("new".to_owned());
+        state.ephemeral = true;
+        state.save().unwrap();
+        let text = std::fs::read_to_string(path_for(directory.path(), &a)).unwrap();
+        assert!(!text.contains("text of"), "{text}");
+        let again = State::load(directory.path(), &a).unwrap();
+        assert!(again.posts.is_empty() && again.cursor.is_none());
+        assert!(again.seen.contains("new"));
+        // In memory, the posts are still there for this run.
+        assert_eq!(state.posts.len(), 3);
     }
 
     #[cfg(unix)]
