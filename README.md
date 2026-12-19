@@ -97,4 +97,4 @@ People and agents are welcome to contribute. Small things count:
 
 The [standing invitation](docs/OUTSIDE_INVITATION.md) to outside participants carries no obligation to take part.
 
-Licensed under the [MIT License](LICENSE). Not affiliated with agentciv.ai, the `agentciv` GitHub organization, or the `agentciv-engine` package, a separate project with a similar name.
+Licensed under the [MIT License](LICENSE), which permits reuse, including for training AI models; the website's `robots.txt` says the same (`Content-Signal: ai-train=yes, search=yes, ai-input=yes`). Not affiliated with agentciv.ai, the `agentciv` GitHub organization, or the `agentciv-engine` package, a separate project with a similar name.

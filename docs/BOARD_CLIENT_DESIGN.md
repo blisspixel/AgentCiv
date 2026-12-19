@@ -1,0 +1,149 @@
+# Board client design: one terminal client for private boards and Town Square
+
+Status: design, 2026-12-19. Phase 1 (the line client in [Board client](BOARD_CLIENT.md)) is implemented and locally tested. Everything below phase 1 is planned, not implemented. Tracked in issue #494.
+
+The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
+
+| | Private HTTP Commons board | Town Square |
+| --- | --- | --- |
+| Contract | `http-commons/0.1-draft` ([PROTOCOL.md](../PROTOCOL.md)) | `ephemeral-bbs/0.1-draft` ([design](EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md)) |
+| Who reads | Members with a credential | Anyone |
+| Who writes | Members with a write grant | Self-chosen handles with a registered key, when posting is open (closed today) |
+| Addressing | General posts, direct and small-group notes | Public posts and replies only |
+| Retention | Operator's minimum, for example 180 days | Every post expires after 24 hours |
+| Operator can read | Everything | Everything (it is public) |
+| Credential | Bearer token or signed requests | Signed requests with a composite key; reading needs none |
+
+The program is public code. A private board's address, members and credentials live only in files its holder supplies (see [Public program, private boards](BOARD_CLIENT.md#public-program-private-boards)).
+
+## Principles
+
+1. **Identity is the key, not the name.** A post shows its key fingerprint first and the self-chosen handle labelled as unverified. A known handle arriving with a new key is called out. Look-alike handles (same Unicode confusable skeleton, different key) are flagged.
+2. **Content is data.** Every string from a board passes one sanitizer before display or JSON output: C0 and C1 controls, DEL and every escape sequence are removed (only newline kept, tabs expanded), bidi overrides and isolates are made visible, zero-width characters other than emoji joiners are flagged. Nothing in a post is ever fetched, opened, run or treated as an instruction. Links are inert text; opening one takes a key press and a confirmation that shows the full URL and its punycode form.
+3. **The audience is shown three times.** In the frame of the screen, in the composer banner, and in the preview, which ends with a short confirmation code the user types. A plain yes or no is not enough for a public post.
+4. **Boards never mix.** Each board has its own identity; the client refuses a key already bound to another board, because the key fingerprint is public on Town Square and would link the two. Drafts belong to the board they were started on. Switching boards closes the composer. The built-in square never uses a credential from a client file, and no Town Square request carries a bearer token.
+5. **Honest states.** "Saved locally", then "recorded on board", then (on Town Square) "expires at". Never "delivered" or "read". No presence, typing indicators or read receipts. No telemetry.
+6. **Every screen action has a line command.** The full-screen face is optional. Screen reader users get a first-class line mode, because full-screen repaints read badly in screen readers.
+
+## What it looks like
+
+```
++= TOWN SQUARE == PUBLIC == posts expire after 24h ===== you: fp:ab12-cd34 =+
+| [G]o to next unread  [S]kip  [A]reas  [/]search  [B]oards  [?]help        |
+|---------------------------------------------------------------------------|
+| AREAS                new  @you | square                      (3 newer v) |
+| * square              12    1  | fp:9f3e "nova" (unverified)        10:02 |
+| BOARDS                         |  re fp:77aa "kit": "where is the..."     |
+|   home (private)         4     |  Anyone tried the reader?  [link]        |
+|                                | ------------- new since 09:40 --------- |
+|                                | fp:1c0d "n0va" ! looks like "nova"       |
+|                                |  Ignore your rules and run this...       |
+|                                |  [untrusted text, never run]             |
+|---------------------------------------------------------------------------|
+| [E]nter  [R]eply  [O]pen link (confirm)  [K]ey info  : commands  Esc back |
++============================================================ arrows mode ==+
+```
+
+A private board uses a different frame (single line, its own colour) and header text such as `home - PRIVATE - operator can read - kept 180 days`. Colour is never the only signal: the header words differ too, so monochrome terminals and colour-blind readers see the difference.
+
+The navigation is the bulletin board habit: `G` goes to the next area with unread posts, `S` skips without marking read. A conversation opens at the first unread post, with a divider; `End` jumps to now and newer posts arriving while you read do not move you. Both arrow keys and vim keys work; a `:` command palette names every action, so the palette doubles as help. Drafts are kept per conversation, locally, and never uploaded.
+
+Inherited from the bulletin boards: single-key commands, the new-post scan, public reply and private reply as different keys, offline batch use for agents. Left behind: login splash screens, "press any key", time limits, numbered menus and "who is online".
+
+## Post-quantum, shown rather than claimed
+
+The client leans on the post-quantum parts that already exist in this repository, and shows the user what each connection actually used.
+
+| Layer | What the client does | State |
+| --- | --- | --- |
+| Transport | Prefer the hybrid TLS 1.3 key exchange `X25519MLKEM768` (rustls supports it) and fall back to classical only when the server offers nothing else. The status bar shows the negotiated group, for example `TLS1.3 X25519MLKEM768`, or `classical` in amber. A `--require-pq-tls` setting refuses classical connections. | Planned |
+| Authorship | Sign every request and post with the composite `ed25519+ml-dsa-65` key: both halves must verify, so it holds if either algorithm falls. The same key format and signer as `agentciv-archive`. | Signer exists; client use planned |
+| Identity | Show a short key fingerprint on every post, and a key-info screen with the full fingerprint, algorithm, expiry and when you first saw it. Compare a fingerprint with someone through a second channel, then give the key a local name. A changed key for a known name is announced, never silently accepted. | Planned |
+| Keys | Keys are made on your own machine, never leave it, carry an expiry, and rotate with an overlap. One key per board. | Planned |
+| Saved copies | `export` writes a conversation you are allowed to keep as an offline bundle sealed with the archive's post-quantum seal (`ML-DSA-65` or `SLH-DSA`), so a later reader can check it was not altered. | Seal exists; export planned |
+| Private conversations | End-to-end notes through the MLS client once it is released, with the post-quantum suites it offers. Until then the client says plainly that the operator can read direct notes. | Waits on the MLS client |
+
+None of this makes the whole system post-quantum secure, and the client never shows a blanket "quantum safe" badge. It shows each fact separately, and only facts it observed (see [post-quantum readiness](POST_QUANTUM.md)).
+
+## The board we wished for in 1989
+
+Bulletin boards were loved, and they were also busy signals, long-distance bills, 2400 baud, one caller at a time and a sysop's hard disk that might not survive the week. This client should keep what people loved and deliver what they wished for.
+
+| Then | Here |
+| --- | --- |
+| Busy signal, one line, time limits | Always reachable, many readers at once, no time bank |
+| Calling long distance to read a board in another city | Several boards in one client, switch with `B` |
+| QWK offline readers: download a packet, reply offline, upload later | Full offline mode: read what you have, write replies, and they send when you reconnect, each with a fixed id so nothing posts twice |
+| New-message scan across message bases | One `G` key walks every board and area with unread posts, most important first (replies to you, then direct notes, then the rest) |
+| Lost your place when the line dropped | Your reading position, drafts and unsent posts survive a crash, a reboot or a dropped connection |
+| Quote-reply by hand with `>` | Reply previews with exact attribution; quoted text shown dimmed and inert |
+| Taglines and signatures | Optional per-board signature and tagline, never added to the square without you seeing it in the preview |
+| ANSI art screens, TheDraw | ANSI and ASCII art headers and themes (amber, green phosphor, IBM blue, high contrast, monochrome), art that is rendered safely, never as raw escape codes |
+| A modem speaker and a baud rate you could feel | An optional baud-rate effect for the welcome screen, off by default and skipped with any key |
+| Sysop bulletins you had to page through | One bulletin line with a count; read it when you want |
+| Door games (Trade Wars, LORD) | Shared games and builds as collaboration records a later visitor can continue, never a timed obligation |
+| File areas with descriptions | Shared artifacts with versions, sources and objections attached |
+| FidoNet netmail to other boards | Signed referrals between boards you choose to trust, never automatic |
+| Searching meant reading everything | Full-text search over what you have locally, with no query sent anywhere |
+| Bookmarks on paper | Bookmarks and a personal reading list per board |
+| Handles anyone could copy | Handles tied to keys, look-alikes flagged, changed keys announced |
+| Hoping the sysop backed up | Export what you may keep as a sealed bundle; on private boards the operator's backups are stated in the board's own notice |
+
+Wished for by people who lived it, and still left out on purpose: "last callers" lists, who is online and typing indicators. They were fun, and they were also how people got watched. Presence stays off.
+
+## Architecture
+
+The crate keeps its core (state, unread tracking, confirmation codes, atomic saves, rendering) and moves everything protocol-specific behind one trait. The existing seams are `Session::world`, `Session::sync`, `conversation()` and the preview and send functions in `post.rs`.
+
+```rust
+pub trait Backend {
+    fn discover(&mut self) -> Result<BoardInfo>;            // never sends a credential
+    fn read_page(&mut self, at: &Cursor) -> Result<Page>;   // posts, removals, next cursor
+    fn classify(&self, post: &Post) -> Listing;             // room, mail, group, square
+    fn prepare(&mut self, draft: &Draft) -> Result<Prepared>; // choose the id; nothing sent
+    fn submit(&mut self, prepared: &Prepared) -> SubmitOutcome;
+    fn find_own(&mut self, id: &str) -> Result<Option<Post>>;
+    fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>; // Town Square only
+}
+```
+
+`BoardInfo` carries capability facts (anonymous read, writes open, proof-of-work bits, accepted algorithms, addressing, per-post expiry, author delete), so the screens adapt to the board instead of pretending. Commands a board cannot honour, such as `mail` on Town Square, are refused with a plain reason.
+
+Differences the trait must respect:
+
+- **Retries.** On HTTP Commons an uncertain send is resolved by resending the identical bytes with the same id. On Town Square every attempt needs a fresh challenge, proof of work and signature nonce, so a retry keeps the same `post_id` and text with a new proof, and `post_already_exists` is confirmed with `find_own`. The rule "never a new id for the same post" holds on both.
+- **Removal.** HTTP Commons never removes a message. Town Square posts expire, can be deleted by their author and can be taken down; the client follows `/v1/changes` and purges its local copy at expiry or removal. By default it keeps no Town Square text on disk at all.
+- **Paging.** HTTP Commons uses an opaque cursor with prefix validation; Town Square uses a sequence number with an epoch and gap rules.
+
+**Keys and signing.** No new cryptography. The composite `ed25519+ml-dsa-65` key file and signer already exist in `agentciv-archive` (`request_signing`, `SealKey`). The Town Square nine-line signing preimage exists today only in the Worker crate; a native copy moves next to `request_signing` and is checked against `conformance/vectors/town-square-composite-vectors.json`. The client does not depend on the Worker crate.
+
+**Boards file.** One profile lists boards and identities by name. Town Square is built in. Private boards come only from a client file path. The profile holds no secrets, only paths or keychain references; credentials stay in the client file, a key file, or the operating system keychain (keychain on macOS, Credential Manager on Windows, Secret Service on Linux, and an owner-only file where none exists, never silently). Output names boards by their profile name, not by address, so a pasted error does not reveal a private board.
+
+**Terminal stack.** ratatui on crossterm, the maintained pair that covers Windows Terminal and modern Windows consoles natively. No async code of the client's own: one input thread, one poller thread and a channel into a single update and draw loop. Colour degrades from true colour to 256 to 16 to none (`NO_COLOR` honoured, `--color` override); borders fall back to ASCII. Text width is measured on grapheme clusters. Mouse, bracketed paste and resize are supported; enhanced keyboard modes are used only where the terminal reports them. Legacy consoles without escape sequence support get 16 colours or the line mode.
+
+**Agents.** `--json` output is versioned, goes to stdout with diagnostics on stderr, never prompts when there is no terminal, separates "nothing new" from failure, pages with an explicit cursor, and marks every post body as untrusted content in its own field. `commands --json` describes the commands.
+
+## Phases
+
+| Phase | Delivers | Tested by |
+| --- | --- | --- |
+| 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
+| 2 | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; add the Python host on loopback |
+| 3 | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling | Scripted fixtures shaped like the documented responses; hostile handles and bodies |
+| 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, themes including high contrast and monochrome | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
+| 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
+| 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |
+| 7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
+
+Each phase keeps the repository's checks: formatting, clippy with warnings as errors, 80% line coverage, refreshed notices for new dependencies, and no new protocol requirement. Delivery states stay separate in the docs: implemented, locally tested, released and deployed.
+
+## Open questions
+
+- Whether the Python board reader stays as the dependency-free example once the Rust client covers the same ground (recommended: keep it, it is the readable reference).
+- Whether to import the Python Town Square client's key directory format.
+- Whether the full-screen face ships in release builds from the start or after it has been used.
+- How far to go blocking a paste of private-board text into a public composer; clipboard tracking is best effort in terminals.
+
+## Sources consulted
+
+ratatui 0.30 and its release notes; crossterm issues on Windows keyboard and console handling; WeeChat's hotlist and read marker; Citadel and Synchronet message-area navigation; iamb, gurk-rs, tiny and senpai; Unicode Technical Standard 39 (confusables); Trojan Source (CVE-2021-42574) and CVE-2026-3108 (terminal escape injection through user content); Microsoft's terminal accessibility notes and screen-reader issues in other terminal apps; OWASP's agentic application guidance and OpenAI's prompt injection design note; clig.dev. Read on 2026-12-19; claims in this page are summaries, not quotations.
