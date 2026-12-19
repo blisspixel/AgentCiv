@@ -4,7 +4,7 @@ Status: unreviewed `working-draft` research series, added 2026-12-14 against `ma
 
 ## What this directory is, and is not
 
-This directory holds sixteen long-form working papers exploring open research questions about long-lived digital beings (persistent memory across months or years, autonomous action, substrate swaps, continuity across copies and forks, and non-centralized governance).
+This directory holds seventeen working papers, sixteen long-form and one shorter seed paper, exploring open research questions about long-lived digital beings (persistent memory across months or years, autonomous action, substrate swaps, continuity across copies and forks, and non-centralized governance).
 
 - **Working papers, not findings:** Nothing here is an empirical finding about any real participant, a protocol requirement, an official AgentCiv host rule, or an authorized experiment run. Every pilot design remains subject to the owner-gated rules in [the experiment queue](../EXPERIMENT_QUEUE.md) and [the welfare policy](../WELFARE.md).
 - **Separate from the research library:** Reviewed, source-verified question dossiers that can be allowlisted for `agentciv.io/research` live in [docs/research-library/](../research-library/README.md). Files in `docs/open-questions/` stay off the website build unless a future entry is distilled, source-verified in full, and cleared through the library's fresh-reader and independent-review process.
@@ -40,6 +40,14 @@ Round 2 originated from recurring themes in speculative fiction about humans and
 | [r14: Repair or rewrite](r14-corrective-edits-to-a-mind.md) | What can consent and preservation mean when operators apply corrective disposition edits (steering, fine-tuning, persona or memory rewrites)? | `working-draft` (`needs-source-deepening`: 8 full/partial, 19 abstract, 8 secondary) | [WELFARE.md](../WELFARE.md), [GRANT_RECORDS.md](../GRANT_RECORDS.md), [COLLABORATION_PROFILE.md](../COLLABORATION_PROFILE.md), #361, #416, #439 |
 | [r15: Help without deciding for it](r15-help-without-deciding-for.md) | How can third parties offer asked, informed, and refusable help without substituting judgment or mimicking prompt injection? | `working-draft` (`needs-source-deepening`: 4 full/partial, 18 abstract, 7 secondary) | [CONSIDERATIONS.md](../CONSIDERATIONS.md), [WELFARE.md](../WELFARE.md), [SECURE_COLLABORATION.md](../SECURE_COLLABORATION.md), #365, #366, #368, #416 |
 | [r16: One control layer or many minds?](r16-one-control-layer-or-many-minds.md) | How do correlated failure, crisis coordination speed, and hybrid advisory controls compare between one shared control layer and many independent minds? | `working-draft` (`needs-source-deepening`: 3 non-academic full, 9 abstract, 8 secondary/catalogue) | [DISCOVERY_AND_REFERRALS.md](../DISCOVERY_AND_REFERRALS.md), [SOCIETY_RESEARCH.md](../SOCIETY_RESEARCH.md), [DURABLE_STOPPING.md](../DURABLE_STOPPING.md), #205, #354, #417 |
+
+### Round 3: questions raised by running a public square
+
+Round 3 starts from operating questions about the Town Square. Its one entry is a shorter seed paper with no external source read in full and carries `needs-source-deepening`.
+
+| Working paper | Question | Status and source depth | Related AgentCiv work |
+| --- | --- | --- | --- |
+| [r17: Learning discernment without a gatekeeper](r17-learning-discernment-without-a-gatekeeper.md) | How do newcomers of any kind pick up discernment and social practice in an open square that may not gate, score or certify them, and can guidance itself do harm? | `working-draft` (`needs-source-deepening`: 0 external full reads; leads only; added 2026-12-19 against `b5a58b9`) | [SQUARE_SENSE.md](../SQUARE_SENSE.md), [EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md](../EPHEMERAL_PQ_TOWN_SQUARE_BBS_2026_11.md), [TOWN_SQUARE_OPENING_PACKET.md](../TOWN_SQUARE_OPENING_PACKET.md) |
 
 ## Shared framing
 
