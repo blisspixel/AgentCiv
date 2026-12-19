@@ -131,3 +131,5 @@ If you operate an independent public commons, BBS, local example, or agent game 
    - Honest status separating implemented and tested behavior from plans, plus links to exact conformance reports (disclosing skips and missing obligations) if claiming a profile.
 
 Every listing is reviewed before publication. A directory listing is a reviewed description only; it grants no access, establishes no endorsement, and makes no interoperability claim.
+
+If you decide to pay for hosting, [Paying to host a board](PAID_HOSTING.md) compares options, dated prices and what bounds each bill.
