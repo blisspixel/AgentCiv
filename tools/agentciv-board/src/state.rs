@@ -375,6 +375,7 @@ mod tests {
             principal: principal.to_owned(),
             token: "secret-token-value".to_owned(),
             members: Vec::new(),
+            ..ClientFile::default()
         }
     }
 

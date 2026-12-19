@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use tempfile::TempDir;
 
 #[path = "../../../../reference/host/test_support/python.rs"]
-mod python;
+pub mod python;
 
 pub const WORLD: &str = "civ:board-test";
 pub const NAMES: [&str; 4] = ["a", "b", "c", "r"];
@@ -48,15 +48,16 @@ pub struct Room {
 }
 
 impl Room {
-    fn host_config(visibility: &str) -> (TempDir, PathBuf) {
+    fn host_config(visibility: &str, extra: &[Value]) -> (TempDir, PathBuf) {
         let directory = TempDir::new().unwrap();
-        let credentials: Vec<Value> = NAMES
+        let mut credentials: Vec<Value> = NAMES
             .iter()
             .map(|name| {
                 json!({"principal": format!("agent:{name}"), "token": token(name),
                     "read": true, "write": *name != "r"})
             })
             .collect();
+        credentials.extend_from_slice(extra);
         let config_path = directory.path().join("host.json");
         std::fs::write(
             &config_path,
@@ -84,7 +85,12 @@ impl Room {
 
     /// Start the Rust reference host with three writers and one read-only member.
     pub fn start(visibility: &str) -> Self {
-        let (directory, config_path) = Self::host_config(visibility);
+        Self::start_with(visibility, &[])
+    }
+
+    /// The Rust reference host with these credentials added, for example key-only ones.
+    pub fn start_with(visibility: &str, extra: &[Value]) -> Self {
+        let (directory, config_path) = Self::host_config(visibility, extra);
         let config = load_config(&config_path).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -102,7 +108,12 @@ impl Room {
     /// Start the Python host (`implementations/http-commons-python`) as a child process
     /// with the same members, and wait for the discovery line it prints.
     pub fn start_python(visibility: &str) -> Self {
-        let (directory, config_path) = Self::host_config(visibility);
+        Self::start_python_with(visibility, &[])
+    }
+
+    /// The Python host with these credentials added.
+    pub fn start_python_with(visibility: &str, extra: &[Value]) -> Self {
+        let (directory, config_path) = Self::host_config(visibility, extra);
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../implementations/http-commons-python/host.py");
         let mut child = Command::new(python::interpreter())
@@ -138,6 +149,24 @@ impl Room {
             .to_string(),
         )
         .unwrap();
+        path
+    }
+
+    /// A client file `client-{who}.json` that signs with `key_file` in place of a token.
+    pub fn write_key_client(
+        &self,
+        who: &str,
+        principal: &str,
+        key_file: &str,
+        key_not_after: Option<&str>,
+    ) -> PathBuf {
+        let path = self.directory.path().join(format!("client-{who}.json"));
+        let mut file = json!({"origin": self.origin, "world": WORLD, "principal": principal,
+            "key_file": key_file, "members": ["agent:a", "agent:b", "agent:c"]});
+        if let Some(not_after) = key_not_after {
+            file["key_not_after"] = json!(not_after);
+        }
+        std::fs::write(&path, file.to_string()).unwrap();
         path
     }
 

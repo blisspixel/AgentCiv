@@ -185,7 +185,30 @@ pub fn connection(info: &BoardInfo) -> Value {
         "tls_protocol": tls.map(|facts| facts.protocol.clone()),
         "key_exchange_group": tls.map(|facts| facts.group.clone()),
         "key_exchange": state,
+        "authentication": authentication(&info.connection.credential),
     })
+}
+
+/// How this client authenticates, as facts: the method, and for a key its algorithm, key
+/// id, fingerprint and stated expiry. Never the token or the private key.
+pub fn authentication(credential: &crate::backend::Credential) -> Value {
+    let method = match credential.method {
+        "" => "none",
+        method => method,
+    };
+    let mut value = json!({"method": method});
+    if method == "signed_request" {
+        let key_id = credential.key_id.clone().unwrap_or_default();
+        value["alg"] = json!(credential.alg);
+        value["key_id"] = json!(credential.key_id);
+        value["fingerprint"] = json!(crate::signing::fingerprint(&key_id));
+        value["offered_by_board"] = json!(credential.offered);
+        value["key_not_after"] = json!(credential.not_after.and_then(crate::time::rfc3339));
+        value["key_expiry"] = json!(credential.expiry.unwrap_or("not_stated"));
+        value["key_file_permissions"] = json!(crate::signing::permission_word());
+        value["bearer_token_sent"] = json!(false);
+    }
+    value
 }
 
 impl<'a> Session<'a> {
@@ -518,6 +541,14 @@ impl<'a> Session<'a> {
         let mut result = self.base("keys");
         result["sent"] = json!(false);
         result["keys"] = Value::Array(keys);
+        if let Some(key) = &self.client.signing_key {
+            result["signing_key"] = json!({
+                "alg": key.alg().as_str(),
+                "key_id": key.key_id(),
+                "fingerprint": crate::signing::fingerprint(key.key_id()),
+                "key_not_after": self.client.key_not_after.and_then(crate::time::rfc3339),
+            });
+        }
         result["keys_notice"] = json!(
             "A handle is chosen by its author and proves nothing. The key fingerprint is \
              what stays the same. Compare a fingerprint with someone through another channel \

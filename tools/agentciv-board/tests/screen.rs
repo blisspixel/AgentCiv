@@ -67,6 +67,7 @@ fn home() -> BoardView {
         word: "post_quantum_hybrid".to_owned(),
         protocol: Some("TLS1.3".to_owned()),
         group: Some("X25519MLKEM768".to_owned()),
+        ..ConnectionFacts::default()
     });
     board.loaded = true;
     board.polled_at = Some(NOW);
@@ -151,6 +152,7 @@ fn square() -> BoardView {
         word: "classical".to_owned(),
         protocol: Some("TLS1.3".to_owned()),
         group: Some("X25519".to_owned()),
+        ..ConnectionFacts::default()
     });
     let author = |fp: &str, handle: &str| format!("fp:{fp} \"{handle}\" (unverified)");
     let mut first = post(
@@ -284,6 +286,56 @@ fn the_overview_shows_every_board_with_real_connection_facts() {
     assert!(screen.contains("PUBLIC"));
     assert!(screen.contains("! TLS1.3 X25519 classical"));
     assert!(screen.contains("Posting:    unavailable here (closed)"));
+}
+
+#[test]
+fn the_frame_and_overview_name_the_signing_key_and_warn_when_it_is_not_offered() {
+    let facts = |offered: bool, expiry: &str| {
+        ConnectionFacts::from_json(&serde_json::json!({
+            "key_exchange": "post_quantum_hybrid", "tls_protocol": "TLS1.3",
+            "key_exchange_group": "X25519MLKEM768",
+            "authentication": {"method": "signed_request", "alg": "ed25519+ml-dsa-65",
+                "fingerprint": "fp:4oymiquy7qob", "offered_by_board": offered,
+                "key_expiry": expiry}
+        }))
+    };
+    let mut board = home();
+    board.connection = Some(facts(true, "current"));
+    let screen = render(&app_with(vec![board.clone()]), 100, 30);
+    assert!(
+        screen.contains("| key ed25519+ml-dsa-65 fp:4oymiquy7qob"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Credential: signed requests, key ed25519+ml-dsa-65"),
+        "{screen}"
+    );
+    assert!(!screen.contains("! signed requests"), "{screen}");
+
+    for warned in [facts(false, "current"), facts(true, "expires_soon")] {
+        assert!(warned.credential_warning);
+        board.connection = Some(warned);
+        let screen = render(&app_with(vec![board.clone()]), 100, 30);
+        assert!(screen.contains("Credential: ! signed requests"), "{screen}");
+        assert!(screen.contains("; see welcome"), "{screen}");
+    }
+
+    // A token is named in the overview only, never shown.
+    let token = ConnectionFacts::from_json(&serde_json::json!({
+        "key_exchange": "plain_http_loopback", "authentication": {"method": "bearer_token"}}));
+    assert_eq!(
+        token.credential_long().as_deref(),
+        Some("bearer token (not shown)")
+    );
+    board.connection = Some(token);
+    let screen = render(&app_with(vec![board]), 100, 30);
+    assert!(
+        screen.contains("Credential: bearer token (not shown)"),
+        "{screen}"
+    );
+    assert!(!screen.contains("| token"), "{screen}");
+    let none = ConnectionFacts::from_json(&serde_json::json!({"key_exchange": "classical"}));
+    assert_eq!(none.credential_long(), None);
 }
 
 #[test]
