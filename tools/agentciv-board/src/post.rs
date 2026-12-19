@@ -47,10 +47,18 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
             "The text holds control or invisible formatting characters. Remove them. Nothing was sent.",
         ));
     }
-    if input.text.contains(&client.token) {
+    // Every field of a draft is sent or kept, so none may carry the credential: the
+    // recipients, the parent and the room as well as the text.
+    let token = client.token.as_str();
+    let holds_token = |value: &str| !token.is_empty() && value.contains(token);
+    if holds_token(&input.text)
+        || input.to.iter().any(|item| holds_token(item))
+        || input.re.as_deref().is_some_and(holds_token)
+        || input.room.as_deref().is_some_and(holds_token)
+    {
         return Err(refuse(
             "credential_in_text",
-            "The text holds this credential. Nothing was sent.",
+            "The draft holds this credential (in its text, recipients, parent or room). Nothing was sent.",
         ));
     }
     if let Some(room) = &input.room
