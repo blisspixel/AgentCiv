@@ -8,6 +8,7 @@ use crate::backend::{
 };
 use crate::client::{ClientFile, checked_url, same_origin};
 use crate::http::{Method, Wire, WireError};
+use crate::pace::{Paced, Retry};
 use crate::post::Draft;
 use crate::state::{Condition, Post};
 use crate::text::plain;
@@ -104,7 +105,7 @@ struct Discovered {
 pub struct HttpCommons<'a> {
     client: ClientFile,
     board_name: Option<String>,
-    wire: &'a dyn Wire,
+    paced: Paced<'a>,
     discovered: Option<Discovered>,
 }
 
@@ -112,10 +113,15 @@ impl<'a> HttpCommons<'a> {
     /// `board_name` is the profile name the visitor chose, used in place of the world id
     /// in refusals so a pasted error does not reveal which board it came from.
     pub fn new(client: ClientFile, board_name: Option<String>, wire: &'a dyn Wire) -> Self {
+        Self::paced(client, board_name, Paced::new(wire))
+    }
+
+    /// With a pacing policy and clock of the caller's choice.
+    pub fn paced(client: ClientFile, board_name: Option<String>, paced: Paced<'a>) -> Self {
         Self {
             client,
             board_name,
-            wire,
+            paced,
             discovered: None,
         }
     }
@@ -149,8 +155,10 @@ impl<'a> HttpCommons<'a> {
             return Ok(found.clone());
         }
         let url = format!("{}{DISCOVERY_PATH}", self.client.origin);
-        let answer = self.wire.request(Method::Get, &url, None, None, &[]);
-        let tls_facts = self.wire.tls_facts();
+        let answer = self
+            .paced
+            .request(Method::Get, &url, None, None, &[], Retry::Safe);
+        let tls_facts = self.paced.wire().tls_facts();
         let (status, raw) = match answer {
             Ok(answer) => answer,
             Err(WireError::NotSent(error)) => return Err(error),
@@ -270,8 +278,17 @@ impl<'a> HttpCommons<'a> {
                 "A request outside the configured origin was refused. No credential was sent.",
             )));
         }
-        self.wire
-            .request(method, url, Some(&self.client.token), body, headers)
+        // Every request here may be sent again unchanged: a read, or a post that carries
+        // the fixed id and the exact bytes of its first try (HTTP Commons needs no fresh
+        // proof per try), so a second copy can never record a second post.
+        self.paced.request(
+            method,
+            url,
+            Some(&self.client.token),
+            body,
+            headers,
+            Retry::Safe,
+        )
     }
 
     fn read_failure(status: u16, raw: &[u8]) -> BoardError {
@@ -551,6 +568,10 @@ impl Backend for HttpCommons<'_> {
             "An HTTP Commons room never removes a recorded post, so there is nothing to delete. \
              Nothing was sent.",
         ))
+    }
+
+    fn pacing(&self) -> crate::pace::Report {
+        self.paced.report()
     }
 }
 

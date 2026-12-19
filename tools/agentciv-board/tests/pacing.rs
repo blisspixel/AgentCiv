@@ -1,0 +1,388 @@
+//! Pacing through the line face, with an injected clock so nothing really sleeps: waits
+//! the board asks for, bounded backoff, a hold that a later run honours without sending,
+//! and a post sent again only with its fixed id and exact bytes.
+
+mod common;
+
+use agentciv_board::cli::run_with;
+use agentciv_board::http::{HttpWire, Method, Wire, WireError};
+use agentciv_board::pace::Clock;
+use common::{Scripted, discovery, event, page};
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
+
+const START: i64 = 1_800_000_000;
+
+/// One request as the wire saw it: method, url and body.
+type Request = (Method, String, Option<Vec<u8>>);
+
+/// A clock that moves only when slept on, or when a test moves it.
+struct Fake {
+    now: Cell<i64>,
+    slept: RefCell<Vec<Duration>>,
+}
+
+impl Fake {
+    fn new() -> Self {
+        Self {
+            now: Cell::new(START),
+            slept: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Clock for Fake {
+    fn unix_now(&self) -> i64 {
+        self.now.get()
+    }
+    fn sleep(&self, duration: Duration) {
+        self.slept.borrow_mut().push(duration);
+        self.now
+            .set(self.now.get() + i64::try_from(duration.as_secs()).unwrap());
+    }
+}
+
+/// Canned answers with an optional `Retry-After`, recording each request's method, url
+/// and body.
+struct Hinted {
+    answers: RefCell<Vec<(u16, String, Option<u64>)>>,
+    hint: Cell<Option<u64>>,
+    seen: RefCell<Vec<Request>>,
+}
+
+impl Hinted {
+    fn new(mut answers: Vec<(u16, String, Option<u64>)>) -> Self {
+        answers.reverse();
+        Self {
+            answers: RefCell::new(answers),
+            hint: Cell::new(None),
+            seen: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Wire for Hinted {
+    fn request(
+        &self,
+        method: Method,
+        url: &str,
+        _token: Option<&str>,
+        body: Option<&[u8]>,
+        _headers: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), WireError> {
+        self.seen
+            .borrow_mut()
+            .push((method, url.to_owned(), body.map(<[u8]>::to_vec)));
+        let (status, body, hint) = self
+            .answers
+            .borrow_mut()
+            .pop()
+            .expect("an unscripted request was made");
+        self.hint.set(hint);
+        Ok((status, body.into_bytes()))
+    }
+    fn retry_after(&self) -> Option<u64> {
+        self.hint.get()
+    }
+}
+
+fn ok(body: String) -> (u16, String, Option<u64>) {
+    (200, body, None)
+}
+
+fn wait(status: u16, seconds: Option<u64>) -> (u16, String, Option<u64>) {
+    (status, String::new(), seconds)
+}
+
+/// Run one command; every answer must be used. Returns (status, result, requests).
+fn call(
+    s: &Scripted,
+    clock: &Fake,
+    answers: Vec<(u16, String, Option<u64>)>,
+    args: &[&str],
+) -> (i32, Value, Vec<Request>) {
+    let wire = Hinted::new(answers);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_with(&s.arguments(args, true), &wire, clock, &mut out, &mut err);
+    assert!(wire.answers.borrow().is_empty(), "answers were left unused");
+    (
+        code,
+        serde_json::from_str(&String::from_utf8(out).unwrap()).unwrap(),
+        wire.seen.into_inner(),
+    )
+}
+
+fn state(s: &Scripted) -> Value {
+    let file = std::fs::read_dir(s.directory.path().join("state"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .unwrap();
+    serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+fn one_post() -> String {
+    page(json!([event(1, "agent:you", "hello")]), "c1", false)
+}
+
+#[test]
+fn a_read_waits_as_asked_then_stops_and_a_later_run_honours_the_hold() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    // The board names a short wait: the client sits it out once and reads on.
+    let (code, read, _) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), wait(429, Some(2)), ok(one_post())],
+        &["new", "--peek"],
+    );
+    assert_eq!(code, 0, "{read}");
+    assert_eq!(read["unread"], 1);
+    assert_eq!(read["pacing"]["waited_ms"], 2000);
+    assert_eq!(read["pacing"]["waits_ms"], json!([2000]));
+    assert_eq!(*clock.slept.borrow(), [Duration::from_secs(2)]);
+
+    // No stated wait: 1, 2 then 4 seconds, then it stops with a hold of 8 seconds.
+    clock.slept.borrow_mut().clear();
+    let (code, limited, requests) = call(
+        &s,
+        &clock,
+        vec![
+            ok(discovery()),
+            wait(429, None),
+            wait(429, None),
+            wait(429, None),
+            wait(429, None),
+        ],
+        &["new", "--peek"],
+    );
+    assert_eq!(
+        (
+            code,
+            limited["code"].as_str(),
+            limited["retry_after_seconds"].as_u64()
+        ),
+        (4, Some("rate_limited"), Some(8)),
+        "{limited}"
+    );
+    assert_eq!(requests.len(), 5);
+    assert_eq!(*clock.slept.borrow(), [1, 2, 4].map(Duration::from_secs));
+    assert_eq!(
+        state(&s)["pacing"]["read"]["not_before"],
+        clock.now.get() + 8
+    );
+
+    // A long stated wait is not sat out at all.
+    clock.now.set(clock.now.get() + 9);
+    let (code, long, _) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), wait(503, Some(3600))],
+        &["rooms"],
+    );
+    assert_eq!(
+        (code, long["retry_after_seconds"].as_u64()),
+        (4, Some(3600))
+    );
+    let hold = &state(&s)["pacing"]["read"];
+    assert_eq!(
+        (
+            hold["status"].as_u64(),
+            hold["retry_after_seconds"].as_u64()
+        ),
+        (Some(503), Some(3600))
+    );
+
+    // While it lasts, nothing that contacts the board sends a request.
+    for args in [
+        &["new"][..],
+        &["welcome"],
+        &["digest"],
+        &["read", "event:1"],
+    ] {
+        let (code, refused, requests) = call(&s, &clock, vec![], args);
+        assert_eq!(
+            (code, refused["code"].as_str(), requests.len()),
+            (4, Some("board_asked_to_wait"), 0),
+            "{args:?}"
+        );
+        assert_eq!(refused["retry_after_seconds"], 3600);
+    }
+    // Local commands still work.
+    for args in [
+        &["keys"][..],
+        &["leave"],
+        &["post", "--discard"],
+        &["commands"],
+    ] {
+        let (code, _, requests) = call(&s, &clock, vec![], args);
+        assert_eq!((code, requests.len()), (0, 0), "{args:?}");
+    }
+    // The text face says how long.
+    let wire = Hinted::new(vec![]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_with(
+        &s.arguments(&["new"], false),
+        &wire,
+        &clock,
+        &mut out,
+        &mut err,
+    );
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(code, 4);
+    assert!(err.contains("(retry after: 3600 seconds)"), "{err}");
+
+    // Once it is over, reading goes on and the hold leaves the state file.
+    clock.now.set(clock.now.get() + 3600);
+    let (code, read, _) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), ok(page(json!([]), "c1", false))],
+        &["new"],
+    );
+    assert_eq!(code, 0, "{read}");
+    assert!(read["pacing"].is_null());
+    assert!(state(&s).get("pacing").is_none(), "{}", state(&s));
+}
+
+#[test]
+fn a_post_is_sent_again_only_with_its_fixed_id_and_bytes_and_a_write_hold_blocks_only_sending() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    let draft = ["post", "--to", "agent:you", "--text", "hello"];
+    let (_, preview, _) = call(&s, &clock, vec![ok(discovery())], &draft);
+    let mut confirmed: Vec<&str> = draft.to_vec();
+    let code = preview["confirm"].as_str().unwrap().to_owned();
+    confirmed.extend(["--confirm", &code]);
+    let (status, uncertain, requests) = call(
+        &s,
+        &clock,
+        vec![
+            ok(discovery()),
+            wait(429, Some(1)),
+            wait(429, Some(1)),
+            wait(429, Some(1)),
+            wait(429, Some(1)),
+        ],
+        &confirmed,
+    );
+    assert_eq!(
+        (
+            status,
+            uncertain["outcome"].as_str(),
+            uncertain["code"].as_str()
+        ),
+        (3, Some("uncertain"), Some("http_429")),
+        "{uncertain}"
+    );
+    assert!(uncertain["retry_after_seconds"].as_i64().unwrap() > 0);
+    assert!(
+        uncertain["message"]
+            .as_str()
+            .unwrap()
+            .contains("asked this client to wait (HTTP 429)")
+    );
+    assert_eq!(uncertain["pacing"]["waits_ms"], json!([1000, 1000, 1000]));
+    let posts: Vec<&Vec<u8>> = requests
+        .iter()
+        .filter(|(method, _, _)| *method == Method::Post)
+        .map(|(_, _, body)| body.as_ref().unwrap())
+        .collect();
+    assert_eq!(posts.len(), 4);
+    assert!(
+        posts.iter().all(|body| *body == posts[0]),
+        "the bytes changed"
+    );
+    let sent: Value = serde_json::from_slice(posts[0]).unwrap();
+    assert_eq!(sent["id"], preview["message_id"]);
+    assert!(state(&s)["pacing"]["write"]["not_before"].is_i64());
+
+    // A write hold stops only sending; reading and previewing go on.
+    let (code, refused, requests) = call(&s, &clock, vec![], &["post", "--retry"]);
+    assert_eq!(
+        (code, refused["code"].as_str(), requests.len()),
+        (4, Some("board_asked_to_wait"), 0)
+    );
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("sending a post")
+    );
+    let (code, _, _) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), ok(page(json!([]), "c1", false))],
+        &["new"],
+    );
+    assert_eq!(code, 0);
+
+    // Later, the retry sends the same id and bytes once more, and it is recorded.
+    clock.now.set(clock.now.get() + 60);
+    let receipt = json!({"type": "receipt", "record_id": preview["message_id"],
+        "world": "civ:script", "status": "recorded", "event_id": "event:9", "sequence": 9});
+    let (code, recorded, requests) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), ok(receipt.to_string())],
+        &["post", "--retry"],
+    );
+    assert_eq!(
+        (code, recorded["outcome"].as_str()),
+        (0, Some("recorded")),
+        "{recorded}"
+    );
+    assert_eq!(requests[1].2.as_ref(), Some(posts[0]));
+    assert!(state(&s).get("pacing").is_none());
+}
+
+#[test]
+fn a_server_error_without_a_stated_wait_is_not_a_request_to_wait() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    let (code, failed, requests) =
+        call(&s, &clock, vec![ok(discovery()), wait(503, None)], &["new"]);
+    assert_eq!((code, failed["code"].as_str()), (1, Some("read_failed")));
+    assert_eq!(requests.len(), 2);
+    assert!(clock.slept.borrow().is_empty());
+    // Nothing was kept: no hold, and no state file was even needed.
+    assert!(!s.directory.path().join("state").exists());
+}
+
+#[test]
+fn the_real_wire_reads_retry_after_in_seconds_only() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for header in [
+            "Retry-After: 7\r\n",
+            "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT\r\n",
+            "",
+        ] {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let mut stream = stream;
+            write!(
+                stream,
+                "HTTP/1.1 429 Too Many Requests\r\n{header}Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    let wire = HttpWire::default();
+    for expected in [Some(7), None, None] {
+        let (status, _) = wire
+            .request(Method::Get, &format!("{origin}/x"), None, None, &[])
+            .unwrap();
+        assert_eq!((status, wire.retry_after()), (429, expected));
+    }
+    server.join().unwrap();
+}

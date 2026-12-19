@@ -23,6 +23,7 @@ use crate::client::ClientFile;
 use crate::http::{Method, Wire, WireError};
 use crate::http_commons::problem_code;
 use crate::keys::valid_key_id;
+use crate::pace::{Paced, Retry};
 use crate::post::Draft;
 use crate::state::{Condition, Post};
 use crate::text::{plain, shorten};
@@ -259,7 +260,7 @@ struct Discovered {
 /// One Town Square board, read anonymously.
 pub struct TownSquare<'a> {
     origin: String,
-    wire: &'a dyn Wire,
+    paced: Paced<'a>,
     now: i64,
     discovered: Option<Discovered>,
 }
@@ -273,9 +274,14 @@ impl<'a> TownSquare<'a> {
     /// `origin` is [`SQUARE_ORIGIN`] or a loopback origin from a board profile. `now` is
     /// the time in Unix seconds that decides which posts have expired.
     pub fn new(origin: &str, wire: &'a dyn Wire, now: i64) -> Self {
+        Self::paced(origin, Paced::new(wire), now)
+    }
+
+    /// With a pacing policy and clock of the caller's choice.
+    pub fn paced(origin: &str, paced: Paced<'a>, now: i64) -> Self {
         Self {
             origin: origin.to_owned(),
-            wire,
+            paced,
             now,
             discovered: None,
         }
@@ -284,7 +290,11 @@ impl<'a> TownSquare<'a> {
     /// One GET with no credential. Every request this backend makes goes through here.
     fn get(&self, path: &str) -> Result<(u16, Vec<u8>)> {
         let url = format!("{}{path}", self.origin);
-        match self.wire.request(Method::Get, &url, None, None, &[]) {
+        // Every request is an anonymous read, so it is safe to send again after a wait.
+        match self
+            .paced
+            .request(Method::Get, &url, None, None, &[], Retry::Safe)
+        {
             Ok(answer) => Ok(answer),
             Err(WireError::NotSent(error)) => Err(error),
             Err(WireError::Uncertain) => Err(refuse(
@@ -322,7 +332,7 @@ impl<'a> TownSquare<'a> {
             return Ok(found.clone());
         }
         let info = self.document("/v1/info", "its description (/v1/info)")?;
-        let tls = self.wire.tls_facts();
+        let tls = self.paced.wire().tls_facts();
         if info["canonical_origin"].as_str() != Some(self.origin.as_str()) {
             return Err(refuse(
                 "canonical_origin_mismatch",
@@ -596,6 +606,10 @@ impl Backend for TownSquare<'_> {
 
     fn delete_own(&mut self, _id: &str) -> Result<SubmitOutcome> {
         Err(refuse("posting_unavailable", POSTING_CLOSED))
+    }
+
+    fn pacing(&self) -> crate::pace::Report {
+        self.paced.report()
     }
 }
 

@@ -9,10 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const STATE_FORMAT: &str = "agentciv-board-state/0.2-draft";
+pub const STATE_FORMAT: &str = "agentciv-board-state/0.3-draft";
 /// The phase 1 format. Its posts lack the expiry, state and key fields, which read as
 /// absent, so a file in this format is upgraded in place on its next save.
 pub const STATE_FORMAT_V1: &str = "agentciv-board-state/0.1-draft";
+/// The phase 2 and 3 format. It lacks `visit` and `pacing`, which read as empty, so a file
+/// in this format is upgraded in place on its next save too.
+pub const STATE_FORMAT_V2: &str = "agentciv-board-state/0.2-draft";
+/// Members a file in an older format never held. An older file that carries one was not
+/// written by an older client and is refused.
+const ADDED_IN_V3: [&str; 2] = ["visit", "pacing"];
 pub const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -99,6 +105,24 @@ pub struct Pending {
     pub view: serde_json::Value,
 }
 
+/// Where this identity's reading stands, for a later session or another program using
+/// the same identity and state directory.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Visit {
+    /// When a read of the board last completed (RFC 3339).
+    pub last_visit_at: Option<String>,
+    /// When this client last marked a post read (RFC 3339).
+    pub last_read_at: Option<String>,
+    /// Where the last `digest` stopped on its budget, or `None` when it finished.
+    pub digest_cursor: Option<String>,
+    /// When the last `digest` ran (RFC 3339).
+    pub digest_at: Option<String>,
+    /// Counts each time the whole view was read again, so a digest cursor from before a
+    /// re-read is recognised and never trusted to skip posts.
+    pub generation: u64,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
@@ -118,6 +142,12 @@ pub struct State {
     /// Author keys seen on a board with signed authorship, by key id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, KeySeen>,
+    #[serde(default)]
+    pub visit: Visit,
+    /// Waits the board asked for and this client did not sit out, by scope (`read` or
+    /// `write`). Nothing in that scope is sent before `not_before`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pacing: BTreeMap<String, crate::pace::Hold>,
     #[serde(skip)]
     pub path: PathBuf,
     /// When set, no post and no reading position is written to disk: only ids already
@@ -143,16 +173,23 @@ pub fn default_directory() -> PathBuf {
     home.join(".agentciv-board")
 }
 
-pub fn path_for(directory: &Path, client: &ClientFile) -> PathBuf {
-    let digest = Sha256::digest(
-        format!("{}\n{}\n{}", client.origin, client.world, client.principal).as_bytes(),
-    );
-    let name: String = digest
+/// The first `bytes` of the SHA-256 of origin, world and principal, in hex.
+fn identity_hex(client: &ClientFile, bytes: usize) -> String {
+    Sha256::digest(format!("{}\n{}\n{}", client.origin, client.world, client.principal).as_bytes())
         .iter()
-        .take(16)
+        .take(bytes)
         .map(|byte| format!("{byte:02x}"))
-        .collect();
-    directory.join(format!("board-client-{name}.json"))
+        .collect()
+}
+
+pub fn path_for(directory: &Path, client: &ClientFile) -> PathBuf {
+    directory.join(format!("board-client-{}.json", identity_hex(client, 16)))
+}
+
+/// A short tag for one origin, world and principal, so a digest cursor written for one
+/// board is never used on another. It names no address.
+pub fn identity_tag(client: &ClientFile) -> String {
+    identity_hex(client, 8)
 }
 
 fn unusable(detail: &str) -> BoardError {
@@ -188,6 +225,8 @@ impl State {
             posts: BTreeMap::new(),
             pending: None,
             keys: BTreeMap::new(),
+            visit: Visit::default(),
+            pacing: BTreeMap::new(),
             path,
             ephemeral: false,
         }
@@ -212,13 +251,24 @@ impl State {
         if bytes.len() > MAX_STATE_BYTES {
             return Err(unusable("the file is too large"));
         }
-        let mut state: Self = serde_json::from_slice(&bytes)
-            .map_err(|_| unusable("the file is not a state file this client wrote"))?;
-        if state.format == STATE_FORMAT_V1 {
-            state.format = STATE_FORMAT.to_owned();
-        } else if state.format != STATE_FORMAT {
-            return Err(unusable("the file has another format"));
+        let not_ours = || unusable("the file is not a state file this client wrote");
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| not_ours())?;
+        // The format is checked first, so a file from a newer client is named as such
+        // instead of failing on a member this client does not know.
+        let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
+        let older = [STATE_FORMAT_V1, STATE_FORMAT_V2].contains(&format.as_str());
+        if !older && format != STATE_FORMAT {
+            return Err(unusable(&format!(
+                "the file has another format ({}); this client reads {STATE_FORMAT_V1}, \
+                 {STATE_FORMAT_V2} and {STATE_FORMAT}, and leaves the file in place",
+                crate::text::shorten(&crate::text::plain(&format, false), 64)
+            )));
         }
+        if older && ADDED_IN_V3.iter().any(|member| value.get(member).is_some()) {
+            return Err(not_ours());
+        }
+        let mut state: Self = serde_json::from_value(value).map_err(|_| not_ours())?;
+        state.format = STATE_FORMAT.to_owned();
         if state.origin != client.origin
             || state.world != client.world
             || state.principal != client.principal
@@ -367,6 +417,91 @@ mod tests {
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(refused.message.contains("another format"));
+    }
+
+    #[test]
+    fn a_phase_two_file_is_upgraded_and_an_older_file_with_newer_members_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let path = path_for(directory.path(), &a);
+        let old = serde_json::json!({
+            "format": STATE_FORMAT_V2, "origin": a.origin, "world": a.world,
+            "principal": a.principal, "cursor": "c1", "cursor_mode": "base",
+            "prefix_sha256": null, "resync_pending": false, "seen": ["event:1"],
+            "read": ["event:1"], "posts": {}, "pending": null,
+        });
+        std::fs::write(&path, old.to_string()).unwrap();
+        let mut state = State::load(directory.path(), &a).unwrap();
+        assert_eq!(state.format, STATE_FORMAT);
+        assert_eq!(state.visit, Visit::default());
+        assert!(state.pacing.is_empty() && state.read.contains("event:1"));
+        state.visit.digest_cursor = Some("d1:x".to_owned());
+        state.pacing.insert(
+            crate::pace::READ.to_owned(),
+            crate::pace::Hold {
+                not_before: 10,
+                status: 429,
+                retry_after_seconds: None,
+            },
+        );
+        state.save().unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["format"], STATE_FORMAT);
+        assert_eq!(saved["visit"]["digest_cursor"], "d1:x");
+        assert_eq!(saved["pacing"]["read"]["status"], 429);
+        let again = State::load(directory.path(), &a).unwrap();
+        assert_eq!(again.visit.digest_cursor.as_deref(), Some("d1:x"));
+        assert_eq!(again.pacing["read"].not_before, 10);
+
+        for member in ADDED_IN_V3 {
+            for format in [STATE_FORMAT_V1, STATE_FORMAT_V2] {
+                let mut mixed = old.clone();
+                mixed["format"] = serde_json::json!(format);
+                mixed[member] = saved[member].clone();
+                std::fs::write(&path, mixed.to_string()).unwrap();
+                let refused = State::load(directory.path(), &a).unwrap_err();
+                assert_eq!(refused.code, "state_unusable", "{member} {format}");
+                assert!(
+                    refused
+                        .message
+                        .contains("not a state file this client wrote")
+                );
+            }
+        }
+        // A newer file with members this client does not know is named by its format.
+        let mut newer = saved.clone();
+        newer["format"] = serde_json::json!("agentciv-board-state/0.4-draft");
+        newer["outbox"] = serde_json::json!([]);
+        std::fs::write(&path, newer.to_string()).unwrap();
+        let refused = State::load(directory.path(), &a).unwrap_err();
+        assert_eq!(refused.code, "state_unusable");
+        assert!(
+            refused
+                .message
+                .contains("another format (agentciv-board-state/0.4-draft)")
+                && refused.message.contains(STATE_FORMAT_V2),
+            "{}",
+            refused.message
+        );
+        for broken in [serde_json::json!({"format": 3}), serde_json::json!([1])] {
+            std::fs::write(&path, broken.to_string()).unwrap();
+            assert!(
+                State::load(directory.path(), &a)
+                    .unwrap_err()
+                    .message
+                    .contains("not a state file this client wrote")
+            );
+        }
+        let mut unknown = saved;
+        unknown["visit"]["mood"] = serde_json::json!("fine");
+        std::fs::write(&path, unknown.to_string()).unwrap();
+        assert_eq!(
+            State::load(directory.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+        assert_eq!(identity_tag(&a).len(), 16);
+        assert_ne!(identity_tag(&a), identity_tag(&client("agent:b")));
     }
 
     #[test]

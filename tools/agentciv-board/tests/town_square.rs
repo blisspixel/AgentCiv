@@ -1183,3 +1183,59 @@ fn plain_http_on_loopback_is_reported_as_such() {
         "{requests:?}"
     );
 }
+
+#[test]
+fn a_digest_of_the_square_keeps_no_text_but_keeps_its_place() {
+    let reader = Reader::new();
+    let (code, first, urls) = reader.json(
+        first_read(two_posts(), 7),
+        &["digest", "--board", "square", "--max-posts", "1", "--peek"],
+    );
+    assert_eq!(code, 0, "{first}");
+    assert_eq!(urls.len(), 4);
+    assert_eq!(first["board_kind"], "town-square");
+    assert_eq!(
+        (first["included"].as_u64(), first["remaining"].as_u64()),
+        (Some(1), Some(1))
+    );
+    let group = &first["groups"][0];
+    assert_eq!(group["kind"], "square");
+    assert_eq!(group["label"], "thread 0b5c4b7e");
+    assert_eq!(group["posts"][0]["event_id"], POST_A);
+    assert!(group["posts"][0]["author_key"]["fingerprint"].is_string());
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    // No post text is on disk, but where the digest stopped is.
+    let saved = reader.state_text();
+    assert!(!saved.contains("Anyone tried"), "{saved}");
+    assert!(saved.contains(&cursor), "{saved}");
+
+    // The next run reads the square again and resumes after the first post: the reply is
+    // filed under the thread it answers.
+    let (code, rest, _) = reader.json(
+        first_read(two_posts(), 7),
+        &["digest", "--board", "square", "--resume"],
+    );
+    assert_eq!(code, 0, "{rest}");
+    assert_eq!(rest["start"]["after"], json!(cursor));
+    assert_eq!(rest["groups"][0]["label"], "thread 0b5c4b7e");
+    assert_eq!(rest["groups"][0]["posts"][0]["text"], "Yes, it works.");
+    assert_eq!(
+        (rest["complete"].as_bool(), rest["marked_read"].as_bool()),
+        (Some(true), Some(true))
+    );
+    // Only the post that was shown without --peek is marked read.
+    let (_, unread, _) = reader.json(
+        first_read(two_posts(), 7),
+        &["new", "--board", "square", "--peek"],
+    );
+    assert_eq!(unread["unread"], 1);
+    let (code, text) = reader.text(
+        first_read(two_posts(), 7),
+        &["digest", "--board", "square", "--peek"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        text.contains("== Digest  board square  TOWN SQUARE  PUBLIC"),
+        "{text}"
+    );
+}

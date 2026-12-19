@@ -283,7 +283,7 @@ pub fn launch_with(
             let _ = write!(
                 err,
                 "{why}. Nothing was sent.\n\n{SCREEN_USAGE}\n{}",
-                crate::cli::USAGE
+                crate::cli::usage_text()
             );
             return 2;
         }
@@ -303,7 +303,7 @@ pub fn launch_with(
         let _ = write!(
             err,
             "There is no terminal here, so the full screen was not opened. Nothing was sent.\n\n{SCREEN_USAGE}\n{}",
-            crate::cli::USAGE
+            crate::cli::usage_text()
         );
         return 2;
     }

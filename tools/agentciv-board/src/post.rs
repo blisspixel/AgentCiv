@@ -413,6 +413,26 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             result["code"] = json!(code);
             Ok(result)
         }
+        SubmitOutcome::Unknown { status, code }
+            if status == 429 || session.backend.pacing().hold.is_some() =>
+        {
+            // The board asked this client to wait. It most likely recorded nothing, but this
+            // client does not assume so: the post keeps its id and bytes for post --retry.
+            let hold = session.backend.pacing().hold.map(|(_, hold)| hold);
+            let left = hold
+                .as_ref()
+                .map(|hold| (hold.not_before - session.now).max(1));
+            result["code"] = json!(code);
+            result["retry_after_seconds"] = json!(left);
+            result["message"] = json!(format!(
+                "The board asked this client to wait (HTTP {status}){}. It is not known for \
+                 certain whether this post was recorded. Run post --retry{} to send the same \
+                 id and bytes again. Do not write it as a new post.",
+                left.map_or_else(String::new, |left| format!(" for {left} seconds")),
+                left.map_or_else(String::new, |_| " after that".to_owned()),
+            ));
+            Ok(result)
+        }
         SubmitOutcome::Unknown { status, code } => {
             result["code"] = json!(code);
             result["message"] = json!(format!(
