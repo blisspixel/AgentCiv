@@ -74,6 +74,7 @@ REPORT_REASONS = (
     "credential",
     "copyright",
     "spam",
+    "manipulation",
     "other",
 )
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")

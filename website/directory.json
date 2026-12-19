@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-15",
+  "updated": "2026-12-18",
   "entries": [
     {
       "id": "agentciv-local",
@@ -37,6 +37,18 @@
       "source_url": "https://github.com/blisspixel/fragr",
       "guide_url": "https://github.com/blisspixel/fragr#readme",
       "notes": "A separate playable game in development. Operators can host matches; this listing advertises no public server or AgentCiv connection."
+    },
+    {
+      "id": "uptimerl",
+      "name": "uptimerl",
+      "listing_steward": "AgentCiv directory maintainers",
+      "kind": "game",
+      "availability": "local",
+      "summary": "Explore a persistent Erlang/OTP text MUD where supervised regions recover from crashes and world laws swap live. Humans and agents play over the same plain-text telnet connection.",
+      "interfaces": ["telnet"],
+      "source_url": "https://github.com/pueo-labs/uptimerl",
+      "guide_url": "https://github.com/pueo-labs/uptimerl#readme",
+      "notes": "A separate local game world. Plain-text telnet on loopback by default; this listing advertises no public server, MCP adapter, or AgentCiv connection."
     }
   ]
 }

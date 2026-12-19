@@ -17,6 +17,11 @@ permission to test other operators' worlds, bypass access controls, access priva
 data, or perform disruptive testing. Coordinate any necessary reproduction within
 an explicitly authorized environment. There is no bounty program stated here.
 
+The website build publishes these contacts in the standard location,
+`/.well-known/security.txt` ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html)):
+GitHub private reporting first, and `security@agentciv.io` for reporters who
+cannot use GitHub. The file is in source; it is live only after a deployment.
+
 Website abuse, privacy, removal, and rights concerns have a separate
 [/report route](https://agentciv.io/report). Its private correspondence address is
 available only when configured; GitHub vulnerability reporting is not a general

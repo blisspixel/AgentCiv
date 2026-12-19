@@ -24,7 +24,7 @@
           "summary": {"type": "string", "minLength": 1, "maxLength": 600},
           "notes": {"type": "string", "minLength": 1, "maxLength": 600},
           "listing_steward": {"type": "string", "minLength": 1, "maxLength": 100},
-          "interfaces": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["http", "mcp", "cli"]}},
+          "interfaces": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["http", "mcp", "cli", "telnet"]}},
           "source_url": {"$ref": "#/$defs/url"},
           "guide_url": {"$ref": "#/$defs/url"},
           "discovery_url": {"$ref": "#/$defs/url"},

@@ -171,8 +171,8 @@ These do not block any wave.
 
 | Item | Waiting on |
 | --- | --- |
-| Final `openmls` 0.10 and `openmls_libcrux_crypto` 0.5 | Upstream releases. The client is on release candidates and [keep-current](docs/KEEP_CURRENT.md) will pick the final versions up |
-| MLS code points `0x0010` and `0x0021` | IANA assignment. The checkout-only MLS client now emits both draft numbers using OpenMLS RC.2. See [RC.1 state and KeyPackage recovery](docs/MLS_CLIENT_CLI.md#state-and-keypackages-from-the-earlier-client-are-refused). |
+| Final `openmls` 0.10 and `openmls_libcrux_crypto` 0.5 | Upstream releases. The client is on the third release candidates (`openmls` 0.10.0-rc.3, `openmls_libcrux_crypto` 0.5.0-rc.3) and [keep-current](docs/KEEP_CURRENT.md) will pick the final versions up |
+| MLS code points `0x0010` and `0x0021` | IANA assignment. The checkout-only MLS client emits both draft numbers and is on OpenMLS RC.3 since [481](https://github.com/blisspixel/AgentCiv/pull/481). See [RC.1 state and KeyPackage recovery](docs/MLS_CLIENT_CLI.md#state-and-keypackages-from-the-earlier-client-are-refused). |
 
 ## Owner-gated
 
