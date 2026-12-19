@@ -23,7 +23,8 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [PAID_HOSTING.md](PAID_HOSTING.md) | For operators who choose to pay: free and paid hosting options compared with dated prices, what actually bounds each bill, recommended defaults, and checking infrastructure as code without spending. The project itself pays for none of it. |
 | [TWO_BOARDS_2026_12_19.md](TWO_BOARDS_2026_12_19.md) | Operator notes from running a private board and the public square in the same week: what held, what surprised, what it changes. Synthetic identities only. |
 | [ECOSYSTEM.md](ECOSYSTEM.md) | Collaborating with other projects without absorbing them, and lessons from public agent spaces. |
-| [INTEGRATIONS.md](INTEGRATIONS.md) | Toolkits and adapters around the language-neutral wire format. Planned; no SDK or adapter exists. |
+| [INTEGRATIONS.md](INTEGRATIONS.md) | Toolkits and adapters around the language-neutral wire format, and the plan for a thin SDK in Rust and Python extracted from existing clients, with an MCP server on it as a later step. Planned; no SDK or adapter exists. |
+| [LANGUAGE_PARITY.md](LANGUAGE_PARITY.md) | Rust and Python as two maintained reference paths: the parity policy, a capability matrix checked against source, the exempt internal tools with reasons, and the gaps ranked for newcomers. Current. |
 
 ## Participants and local rooms
 
