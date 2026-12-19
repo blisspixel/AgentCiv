@@ -6,6 +6,7 @@ No scheduling, participant generation, model calls, downloads, or public service
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -42,6 +43,11 @@ DEFAULT_RETENTION_SECONDS = 86400
 MAX_RETENTION_SECONDS = 31536000
 DEFAULT_SERVE_SECONDS = 7200
 MAX_SERVE_SECONDS = 604800
+# Same notice period the hosts enforce at startup (docs/ENDING_NOTICE.md).
+_NOTICE_PERIOD_SECONDS = 30 * 86400
+_NOT_AFTER_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_MIN_STORAGE_BYTES = 1048576
+_MAX_STORAGE_BYTES = 1073741824
 SEED_CHOICES = ("reading-table", "threshold", "first-connection-menu")
 SEED_PRINCIPAL = "maintainer-run:reading-table-seed"
 THRESHOLD_SEED_PRINCIPAL = "maintainer-run:threshold-seed"
@@ -951,6 +957,34 @@ def _configuration(state: Path) -> JsonObject:
     return config
 
 
+def _planned_end_unix(text: str) -> int | None:
+    """Unix seconds for YYYY-MM-DDTHH:MM:SSZ, or None. Matches the hosts' parser."""
+    if _NOT_AFTER_FORM.fullmatch(text) is None:
+        return None
+    year, month, day = int(text[0:4]), int(text[5:7]), int(text[8:10])
+    hour, minute, second = int(text[11:13]), int(text[14:16]), int(text[17:19])
+    if year < 1970 or hour > 23 or minute > 59 or second > 59:
+        return None
+    try:
+        days = (datetime.date(year, month, day) - datetime.date(1970, 1, 1)).days
+    except ValueError:
+        return None
+    return days * 86400 + hour * 3600 + minute * 60 + second
+
+
+def _acceptable_planned_ending(planned_end: str, basis: str | None) -> bool:
+    """True when a host would record this ending: future, and 30 days out or with a basis."""
+    planned_unix = _planned_end_unix(planned_end)
+    if planned_unix is None:
+        return False
+    now = int(time.time())
+    if planned_unix <= now:
+        return False
+    if basis:
+        return True
+    return planned_unix - now >= _NOTICE_PERIOD_SECONDS
+
+
 def _check_notices(state: Path, config: JsonObject) -> None:
     # Only the fixed private files may be published. Hosts validate the wire
     # schemas and the remaining notice period at each start.
@@ -1014,6 +1048,8 @@ def notice(state: Path, *, oversight: str | None = None, autonomy_case: str | No
         elif remove_ending:
             config.pop("planned_ending", None)
         else:
+            if planned_end is None or not _acceptable_planned_ending(planned_end, short_notice_basis):
+                raise private.EncounterError("configuration_invalid")
             config["planned_ending"] = {"planned_end": planned_end, "short_notice_basis": short_notice_basis}
         _check_notices(state, config)
         raw = _bytes(config)
@@ -1126,6 +1162,7 @@ def status(
             "autonomy_case": "autonomy_case_path" in config,
             "charter": "charter_path" in config,
             "planned_ending": planned_ending.get("planned_end") if isinstance(planned_ending, dict) else None,
+            "short_notice_basis": planned_ending.get("short_notice_basis") if isinstance(planned_ending, dict) else None,
         },
         "storage_bytes": storage,
         "tools": tool_entries,
@@ -1158,6 +1195,24 @@ def status(
                         ),
                     },
                 }
+                ending = descriptor.get("ending")
+                if isinstance(ending, dict):
+                    copied: JsonObject = {}
+                    acceptable = True
+                    for key in ("planned_end", "noticed_at", "short_notice_basis", "version"):
+                        if key not in ending:
+                            continue
+                        value = ending[key]
+                        if key == "version":
+                            if isinstance(value, bool) or not isinstance(value, int):
+                                acceptable = False
+                                break
+                        elif value is not None and not isinstance(value, str):
+                            acceptable = False
+                            break
+                        copied[key] = value
+                    if acceptable:
+                        live["ending"] = copied
             else:
                 live = {"reachable": True, "status": http_status, "world_matches": False}
         except (OSError, ValueError, private.EncounterError):
@@ -1435,7 +1490,7 @@ def _wait_ready(host: OwnedHost) -> None:
 def serve(state: Path, host: str = "rust", host_binary: Path | None = None, *,
           seconds: int = DEFAULT_SERVE_SECONDS, max_storage_bytes: int = 67108864) -> JsonObject:
     if (host not in ("rust", "python") or type(seconds) is not int or not 1 <= seconds <= MAX_SERVE_SECONDS
-        or type(max_storage_bytes) is not int or not 1048576 <= max_storage_bytes <= 1073741824
+        or type(max_storage_bytes) is not int or not _MIN_STORAGE_BYTES <= max_storage_bytes <= _MAX_STORAGE_BYTES
         or (host == "python" and host_binary is not None)):
         raise private.EncounterError("configuration_invalid")
     with private.lock(state):
@@ -1518,7 +1573,7 @@ def main() -> int:
     choice.add_argument("--oversight", choices=("on", "off"), help="publish or retire the private oversight.json")
     choice.add_argument("--autonomy-case", choices=("on", "off"), help="publish or retire the private autonomy-case.json")
     choice.add_argument("--charter", choices=("on", "off"), help="publish or retire the private charter.md")
-    choice.add_argument("--planned-end", help="UTC YYYY-MM-DDTHH:MM:SSZ, informational only")
+    choice.add_argument("--planned-end", help="future UTC instant YYYY-MM-DDTHH:MM:SSZ; at least 30 days away unless --short-notice-basis is set. Past, impossible, and short dates without a basis are refused before host.json changes")
     choice.add_argument("--remove-ending", action="store_true")
     notices.add_argument("--short-notice-basis", help="public reason required for less than 30 days")
     room_status = commands.add_parser(
@@ -1572,7 +1627,8 @@ def main() -> int:
             "room state for longer runs, never an always-on host)"
         ),
     )
-    hosting.add_argument("--max-storage-bytes", type=int, default=67108864)
+    hosting.add_argument("--max-storage-bytes", type=int, default=67108864,
+        help="soft storage cutoff in bytes, from 1048576 (1 MiB) to 1073741824 (1 GiB); default 67108864 (64 MiB)")
     reading = commands.add_parser("read", help="fetch permitted room history into a new private saved view")
     reading.add_argument("--config", required=True, type=Path)
     reading.add_argument("--save", type=Path)
@@ -1607,7 +1663,8 @@ def main() -> int:
     offers = commands.add_parser("offers", help="page activities in one complete saved observation offline")
     offers.add_argument("view", type=Path)
     offers.add_argument("--config", required=True, type=Path)
-    offers.add_argument("--query", default="")
+    offers.add_argument("--query", default="",
+        help="literal offer query: at most 128 Unicode scalars and 512 bytes, with no control characters")
     offers.add_argument("--continuation")
     offers.add_argument("--reader-binary", type=Path)
     comparing = commands.add_parser("changes", help="compare two complete private saved views offline")
@@ -1635,7 +1692,7 @@ def main() -> int:
     speaking = commands.add_parser("say", help="publish a message from text alone; the room fills in the envelope")
     speaking.add_argument("--config", required=True, type=Path)
     speaking.add_argument("--text", required=True)
-    speaking.add_argument("--to", action="append", help="recipient principal; repeat for several (default: other room members)")
+    speaking.add_argument("--to", action="append", help="recipient principal; repeat for several. Default is the other principals in this client file's members list. A file with no members list needs --to. member rewrites only the new client file")
     speaking.add_argument("--basis", type=Path)
     speaking.add_argument("--reader-binary", type=Path)
     args = parser.parse_args()

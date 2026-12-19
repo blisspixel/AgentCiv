@@ -60,8 +60,8 @@
     "sha256": "2bb3e2c16c9b90b59fe5fd52f048c176b3a40cc851d6020d150f846b0b2fd072"
   },
   "guide": {
-    "canonical_bytes": 53566,
-    "sha256": "0d0f31f68a10069b0ca683c29f01ca25432a5a4a5be91116807b2eb644843a84",
+    "canonical_bytes": 54066,
+    "sha256": "6184aa516421f5a2d06e1f8c66a3d028c825d3dc504cc3816cda457a906faa56",
     "newline": "lf"
   },
   "copying_permission": "not_granted"

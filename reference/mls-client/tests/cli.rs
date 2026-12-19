@@ -886,7 +886,7 @@ fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_jo
         assert_eq!(
             document,
             json!({"outcome": "failed", "code": "state_incompatible",
-                "mls_engine": "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2",
+                "mls_engine": "openmls 0.10.0-rc.3; openmls_libcrux_crypto 0.5.0-rc.3",
                 "state_changed": false,
                 "next": "init a new identity in a new state directory, publish a KeyPackage, \
                     and ask to be added to a fresh group with a new group ID"}),
@@ -1002,7 +1002,7 @@ fn state_and_key_packages_from_the_openmls_0_9_client_are_refused_and_a_fresh_jo
     assert_eq!(state["format"], "agentciv-mls-state/0.2");
     assert_eq!(
         state["mls_engine"],
-        "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2"
+        "openmls 0.10.0-rc.3; openmls_libcrux_crypto 0.5.0-rc.3"
     );
 }
 

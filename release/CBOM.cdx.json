@@ -4092,17 +4092,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls@0.10.0-rc.2",
+      "bom-ref": "pkg:cargo/openmls@0.10.0-rc.3",
       "name": "openmls",
-      "version": "0.10.0-rc.2",
-      "purl": "pkg:cargo/openmls@0.10.0-rc.2"
+      "version": "0.10.0-rc.3",
+      "purl": "pkg:cargo/openmls@0.10.0-rc.3"
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.2",
+      "bom-ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3",
       "name": "openmls_libcrux_crypto",
-      "version": "0.5.0-rc.2",
-      "purl": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.2"
+      "version": "0.5.0-rc.3",
+      "purl": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3"
     }
   ],
   "dependencies": [
@@ -4227,7 +4227,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/openmls@0.10.0-rc.2",
+      "ref": "pkg:cargo/openmls@0.10.0-rc.3",
       "provides": [
         "crypto:mls-suite-0x0001",
         "crypto:mls-suite-0x0010",
@@ -4235,7 +4235,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.2",
+      "ref": "pkg:cargo/openmls_libcrux_crypto@0.5.0-rc.3",
       "provides": [
         "crypto:mls-x25519",
         "crypto:mls-ml-kem-768",

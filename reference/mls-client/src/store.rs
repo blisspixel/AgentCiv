@@ -102,7 +102,7 @@ pub const PREVIOUS_STATE_FORMAT: &str = "agentciv-mls-state/0.1";
 /// reads, recorded in every saved state as `mls_engine`. `Cargo.toml` asks for these releases as
 /// minimums, so a lock update can move to a later one; a test then fails until this value names
 /// the locked releases and someone decides whether the earlier value stays compatible.
-pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.2; openmls_libcrux_crypto 0.5.0-rc.2";
+pub const MLS_ENGINE: &str = "openmls 0.10.0-rc.3; openmls_libcrux_crypto 0.5.0-rc.3";
 /// Every `mls_engine` value this build loads. Another value is refused with
 /// [`StoreError::Incompatible`]: an upgrade adds an earlier value here only after a test shows
 /// that state written by that release still works.

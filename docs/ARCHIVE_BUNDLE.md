@@ -156,7 +156,7 @@ The message `M` for every algorithm is the exact ASCII seal preimage bytes above
 | `alg` | Signature over the preimage | Status in `agentciv-archive` |
 | --- | --- | --- |
 | `ed25519` | RFC 8032 pure Ed25519 over `M` | Implemented and tested in default builds (`ed25519-dalek` 3.0.0) |
-| `ml-dsa-65` | FIPS 204 pure ML-DSA-65 `Sign(sk, M, ctx)` with an empty `ctx` | Implemented and tested behind the opt-in `pq-seal` cargo feature (`ml-dsa` 0.1.2) |
+| `ml-dsa-65` | FIPS 204 pure ML-DSA-65 `Sign(sk, M, ctx)` with an empty `ctx` | Implemented and tested behind the opt-in `pq-seal` cargo feature (`ml-dsa` 0.1.3) |
 | `ed25519+ml-dsa-65` | RFC 10073 `id-MLDSA65-Ed25519-SHA512` `Composite-ML-DSA.Sign(sk, M, ctx)` with an empty application `ctx` | Implemented and tested behind `pq-seal` |
 | `slh-dsa-sha2-128s` | FIPS 205 SLH-DSA-SHA2-128s pure `slh_sign(M, ctx, sk)` with an empty `ctx`, so the signed message is `0x00 || 0x00 || M` | Implemented and tested behind `pq-seal` (`fips205` 0.5.0, only the `slh-dsa-sha2-128s` parameter set) |
 

@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "8e41aeae5af6f2bea3a6ac26016a36b3654ebcf432f3e8850a58b201381dbcbe",
+  "source_lock_sha256": "bcd19cbd3e334da96c01daa334f374ca8760dca30501fa4f94551af12d502d8d",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "7b6052a2c468ba3eadcb82d89e66bf76bed0cebb57c6161396f90149d57b4bda",
+  "notices_sha256": "ad2622f255d2c817d554c0edf34d1f987b146c8c83b9a314bf14a2bdd597dcbf",
   "scope": "All 451 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -12083,26 +12083,26 @@
     },
     {
       "name": "openmls",
-      "version": "0.10.0-rc.2",
+      "version": "0.10.0-rc.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "b14e060486439ab29cc92828546d63cf2f35453e11e4bba58c392f14603f08e5",
+      "registry_archive_sha256": "10c13c64238215febc0655af0b8145a427da65fe6bb163490910ba3ef32f3b15",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "d1736ebb7efe8fe8231b9e87f7bdef6a8311b35d1bd539b086dcb24fae16e132"
+        "sha256": "9b9fbcb95f8b082355c9e1ca2a45da8daed60b7b76bee25fe3dbf32883d37a34"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22000191,
+          "byte_offset": 22386312,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/eb8d07c83e76deee2b629261c4184f60ef755bf8/LICENSE",
-          "vcs_commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
+          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -12110,42 +12110,30 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
-      "source_vcs": {
-        "commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
-        "path_in_vcs": "openmls",
-        "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "89ac4ec913fa71cba0a8887f324456337c883b93143ba7bf77c39d805c6388da",
-        "locked_archive_member_verified": true
-      },
-      "original_source_manifest": {
-        "filename": "Cargo.toml.orig",
-        "sha256": "3adc8c3f3346e98e2853da3d11d52a1c3b974fa8e3d1c68a0415ea9eb6dce51c"
-      },
-      "notice_review_note": "Supplemental repository license from the VCS commit named by the verified registry archive. The root MIT license matches the manifest."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "openmls_libcrux_crypto",
-      "version": "0.5.0-rc.2",
+      "version": "0.5.0-rc.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "5090ac548864891f6f89e9f704c985b9d05c05352cc2b1f68936836d1358e8f3",
+      "registry_archive_sha256": "3a6494e547353d3717e0789de01ece5365cd3302f82a7a120dc98dcbf527b788",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "6ac104ae46d9673d3b26e0c968ff64ef21d6e289538217abb10e1dea981d43f5"
+        "sha256": "c70c6a7757a2ef79e076fbba423365d3f35d89c90f731f683c4454a08d5496cc"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22001342,
+          "byte_offset": 22387463,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/eb8d07c83e76deee2b629261c4184f60ef755bf8/LICENSE",
-          "vcs_commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
+          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -12153,42 +12141,30 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
-      "source_vcs": {
-        "commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
-        "path_in_vcs": "libcrux_crypto",
-        "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "9863399cc3858ee32c51514788c4e8a48b6722e2707e7cd2d595395e858dd139",
-        "locked_archive_member_verified": true
-      },
-      "original_source_manifest": {
-        "filename": "Cargo.toml.orig",
-        "sha256": "357c1d4d8ca98ea9746a6ba094e695ab6795173c1d6e2341778bb6a44b5e67ed"
-      },
-      "notice_review_note": "Supplemental repository license from the VCS commit named by the verified registry archive. The root MIT license matches the manifest."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "openmls_memory_storage",
-      "version": "0.7.0-rc.2",
+      "version": "0.7.0-rc.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "5425e14a085a2a3b8ff5fafab2f5c50725bd12f574121bbbfb304d1340ca44e7",
+      "registry_archive_sha256": "d4aa4a64fcbf010b12053b2941b280da02cef1e91b90aa47b2dce00973808665",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "1a2d064e17e3b2fbaa24ec267901ee42a250126964dca528cbafd1cbcc8fc049"
+        "sha256": "0b6eeec549b1320c8b28bc7c17f138c3ae117ea4ff29b1c4e3a26cb19d6031b0"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22002493,
+          "byte_offset": 22388614,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/eb8d07c83e76deee2b629261c4184f60ef755bf8/LICENSE",
-          "vcs_commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
+          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -12196,42 +12172,30 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
-      "source_vcs": {
-        "commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
-        "path_in_vcs": "memory_storage",
-        "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "c6d461546ab0788b0dc29a5c77820132deb390c7d8865c6da79746c27dc27ec1",
-        "locked_archive_member_verified": true
-      },
-      "original_source_manifest": {
-        "filename": "Cargo.toml.orig",
-        "sha256": "1e8466a4af055826f744776bf619338ce149e3917d75f41b89967f8cda4f0430"
-      },
-      "notice_review_note": "Supplemental repository license from the VCS commit named by the verified registry archive. The root MIT license matches the manifest."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "openmls_serialization_helpers",
-      "version": "0.1.1-rc.2",
+      "version": "0.1.1-rc.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "2dc71b32afe21a963fd11c70cf8b2265d2f7f0a38fd6c17137725824e9a73d89",
+      "registry_archive_sha256": "5c93dbb1f174d010030dff20e9599d16a595887b01063a2479c29c092848b5ac",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "7a89ab59413ed91f4dc15904150931a94d3b0a5478992be117b29e0475a38864"
+        "sha256": "6430cc6b65d2af59dbb7e7ca27298f029f198070ef16b15834272e228767592b"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22003651,
+          "byte_offset": 22389772,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/eb8d07c83e76deee2b629261c4184f60ef755bf8/LICENSE",
-          "vcs_commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
+          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -12239,42 +12203,30 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
-      "source_vcs": {
-        "commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
-        "path_in_vcs": "serialization_helpers",
-        "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "34706307d03d7fc66a79b04632e5009fb07b406b705ebd3a78653caa7419d992",
-        "locked_archive_member_verified": true
-      },
-      "original_source_manifest": {
-        "filename": "Cargo.toml.orig",
-        "sha256": "9307c0698dda12ff5f4181aea37011b7924e657696562d1fde3b8de68f273e37"
-      },
-      "notice_review_note": "Supplemental repository license from the VCS commit named by the verified registry archive. The root MIT license matches the manifest."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "openmls_traits",
-      "version": "0.7.0-rc.2",
+      "version": "0.7.0-rc.3",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "registry_archive_sha256": "065e969f6363bb9bed0e7a58f63f7af9f2bf72030194a175eaf91d751b7c33bb",
+      "registry_archive_sha256": "de82498bf48138dde3d90f13c71b35f0a075135c3777648000196cdeee7a1cac",
       "source_available": true,
       "license": "MIT",
       "license_file": null,
       "source_manifest": {
         "filename": "Cargo.toml",
-        "sha256": "468c9156a6bedd8a62f601de40c6267e13bba62e689fa37d4715b3d71cade788"
+        "sha256": "7270e5ba7a641e83043d064b330e7293b6b897e9ad51f11f867d36ed1f37261e"
       },
       "source_notices": [
         {
           "filename": "LICENSE",
           "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d",
-          "byte_offset": 22004794,
+          "byte_offset": 22390915,
           "byte_length": 1058,
           "kind": "license_text",
           "source_kind": "supplemental_upstream_repository",
-          "source_url": "https://raw.githubusercontent.com/openmls/openmls/eb8d07c83e76deee2b629261c4184f60ef755bf8/LICENSE",
-          "vcs_commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
+          "source_url": "https://raw.githubusercontent.com/openmls/openmls/564e52fa06b3af04f1dc726de912c21cace5d26d/LICENSE",
+          "vcs_commit": "564e52fa06b3af04f1dc726de912c21cace5d26d",
           "source_path": "LICENSE",
           "published_crate_member": false
         }
@@ -12282,19 +12234,7 @@
       "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
-      "source_vcs": {
-        "commit": "eb8d07c83e76deee2b629261c4184f60ef755bf8",
-        "path_in_vcs": "traits",
-        "metadata_filename": ".cargo_vcs_info.json",
-        "metadata_sha256": "c95ee7f4c21410ec70a52d76fe467b98255b04ae0985af7889e1e27eeebb932e",
-        "locked_archive_member_verified": true
-      },
-      "original_source_manifest": {
-        "filename": "Cargo.toml.orig",
-        "sha256": "9d5917b438e8b4dda03786ca22ad0c2e75d7a2cd7ff020ccf026eb5b83f71c9f"
-      },
-      "notice_review_note": "Supplemental repository license from the VCS commit named by the verified registry archive. The root MIT license matches the manifest."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "openssl-probe",
@@ -21931,7 +21871,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-17",
+  "source_review_date": "2026-12-18",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -27270,6 +27210,81 @@
     "native_windows_membership_changed": [],
     "compiler_change": null,
     "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_18": {
+    "refreshed": "2026-12-18",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "8e41aeae5af6f2bea3a6ac26016a36b3654ebcf432f3e8850a58b201381dbcbe",
+    "current_lock_sha256": "bcd19cbd3e334da96c01daa334f374ca8760dca30501fa4f94551af12d502d8d",
+    "previous_notices_sha256": "7b6052a2c468ba3eadcb82d89e66bf76bed0cebb57c6161396f90149d57b4bda",
+    "previous_notices_bytes": 22386234,
+    "current_notices_bytes": 22391974,
+    "new_or_updated_packages": [
+      "openmls:0.10.0-rc.3",
+      "openmls_libcrux_crypto:0.5.0-rc.3",
+      "openmls_memory_storage:0.7.0-rc.3",
+      "openmls_serialization_helpers:0.1.1-rc.3",
+      "openmls_traits:0.7.0-rc.3"
+    ],
+    "removed_or_superseded_packages": [
+      "openmls:0.10.0-rc.2",
+      "openmls_libcrux_crypto:0.5.0-rc.2",
+      "openmls_memory_storage:0.7.0-rc.2",
+      "openmls_serialization_helpers:0.1.1-rc.2",
+      "openmls_traits:0.7.0-rc.2"
+    ],
+    "retained_superseded_sections": [
+      {
+        "package": "openmls:0.10.0-rc.2",
+        "filename": "LICENSE",
+        "byte_offset": 22000191,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_libcrux_crypto:0.5.0-rc.2",
+        "filename": "LICENSE",
+        "byte_offset": 22001342,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_memory_storage:0.7.0-rc.2",
+        "filename": "LICENSE",
+        "byte_offset": 22002493,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_serialization_helpers:0.1.1-rc.2",
+        "filename": "LICENSE",
+        "byte_offset": 22003651,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      },
+      {
+        "package": "openmls_traits:0.7.0-rc.2",
+        "filename": "LICENSE",
+        "byte_offset": 22004794,
+        "byte_length": 1058,
+        "sha256": "43e5e3c4b5cca67f9ea912f7e1929702a848aa765d3b3e14f25d3838a5a5565d"
+      }
+    ],
+    "packages_without_selected_notice_files": [
+      "openmls:0.10.0-rc.3",
+      "openmls_libcrux_crypto:0.5.0-rc.3",
+      "openmls_memory_storage:0.7.0-rc.3",
+      "openmls_serialization_helpers:0.1.1-rc.3",
+      "openmls_traits:0.7.0-rc.3"
+    ],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [
+      "openmls:0.10.0-rc.2 -> openmls:0.10.0-rc.3",
+      "openmls_libcrux_crypto:0.5.0-rc.2 -> openmls_libcrux_crypto:0.5.0-rc.3"
+    ],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
   }
