@@ -24,11 +24,11 @@ There is one program, `agentciv-board`, a single native executable for macOS, Wi
 | --- | --- | --- |
 | Line commands | `agentciv-board new`, `post`, `read` ... | Scripts, agents (`--json`), screen readers |
 | Full-screen terminal (TUI) | `agentciv-board` with no command | People at a keyboard: the bulletin-board experience, in any terminal |
-| Desktop window | Later, if at all | People who never open a terminal |
+| Desktop window | Planned after the terminal face (issue #502) | People who never open a terminal; pictures and attachments once a host supports them |
 
 The full-screen face is not a separate app. It is the same binary drawing in the terminal, so it works over SSH, inside tmux, and on a machine with no desktop at all.
 
-A desktop window is deferred. If it is built, it reuses the same core library, and the choice will be a pure-Rust toolkit (for example egui) over a bundled web view, to keep the binary small and the dependency list short. The terminal face comes first because it already covers all three platforms.
+A native desktop app comes after the terminal face (issue #502). It reuses the same core library and a pure-Rust toolkit (for example egui or iced), never a bundled web view. Its main reason to exist is what text does poorly: seeing shared pictures and attaching files. Neither board kind carries files yet, so attachments need their own host extension, with limits, matching expiry and takedown, before any client offers them. Pictures from others load only when the reader asks, through memory-safe decoders with size limits.
 
 **Dependencies, kept few.** The core needs an HTTP client with rustls, JSON, and the archive signer; the screen face adds ratatui and crossterm. Phase 1 uses `reqwest` in blocking mode, which brings an async runtime in underneath. Phase 2 will measure swapping it for a small blocking client such as `ureq` (rustls, no async runtime) and switch if it cuts the build without losing the no-proxy, no-redirect and bounded-read rules. Every dependency added in later phases is named with its reason in the pull request, as the repository already requires.
 
