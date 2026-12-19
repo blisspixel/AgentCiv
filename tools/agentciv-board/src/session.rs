@@ -1,118 +1,53 @@
-//! Discovery, reading and the local view.
+//! The backend-neutral core: the local view, unread state and listings. Everything
+//! protocol-specific goes through a [`Backend`].
 
-use crate::client::{ClientFile, checked_url, same_origin};
-use crate::http::{Wire, WireError};
+use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
+use crate::client::ClientFile;
 use crate::state::{Post, State, path_for};
 use crate::text::plain;
 use crate::{
-    BOARD_FORMAT, BoardError, CONTENT_TRUST, DISCOVERY_PATH, LEAVE_NOTICE, MAX_LOCAL_POSTS,
-    MAX_READ_REQUESTS, MESSAGE_KIND, NO_TOPIC, OPERATOR_NOTICE, PREFIX_CONDITION, PREFIX_READ,
-    PROFILE, READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD,
-    refuse,
+    BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
+    READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
 };
-use agentciv_archive::parse_unique;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug)]
-pub struct World {
-    pub title: String,
-    pub events_url: String,
-    pub submit_url: String,
-    pub visibility: String,
-    pub retention_seconds: Option<i64>,
-    pub max_payload_bytes: Option<i64>,
-    pub capabilities: BTreeSet<String>,
-}
-
-pub fn visibility_words(visibility: &str) -> &'static str {
-    match visibility {
-        "addressed" => {
-            "A post can be read by its author and by the principals named in its recipient \
-             list, while they have access. The host shows it to nobody else in the room."
-        }
-        "members" => {
-            "Every principal with read access can read every post, whoever it is addressed \
-             to. A recipient list here is addressing, not privacy."
-        }
-        "sender_only" => {
-            "Only the author of a post can read it back. The host does not show it to the \
-             recipients named on it."
-        }
-        _ => {
-            "This host advertises a visibility rule this client does not know. Treat every \
-             post as readable by anyone with access."
-        }
-    }
-}
-
-fn decode(raw: &[u8]) -> Option<Value> {
-    let text = std::str::from_utf8(raw).ok()?;
-    parse_unique(text).ok().filter(Value::is_object)
-}
-
-/// The `code` member of a problem answer when it is a short lowercase identifier.
-pub fn problem_code(status: u16, raw: &[u8]) -> String {
-    decode(raw)
-        .and_then(|value| value["code"].as_str().map(str::to_owned))
-        .filter(|code| {
-            code.len() <= 64
-                && code.starts_with(|c: char| c.is_ascii_lowercase())
-                && code
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        })
-        .unwrap_or_else(|| format!("http_{status}"))
-}
-
-/// (kind, key, label) for the view a post is listed under. A room holds only posts whose
-/// audience covers the whole roster. A direct note is a post whose audience is exactly
-/// the visitor and one other principal. Every other audience is its own conversation.
-/// The topic never moves a post between these kinds.
-pub fn conversation(post: &Post, client: &ClientFile) -> (&'static str, String, String) {
-    if !post.is_message() {
-        return ("other", "other".to_owned(), "other records".to_owned());
-    }
-    let audience = post.audience();
-    let members: BTreeSet<&String> = audience.iter().collect();
-    if client.roster_known() && client.members.iter().all(|member| members.contains(member)) {
-        let label = post.topic.clone().unwrap_or_else(|| NO_TOPIC.to_owned());
-        return ("room", format!("room:{}", json!(post.topic)), label);
-    }
-    if members.len() == 2 && members.contains(&client.principal) {
-        let other = audience
-            .iter()
-            .find(|item| **item != client.principal)
-            .cloned()
-            .unwrap_or_default();
-        return ("mail", format!("mail:{other}"), other);
-    }
-    let ordered: Vec<String> = members.into_iter().cloned().collect();
-    (
-        "group",
-        format!("group:{}", json!(ordered)),
-        ordered.join(", "),
-    )
-}
-
 pub struct Session<'a> {
     pub client: ClientFile,
+    /// The profile name the visitor chose with `--board`. When present, output names the
+    /// board by it instead of by its world id.
+    pub board_name: Option<String>,
     pub state: State,
     pub state_directory: PathBuf,
-    wire: &'a dyn Wire,
-    world: Option<World>,
+    pub backend: Box<dyn Backend + 'a>,
+}
+
+/// Name and identity fields shared by every result, the board named by its profile name
+/// when there is one.
+pub fn identity(client: &ClientFile, board_name: Option<&str>) -> Value {
+    let mut value = json!({"principal": plain(&client.principal, false)});
+    match board_name {
+        Some(name) => value["board_name"] = json!(plain(name, false)),
+        None => value["world"] = json!(plain(&client.world, false)),
+    }
+    value
 }
 
 impl<'a> Session<'a> {
-    pub fn open(client: ClientFile, state_directory: &Path, wire: &'a dyn Wire) -> Result<Self> {
+    pub fn open(
+        client: ClientFile,
+        board_name: Option<String>,
+        state_directory: &Path,
+        backend: Box<dyn Backend + 'a>,
+    ) -> Result<Self> {
         let state = State::load(state_directory, &client)?;
         Ok(Self {
             client,
+            board_name,
             state,
             state_directory: state_directory.to_owned(),
-            wire,
-            world: None,
+            backend,
         })
     }
 
@@ -120,187 +55,13 @@ impl<'a> Session<'a> {
         text.replace(&self.client.token, WITHHELD)
     }
 
-    /// Fetch discovery without credentials and refuse before any credential is sent.
-    pub fn world(&mut self) -> Result<World> {
-        if let Some(world) = &self.world {
-            return Ok(world.clone());
-        }
-        let url = format!("{}{DISCOVERY_PATH}", self.client.origin);
-        let (status, raw) = match self.wire.request(false, &url, None, None, &[]) {
-            Ok(answer) => answer,
-            Err(WireError::NotSent(error)) => return Err(error),
-            Err(WireError::Uncertain) => {
-                return Err(refuse(
-                    "host_unreachable",
-                    "The host did not answer the discovery request. No credential was sent.",
-                ));
-            }
-        };
-        if status != 200 {
-            return Err(refuse(
-                "discovery_failed",
-                format!("Discovery answered with HTTP status {status}. No credential was sent."),
-            ));
-        }
-        let document = decode(&raw)
-            .filter(|value| value["type"] == "world")
-            .ok_or_else(|| {
-                refuse(
-                    "discovery_invalid",
-                    "The discovery answer is not a world descriptor. No credential was sent.",
-                )
-            })?;
-        if document["id"].as_str() != Some(self.client.world.as_str()) {
-            let shown = document["id"]
-                .as_str()
-                .map_or_else(|| "no world id".to_owned(), |found| plain(found, false));
-            return Err(refuse(
-                "world_mismatch",
-                format!(
-                    "The client file names world \"{}\" and this origin describes \"{shown}\". \
-                     No credential was sent and no reading state was changed.",
-                    plain(&self.client.world, false)
-                ),
-            ));
-        }
-        if document["profile"] != PROFILE {
-            return Err(refuse(
-                "unsupported_profile",
-                format!("This origin does not describe an {PROFILE} room. No credential was sent."),
-            ));
-        }
-        let endpoint = |name: &str| -> Result<String> {
-            document["endpoints"][name]
-                .as_str()
-                .filter(|url| {
-                    same_origin(&self.client.origin, url)
-                        && checked_url(url).is_some_and(|parsed| parsed.query().is_none())
-                })
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    refuse(
-                        "endpoint_origin_mismatch",
-                        "Discovery names an endpoint outside the origin in the client file. No \
-                         credential was sent.",
-                    )
-                })
-        };
-        let world = World {
-            title: document["title"].as_str().unwrap_or_default().to_owned(),
-            events_url: endpoint("events")?,
-            submit_url: endpoint("submit")?,
-            visibility: document["history"]["visibility"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            retention_seconds: document["history"]["retention_seconds"].as_i64(),
-            max_payload_bytes: document["limits"]["max_payload_bytes"].as_i64(),
-            capabilities: document["capabilities"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-        self.world = Some(world.clone());
-        Ok(world)
+    /// The board's own description. The backend sends no credential for it.
+    pub fn info(&mut self) -> Result<BoardInfo> {
+        self.backend.discover()
     }
 
-    /// Send the credential only to the client file's origin, after discovery matched.
-    pub fn authorized(
-        &mut self,
-        post: bool,
-        url: &str,
-        body: Option<&[u8]>,
-        headers: &[(&str, &str)],
-    ) -> std::result::Result<(u16, Vec<u8>), WireError> {
-        self.world().map_err(WireError::NotSent)?;
-        if !same_origin(&self.client.origin, url) {
-            return Err(WireError::NotSent(refuse(
-                "endpoint_origin_mismatch",
-                "A request outside the configured origin was refused. No credential was sent.",
-            )));
-        }
-        self.wire
-            .request(post, url, Some(&self.client.token), body, headers)
-    }
-
-    fn read_failure(status: u16, raw: &[u8]) -> BoardError {
-        match status {
-            401 => refuse(
-                "authentication_required",
-                "The host did not accept this credential. The credential is not shown.",
-            ),
-            403 => refuse(
-                "forbidden",
-                "This credential has no read grant in this room. That is the host's grant, not \
-                 a participant's decision.",
-            ),
-            _ => refuse(
-                "read_failed",
-                format!(
-                    "The host refused the read with HTTP status {status} ({}). The reading \
-                     position was kept.",
-                    problem_code(status, raw)
-                ),
-            ),
-        }
-    }
-
-    fn post_from_event(&self, event: &Value) -> Option<Post> {
-        let event_id = event["id"].as_str().filter(|id| !id.is_empty())?;
-        let sequence = event["sequence"].as_i64()?;
-        if event["world"].as_str() != Some(self.client.world.as_str()) {
-            return None;
-        }
-        let text = |value: &Value| value.as_str().map(|item| self.scrub(item));
-        let timestamp = event["timestamp"].as_str().unwrap_or_default().to_owned();
-        let kind = event["kind"].as_str();
-        let message = &event["body"]["message"];
-        if kind != Some(MESSAGE_KIND) || !message.is_object() {
-            return Some(Post {
-                event_id: event_id.to_owned(),
-                sequence,
-                timestamp,
-                kind: kind
-                    .filter(|kind| *kind != MESSAGE_KIND)
-                    .unwrap_or("unreadable")
-                    .to_owned(),
-                author: text(&event["actor"]).unwrap_or_default(),
-                message_id: None,
-                to: Vec::new(),
-                topic: None,
-                re: None,
-                text: None,
-            });
-        }
-        let sender = event["actor"]
-            .as_str()
-            .filter(|actor| !actor.is_empty())
-            .or(message["from"].as_str())
-            .map(|sender| self.scrub(sender))
-            .unwrap_or_default();
-        let content = &message["body"];
-        let nonempty = |value: &Value| text(value).filter(|item| !item.is_empty());
-        Some(Post {
-            event_id: event_id.to_owned(),
-            sequence,
-            timestamp,
-            kind: MESSAGE_KIND.to_owned(),
-            author: sender,
-            message_id: text(&message["id"]),
-            to: message["to"]
-                .as_array()
-                .map(|items| items.iter().filter_map(&text).collect())
-                .unwrap_or_default(),
-            topic: nonempty(&content["topic"]),
-            re: nonempty(&content["re"]),
-            text: text(&content["text"]),
-        })
+    pub fn conversation(&self, post: &Post) -> Listing {
+        self.backend.classify(post)
     }
 
     /// Fetch what the host shows after the saved cursor and fold it into the local view.
@@ -311,14 +72,8 @@ impl<'a> Session<'a> {
     /// stay seen, and local copies the host no longer shows are dropped once that
     /// traversal completes.
     pub fn sync(&mut self) -> Result<Value> {
-        let world = self.world()?;
-        let mut prefix_ok = world.capabilities.contains(PREFIX_READ);
-        let invalid_page = || {
-            refuse(
-                "invalid_page",
-                "The host sent an event page this client cannot use. The reading position was kept.",
-            )
-        };
+        let info = self.info()?;
+        let mut prefix_ok = info.capabilities.prefix_read;
         if self.state.resync_pending {
             self.state.cursor = None;
         }
@@ -331,70 +86,34 @@ impl<'a> Session<'a> {
         let mut arrived = 0;
         for _ in 0..MAX_READ_REQUESTS {
             let prefix_mode = prefix_ok && self.state.cursor_mode == "prefix";
-            let mut url = checked_url(&world.events_url).ok_or_else(invalid_page)?;
-            if let Some(cursor) = &self.state.cursor {
-                url.query_pairs_mut().append_pair("after", cursor);
-            }
-            if prefix_mode {
-                url.query_pairs_mut().append_pair("prefix", "validate");
-            }
-            let (status, raw) = match self.authorized(false, url.as_str(), None, &[]) {
-                Ok(answer) => answer,
-                Err(WireError::NotSent(error)) => return Err(error),
-                Err(WireError::Uncertain) => {
-                    return Err(refuse(
-                        "host_unreachable",
-                        "The host did not answer the read. The reading position was kept.",
-                    ));
-                }
+            let at = Cursor {
+                after: self.state.cursor.clone(),
+                validate: prefix_mode,
             };
-            if status == 410 || (status == 400 && problem_code(status, &raw) == "invalid_cursor") {
-                if self.state.cursor.is_none() {
-                    if !prefix_mode {
-                        return Err(Self::read_failure(status, &raw));
+            let page = match self.backend.read_page(&at)? {
+                PageOutcome::Page(page) => page,
+                PageOutcome::Retired { first_read } => {
+                    if self.state.cursor.is_none() {
+                        if !prefix_mode {
+                            return Err(first_read);
+                        }
+                        // The view is outside the host's optional validation bounds: read it plainly.
+                        prefix_ok = false;
+                        self.state.cursor_mode = "base".to_owned();
+                        continue;
                     }
-                    // The view is outside the host's optional validation bounds: read it plainly.
-                    prefix_ok = false;
-                    self.state.cursor_mode = "base".to_owned();
+                    self.state.cursor = None;
+                    self.state.prefix_sha256 = None;
+                    self.state.resync_pending = true;
+                    self.state.cursor_mode = if prefix_ok { "prefix" } else { "base" }.to_owned();
+                    from_start = true;
+                    resynced = true;
+                    visited.clear();
+                    self.state.save()?;
                     continue;
                 }
-                self.state.cursor = None;
-                self.state.prefix_sha256 = None;
-                self.state.resync_pending = true;
-                self.state.cursor_mode = if prefix_ok { "prefix" } else { "base" }.to_owned();
-                from_start = true;
-                resynced = true;
-                visited.clear();
-                self.state.save()?;
-                continue;
-            }
-            if status != 200 {
-                return Err(Self::read_failure(status, &raw));
-            }
-            let page = decode(&raw).ok_or_else(invalid_page)?;
-            let events = page["events"].as_array().ok_or_else(invalid_page)?;
-            let cursor = page["next_cursor"]
-                .as_str()
-                .filter(|cursor| !cursor.is_empty())
-                .ok_or_else(invalid_page)?;
-            if page["world"].as_str() != Some(self.client.world.as_str()) {
-                return Err(invalid_page());
-            }
-            let digest = page["prefix_sha256"].as_str().filter(|digest| {
-                digest.len() == 64
-                    && digest
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            });
-            if prefix_mode && digest.is_none() {
-                return Err(invalid_page());
-            }
-            let posts = events
-                .iter()
-                .map(|event| self.post_from_event(event))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(invalid_page)?;
-            for post in posts {
+            };
+            for post in page.posts {
                 visited.insert(post.event_id.clone());
                 if self.state.seen.insert(post.event_id.clone())
                     && post.is_message()
@@ -404,21 +123,25 @@ impl<'a> Session<'a> {
                 }
                 self.state.posts.insert(post.event_id.clone(), post);
             }
+            // A removal drops the local copy. The id stays seen, so it never counts as new.
+            for gone in &page.removed {
+                self.state.posts.remove(gone);
+            }
             if self.state.posts.len() > MAX_LOCAL_POSTS {
                 return Err(refuse(
                     "board_too_large",
                     "This room holds more posts than this client keeps. The reading position was kept.",
                 ));
             }
-            let done = page["has_more"] != true;
+            let done = !page.has_more;
             if done && from_start {
                 self.state
                     .posts
                     .retain(|event_id, _| visited.contains(event_id));
                 self.state.resync_pending = false;
             }
-            self.state.cursor = Some(cursor.to_owned());
-            self.state.prefix_sha256 = digest.filter(|_| prefix_mode).map(str::to_owned);
+            self.state.cursor = Some(page.next);
+            self.state.prefix_sha256 = page.prefix_sha256.filter(|_| prefix_mode);
             self.state.save()?;
             if done {
                 return Ok(json!({"arrived": arrived, "resynced": resynced}));
@@ -457,7 +180,7 @@ impl<'a> Session<'a> {
 
     /// The facts about one post, already made safe to print.
     pub fn entry(&self, post: &Post) -> Value {
-        let (kind, _, label) = conversation(post, &self.client);
+        let Listing { kind, label, .. } = self.conversation(post);
         let mut raw_fields = vec![&post.event_id, &post.author, &post.timestamp];
         raw_fields.extend(post.to.iter());
         raw_fields.extend(post.topic.iter().chain(&post.re).chain(&post.message_id));
@@ -488,14 +211,12 @@ impl<'a> Session<'a> {
     }
 
     pub fn base(&self, command: &str) -> Value {
-        json!({
-            "board": BOARD_FORMAT,
-            "command": command,
-            "world": plain(&self.client.world, false),
-            "principal": plain(&self.client.principal, false),
-            "reader_notice": READER_NOTICE,
-            "content_trust": CONTENT_TRUST,
-        })
+        let mut result = identity(&self.client, self.board_name.as_deref());
+        result["board"] = json!(BOARD_FORMAT);
+        result["command"] = json!(command);
+        result["reader_notice"] = json!(READER_NOTICE);
+        result["content_trust"] = json!(CONTENT_TRUST);
+        result
     }
 
     fn mark(&mut self, posts: &[Post], peek: bool) -> Result<bool> {
@@ -531,7 +252,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn welcome(&mut self) -> Result<Value> {
-        let world = self.world()?;
+        let info = self.info()?;
         let mut result = self.base("welcome");
         let roster: Vec<String> = if self.client.roster_known() {
             self.client
@@ -543,22 +264,19 @@ impl<'a> Session<'a> {
             Vec::new()
         };
         for (key, value) in [
-            ("title", json!(plain(&world.title, false))),
-            ("profile", json!(PROFILE)),
-            ("visibility", json!(plain(&world.visibility, false))),
-            (
-                "visibility_rule",
-                json!(visibility_words(&world.visibility)),
-            ),
-            ("retention_seconds", json!(world.retention_seconds)),
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("retention_seconds", json!(info.retention_seconds)),
             ("retention_notice", json!(RETENTION_NOTICE)),
-            ("payload_limit_bytes", json!(world.max_payload_bytes)),
+            ("payload_limit_bytes", json!(info.max_payload_bytes)),
             ("operator_notice", json!(OPERATOR_NOTICE)),
             ("reading_notice", json!(READING_NOTICE)),
             ("rooms_notice", json!(ROOMS_NOTICE)),
             (
                 "conditional_post_available",
-                json!(world.capabilities.contains(PREFIX_CONDITION)),
+                json!(info.capabilities.conditional_post),
             ),
             ("roster", json!(roster)),
             (
@@ -586,7 +304,7 @@ impl<'a> Session<'a> {
             .collect();
         let mut groups: Vec<(String, Value)> = Vec::new();
         for post in &posts {
-            let (kind, key, label) = conversation(post, &self.client);
+            let Listing { kind, key, label } = self.conversation(post);
             let entry = self.entry(post);
             match groups.iter_mut().find(|(known, _)| *known == key) {
                 Some((_, group)) => group["posts"].as_array_mut().expect("posts").push(entry),
@@ -611,7 +329,7 @@ impl<'a> Session<'a> {
         let mut listed: Vec<(String, Value)> = Vec::new();
         let mut other = 0;
         for post in self.ordered() {
-            let (kind, key, label) = conversation(&post, &self.client);
+            let Listing { kind, key, label } = self.conversation(&post);
             if kind == "other" {
                 other += 1;
                 continue;
@@ -651,9 +369,7 @@ impl<'a> Session<'a> {
         let posts: Vec<Post> = self
             .ordered()
             .into_iter()
-            .filter(|post| {
-                conversation(post, &self.client).0 == "room" && post.topic.as_deref() == name
-            })
+            .filter(|post| self.conversation(post).kind == "room" && post.topic.as_deref() == name)
             .collect();
         let mut result = self.listing("room", posts, peek, sync)?;
         result["room"] = json!(name.map(|name| plain(name, false)));
@@ -667,7 +383,7 @@ impl<'a> Session<'a> {
         if with.is_empty() {
             let mut listed: Vec<(String, Value)> = Vec::new();
             for post in self.ordered() {
-                let (kind, key, label) = conversation(&post, &self.client);
+                let Listing { kind, key, label } = self.conversation(&post);
                 if kind != "mail" && kind != "group" {
                     continue;
                 }
@@ -695,7 +411,7 @@ impl<'a> Session<'a> {
             .ordered()
             .into_iter()
             .filter(|post| {
-                let kind = conversation(post, &self.client).0;
+                let kind = self.conversation(post).kind;
                 (kind == "mail" || kind == "group")
                     && post.audience().into_iter().collect::<BTreeSet<_>>() == wanted
             })
@@ -722,14 +438,12 @@ impl<'a> Session<'a> {
         self.listing("read", vec![post], peek, sync)
     }
 
-    pub fn leave(client: &ClientFile) -> Value {
-        json!({
-            "board": BOARD_FORMAT,
-            "command": "leave",
-            "world": plain(&client.world, false),
-            "principal": plain(&client.principal, false),
-            "sent": false,
-            "message": LEAVE_NOTICE,
-        })
+    pub fn leave(client: &ClientFile, board_name: Option<&str>) -> Value {
+        let mut result = identity(client, board_name);
+        result["board"] = json!(BOARD_FORMAT);
+        result["command"] = json!("leave");
+        result["sent"] = json!(false);
+        result["message"] = json!(LEAVE_NOTICE);
+        result
     }
 }

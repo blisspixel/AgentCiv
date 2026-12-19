@@ -25,11 +25,12 @@ fn para(lines: &mut Vec<String>, body: &str) {
 }
 
 fn heading(lines: &mut Vec<String>, title: &str, result: &Value) {
-    let mut line = format!(
-        "-- {title}  {}  you: {} ",
-        text(&result["world"]),
-        text(&result["principal"])
+    // A board chosen from the profiles file is named by its profile name, not its world.
+    let board = result["board_name"].as_str().map_or_else(
+        || text(&result["world"]).to_owned(),
+        |name| format!("board {name}"),
     );
+    let mut line = format!("-- {title}  {board}  you: {} ", text(&result["principal"]));
     while line.chars().count() < WIDTH {
         line.push('-');
     }
@@ -196,6 +197,9 @@ pub fn render(result: &Value) -> String {
             lines.push(format!("{}{row}", if index == 0 { "!! " } else { "  + " }));
         }
         lines.push(format!("   (code: {})", text(&result["code"])));
+        if let Some(name) = result["board_name"].as_str() {
+            lines.push(format!("   (board: {name})"));
+        }
         return lines.join("\n") + "\n";
     }
     match command {

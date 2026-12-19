@@ -2,7 +2,9 @@
 
 use crate::client::load_client;
 use crate::http::Wire;
+use crate::http_commons::HttpCommons;
 use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
+use crate::profiles::load_board;
 use crate::render::render;
 use crate::session::Session;
 use crate::state::default_directory;
@@ -11,7 +13,9 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: agentciv-board COMMAND --config CLIENT_FILE [--state-dir DIR] [--json]\n\
+pub const USAGE: &str = "usage: agentciv-board COMMAND (--config CLIENT_FILE | --board NAME) [--state-dir DIR] [--json]\n\
+\n\
+  --board NAME picks a board from boards.json in the state directory\n\
 \n\
 commands:\n\
   welcome                    the room, its rules and its limits (discovery only)\n\
@@ -35,6 +39,7 @@ exit status: 0 done, 1 refused or failed, 2 usage, 3 outcome unknown (post --ret
 struct Args {
     command: String,
     config: Option<PathBuf>,
+    board: Option<String>,
     state_directory: Option<PathBuf>,
     json: bool,
     peek: bool,
@@ -75,6 +80,7 @@ fn parse(arguments: &[String]) -> Result<Args> {
         let reading = ["new", "room", "mail", "read"].contains(&command);
         match argument.as_str() {
             "--config" => args.config = Some(PathBuf::from(value("--config")?)),
+            "--board" => args.board = Some(value("--board")?),
             "--state-dir" => args.state_directory = Some(PathBuf::from(value("--state-dir")?)),
             "--json" => args.json = true,
             "--peek" if reading => args.peek = true,
@@ -107,6 +113,9 @@ fn parse(arguments: &[String]) -> Result<Args> {
         }
         _ => 0,
     };
+    if args.config.is_some() && args.board.is_some() {
+        return Err(usage("Use --config or --board, not both"));
+    }
     if args.positional.len() > allowed {
         return Err(usage("There are more arguments than this command takes"));
     }
@@ -131,21 +140,26 @@ fn parse(arguments: &[String]) -> Result<Args> {
 fn execute(args: &Args, wire: &dyn Wire) -> (Value, Option<String>) {
     let token_of = |session: &Session| session.client.token.clone();
     let mut token = None;
+    let board_name = args.board.clone();
     let outcome = (|| -> Result<Value> {
-        let config = args
-            .config
-            .as_ref()
-            .ok_or_else(|| usage("--config CLIENT_FILE is required"))?;
-        let client = load_client(config)?;
-        token = Some(client.token.clone());
-        if args.command == "leave" {
-            return Ok(Session::leave(&client));
-        }
         let directory = args
             .state_directory
             .clone()
             .unwrap_or_else(default_directory);
-        let mut session = Session::open(client, &directory, wire)?;
+        let config = match (&args.config, &args.board) {
+            (Some(config), _) => config.clone(),
+            (None, Some(name)) => load_board(&directory, name)?.client_file,
+            (None, None) => {
+                return Err(usage("--config CLIENT_FILE or --board NAME is required"));
+            }
+        };
+        let client = load_client(&config)?;
+        token = Some(client.token.clone());
+        if args.command == "leave" {
+            return Ok(Session::leave(&client, board_name.as_deref()));
+        }
+        let backend = HttpCommons::new(client.clone(), board_name.clone(), wire);
+        let mut session = Session::open(client, board_name.clone(), &directory, Box::new(backend))?;
         debug_assert_eq!(Some(token_of(&session)), token);
         match args.command.as_str() {
             "welcome" => session.welcome(),
@@ -166,10 +180,14 @@ fn execute(args: &Args, wire: &dyn Wire) -> (Value, Option<String>) {
         }
     })();
     let result = outcome.unwrap_or_else(|error| {
-        json!({
+        let mut failed = json!({
             "board": BOARD_FORMAT, "command": args.command, "outcome": "failed",
             "code": error.code, "message": error.message,
-        })
+        });
+        if let Some(name) = board_name.as_deref() {
+            failed["board_name"] = json!(crate::text::plain(name, false));
+        }
+        failed
     });
     (result, token)
 }

@@ -525,3 +525,234 @@ fn the_real_wire_reports_a_failed_handshake_and_a_refused_connection_as_not_sent
         "{result}"
     );
 }
+
+#[test]
+fn a_board_chosen_by_profile_name_is_named_by_it_and_never_by_its_world() {
+    let s = Scripted::new();
+    let state = s.directory.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // A relative client file is read from the state directory; an absolute one as given.
+    std::fs::copy(&s.client, state.join("client-home.json")).unwrap();
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "home": {"kind": "http-commons", "client_file": "client-home.json"},
+            "away": {"kind": "http-commons", "client_file": s.client.display().to_string()},
+            "square": {"kind": "town-square", "client_file": "unused.json"},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let call = |answers: Vec<common::Answer>, args: &[&str], json_output: bool| {
+        let mut all = strings(args);
+        if json_output {
+            all.push("--json".to_owned());
+        }
+        all.extend(["--state-dir".to_owned(), state.display().to_string()]);
+        let script = Script::new(answers);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&all, &script, &mut out, &mut err);
+        assert!(script.answers.borrow().is_empty());
+        let (out, err) = (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        );
+        assert!(!out.contains(SCRIPT_TOKEN) && !err.contains(SCRIPT_TOKEN));
+        (code, out, err)
+    };
+
+    let (code, out, _) = call(vec![world()], &["welcome", "--board", "home"], true);
+    let welcome: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(welcome["board_name"], "home");
+    assert!(welcome.get("world").is_none(), "{welcome}");
+    assert!(
+        !out.contains("civ:script") && !out.contains(ORIGIN),
+        "{out}"
+    );
+    let (_, text, _) = call(vec![world()], &["welcome", "--board", "away"], false);
+    assert!(
+        text.starts_with("-- Welcome  board away  you: agent:me") && !text.contains("civ:script"),
+        "{text}"
+    );
+    // The same client file through --config is still named by its world.
+    let (_, by_config, _) = s.run(vec![world()], &["welcome"]);
+    assert_eq!(by_config["world"], "civ:script");
+    assert!(by_config.get("board_name").is_none());
+
+    // A refusal names the board, not the world ids or the origin.
+    let other = discovery().replace("civ:script", "civ:elsewhere");
+    let (code, out, _) = call(
+        vec![Ok((200, other.clone()))],
+        &["new", "--board", "home"],
+        true,
+    );
+    let refused: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (code, refused["code"].as_str()),
+        (1, Some("world_mismatch"))
+    );
+    assert_eq!(refused["board_name"], "home");
+    assert!(!out.contains("civ:") && !out.contains(ORIGIN), "{out}");
+    let (_, _, err) = call(vec![Ok((200, other))], &["new", "--board", "home"], false);
+    assert!(
+        err.contains("(code: world_mismatch)") && err.contains("(board: home)"),
+        "{err}"
+    );
+    assert!(!err.contains("civ:"), "{err}");
+
+    let (code, out, _) = call(vec![], &["leave", "--board", "home"], true);
+    let left: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, left["board_name"].as_str()), (0, Some("home")));
+    assert!(left.get("world").is_none());
+
+    for (args, expected) in [
+        (vec!["new", "--board", "nowhere"], "board_not_found"),
+        (vec!["new", "--board", "square"], "board_kind_unsupported"),
+    ] {
+        let (code, out, _) = call(vec![], &args, true);
+        let failed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            (code, failed["code"].as_str()),
+            (1, Some(expected)),
+            "{out}"
+        );
+    }
+    let (code, out, _) = call(
+        vec![],
+        &["new", "--board", "home", "--config", "client.json"],
+        true,
+    );
+    let both: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, both["code"].as_str()), (2, Some("usage")));
+
+    // A missing profiles file and one that carries a secret are both refused.
+    let empty = tempfile::TempDir::new().unwrap();
+    let missing = run(
+        &strings(&[
+            "new",
+            "--json",
+            "--board",
+            "home",
+            "--state-dir",
+            empty.path().to_str().unwrap(),
+        ]),
+        &Script::new(Vec::new()),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(missing, 1);
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "home": {"kind": "http-commons", "client_file": "client-home.json",
+                "token": SCRIPT_TOKEN}}})
+        .to_string(),
+    )
+    .unwrap();
+    let (code, out, _) = call(vec![], &["new", "--board", "home"], true);
+    let invalid: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (code, invalid["code"].as_str()),
+        (1, Some("profiles_invalid"))
+    );
+}
+
+/// Serve one canned answer on loopback and return what the client sent.
+fn serve_once(answer: Vec<u8>) -> (String, std::thread::JoinHandle<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut buffer = [0; 4096];
+        while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => seen.extend_from_slice(&buffer[..count]),
+            }
+        }
+        let _ = stream.write_all(&answer);
+        let _ = stream.flush();
+        // A second connection would mean a redirect was followed.
+        listener.set_nonblocking(true).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(listener.accept().is_err(), "the client connected again");
+        String::from_utf8_lossy(&seen).into_owned()
+    });
+    (origin, handle)
+}
+
+#[test]
+fn the_real_wire_follows_no_redirect_bounds_the_answer_and_sends_only_its_own_headers() {
+    use agentciv_board::http::{MAX_RESPONSE_BYTES, Method, Wire};
+    let wire = HttpWire::new(std::time::Duration::from_secs(10));
+
+    // A redirect comes back as its own status and is never followed.
+    let (origin, served) = serve_once(
+        b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/elsewhere\r\nContent-Length: 0\r\n\r\n"
+            .to_vec(),
+    );
+    let (status, body) = wire
+        .request(
+            Method::Get,
+            &format!("{origin}/events"),
+            Some("wire-test-token"),
+            None,
+            &[("AgentCiv-If-Prefix-Cursor", "c1")],
+        )
+        .unwrap_or_else(|_| panic!("the redirect answer was not returned"));
+    assert_eq!((status, body.len()), (302, 0));
+    let request = served.join().unwrap().to_ascii_lowercase();
+    assert!(request.starts_with("get /events http/1.1\r\n"), "{request}");
+    assert!(request.contains("authorization: bearer wire-test-token\r\n"));
+    assert!(request.contains("accept: application/json\r\n"));
+    assert!(request.contains("agentciv-if-prefix-cursor: c1\r\n"));
+    assert!(
+        !request.contains("user-agent") && !request.contains("accept-encoding"),
+        "{request}"
+    );
+
+    // DELETE is sent as DELETE, without a body or credential when none is given.
+    let (origin, served) =
+        serve_once(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_vec());
+    let (status, _) = wire
+        .request(
+            Method::Delete,
+            &format!("{origin}/posts/1"),
+            None,
+            None,
+            &[],
+        )
+        .unwrap_or_else(|_| panic!("the delete answer was not returned"));
+    assert_eq!(status, 204);
+    let request = served.join().unwrap().to_ascii_lowercase();
+    assert!(
+        request.starts_with("delete /posts/1 http/1.1\r\n") && !request.contains("authorization"),
+        "{request}"
+    );
+
+    // An answer one byte over the bound is not used, and its outcome is unknown.
+    let mut large = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+        MAX_RESPONSE_BYTES + 1
+    )
+    .into_bytes();
+    large.resize(large.len() + MAX_RESPONSE_BYTES + 1, b'x');
+    let (origin, served) = serve_once(large);
+    let answer = wire.request(
+        Method::Post,
+        &format!("{origin}/submit"),
+        Some("wire-test-token"),
+        Some(b"{}"),
+        &[],
+    );
+    assert!(matches!(answer, Err(WireError::Uncertain)));
+    let request = served.join().unwrap().to_ascii_lowercase();
+    assert!(
+        request.starts_with("post /submit http/1.1\r\n")
+            && request.contains("content-type: application/json\r\n"),
+        "{request}"
+    );
+}
