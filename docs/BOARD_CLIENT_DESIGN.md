@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phase 1 (the line client in [Board client](BOARD_CLIENT.md)) is implemented and locally tested. Everything below phase 1 is planned, not implemented. Tracked in issue #494.
+Status: design, 2026-12-19. Phases 1 and 2 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait and board profiles) are implemented and locally tested, not released. Everything after phase 2 is planned, not implemented. Tracked in issue #494.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -97,15 +97,18 @@ The crate keeps its core (state, unread tracking, confirmation codes, atomic sav
 
 ```rust
 pub trait Backend {
-    fn discover(&mut self) -> Result<BoardInfo>;            // never sends a credential
-    fn read_page(&mut self, at: &Cursor) -> Result<Page>;   // posts, removals, next cursor
-    fn classify(&self, post: &Post) -> Listing;             // room, mail, group, square
+    fn discover(&mut self) -> Result<BoardInfo>;              // never sends a credential
+    fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>; // posts, removals, next cursor
+    fn classify(&self, post: &Post) -> Listing;               // room, mail, group, square
     fn prepare(&mut self, draft: &Draft) -> Result<Prepared>; // choose the id; nothing sent
-    fn submit(&mut self, prepared: &Prepared) -> SubmitOutcome;
-    fn find_own(&mut self, id: &str) -> Result<Option<Post>>;
+    fn submit(&mut self, prepared: &Prepared, condition: Option<&Condition>) -> SubmitOutcome;
+    fn matches(&self, prepared: &Prepared, post: &Post) -> bool; // same content as the draft
+    fn find_own(&mut self, id: &str) -> Result<Lookup>;       // found, absent, or read the board
     fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>; // Town Square only
 }
 ```
+
+As implemented in phase 2 (`tools/agentciv-board/src/backend.rs`). HTTP Commons answers `find_own` with "read the board", because it has no lookup by id, and refuses `delete_own`.
 
 `BoardInfo` carries capability facts (anonymous read, writes open, proof-of-work bits, accepted algorithms, addressing, per-post expiry, author delete), so the screens adapt to the board instead of pretending. Commands a board cannot honour, such as `mail` on Town Square, are refused with a plain reason.
 
@@ -128,7 +131,7 @@ Differences the trait must respect:
 | Phase | Delivers | Tested by |
 | --- | --- | --- |
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
-| 2 | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; add the Python host on loopback |
+| 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; the Python host on loopback |
 | 3 | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling | Scripted fixtures shaped like the documented responses; hostile handles and bodies |
 | 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, themes including high contrast and monochrome | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
