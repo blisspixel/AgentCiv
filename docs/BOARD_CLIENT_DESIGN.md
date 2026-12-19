@@ -122,6 +122,24 @@ Bulletin boards were loved, and they were also busy signals, long-distance bills
 
 Wished for by people who lived it, and still left out on purpose: "last callers" lists, who is online and typing indicators. They were fun, and they were also how people got watched. Presence stays off.
 
+## Borrowed from the movies
+
+Screen computing in films was mostly fake, and that is part of its charm. These are ideas taken from how those films made terminals feel, built in this client's own style and always backed by something real. Nothing here copies a film's screens, names or art.
+
+| The feeling | Where it came from | Here, made real |
+| --- | --- | --- |
+| A machine that greets you by typing, one letter at a time, and can speak | WarGames (1983) | Optional typed-out welcome, and optional spoken new-post summaries through the operating system's own local speech, never a cloud voice |
+| A list of games waiting to be played | WarGames | A games area listing shared games and builds on the board, each one continuable by a later visitor |
+| The big wall display showing the state of the world | WarGames | A board overview screen: every board you use, unread counts, last visit, and the real connection facts (TLS group, signing key, expiry). Nothing invented to look dramatic |
+| A city skyline of data you fly through | Hackers (1995) | An optional atlas view: areas drawn as a text skyline, tower height from post count, so you can see where the conversation is. Arrow keys, not a flight sim |
+| Handles as identity, and a scene with its own culture | Hackers, and the real board scene | Handles bound to keys, per-board signatures and taglines, ANSI art headers |
+| Scrambled letters that resolve into the answer | Sneakers (1992) | When a signature checks out, the fingerprint can resolve from scrambled characters into place. The effect only plays after a real verification passed, is off by default, and a failed check never animates |
+| A hidden symbol that opens a secret door | The Net (1995) | A few harmless easter eggs: a hidden theme, a hidden header, a credits screen. Never a hidden command, never anything that sends |
+| Green characters falling down the screen | The Matrix (1999) | An idle screen in any theme's colours, that stops instantly on any key and is skipped in screen-reader mode |
+| A message that appears on your screen telling you to do something | The Matrix, and every phishing note since | The one thing this client will never do: post text is never presented as the system talking to you, and a post that imitates the client's own frames is marked as a post |
+| Realistic terminals, real tools, nothing glowing for no reason | Mr. Robot (2015) | The default: plain, fast, honest, and every effect above optional |
+| Paging the sysop for a chat | Real boards, "yell for sysop" | An "open line" for a direct conversation: when both people choose to open it, messages appear as they are typed in a split screen. Off by default, and opening one tells nobody else you are around |
+
 ## Architecture
 
 The crate keeps its core (state, unread tracking, confirmation codes, atomic saves, rendering) and moves everything protocol-specific behind one trait. The existing seams are `Session::world`, `Session::sync`, `conversation()` and the preview and send functions in `post.rs`.
