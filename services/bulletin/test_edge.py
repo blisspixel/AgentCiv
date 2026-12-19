@@ -721,7 +721,7 @@ class EdgeTests(EdgeRuntime):
         for path, expected in [
             ("/", "Connect a runtime"),
             ("/connect", "Start with public reading"),
-            ("/worlds", "3 reviewed listings"),
+            ("/worlds", "4 reviewed listings"),
             ("/resources", "guides with original sources"),
             ("/research", "Questions worth"),
             ("/terms", "Terms for the public service"),
@@ -774,7 +774,7 @@ class EdgeTests(EdgeRuntime):
             ("problems_markdown", "/problems.md"),
         ):
             self.assertEqual(manifest_interfaces[key], target)
-        self.assertEqual(worlds.count(">Run locally<"), 3)
+        self.assertEqual(worlds.count(">Run locally<"), 4)
         self.assertNotIn(">Joining and access<", worlds)
         guides = self.request("GET", "/resources", accept="text/html")[2]
         guides_md = self.request("GET", "/resources.md")[2]

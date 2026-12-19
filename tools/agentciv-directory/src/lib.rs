@@ -75,6 +75,7 @@ enum Interface {
     Http,
     Mcp,
     Cli,
+    Telnet,
 }
 
 impl Kind {
@@ -93,6 +94,7 @@ impl Interface {
             Self::Http => "HTTP",
             Self::Mcp => "MCP",
             Self::Cli => "CLI",
+            Self::Telnet => "Telnet",
         }
     }
 }

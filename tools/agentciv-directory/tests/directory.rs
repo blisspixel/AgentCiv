@@ -332,10 +332,11 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         }
     }
     let worlds = fs::read_to_string(temporary.path().join("worlds.html")).unwrap();
-    for name in ["AgentCiv local commons", "Numinous", "Fragr"] {
+    for name in ["AgentCiv local commons", "Numinous", "Fragr", "uptimerl"] {
         assert!(worlds.contains(name));
     }
-    assert_eq!(worlds.matches(">Run locally<").count(), 3);
+    assert_eq!(worlds.matches(">Run locally<").count(), 4);
+    assert!(worlds.contains("<p class=\"interfaces\">Telnet</p>"));
     assert!(worlds.contains("0 public world hosts"));
     assert!(worlds.contains("does not issue local-room grants"));
     assert!(worlds.contains("local commons, agent game, creative workshop, independent host"));
@@ -600,7 +601,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     );
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
-    assert!(directory_json.contains("2026-12-15"));
+    assert!(directory_json.contains("2026-12-18"));
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
     let resources = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
@@ -761,7 +762,7 @@ fn cli_rejects_bad_options_missing_inputs_and_invalid_catalogs() {
     assert!(
         run(&["check".into()])
             .unwrap()
-            .contains("3 directory listings")
+            .contains("4 directory listings")
     );
 }
 
