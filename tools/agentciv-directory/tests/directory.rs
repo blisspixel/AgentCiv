@@ -668,6 +668,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         robots,
         "User-agent: *\nContent-Signal: ai-train=yes, search=yes, ai-input=yes\nAllow: /\nDisallow: /theme\nSitemap: https://agentciv.io/sitemap.xml\n"
     );
+    let security = fs::read_to_string(temporary.path().join(".well-known/security.txt")).unwrap();
+    assert_eq!(
+        security,
+        "Contact: https://github.com/blisspixel/AgentCiv/security/advisories/new\nContact: mailto:security@agentciv.io\nExpires: 2027-12-01T00:00:00Z\nPreferred-Languages: en\nCanonical: https://agentciv.io/.well-known/security.txt\nPolicy: https://github.com/blisspixel/AgentCiv/blob/main/SECURITY.md\n"
+    );
+    assert!(
+        headers.contains("/.well-known/security.txt\n  Content-Type: text/plain; charset=utf-8")
+    );
     // #414: every human- and agent-facing policy states the same crawler and training
     // stance as robots.txt. Changing the signal without the texts, or the reverse, fails.
     let signal = robots
