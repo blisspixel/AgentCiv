@@ -1205,6 +1205,46 @@ fn small_paths_through_the_update_function() {
             result: Ok(json!({})),
         },
     );
+    // An answer whose preview was closed is still shown, so an unknown outcome is not lost.
+    let Some(Overlay::Notice { title, lines }) = &app.overlay else {
+        panic!("{:?}", app.overlay)
+    };
+    assert_eq!(title, "Not recorded (unknown)");
+    assert!(lines.iter().any(|line| line.contains(":retry or :discard")));
+    press(&mut app, &[Key::Esc]);
+    assert!(app.overlay.is_none());
+    // With something else open it goes to the status line instead.
+    app.overlay = Some(Overlay::Help { scroll: 0 });
+    step(
+        &mut app,
+        Event::Posted {
+            board: "home".to_owned(),
+            result: Err(("http_429".to_owned(), "Wait.".to_owned())),
+        },
+    );
+    assert!(matches!(app.overlay, Some(Overlay::Help { .. })));
+    assert!(
+        app.status.contains("Not sent (http_429) on board home"),
+        "{}",
+        app.status
+    );
+    step(
+        &mut app,
+        Event::Posted {
+            board: "home".to_owned(),
+            result: Ok(json!({"outcome": "recorded", "event_id": "event:9"})),
+        },
+    );
+    assert_eq!(app.status, "Recorded on board home as event:9.");
+    step(
+        &mut app,
+        Event::Posted {
+            board: "home".to_owned(),
+            result: Ok(json!({"outcome": "refused", "code": "preview_invalid"})),
+        },
+    );
+    assert!(app.status.contains("nothing was sent"));
+    app.overlay = None;
     step(&mut app, Event::EditorDone(Ok("x".to_owned())));
     press(&mut app, &[Key::Char('R')]);
     press(&mut app, &[Key::Enter, Key::Enter, Key::Char('K')]);
