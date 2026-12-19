@@ -1570,6 +1570,8 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
     );
     assert!(empty_closed.contains("Visitor text starts below."));
     assert!(empty_closed.contains("Visitor text ends above."));
+    assert!(empty_closed.contains("Before you post: this channel is public."));
+    assert!(empty_closed.contains("Do not post passwords, tokens, keys"));
 
     // Legacy /board points readers to /town-square.
     let legacy = board_html(&json!({"posts": []}), false, "fixture");
