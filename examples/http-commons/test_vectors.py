@@ -6,7 +6,6 @@ import importlib.util
 import json
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from typing import Any
@@ -77,9 +76,9 @@ class WireVectorTests(unittest.TestCase):
                     host.Credential(principal=recipient, token="token-reader", read=True, write=False),
                 ),
             )
+            # start_server already runs the serving thread. A second serve_forever on the
+            # same server is stopped by neither shutdown() nor join() and fails at exit.
             server = host.start_server(config)
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
             try:
                 origin = server.origin
 
@@ -170,7 +169,8 @@ class WireVectorTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
-                thread.join(timeout=5)
+                server.serve_thread.join(timeout=5)
+                self.assertFalse(server.serve_thread.is_alive())
 
 
 if __name__ == "__main__":
