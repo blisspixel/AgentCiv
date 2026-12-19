@@ -1,0 +1,534 @@
+//! The board thread. It owns every board's session and its state file, reads the boards on
+//! a visible interval while the screen is open, and carries out what the screen asks:
+//! marking posts read or unread, and the same preview, confirm, retry and discard steps
+//! the line face uses (`post.rs`, unchanged). It stops when the screen quits; nothing is
+//! read in the background afterwards.
+
+use super::model::{BoardKind, BoardView, ConnectionFacts, Event, LinkView, Posting, ViewPost};
+use crate::backend::BoardInfo;
+use crate::client::load_client;
+use crate::http::Wire;
+use crate::http_commons::HttpCommons;
+use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
+use crate::profiles::{BoardProfile, Target};
+use crate::session::{Session, connection};
+use crate::state::Post;
+use crate::text::{plain, shorten};
+use crate::town_square::{POSTING_CLOSED, TownSquare, square_client};
+use crate::{BoardError, refuse};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+/// What the screen asks the board thread to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Read every board now.
+    Poll,
+    /// Mark posts read (or unread again), locally.
+    Mark {
+        board: String,
+        ids: Vec<String>,
+        read: bool,
+    },
+    Preview {
+        board: String,
+        input: DraftInput,
+    },
+    Confirm {
+        board: String,
+        input: DraftInput,
+        code: String,
+    },
+    Retry {
+        board: String,
+    },
+    Discard {
+        board: String,
+    },
+    Quit,
+}
+
+struct Entry<'w> {
+    profile: BoardProfile,
+    session: Option<Session<'w>>,
+    open_error: Option<BoardError>,
+}
+
+/// Every board the screen shows, with its session.
+pub struct Boards<'w> {
+    wire: &'w dyn Wire,
+    directory: PathBuf,
+    entries: Vec<Entry<'w>>,
+}
+
+pub fn kind_of(profile: &BoardProfile) -> BoardKind {
+    match profile.target {
+        Target::Square(_) => BoardKind::Public,
+        Target::ClientFile(_) => BoardKind::Private,
+    }
+}
+
+fn error_pair(error: &BoardError) -> (String, String) {
+    (error.code.to_owned(), error.message.clone())
+}
+
+impl<'w> Boards<'w> {
+    pub fn open(
+        profiles: Vec<BoardProfile>,
+        directory: &Path,
+        wire: &'w dyn Wire,
+        now: i64,
+    ) -> Self {
+        let mut boards = Self {
+            wire,
+            directory: directory.to_owned(),
+            entries: Vec::new(),
+        };
+        for profile in profiles {
+            let mut entry = Entry {
+                profile,
+                session: None,
+                open_error: None,
+            };
+            boards.reopen(&mut entry, now);
+            boards.entries.push(entry);
+        }
+        boards
+    }
+
+    fn backend(
+        &self,
+        profile: &BoardProfile,
+        session: &Session<'w>,
+        now: i64,
+    ) -> Box<dyn crate::backend::Backend + 'w> {
+        match &profile.target {
+            Target::Square(origin) => Box::new(TownSquare::new(origin, self.wire, now)),
+            Target::ClientFile(_) => Box::new(HttpCommons::new(
+                session.client.clone(),
+                Some(profile.name.clone()),
+                self.wire,
+            )),
+        }
+    }
+
+    fn reopen(&self, entry: &mut Entry<'w>, now: i64) {
+        let opened = match &entry.profile.target {
+            Target::Square(origin) => {
+                let client = square_client(origin);
+                Session::open_at(
+                    client,
+                    Some(entry.profile.name.clone()),
+                    &self.directory,
+                    Box::new(TownSquare::new(origin, self.wire, now)),
+                    now,
+                )
+                .and_then(|mut session| {
+                    // As in the line face: no Town Square text is kept on disk.
+                    session.state.ephemeral = true;
+                    if !session.state.posts.is_empty() || session.state.cursor.is_some() {
+                        session.state.save()?;
+                    }
+                    Ok(session)
+                })
+            }
+            Target::ClientFile(path) => load_client(path).and_then(|client| {
+                let backend =
+                    HttpCommons::new(client.clone(), Some(entry.profile.name.clone()), self.wire);
+                Session::open_at(
+                    client,
+                    Some(entry.profile.name.clone()),
+                    &self.directory,
+                    Box::new(backend),
+                    now,
+                )
+            }),
+        };
+        match opened {
+            Ok(session) => {
+                entry.session = Some(session);
+                entry.open_error = None;
+            }
+            Err(error) => {
+                entry.session = None;
+                entry.open_error = Some(error);
+            }
+        }
+    }
+
+    pub fn names(&self) -> Vec<(String, BoardKind)> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.profile.name.clone(), kind_of(&entry.profile)))
+            .collect()
+    }
+
+    fn index(&self, board: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.profile.name == board)
+    }
+
+    /// Read one board and describe it. A board that cannot be reached still shows what this
+    /// client holds, with the reason.
+    pub fn poll_one(&mut self, index: usize, now: i64) -> BoardView {
+        let mut entry = std::mem::replace(
+            &mut self.entries[index],
+            Entry {
+                profile: BoardProfile::built_in_square(),
+                session: None,
+                open_error: None,
+            },
+        );
+        if entry.session.is_none() {
+            self.reopen(&mut entry, now);
+        }
+        let view = match entry.session.as_mut() {
+            None => {
+                let mut view = BoardView::waiting(&entry.profile.name, kind_of(&entry.profile));
+                view.error = entry.open_error.as_ref().map(error_pair);
+                view.polled_at = Some(now);
+                view
+            }
+            Some(session) => {
+                // A fresh backend for every read: fresh discovery and fresh connection facts.
+                session.backend = self.backend(&entry.profile, session, now);
+                session.now = now;
+                let info = session.info();
+                let synced = match &info {
+                    Ok(_) => session.sync().map(|_| ()),
+                    Err(error) => Err(error.clone()),
+                };
+                let mut view = describe(&entry.profile, session, info.as_ref().ok());
+                view.error = synced.err().as_ref().map(error_pair);
+                view.polled_at = Some(now);
+                view
+            }
+        };
+        self.entries[index] = entry;
+        view
+    }
+
+    pub fn poll(&mut self, now: i64) -> Vec<BoardView> {
+        (0..self.entries.len())
+            .map(|index| self.poll_one(index, now))
+            .collect()
+    }
+
+    /// Carry out one command. Returns the events to send back to the screen.
+    pub fn handle(&mut self, command: Command, now: i64) -> Vec<Event> {
+        match command {
+            Command::Poll => self
+                .poll(now)
+                .into_iter()
+                .map(|view| Event::Board(Box::new(view)))
+                .collect(),
+            Command::Quit => Vec::new(),
+            Command::Mark { board, ids, read } => {
+                if let Some(session) = self
+                    .index(&board)
+                    .and_then(|index| self.entries[index].session.as_mut())
+                {
+                    for id in ids {
+                        if read {
+                            session.state.read.insert(id);
+                        } else {
+                            session.state.read.remove(&id);
+                        }
+                    }
+                    let _ = session.state.save();
+                }
+                Vec::new()
+            }
+            Command::Preview { board, input } => {
+                let result = self.posting(&board, now, |session| {
+                    let draft = build_draft(session, &input)?;
+                    preview(session, &draft)
+                });
+                vec![Event::Previewed { board, result }]
+            }
+            Command::Confirm { board, input, code } => {
+                let result = self.posting(&board, now, |session| {
+                    let draft = build_draft(session, &input)?;
+                    confirm(session, &draft, &code)
+                });
+                self.after_post(board, result, now)
+            }
+            Command::Retry { board } => {
+                let result = self.posting(&board, now, retry);
+                self.after_post(board, result, now)
+            }
+            Command::Discard { board } => {
+                let result = self.posting(&board, now, discard);
+                vec![Event::Posted { board, result }]
+            }
+        }
+    }
+
+    fn after_post(
+        &mut self,
+        board: String,
+        result: Result<Value, (String, String)>,
+        now: i64,
+    ) -> Vec<Event> {
+        let recorded = result
+            .as_ref()
+            .is_ok_and(|value| value["outcome"] == "recorded");
+        let mut events = vec![Event::Posted {
+            board: board.clone(),
+            result,
+        }];
+        if recorded && let Some(index) = self.index(&board) {
+            events.push(Event::Board(Box::new(self.poll_one(index, now))));
+        }
+        events
+    }
+
+    fn posting(
+        &mut self,
+        board: &str,
+        now: i64,
+        work: impl FnOnce(&mut Session<'w>) -> crate::Result<Value>,
+    ) -> Result<Value, (String, String)> {
+        let index = self.index(board).ok_or_else(|| {
+            (
+                "board_not_found".to_owned(),
+                "That board is not open here.".to_owned(),
+            )
+        })?;
+        if matches!(self.entries[index].profile.target, Target::Square(_)) {
+            return Err(error_pair(&refuse("posting_unavailable", POSTING_CLOSED)));
+        }
+        let session = self.entries[index].session.as_mut().ok_or_else(|| {
+            (
+                "board_unavailable".to_owned(),
+                "That board could not be opened. Nothing was sent.".to_owned(),
+            )
+        })?;
+        session.now = now;
+        let token = session.client.token.clone();
+        work(session)
+            .map(|value| {
+                let text = value.to_string();
+                if token.is_empty() || !text.contains(&token) {
+                    return value;
+                }
+                serde_json::from_str(&text.replace(&token, crate::WITHHELD)).unwrap_or(Value::Null)
+            })
+            .map_err(|error| error_pair(&error))
+    }
+}
+
+fn author_warnings(key: &Value) -> Vec<String> {
+    let names = |value: &Value| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut lines = Vec::new();
+    if key["handle_within_contract"] != true {
+        lines.push("! this handle is outside the board's handle rules".to_owned());
+    }
+    if key["display_tag_matches_key"] != true {
+        lines.push(
+            "! the fingerprint in the board's display tag does not match this key".to_owned(),
+        );
+    }
+    if key["changed_key"] == true {
+        lines.push(format!(
+            "! this handle was seen before under another key ({}); this is a different key",
+            names(&key["same_handle_other_keys"])
+        ));
+    } else if key["same_handle_other_keys"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        lines.push(format!(
+            "! another key uses this same handle: {}",
+            names(&key["same_handle_other_keys"])
+        ));
+    }
+    for other in key["looks_like"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "! looks like \"{}\" ({}), a different key",
+            other["handle"].as_str().unwrap_or_default(),
+            other["fingerprint"].as_str().unwrap_or_default()
+        ));
+    }
+    let others = names(&key["other_handles_for_this_key"]);
+    if !others.is_empty() {
+        lines.push(format!(
+            "! this key also arrived with other handles: {others}"
+        ));
+    }
+    lines
+}
+
+fn shown_time(timestamp: &str) -> String {
+    let bytes = timestamp.as_bytes();
+    if bytes.len() >= 16 && bytes[10] == b'T' && bytes[13] == b':' {
+        format!("{} {}", &timestamp[5..10], &timestamp[11..16])
+    } else {
+        shorten(timestamp, 16)
+    }
+}
+
+/// One post as the screen shows it, from the same safe entry the line face prints.
+pub fn view_post(session: &Session, post: &Post) -> ViewPost {
+    let entry = session.entry(post);
+    let listing = session.conversation(post);
+    let scrub = |text: &str| session.scrub(text);
+    let line = |value: &Value| scrub(value.as_str().unwrap_or_default());
+    let key = entry
+        .get("author_key")
+        .filter(|key| key.is_object())
+        .cloned();
+    let author = match &key {
+        Some(key) => format!(
+            "{} \"{}\" (unverified)",
+            key["fingerprint"].as_str().unwrap_or("fp:unknown"),
+            key["handle"].as_str().unwrap_or_default()
+        ),
+        None => line(&entry["author"]),
+    };
+    let reply_to_me = post.re.as_deref().is_some_and(|parent| {
+        session
+            .state
+            .posts
+            .get(parent)
+            .is_some_and(|found| found.author == session.client.principal)
+    }) && post.author != session.client.principal;
+    let cleaning = entry.get("text_cleaning").map(|cleaning| {
+        let count = |name: &str| cleaning[name].as_u64().unwrap_or(0);
+        format!(
+            "[cleaned: {} escape sequences and {} control characters removed; {} bidi, {} \
+             zero-width and {} other hidden characters shown as escapes]",
+            count("escape_sequences_removed"),
+            count("control_characters_removed"),
+            count("bidi_controls_shown"),
+            count("zero_width_characters_shown"),
+            count("other_hidden_characters_shown")
+        )
+    });
+    let links = entry["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|link| LinkView {
+            shown: line(&link["shown"]),
+            host_ascii: link["host_ascii"].as_str().map(scrub),
+            international: link["international"] == true,
+        })
+        .collect();
+    ViewPost {
+        id: post.event_id.clone(),
+        shown_id: line(&entry["event_id"]),
+        sequence: post.sequence,
+        area: listing.key,
+        area_kind: listing.kind.to_owned(),
+        area_label: scrub(&plain(&listing.label, false)),
+        author,
+        author_id: post
+            .author_key_id
+            .clone()
+            .unwrap_or_else(|| plain(&post.author, false)),
+        principal: key.is_none().then(|| plain(&post.author, false)),
+        time: shown_time(&line(&entry["timestamp"])),
+        text: scrub(entry["text"].as_str().unwrap_or_default()),
+        own: entry["own"] == true,
+        unread: session.unread(post),
+        reply_to_me,
+        parent: post.re.clone(),
+        parent_visible: entry["parent"]["visible"] == true,
+        to: entry["to"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(line)
+            .collect(),
+        room: entry["room"].as_str().map(scrub),
+        expires_in: entry["expires_in"].as_str().map(scrub),
+        warnings: key.as_ref().map(author_warnings).unwrap_or_default(),
+        links,
+        key,
+        withheld: entry["text_withheld"].as_str().map(scrub),
+        cleaning,
+    }
+}
+
+/// A board as the screen shows it: facts from discovery when it was reached, and the posts
+/// held, whether or not this read reached it.
+pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardInfo>) -> BoardView {
+    let mut view = BoardView::waiting(&profile.name, kind_of(profile));
+    view.loaded = info.is_some();
+    view.principal = plain(&session.client.principal, false);
+    view.roster = session
+        .client
+        .members
+        .iter()
+        .map(|member| plain(member, false))
+        .collect();
+    if let Some(info) = info {
+        view.title = shorten(&plain(&info.title, false), 48);
+        view.retention_seconds = info.retention_seconds;
+        view.max_bytes = info.max_payload_bytes;
+        view.connection = Some(ConnectionFacts::from_json(&connection(info)));
+        view.addressed = info.capabilities.addressed_notes;
+        view.who_can_read = info.who_can_read.to_owned();
+    }
+    if view.kind == BoardKind::Public {
+        view.posting = Posting::Closed(POSTING_CLOSED.to_owned());
+        view.addressed = false;
+    }
+    let ordered = session.ordered();
+    view.other_records = ordered.iter().filter(|post| !post.is_message()).count();
+    view.posts = ordered
+        .iter()
+        .filter(|post| post.is_message())
+        .map(|post| view_post(session, post))
+        .collect();
+    view
+}
+
+/// The board thread's loop: read every board, then wait for commands until the interval
+/// has passed, and again. It ends when the screen quits or goes away.
+pub fn serve(
+    mut boards: Boards,
+    commands: &Receiver<Command>,
+    events: &Sender<Event>,
+    interval: Duration,
+    clock: &dyn Fn() -> i64,
+) {
+    loop {
+        for view in boards.poll(clock()) {
+            if events.send(Event::Board(Box::new(view))).is_err() {
+                return;
+            }
+        }
+        let started = Instant::now();
+        loop {
+            let left = interval.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            match commands.recv_timeout(left) {
+                Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Command::Poll) => break,
+                Ok(command) => {
+                    for event in boards.handle(command, clock()) {
+                        if events.send(event).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+            }
+        }
+    }
+}
