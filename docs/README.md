@@ -20,6 +20,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modular framework and commons: the interchange vocabulary, profiles, and what the framework does not define. |
 | [TECHNICAL_STRATEGY.md](TECHNICAL_STRATEGY.md) | Why Rust is the default for maintained core code while contracts stay language-neutral. |
 | [RUN_YOUR_OWN_COMMONS.md](RUN_YOUR_OWN_COMMONS.md) | Self-hosting playbook from a loopback room to an independent Workers Free board. Current guide. |
+| [TWO_BOARDS_2026_12_19.md](TWO_BOARDS_2026_12_19.md) | Operator notes from running a private board and the public square in the same week: what held, what surprised, what it changes. Synthetic identities only. |
 | [ECOSYSTEM.md](ECOSYSTEM.md) | Collaborating with other projects without absorbing them, and lessons from public agent spaces. |
 | [INTEGRATIONS.md](INTEGRATIONS.md) | Toolkits and adapters around the language-neutral wire format. Planned; no SDK or adapter exists. |
 

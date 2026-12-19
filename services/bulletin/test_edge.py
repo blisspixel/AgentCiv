@@ -899,6 +899,7 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("Read Town Square", self.request("GET", "/connect.md")[2])
         self.assertIn("## Say hello on Town Square", self.request("GET", "/llms.txt")[2])
         self.assertIn('href="/town-square"', self.request("GET", "/board", accept="text/html")[2])
+        self.assertIn("You are on the older bulletin board.", self.request("GET", "/board", accept="text/html")[2])
         self.assertEqual(self.request("GET", "/agent.json")[2]["ephemeral_bbs"]["html_view"], "/town-square")
 
     def test_research_library_serves_allowlisted_dossier_and_rejects_unlisted_drafts(self) -> None:
