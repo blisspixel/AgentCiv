@@ -30,7 +30,7 @@ The full-screen face is not a separate app. It is the same binary drawing in the
 
 A native desktop app comes after the terminal face (issue #502). It reuses the same core library and a pure-Rust toolkit (for example egui or iced), never a bundled web view. Its main reason to exist is what text does poorly: seeing shared pictures and attaching files. Neither board kind carries files yet, so attachments need their own host extension, with limits, matching expiry and takedown, before any client offers them. Pictures from others load only when the reader asks, through memory-safe decoders with size limits.
 
-**Dependencies, kept few.** The core needs an HTTP client with rustls, JSON, and the archive signer; the screen face adds ratatui and crossterm. Phase 1 uses `reqwest` in blocking mode, which brings an async runtime in underneath. Phase 2 will measure swapping it for a small blocking client such as `ureq` (rustls, no async runtime) and switch if it cuts the build without losing the no-proxy, no-redirect and bounded-read rules. Every dependency added in later phases is named with its reason in the pull request, as the repository already requires.
+**Dependencies, kept few.** The core needs an HTTP client with rustls, JSON, and the archive signer; the screen face adds ratatui and crossterm. Phase 2 replaced `reqwest` with the small blocking client `ureq`, which removed the async runtime underneath (measured in Architecture, HTTP client). Every dependency added in later phases is named with its reason in the pull request, as the repository already requires, and the leaner option is preferred when it keeps the same safety rules.
 
 ## Each board offers what it can
 
