@@ -19,12 +19,20 @@ pub enum WireError {
     Uncertain,
 }
 
+/// The request methods a backend may use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Method {
+    Get,
+    Post,
+    Delete,
+}
+
 /// One HTTP exchange. `token` is sent as a bearer credential when present. An
 /// implementation must never follow a redirect and never use a proxy.
 pub trait Wire {
     fn request(
         &self,
-        post: bool,
+        method: Method,
         url: &str,
         token: Option<&str>,
         body: Option<&[u8]>,
@@ -127,17 +135,17 @@ impl HttpWire {
 impl Wire for HttpWire {
     fn request(
         &self,
-        post: bool,
+        method: Method,
         url: &str,
         token: Option<&str>,
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> Result<(u16, Vec<u8>), WireError> {
         let client = self.client(url.starts_with("https://"))?;
-        let mut request = if post {
-            client.post(url)
-        } else {
-            client.get(url)
+        let mut request = match method {
+            Method::Get => client.get(url),
+            Method::Post => client.post(url),
+            Method::Delete => client.delete(url),
         }
         .header("Accept", "application/json");
         if let Some(token) = token {

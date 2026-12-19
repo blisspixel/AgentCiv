@@ -1,16 +1,13 @@
 //! Posting: preview an exact post, record it only on a matching confirmation, and resend
 //! the same id and bytes when an outcome is unknown.
 
-use crate::http::WireError;
-use crate::session::{Session, conversation, problem_code, visibility_words};
+use crate::backend::{Listing, Lookup, Prepared, SubmitOutcome};
+use crate::session::Session;
 use crate::state::{Condition, Pending, Post};
 use crate::text::{clean_line, plain};
 use crate::{
-    MAX_ROOM_NAME, MESSAGE_KIND, PREFIX_CONDITION, PROTOCOL_VERSION, RECORDED_NOTICE, Result,
-    SEND_ATTEMPTS, refuse,
+    MAX_ROOM_NAME, MESSAGE_KIND, PREFIX_CONDITION, RECORDED_NOTICE, Result, SEND_ATTEMPTS, refuse,
 };
-use agentciv_archive::parse_unique;
-use agentciv_archive::request_signing::fresh_nonce;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -125,7 +122,7 @@ fn condition(session: &mut Session, draft: &Draft) -> Result<Option<Condition>> 
     if !draft.if_unchanged {
         return Ok(None);
     }
-    if !session.world()?.capabilities.contains(PREFIX_CONDITION) {
+    if !session.info()?.capabilities.conditional_post {
         return Err(refuse(
             "conditional_unavailable",
             format!(
@@ -178,21 +175,18 @@ fn draft_view(
     draft: &Draft,
     condition: Option<&Condition>,
 ) -> Result<Value> {
-    let world = session.world()?;
+    let info = session.info()?;
     let client = &session.client;
     let probe = Post {
-        event_id: String::new(),
-        sequence: 0,
-        timestamp: String::new(),
         kind: MESSAGE_KIND.to_owned(),
         author: client.principal.clone(),
-        message_id: None,
         to: draft.to.clone(),
         topic: draft.room.clone(),
         re: draft.re.clone(),
         text: Some(draft.text.clone()),
+        ..Post::default()
     };
-    let (kind, _, label) = conversation(&probe, client);
+    let Listing { kind, label, .. } = session.conversation(&probe);
     let unknown: Vec<String> = draft
         .to
         .iter()
@@ -202,7 +196,7 @@ fn draft_view(
     Ok(json!({
         "author": plain(&client.principal, false),
         "to": draft.to.iter().map(|item| plain(item, false)).collect::<Vec<_>>(),
-        "who_can_read": visibility_words(&world.visibility),
+        "who_can_read": info.who_can_read,
         "room": draft.room.as_ref().map(|room| plain(room, false)),
         "room_note": "The room is a label only. It does not change who can read this post.",
         "listed_under": {"kind": kind, "label": plain(&label, false)},
@@ -222,7 +216,7 @@ fn post_result(session: &Session, outcome: &str) -> Value {
 
 /// Show the exact post and keep it as the one pending draft. Nothing is sent.
 pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
-    let world = session.world()?;
+    session.info()?;
     let condition = condition(session, draft)?;
     let code = preview_code(session, draft, condition.as_ref());
     let current = session.state.pending.clone();
@@ -239,41 +233,11 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
     let pending = match current.filter(|pending| pending.code == code) {
         Some(pending) => pending,
         None => {
-            let mut body = json!({"text": draft.text});
-            if let Some(room) = &draft.room {
-                body["topic"] = json!(room);
-            }
-            if let Some(parent) = &draft.re {
-                body["re"] = json!(parent);
-            }
-            let nonce = fresh_nonce().map_err(|_| {
-                refuse(
-                    "randomness_unavailable",
-                    "No post id could be chosen. Nothing was sent.",
-                )
-            })?;
-            let id = format!("message:board-{nonce}");
-            let request = json!({
-                "protocol_version": PROTOCOL_VERSION, "type": "message", "id": id,
-                "world": session.client.world, "from": session.client.principal,
-                "to": draft.to, "body": body,
-            })
-            .to_string();
-            if let Some(limit) = world.max_payload_bytes
-                && request.len() as i64 > limit
-            {
-                return Err(refuse(
-                    "post_too_large",
-                    format!(
-                        "This post is {} bytes and the host accepts {limit}. Nothing was sent.",
-                        request.len()
-                    ),
-                ));
-            }
+            let Prepared { id, request_utf8 } = session.backend.prepare(draft)?;
             let pending = Pending {
                 code: code.clone(),
                 id,
-                request_utf8: request,
+                request_utf8,
                 status: "draft".to_owned(),
                 view: draft_view(session, draft, condition.as_ref())?,
                 condition,
@@ -295,37 +259,36 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
     Ok(result)
 }
 
-fn valid_receipt(raw: &[u8], message_id: &str, world: &str) -> Option<(String, i64)> {
-    let receipt = std::str::from_utf8(raw)
-        .ok()
-        .and_then(|text| parse_unique(text).ok())?;
-    let event_id = receipt["event_id"].as_str().filter(|id| !id.is_empty())?;
-    let sequence = receipt["sequence"].as_i64()?;
-    (receipt["type"] == "receipt"
-        && receipt["record_id"].as_str() == Some(message_id)
-        && receipt["world"].as_str() == Some(world)
-        && receipt["status"] == "recorded")
-        .then(|| (event_id.to_owned(), sequence))
-}
-
 /// `409 id_conflict`: never pick a new id. Look for the earlier attempt and say what is there.
 fn conflict(session: &mut Session, pending: &Pending, mut result: Value) -> Result<Value> {
     result["outcome"] = json!("conflict");
     result["code"] = json!("id_conflict");
     result["new_id_chosen"] = json!(false);
-    if let Err(error) = session.sync() {
-        result["message"] = json!(format!(
-            "The host says this post id was already used with different bytes. The board could not \
-             be read to check ({}). This draft was not recorded and no new id was chosen.",
-            error.code
-        ));
-        return Ok(result);
-    }
-    let earlier = session.ordered().into_iter().find(|post| {
-        post.message_id.as_deref() == Some(pending.id.as_str())
-            && post.author == session.client.principal
-    });
-    let sent = parse_unique(&pending.request_utf8).unwrap_or(Value::Null);
+    // Where the backend has no lookup by id, the earlier attempt is found by reading the
+    // board into the local view.
+    let looked = match session.backend.find_own(&pending.id) {
+        Ok(Lookup::ReadTheBoard) => session.sync().map(|_| {
+            session.ordered().into_iter().find(|post| {
+                post.message_id.as_deref() == Some(pending.id.as_str())
+                    && post.author == session.client.principal
+            })
+        }),
+        Ok(Lookup::Found(post)) => Ok(Some(post)),
+        Ok(Lookup::Absent) => Ok(None),
+        Err(error) => Err(error),
+    };
+    let earlier = match looked {
+        Ok(earlier) => earlier,
+        Err(error) => {
+            result["message"] = json!(format!(
+                "The host says this post id was already used with different bytes. The board could not \
+                 be read to check ({}). This draft was not recorded and no new id was chosen.",
+                error.code
+            ));
+            return Ok(result);
+        }
+    };
+    let prepared = prepared(pending);
     match earlier {
         None => {
             if let Some(kept) = session.state.pending.as_mut() {
@@ -338,10 +301,7 @@ fn conflict(session: &mut Session, pending: &Pending, mut result: Value) -> Resu
             );
         }
         Some(earlier) => {
-            let same = json!(earlier.to) == sent["to"]
-                && json!(earlier.text) == sent["body"]["text"]
-                && json!(earlier.topic) == sent["body"]["topic"]
-                && json!(earlier.re) == sent["body"]["re"];
+            let same = session.backend.matches(&prepared, &earlier);
             session.state.pending = None;
             let shown = plain(&earlier.event_id, false);
             result["earlier_event_id"] = json!(shown);
@@ -361,25 +321,24 @@ fn conflict(session: &mut Session, pending: &Pending, mut result: Value) -> Resu
     Ok(result)
 }
 
-/// Send the pending bytes. A retry always reuses the same id and the same bytes.
+fn prepared(pending: &Pending) -> Prepared {
+    Prepared {
+        id: pending.id.clone(),
+        request_utf8: pending.request_utf8.clone(),
+    }
+}
+
+/// Send the pending post. A retry always reuses the same id, and on a board that needs no
+/// fresh proof per attempt, the same bytes.
 pub fn send_pending(session: &mut Session) -> Result<Value> {
-    let world = session.world()?;
+    session.info()?;
     let pending = session.state.pending.clone().ok_or_else(|| {
         refuse(
             "nothing_pending",
             "There is no previewed post to send. Nothing was sent.",
         )
     })?;
-    let headers: Vec<(&str, &str)> =
-        pending
-            .condition
-            .as_ref()
-            .map_or_else(Vec::new, |condition| {
-                vec![
-                    ("AgentCiv-If-Prefix-Sha256", condition.sha256.as_str()),
-                    ("AgentCiv-If-Prefix-Cursor", condition.cursor.as_str()),
-                ]
-            });
+    let prepared = prepared(&pending);
     let mut result = post_result(session, "uncertain");
     result["message_id"] = json!(plain(&pending.id, false));
     result["draft"] = pending.view.clone();
@@ -394,24 +353,22 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             kept.status = "uncertain".to_owned();
             session.state.save()?;
         }
-        match session.authorized(
-            true,
-            &world.submit_url,
-            Some(pending.request_utf8.as_bytes()),
-            &headers,
-        ) {
-            Ok(found) => answer = Some(found),
-            Err(WireError::Uncertain) => before = "uncertain".to_owned(),
-            Err(WireError::NotSent(error)) => {
+        match session
+            .backend
+            .submit(&prepared, pending.condition.as_ref())
+        {
+            SubmitOutcome::Uncertain => before = "uncertain".to_owned(),
+            SubmitOutcome::NotSent(error) => {
                 // Nothing left this process on this attempt, so the draft is as certain as before.
                 session.state.pending.as_mut().expect("pending post").status = before;
                 session.state.save()?;
                 return Err(error);
             }
+            found => answer = Some(found),
         }
     }
     result["attempts"] = json!(attempts);
-    let Some((status, response)) = answer else {
+    let Some(answer) = answer else {
         result["message"] = json!(format!(
             "The host did not answer. It is not known whether this post was recorded. The same id and \
              the same bytes were sent {attempts} times. Run post --retry to send them again. Do not \
@@ -419,63 +376,52 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
         ));
         return Ok(result);
     };
-    let code = problem_code(status, &response);
-    if status == 200 {
-        let Some((event_id, sequence)) =
-            valid_receipt(&response, &pending.id, &session.client.world)
-        else {
+    match answer {
+        SubmitOutcome::Recorded { event_id, sequence } => {
+            session.state.pending = None;
+            session.state.seen.insert(event_id.clone());
+            session.state.save()?;
+            result["outcome"] = json!("recorded");
+            result["event_id"] = json!(plain(&event_id, false));
+            result["sequence"] = json!(sequence);
+            result["message"] = json!(RECORDED_NOTICE);
+            Ok(result)
+        }
+        // The send loop keeps no unanswered attempt, so only an unusable receipt lands here;
+        // any of these leaves the outcome unknown.
+        SubmitOutcome::UnusableReceipt | SubmitOutcome::Uncertain | SubmitOutcome::NotSent(_) => {
             result["message"] = json!(
                 "The host answered without a usable receipt. It is not known whether this post was \
                  recorded. Run post --retry."
             );
-            return Ok(result);
-        };
-        session.state.pending = None;
-        session.state.seen.insert(event_id.clone());
-        session.state.save()?;
-        result["outcome"] = json!("recorded");
-        result["event_id"] = json!(plain(&event_id, false));
-        result["sequence"] = json!(sequence);
-        result["message"] = json!(RECORDED_NOTICE);
-        return Ok(result);
+            Ok(result)
+        }
+        SubmitOutcome::IdConflict => conflict(session, &pending, result),
+        SubmitOutcome::NotRecorded { code, message } => {
+            session.state.pending = None;
+            session.state.save()?;
+            result["outcome"] = json!("not_recorded");
+            result["code"] = json!(code);
+            result["message"] = json!(message);
+            Ok(result)
+        }
+        SubmitOutcome::Refused { code, message } => {
+            session.state.pending = None;
+            session.state.save()?;
+            result["outcome"] = json!("refused");
+            result["message"] = json!(message);
+            result["code"] = json!(code);
+            Ok(result)
+        }
+        SubmitOutcome::Unknown { status, code } => {
+            result["code"] = json!(code);
+            result["message"] = json!(format!(
+                "The host answered with HTTP status {status}. It is not known whether this post was recorded. \
+                 Run post --retry to send the same bytes again."
+            ));
+            Ok(result)
+        }
     }
-    if status == 409 && code == "id_conflict" {
-        return conflict(session, &pending, result);
-    }
-    if (status == 410 || status == 412) && !headers.is_empty() {
-        session.state.pending = None;
-        session.state.save()?;
-        result["outcome"] = json!("not_recorded");
-        result["code"] = json!(code);
-        result["message"] = json!(if status == 412 {
-            "Something in your view changed since your last read, so the host recorded nothing. \
-             Read what is new, then decide again."
-        } else {
-            "The host no longer accepts your saved reading position as a basis, so it recorded \
-             nothing. Read the board again, then decide again."
-        });
-        return Ok(result);
-    }
-    if [400, 401, 403, 413, 415, 422].contains(&status) {
-        session.state.pending = None;
-        session.state.save()?;
-        result["outcome"] = json!("refused");
-        result["message"] = json!(match status {
-            401 => "The host did not accept this credential. The credential is not shown. Nothing was recorded.".to_owned(),
-            403 => "The host refused: this credential may not post here, for example because its grant \
-                    is read-only. That is the host's grant, not a participant's decision. Nothing was recorded."
-                .to_owned(),
-            _ => format!("The host refused this post ({code}). Nothing was recorded."),
-        });
-        result["code"] = json!(code);
-        return Ok(result);
-    }
-    result["code"] = json!(code);
-    result["message"] = json!(format!(
-        "The host answered with HTTP status {status}. It is not known whether this post was recorded. \
-         Run post --retry to send the same bytes again."
-    ));
-    Ok(result)
 }
 
 /// Send only when the confirmation names this exact draft; otherwise show a new preview.

@@ -9,10 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const STATE_FORMAT: &str = "agentciv-board-state/0.1-draft";
+pub const STATE_FORMAT: &str = "agentciv-board-state/0.2-draft";
+/// The phase 1 format. Its posts lack the expiry, state and key fields, which read as
+/// absent, so a file in this format is upgraded in place on its next save.
+pub const STATE_FORMAT_V1: &str = "agentciv-board-state/0.1-draft";
 pub const MAX_STATE_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Post {
     pub event_id: String,
     pub sequence: i64,
@@ -24,6 +27,15 @@ pub struct Post {
     pub topic: Option<String>,
     pub re: Option<String>,
     pub text: Option<String>,
+    /// When the board says this post expires (RFC 3339), on a board with per-post expiry.
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// The board's word for the post's state, such as `live`, on a board that removes posts.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// The id of the key that signed the post, on a board with signed authorship.
+    #[serde(default)]
+    pub author_key_id: Option<String>,
 }
 
 impl Post {
@@ -165,7 +177,9 @@ impl State {
         }
         let mut state: Self = serde_json::from_slice(&bytes)
             .map_err(|_| unusable("the file is not a state file this client wrote"))?;
-        if state.format != STATE_FORMAT {
+        if state.format == STATE_FORMAT_V1 {
+            state.format = STATE_FORMAT.to_owned();
+        } else if state.format != STATE_FORMAT {
             return Err(unusable("the file has another format"));
         }
         if state.origin != client.origin
@@ -257,6 +271,46 @@ mod tests {
         assert_eq!(State::load(&nested, &a).unwrap_err().code, "state_unusable");
     }
 
+    #[test]
+    fn a_phase_one_state_file_is_upgraded_and_unknown_fields_are_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let path = path_for(directory.path(), &a);
+        let old = serde_json::json!({
+            "format": STATE_FORMAT_V1, "origin": a.origin, "world": a.world,
+            "principal": a.principal, "cursor": "c1", "cursor_mode": "base",
+            "prefix_sha256": null, "resync_pending": false, "seen": ["event:1"], "read": [],
+            "posts": {"event:1": {"event_id": "event:1", "sequence": 1, "timestamp": "",
+                "kind": MESSAGE_KIND, "author": "agent:b", "message_id": null, "to": [],
+                "topic": null, "re": null, "text": "hello"}},
+            "pending": null,
+        });
+        std::fs::write(&path, old.to_string()).unwrap();
+        let state = State::load(directory.path(), &a).unwrap();
+        assert_eq!(state.format, STATE_FORMAT);
+        let post = &state.posts["event:1"];
+        assert_eq!(post.text.as_deref(), Some("hello"));
+        assert!(post.expires_at.is_none() && post.state.is_none() && post.author_key_id.is_none());
+        state.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(STATE_FORMAT) && !saved.contains(STATE_FORMAT_V1));
+        assert!(saved.contains("\"expires_at\":null"));
+
+        let mut unknown = old.clone();
+        unknown["extra"] = serde_json::json!(true);
+        std::fs::write(&path, unknown.to_string()).unwrap();
+        assert_eq!(
+            State::load(directory.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+        let mut newer = old;
+        newer["format"] = serde_json::json!("agentciv-board-state/9-draft");
+        std::fs::write(&path, newer.to_string()).unwrap();
+        let refused = State::load(directory.path(), &a).unwrap_err();
+        assert_eq!(refused.code, "state_unusable");
+        assert!(refused.message.contains("another format"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn state_file_and_created_directory_are_owner_only() {
@@ -283,6 +337,7 @@ mod tests {
             topic: None,
             re: None,
             text: None,
+            ..Post::default()
         };
         assert_eq!(post.audience(), ["agent:a", "agent:b"]);
         assert!(post.is_message());

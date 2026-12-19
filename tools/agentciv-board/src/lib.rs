@@ -1,16 +1,23 @@
 //! Board client for one `http-commons/0.1-draft` room: rooms, mail, unread state and
 //! confirmed posting over the existing discovery, event and message submit operations.
 //!
+//! The core (state, unread, confirmation codes, atomic saves, scrubbing, rendering) is
+//! backend-neutral. Everything protocol-specific sits behind [`backend::Backend`]; the
+//! only backend today is [`http_commons::HttpCommons`].
+//!
 //! It is a replaceable client, not a protocol requirement. Rooms (`body.topic`) and
 //! replies (`body.re`) are conventions between participants. They filter this client's
 //! view and never change who can read a post. Text from a post is shown as plain text,
 //! is never run, and no link in it is fetched or opened. Unread state is local: reading,
 //! leaving and restarting post nothing and tell no participant.
 
+pub mod backend;
 pub mod cli;
 pub mod client;
 pub mod http;
+pub mod http_commons;
 pub mod post;
+pub mod profiles;
 pub mod render;
 pub mod session;
 pub mod state;

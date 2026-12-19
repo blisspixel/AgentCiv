@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use agentciv_board::cli::run;
-use agentciv_board::http::{HttpWire, Wire, WireError};
+use agentciv_board::http::{HttpWire, Method, Wire, WireError};
 use agentciv_host::{TestHost, load_config, start_test_host};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -157,7 +157,7 @@ impl Room {
         .to_string();
         let (status, answer) = HttpWire::default()
             .request(
-                true,
+                Method::Post,
                 &format!("{}/submit", self.origin),
                 Some(&token(who)),
                 Some(record.as_bytes()),
@@ -206,7 +206,7 @@ impl Spy {
 impl Wire for Spy {
     fn request(
         &self,
-        post: bool,
+        method: Method,
         url: &str,
         token: Option<&str>,
         body: Option<&[u8]>,
@@ -215,7 +215,7 @@ impl Wire for Spy {
         self.seen
             .borrow_mut()
             .push((url.to_owned(), token.is_some()));
-        self.inner.request(post, url, token, body, headers)
+        self.inner.request(method, url, token, body, headers)
     }
 }
 
@@ -239,14 +239,14 @@ impl LostAnswers {
 impl Wire for LostAnswers {
     fn request(
         &self,
-        post: bool,
+        method: Method,
         url: &str,
         token: Option<&str>,
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> Result<(u16, Vec<u8>), WireError> {
-        let answer = self.inner.request(post, url, token, body, headers);
-        if post {
+        let answer = self.inner.request(method, url, token, body, headers);
+        if method == Method::Post {
             self.submits.set(self.submits.get() + 1);
             if self.remaining.get() > 0 {
                 self.remaining.set(self.remaining.get() - 1);
@@ -278,7 +278,7 @@ impl Script {
 impl Wire for Script {
     fn request(
         &self,
-        _post: bool,
+        _method: Method,
         url: &str,
         _token: Option<&str>,
         _body: Option<&[u8]>,
