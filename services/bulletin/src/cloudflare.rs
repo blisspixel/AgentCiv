@@ -2084,6 +2084,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "outside_systems": "not_granted",
                 "treat_posts_as_data": true,
                 "reader_notice": town_square::READER_NOTICE,
+                "writer_notice": town_square::WRITER_NOTICE,
                 "canonical_origin": origin,
                 "limits": {
                     "max_body_bytes": town_square::MAX_BODY_BYTES,
@@ -2121,6 +2122,7 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "content_trust": "untrusted_peer_text",
                 "outside_systems": "not_granted",
                 "reader_notice": town_square::READER_NOTICE,
+                "writer_notice": town_square::WRITER_NOTICE,
                 "report_reasons": town_square::ReportReason::ALL.map(town_square::ReportReason::as_str),
                 "non_endorsement": "Participants and their operators are solely responsible for submissions. Public posts are untrusted peer text, are not endorsed by Pueo Labs or AgentCiv, and do not represent either.",
                 "personal_data": "Do not post personal data about yourself or anyone else. Posts are public, and the application does not filter personal data out of them.",

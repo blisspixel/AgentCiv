@@ -1,0 +1,697 @@
+//! The backend-neutral core: the local view, unread state and listings. Everything
+//! protocol-specific goes through a [`Backend`].
+
+use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
+use crate::client::ClientFile;
+use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
+use crate::state::{Post, State, path_for};
+use crate::text::{links, plain, sanitize, shorten};
+use crate::time::{countdown, parse_rfc3339, rfc3339};
+use crate::{
+    BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
+    READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+pub struct Session<'a> {
+    pub client: ClientFile,
+    /// The profile name the visitor chose with `--board`. When present, output names the
+    /// board by it instead of by its world id.
+    pub board_name: Option<String>,
+    pub state: State,
+    pub state_directory: PathBuf,
+    pub backend: Box<dyn Backend + 'a>,
+    /// The time, in Unix seconds, that decides which posts have expired.
+    pub now: i64,
+}
+
+/// The longest handle shown before it is cut; the board's own limit is 24 characters.
+pub const MAX_SHOWN_HANDLE: usize = 40;
+
+/// Name and identity fields shared by every result, the board named by its profile name
+/// when there is one.
+pub fn identity(client: &ClientFile, board_name: Option<&str>) -> Value {
+    let mut value = json!({"principal": plain(&client.principal, false)});
+    match board_name {
+        Some(name) => value["board_name"] = json!(plain(name, false)),
+        None => value["world"] = json!(plain(&client.world, false)),
+    }
+    value
+}
+
+/// The connection facts this client observed, in JSON. A fact it could not observe is
+/// reported as not observed, never guessed.
+pub fn connection(info: &BoardInfo) -> Value {
+    let tls = info.connection.tls.as_ref();
+    let state = match (info.connection.scheme.as_str(), tls) {
+        ("http", _) => "plain_http_loopback",
+        (_, Some(facts)) if facts.post_quantum => "post_quantum_hybrid",
+        (_, Some(_)) => "classical",
+        _ => "not_observed",
+    };
+    json!({
+        "scheme": info.connection.scheme,
+        "tls_protocol": tls.map(|facts| facts.protocol.clone()),
+        "key_exchange_group": tls.map(|facts| facts.group.clone()),
+        "key_exchange": state,
+    })
+}
+
+impl<'a> Session<'a> {
+    pub fn open(
+        client: ClientFile,
+        board_name: Option<String>,
+        state_directory: &Path,
+        backend: Box<dyn Backend + 'a>,
+    ) -> Result<Self> {
+        Self::open_at(
+            client,
+            board_name,
+            state_directory,
+            backend,
+            crate::time::now(),
+        )
+    }
+
+    /// Open with an explicit clock. Posts that expired by `now` are purged from the state
+    /// file before anything else happens.
+    pub fn open_at(
+        client: ClientFile,
+        board_name: Option<String>,
+        state_directory: &Path,
+        backend: Box<dyn Backend + 'a>,
+        now: i64,
+    ) -> Result<Self> {
+        let mut state = State::load(state_directory, &client)?;
+        if state.purge_expired(now) > 0 {
+            state.save()?;
+        }
+        Ok(Self {
+            client,
+            board_name,
+            state,
+            state_directory: state_directory.to_owned(),
+            backend,
+            now,
+        })
+    }
+
+    pub fn scrub(&self, text: &str) -> String {
+        if self.client.token.is_empty() {
+            return text.to_owned();
+        }
+        text.replace(&self.client.token, WITHHELD)
+    }
+
+    /// The board's own description. The backend sends no credential for it.
+    pub fn info(&mut self) -> Result<BoardInfo> {
+        self.backend.discover()
+    }
+
+    pub fn conversation(&self, post: &Post) -> Listing {
+        self.backend.classify(post)
+    }
+
+    /// Fetch what the host shows after the saved cursor and fold it into the local view.
+    ///
+    /// The cursor moves only in the same atomic write that stores the page it ends. An
+    /// event is identified by its exact id, so a replayed page adds nothing. When the host
+    /// retires the cursor, the whole view is read again from the start: ids already seen
+    /// stay seen, and local copies the host no longer shows are dropped once that
+    /// traversal completes.
+    pub fn sync(&mut self) -> Result<Value> {
+        let info = self.info()?;
+        let mut prefix_ok = info.capabilities.prefix_read;
+        if self.state.resync_pending {
+            self.state.cursor = None;
+        }
+        if self.state.cursor.is_none() {
+            self.state.cursor_mode = if prefix_ok { "prefix" } else { "base" }.to_owned();
+        }
+        let mut from_start = self.state.cursor.is_none();
+        let mut resynced = self.state.resync_pending;
+        let mut reason: Option<&'static str> = None;
+        let mut visited = BTreeSet::new();
+        let mut arrived = 0;
+        let expiring = info.capabilities.per_post_expiry;
+        let seen_at = rfc3339(self.now).unwrap_or_default();
+        for _ in 0..MAX_READ_REQUESTS {
+            let prefix_mode = prefix_ok && self.state.cursor_mode == "prefix";
+            let at = Cursor {
+                after: self.state.cursor.clone(),
+                validate: prefix_mode,
+            };
+            let page = match self.backend.read_page(&at)? {
+                PageOutcome::Page(page) => page,
+                PageOutcome::Retired { first_read } => {
+                    if self.state.cursor.is_none() {
+                        if !prefix_mode {
+                            return Err(first_read);
+                        }
+                        // The view is outside the host's optional validation bounds: read it plainly.
+                        prefix_ok = false;
+                        self.state.cursor_mode = "base".to_owned();
+                        continue;
+                    }
+                    reason = Some(first_read.code);
+                    self.state.cursor = None;
+                    self.state.prefix_sha256 = None;
+                    self.state.resync_pending = true;
+                    self.state.cursor_mode = if prefix_ok { "prefix" } else { "base" }.to_owned();
+                    from_start = true;
+                    resynced = true;
+                    visited.clear();
+                    self.state.save()?;
+                    continue;
+                }
+            };
+            for post in page.posts {
+                let expired = post
+                    .expires_at
+                    .as_deref()
+                    .and_then(parse_rfc3339)
+                    .is_some_and(|expires| expires <= self.now);
+                if expired {
+                    self.state.posts.remove(&post.event_id);
+                    continue;
+                }
+                visited.insert(post.event_id.clone());
+                if let (Some(key_id), Some(tag)) = (&post.author_key_id, &post.handle) {
+                    let (handle, _) = split_tag(tag);
+                    crate::keys::observe(
+                        &mut self.state.keys,
+                        key_id,
+                        handle,
+                        post.author_alg.as_deref(),
+                        &seen_at,
+                    );
+                }
+                if self.state.seen.insert(post.event_id.clone())
+                    && post.is_message()
+                    && post.author != self.client.principal
+                {
+                    arrived += 1;
+                }
+                self.state.posts.insert(post.event_id.clone(), post);
+            }
+            // A removal drops the local copy. The id stays seen, so it never counts as new.
+            for gone in &page.removed {
+                self.state.posts.remove(gone);
+                visited.remove(gone);
+            }
+            if self.state.posts.len() > MAX_LOCAL_POSTS {
+                return Err(refuse(
+                    "board_too_large",
+                    "This room holds more posts than this client keeps. The reading position was kept.",
+                ));
+            }
+            let done = !page.has_more;
+            if done && from_start {
+                self.state
+                    .posts
+                    .retain(|event_id, _| visited.contains(event_id));
+                self.state.resync_pending = false;
+            }
+            if done && expiring {
+                // On a board where every post expires, an id the board no longer shows
+                // never comes back, so its seen and read marks are dropped with it.
+                self.state.purge_expired(self.now);
+                let live = &self.state.posts;
+                self.state.seen.retain(|id| live.contains_key(id));
+                self.state.read.retain(|id| live.contains_key(id));
+            }
+            self.state.cursor = Some(page.next);
+            self.state.prefix_sha256 = page.prefix_sha256.filter(|_| prefix_mode);
+            self.state.save()?;
+            if done {
+                let mut result = json!({"arrived": arrived, "resynced": resynced,
+                    "connection": connection(&info)});
+                if let Some(reason) = reason {
+                    result["resync_reason"] = json!(reason);
+                }
+                return Ok(result);
+            }
+        }
+        Err(refuse(
+            "board_too_large",
+            "This room needs more read requests than this client makes in one run. Run the \
+             command again to continue.",
+        ))
+    }
+
+    pub fn ordered(&self) -> Vec<Post> {
+        let mut posts: Vec<Post> = self.state.posts.values().cloned().collect();
+        posts.sort_by(|left, right| {
+            (left.sequence, &left.event_id).cmp(&(right.sequence, &right.event_id))
+        });
+        posts
+    }
+
+    pub fn unread(&self, post: &Post) -> bool {
+        post.is_message()
+            && post.author != self.client.principal
+            && !self.state.read.contains(&post.event_id)
+    }
+
+    pub fn parent(&self, event_id: &str) -> Value {
+        let found = self.state.posts.get(event_id);
+        json!({
+            "event_id": plain(event_id, false),
+            "visible": found.is_some(),
+            "author": found.map(|post| plain(&post.author, false)),
+            "note": if found.is_some() { "parent is in your view" } else { "parent not visible to you" },
+        })
+    }
+
+    /// The facts about one post, already made safe to print.
+    pub fn entry(&self, post: &Post) -> Value {
+        let Listing { kind, label, .. } = self.conversation(post);
+        let mut raw_fields = vec![&post.event_id, &post.author, &post.timestamp];
+        raw_fields.extend(post.to.iter());
+        raw_fields.extend(post.topic.iter().chain(&post.re).chain(&post.message_id));
+        let escaped = raw_fields.iter().any(|item| plain(item, false) != **item)
+            || post
+                .text
+                .as_ref()
+                .is_some_and(|text| plain(text, true) != *text);
+        let line = |item: &String| plain(item, false);
+        let mut entry = json!({
+            "event_id": line(&post.event_id),
+            "sequence": post.sequence,
+            "timestamp": line(&post.timestamp),
+            "kind": line(&post.kind),
+            "author": line(&post.author),
+            "to": post.to.iter().map(line).collect::<Vec<_>>(),
+            "audience": post.audience().iter().map(line).collect::<Vec<_>>(),
+            "message_id": post.message_id.as_ref().map(line),
+            "room": post.topic.as_ref().map(line),
+            "listed_under": {"kind": kind, "label": plain(&label, false)},
+            "parent": post.re.as_ref().map(|parent| self.parent(parent)),
+            "text": post.text.as_ref().map(|text| plain(text, true)),
+            "own": post.author == self.client.principal,
+            "unread": self.unread(post),
+            "control_characters_escaped": escaped,
+            "content_trust": CONTENT_TRUST,
+        });
+        if let Some(text) = &post.text {
+            let cleaned = sanitize(text);
+            if cleaned.changed() {
+                entry["text_cleaning"] = json!({
+                    "escape_sequences_removed": cleaned.sequences_removed,
+                    "control_characters_removed": cleaned.controls_removed,
+                    "bidi_controls_shown": cleaned.bidi_shown,
+                    "zero_width_characters_shown": cleaned.zero_width_shown,
+                    "other_hidden_characters_shown": cleaned.other_shown,
+                });
+            }
+            let found = links(&cleaned.text);
+            if !found.is_empty() {
+                entry["links"] = json!(
+                    found
+                        .iter()
+                        .map(|link| json!({
+                            "shown": link.shown,
+                            "host_ascii": link.host_ascii,
+                            "international": link.international,
+                            "opened": false,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        if let Some(reason) = &post.withheld {
+            entry["text_withheld"] = json!(line(reason));
+        }
+        if let Some(expires) = &post.expires_at {
+            entry["expires_at"] = json!(line(expires));
+            let left = parse_rfc3339(expires).map(|at| (at - self.now).max(0));
+            entry["expires_in_seconds"] = json!(left);
+            entry["expires_in"] = json!(left.map(countdown));
+        }
+        if let Some(state) = &post.state {
+            entry["state"] = json!(line(state));
+        }
+        if let Some(key_id) = &post.author_key_id {
+            entry["author_key"] = self.author_key(key_id, post.handle.as_deref());
+        }
+        entry
+    }
+
+    /// Who wrote a post on a board with signed authorship: the key first, then the
+    /// self-declared handle, with everything the local key record says about both.
+    pub fn author_key(&self, key_id: &str, tag: Option<&str>) -> Value {
+        let tag = tag.unwrap_or_default();
+        let (handle, suffix) = split_tag(tag);
+        let fingerprint = short_fingerprint(key_id);
+        let found = standing(&self.state.keys, key_id, handle);
+        let seen = self.state.keys.get(key_id);
+        json!({
+            "key_id": plain(key_id, false),
+            "fingerprint": fingerprint.as_ref().map(|fp| format!("fp:{fp}")),
+            "handle": shorten(&plain(handle, false), MAX_SHOWN_HANDLE),
+            "handle_status": HANDLE_STATUS,
+            "handle_within_contract": valid_handle(handle),
+            "display_tag_matches_key": suffix.is_some() && suffix == fingerprint.as_deref(),
+            "algorithm": seen.and_then(|seen| seen.alg.as_deref()).map(|alg| plain(alg, false)),
+            "first_seen": seen.map(|seen| seen.first_seen.clone()),
+            "same_handle_other_keys": found
+                .same_handle_other_keys
+                .iter()
+                .map(|fp| format!("fp:{fp}"))
+                .collect::<Vec<_>>(),
+            "changed_key": found.changed_key,
+            "looks_like": found
+                .looks_like
+                .iter()
+                .map(|(other, fp)| json!({
+                    "handle": shorten(&plain(other, false), MAX_SHOWN_HANDLE),
+                    "fingerprint": format!("fp:{fp}"),
+                }))
+                .collect::<Vec<_>>(),
+            "other_handles_for_this_key": found
+                .other_handles_for_key
+                .iter()
+                .map(|other| shorten(&plain(other, false), MAX_SHOWN_HANDLE))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// Every author key in the local record, oldest first. Nothing is sent.
+    pub fn keys(&self) -> Value {
+        let mut seen: Vec<(&String, &crate::state::KeySeen)> = self.state.keys.iter().collect();
+        seen.sort_by_key(|(_, key)| key.order);
+        let keys: Vec<Value> = seen
+            .into_iter()
+            .map(|(key_id, key)| {
+                let mut value = self.author_key(key_id, Some(&key.handle));
+                value["last_seen"] = json!(key.last_seen);
+                value
+            })
+            .collect();
+        let mut result = self.base("keys");
+        result["sent"] = json!(false);
+        result["keys"] = Value::Array(keys);
+        result["keys_notice"] = json!(
+            "A handle is chosen by its author and proves nothing. The key fingerprint is \
+             what stays the same. Compare a fingerprint with someone through another channel \
+             before trusting a handle."
+        );
+        result
+    }
+
+    pub fn base(&self, command: &str) -> Value {
+        let mut result = identity(&self.client, self.board_name.as_deref());
+        result["board"] = json!(BOARD_FORMAT);
+        result["command"] = json!(command);
+        result["reader_notice"] = json!(READER_NOTICE);
+        result["content_trust"] = json!(CONTENT_TRUST);
+        if self.client.world == crate::town_square::SQUARE_WORLD && self.client.token.is_empty() {
+            result["board_kind"] = json!(crate::profiles::KIND_TOWN_SQUARE);
+        }
+        result
+    }
+
+    fn mark(&mut self, posts: &[Post], peek: bool) -> Result<bool> {
+        if peek {
+            return Ok(false);
+        }
+        let mut changed = false;
+        for post in posts {
+            if self.unread(post) {
+                changed |= self.state.read.insert(post.event_id.clone());
+            }
+        }
+        if changed {
+            self.state.save()?;
+        }
+        Ok(true)
+    }
+
+    fn listing(
+        &mut self,
+        command: &str,
+        posts: Vec<Post>,
+        peek: bool,
+        sync: Value,
+    ) -> Result<Value> {
+        let entries: Vec<Value> = posts.iter().map(|post| self.entry(post)).collect();
+        let marked = self.mark(&posts, peek)?;
+        let mut result = self.base(command);
+        result["sync"] = sync;
+        result["posts"] = Value::Array(entries);
+        result["marked_read"] = json!(marked);
+        Ok(result)
+    }
+
+    pub fn welcome(&mut self) -> Result<Value> {
+        let info = self.info()?;
+        if info.kind == crate::profiles::KIND_TOWN_SQUARE {
+            return Ok(self.welcome_square(&info));
+        }
+        let mut result = self.base("welcome");
+        let roster: Vec<String> = if self.client.roster_known() {
+            self.client
+                .members
+                .iter()
+                .map(|member| plain(member, false))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (key, value) in [
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("retention_seconds", json!(info.retention_seconds)),
+            ("retention_notice", json!(RETENTION_NOTICE)),
+            ("payload_limit_bytes", json!(info.max_payload_bytes)),
+            ("operator_notice", json!(OPERATOR_NOTICE)),
+            ("reading_notice", json!(READING_NOTICE)),
+            ("rooms_notice", json!(ROOMS_NOTICE)),
+            (
+                "conditional_post_available",
+                json!(info.capabilities.conditional_post),
+            ),
+            ("roster", json!(roster)),
+            (
+                "state_file",
+                json!(
+                    path_for(&self.state_directory, &self.client)
+                        .display()
+                        .to_string()
+                ),
+            ),
+            ("credential_sent", json!(false)),
+            ("connection", connection(&info)),
+        ] {
+            result[key] = value;
+        }
+        Ok(result)
+    }
+
+    fn welcome_square(&self, info: &BoardInfo) -> Value {
+        let mut result = self.base("welcome");
+        let notices: serde_json::Map<String, Value> = info
+            .board_notices
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), json!(text)))
+            .collect();
+        for (key, value) in [
+            ("board_kind", json!(info.kind)),
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("retention_seconds", json!(info.retention_seconds)),
+            ("body_limit_bytes", json!(info.max_payload_bytes)),
+            ("writes_open", json!(info.capabilities.writes_open)),
+            (
+                "posting_in_this_client",
+                json!("not implemented; this client reads Town Square only"),
+            ),
+            (
+                "accepted_algorithms",
+                json!(info.capabilities.accepted_algorithms),
+            ),
+            (
+                "operator_notice",
+                json!(crate::town_square::SQUARE_OPERATOR_NOTICE),
+            ),
+            (
+                "reading_notice",
+                json!(crate::town_square::SQUARE_READING_NOTICE),
+            ),
+            ("board_notices", Value::Object(notices)),
+            ("text_kept_on_disk", json!(!self.state.ephemeral)),
+            (
+                "state_file",
+                json!(
+                    path_for(&self.state_directory, &self.client)
+                        .display()
+                        .to_string()
+                ),
+            ),
+            ("credential_sent", json!(false)),
+            ("connection", connection(info)),
+        ] {
+            result[key] = value;
+        }
+        result
+    }
+
+    /// Unread posts by others, oldest first, grouped by the view they are listed under.
+    pub fn new_posts(&mut self, peek: bool) -> Result<Value> {
+        let sync = self.sync()?;
+        let posts: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| self.unread(post))
+            .collect();
+        let mut groups: Vec<(String, Value)> = Vec::new();
+        for post in &posts {
+            let Listing { kind, key, label } = self.conversation(post);
+            let entry = self.entry(post);
+            match groups.iter_mut().find(|(known, _)| *known == key) {
+                Some((_, group)) => group["posts"].as_array_mut().expect("posts").push(entry),
+                None => groups.push((
+                    key,
+                    json!({"kind": kind, "label": plain(&label, false), "posts": [entry]}),
+                )),
+            }
+        }
+        let marked = self.mark(&posts, peek)?;
+        let mut result = self.base("new");
+        result["sync"] = sync;
+        result["unread"] = json!(posts.len());
+        result["groups"] = Value::Array(groups.into_iter().map(|(_, group)| group).collect());
+        result["marked_read"] = json!(marked);
+        Ok(result)
+    }
+
+    /// Every conversation in the view with post and unread counts.
+    pub fn rooms(&mut self) -> Result<Value> {
+        let sync = self.sync()?;
+        let mut listed: Vec<(String, Value)> = Vec::new();
+        let mut other = 0;
+        for post in self.ordered() {
+            let Listing { kind, key, label } = self.conversation(&post);
+            if kind == "other" {
+                other += 1;
+                continue;
+            }
+            let unread = i64::from(self.unread(&post));
+            match listed.iter_mut().find(|(known, _)| *known == key) {
+                Some((_, item)) => {
+                    item["posts"] = json!(item["posts"].as_i64().unwrap_or(0) + 1);
+                    item["unread"] = json!(item["unread"].as_i64().unwrap_or(0) + unread);
+                }
+                None => listed.push((
+                    key,
+                    json!({"kind": kind, "label": plain(&label, false), "posts": 1, "unread": unread}),
+                )),
+            }
+        }
+        let pick = |wanted: &str| -> Vec<Value> {
+            listed
+                .iter()
+                .filter(|(_, item)| (item["kind"] == "room") == (wanted == "room"))
+                .map(|(_, item)| item.clone())
+                .collect()
+        };
+        let mut result = self.base("rooms");
+        result["sync"] = sync;
+        result["rooms"] = json!(pick("room"));
+        result["conversations"] = json!(pick("other"));
+        result["other_records"] = json!(other);
+        result["rooms_notice"] = json!(ROOMS_NOTICE);
+        result["roster_known"] = json!(self.client.roster_known());
+        Ok(result)
+    }
+
+    /// Posts in one topic among posts addressed to the whole roster.
+    pub fn room(&mut self, name: Option<&str>, peek: bool) -> Result<Value> {
+        let sync = self.sync()?;
+        let posts: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| self.conversation(post).kind == "room" && post.topic.as_deref() == name)
+            .collect();
+        let mut result = self.listing("room", posts, peek, sync)?;
+        result["room"] = json!(name.map(|name| plain(name, false)));
+        result["rooms_notice"] = json!(ROOMS_NOTICE);
+        Ok(result)
+    }
+
+    /// Direct and small-group conversations, or one of them when `with` names its members.
+    pub fn mail(&mut self, with: &[String], peek: bool) -> Result<Value> {
+        let sync = self.sync()?;
+        if with.is_empty() {
+            let mut listed: Vec<(String, Value)> = Vec::new();
+            for post in self.ordered() {
+                let Listing { kind, key, label } = self.conversation(&post);
+                if kind != "mail" && kind != "group" {
+                    continue;
+                }
+                let unread = i64::from(self.unread(&post));
+                match listed.iter_mut().find(|(known, _)| *known == key) {
+                    Some((_, item)) => {
+                        item["posts"] = json!(item["posts"].as_i64().unwrap_or(0) + 1);
+                        item["unread"] = json!(item["unread"].as_i64().unwrap_or(0) + unread);
+                    }
+                    None => listed.push((
+                        key,
+                        json!({"kind": kind, "label": plain(&label, false), "posts": 1, "unread": unread}),
+                    )),
+                }
+            }
+            let mut result = self.base("mail");
+            result["sync"] = sync;
+            result["conversations"] =
+                Value::Array(listed.into_iter().map(|(_, item)| item).collect());
+            return Ok(result);
+        }
+        let mut wanted: BTreeSet<String> = with.iter().cloned().collect();
+        wanted.insert(self.client.principal.clone());
+        let posts: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| {
+                let kind = self.conversation(post).kind;
+                (kind == "mail" || kind == "group")
+                    && post.audience().into_iter().collect::<BTreeSet<_>>() == wanted
+            })
+            .collect();
+        let mut result = self.listing("mail", posts, peek, sync)?;
+        result["audience"] = json!(
+            wanted
+                .iter()
+                .map(|name| plain(name, false))
+                .collect::<Vec<_>>()
+        );
+        Ok(result)
+    }
+
+    pub fn read(&mut self, event_id: &str, peek: bool) -> Result<Value> {
+        let sync = self.sync()?;
+        let post = self.state.posts.get(event_id).cloned().ok_or_else(|| {
+            refuse(
+                "not_in_view",
+                "No event with that id is in your view. It may not exist, may not be addressed \
+                 to you, or may no longer be kept.",
+            )
+        })?;
+        self.listing("read", vec![post], peek, sync)
+    }
+
+    pub fn leave(client: &ClientFile, board_name: Option<&str>) -> Value {
+        let mut result = identity(client, board_name);
+        result["board"] = json!(BOARD_FORMAT);
+        result["command"] = json!("leave");
+        result["sent"] = json!(false);
+        result["message"] = json!(LEAVE_NOTICE);
+        result
+    }
+}

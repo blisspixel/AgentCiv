@@ -1,0 +1,2004 @@
+//! The screen's state and its one update function. `update` takes the state and one event
+//! and returns the new state with the effects to carry out (commands for the board thread,
+//! saving the local screen file, the external editor, quitting). It draws nothing and
+//! touches no terminal or network, so tests drive it directly.
+
+use super::editor::Editor;
+use super::keymap::{ACTIONS, ARGUMENT_COMMANDS, Action, Key, KeyMap, fuzzy};
+use super::store::{MAX_HIGHLIGHTS, MAX_LIST, SavedDraft, Store};
+use super::theme::{ColorMode, MONOCHROME_THEME, TERMINAL_THEME, Theme};
+use super::worker::Command;
+use crate::post::DraftInput;
+use crate::text::{plain, shorten};
+use serde_json::Value;
+use std::cell::Cell;
+use std::collections::BTreeSet;
+
+/// Public boards are readable by anyone; private boards need a credential.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoardKind {
+    Public,
+    Private,
+}
+
+/// What this client observed about the last connection to a board.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ConnectionFacts {
+    /// `post_quantum_hybrid`, `classical`, `plain_http_loopback` or `not_observed`.
+    pub word: String,
+    pub protocol: Option<String>,
+    pub group: Option<String>,
+}
+
+impl ConnectionFacts {
+    pub fn from_json(value: &Value) -> Self {
+        let text = |key: &str| {
+            value[key]
+                .as_str()
+                .map(|item| shorten(&plain(item, false), 32))
+        };
+        Self {
+            word: value["key_exchange"]
+                .as_str()
+                .unwrap_or("not_observed")
+                .to_owned(),
+            protocol: text("tls_protocol"),
+            group: text("key_exchange_group"),
+        }
+    }
+
+    /// A short form for the status bar. The second value is true for a warning.
+    pub fn short(&self) -> (String, bool) {
+        let tls = || {
+            format!(
+                "{} {}",
+                self.protocol.as_deref().unwrap_or("TLS"),
+                self.group.as_deref().unwrap_or("?")
+            )
+        };
+        match self.word.as_str() {
+            "post_quantum_hybrid" => (tls(), false),
+            "classical" => (format!("! {} classical", tls()), true),
+            "plain_http_loopback" => ("http loopback, no TLS".to_owned(), false),
+            _ => ("TLS not observed".to_owned(), false),
+        }
+    }
+
+    /// The full sentence, as the line face prints it.
+    pub fn long(&self) -> String {
+        let tls = || {
+            format!(
+                "{} {}",
+                self.protocol.as_deref().unwrap_or("TLS"),
+                self.group.as_deref().unwrap_or("?")
+            )
+        };
+        match self.word.as_str() {
+            "post_quantum_hybrid" => format!("{} (post-quantum hybrid key exchange)", tls()),
+            "classical" => format!("{} (classical key exchange, not post-quantum)", tls()),
+            "plain_http_loopback" => "plain http on a loopback address, no TLS".to_owned(),
+            _ => "TLS details were not observed by this transport".to_owned(),
+        }
+    }
+}
+
+/// One link in a post. It is never fetched or opened.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LinkView {
+    pub shown: String,
+    pub host_ascii: Option<String>,
+    pub international: bool,
+}
+
+/// One post, already made safe to draw by the board thread.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewPost {
+    /// The board's own id, used only as a key here; shown through `shown_id`.
+    pub id: String,
+    pub shown_id: String,
+    pub sequence: i64,
+    /// The conversation it is listed under: key, kind and label.
+    pub area: String,
+    pub area_kind: String,
+    pub area_label: String,
+    /// Who wrote it, as shown: a key fingerprint and the unverified handle, or a principal.
+    pub author: String,
+    /// What a mute matches: the author key id, or the principal.
+    pub author_id: String,
+    /// The author's principal on a private board, for a private reply.
+    pub principal: Option<String>,
+    pub time: String,
+    pub text: String,
+    pub own: bool,
+    pub unread: bool,
+    pub reply_to_me: bool,
+    pub parent: Option<String>,
+    pub parent_visible: bool,
+    pub to: Vec<String>,
+    pub room: Option<String>,
+    pub expires_in: Option<String>,
+    pub warnings: Vec<String>,
+    pub links: Vec<LinkView>,
+    /// Key facts for the key info view (Town Square), as the line face reports them.
+    pub key: Option<Value>,
+    pub withheld: Option<String>,
+    /// What the sanitizer changed, said plainly.
+    pub cleaning: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Posting {
+    Open,
+    /// Posting is not available here, with the reason in plain words.
+    Closed(String),
+}
+
+/// One board as the screen shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardView {
+    pub name: String,
+    pub kind: BoardKind,
+    pub title: String,
+    /// Who you are on this board.
+    pub principal: String,
+    pub roster: Vec<String>,
+    pub retention_seconds: Option<i64>,
+    pub max_bytes: Option<i64>,
+    pub connection: Option<ConnectionFacts>,
+    pub posting: Posting,
+    pub addressed: bool,
+    pub who_can_read: String,
+    pub posts: Vec<ViewPost>,
+    pub other_records: usize,
+    /// The last read failed: code and message. Held posts are still shown.
+    pub error: Option<(String, String)>,
+    pub polled_at: Option<i64>,
+    pub loaded: bool,
+}
+
+impl BoardView {
+    pub fn waiting(name: &str, kind: BoardKind) -> Self {
+        Self {
+            name: name.to_owned(),
+            kind,
+            title: name.to_owned(),
+            principal: String::new(),
+            roster: Vec::new(),
+            retention_seconds: None,
+            max_bytes: None,
+            connection: None,
+            posting: Posting::Open,
+            addressed: kind == BoardKind::Private,
+            who_can_read: String::new(),
+            posts: Vec::new(),
+            other_records: 0,
+            error: None,
+            polled_at: None,
+            loaded: false,
+        }
+    }
+
+    pub fn unread(&self) -> usize {
+        self.posts.iter().filter(|post| post.unread).count()
+    }
+
+    pub fn post(&self, id: &str) -> Option<&ViewPost> {
+        self.posts.iter().find(|post| post.id == id)
+    }
+
+    /// The header words: always the board kind in words, never colour alone.
+    pub fn header(&self) -> String {
+        match self.kind {
+            BoardKind::Public => {
+                let expiry = match self.retention_seconds {
+                    Some(seconds) if seconds > 0 && seconds % 3600 == 0 => {
+                        format!("posts expire after {}h", seconds / 3600)
+                    }
+                    Some(seconds) if seconds > 0 => format!("posts expire after {seconds}s"),
+                    _ => "expiry not known yet".to_owned(),
+                };
+                format!(
+                    "{} == PUBLIC == anyone can read == {expiry}",
+                    self.title.to_uppercase()
+                )
+            }
+            BoardKind::Private => format!(
+                "{} - PRIVATE - operator can read - {}",
+                self.name,
+                retention_words(self.retention_seconds)
+            ),
+        }
+    }
+
+    pub fn kind_word(&self) -> &'static str {
+        match self.kind {
+            BoardKind::Public => "PUBLIC",
+            BoardKind::Private => "PRIVATE",
+        }
+    }
+}
+
+pub fn retention_words(seconds: Option<i64>) -> String {
+    match seconds {
+        Some(seconds) if seconds >= 86_400 && seconds % 86_400 == 0 => {
+            format!("kept {} days", seconds / 86_400)
+        }
+        Some(seconds) if seconds > 0 => format!("kept {} hours", (seconds + 3599) / 3600),
+        Some(_) => "kept until the operator removes it".to_owned(),
+        None => "retention not stated".to_owned(),
+    }
+}
+
+/// One conversation in a board's view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Area {
+    pub key: String,
+    pub kind: String,
+    pub label: String,
+    pub posts: usize,
+    pub unread: usize,
+    pub muted: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Conversation {
+    pub area: String,
+    pub selected: Option<String>,
+    /// The "new since" divider sits before this post.
+    pub divider: Option<String>,
+    /// Where `End` jumped from, so `Esc` returns there.
+    pub back: Option<String>,
+    /// Follow only this post's reply chain.
+    pub thread: Option<String>,
+    pub came_from: Box<View>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum View {
+    Overview {
+        selected: usize,
+    },
+    Areas {
+        selected: usize,
+    },
+    Conversation(Conversation),
+    Bookmarks {
+        selected: usize,
+    },
+    Search {
+        query: String,
+        results: Vec<String>,
+        selected: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    Post,
+    Reply,
+    Private,
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Post => "post",
+            Self::Reply => "reply",
+            Self::Private => "private",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "reply" => Self::Reply,
+            "private" => Self::Private,
+            _ => Self::Post,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Composer {
+    pub board: String,
+    pub area: String,
+    pub mode: Mode,
+    pub re: Option<String>,
+    pub to: Vec<String>,
+    pub everyone: bool,
+    pub room: Option<String>,
+    pub editor: Editor,
+}
+
+impl Composer {
+    pub fn input(&self) -> DraftInput {
+        DraftInput {
+            text: self.editor.text(),
+            to: if self.everyone {
+                Vec::new()
+            } else {
+                self.to.clone()
+            },
+            everyone: self.everyone,
+            room: self.room.clone(),
+            re: self.re.clone(),
+            if_unchanged: false,
+        }
+    }
+
+    fn saved(&self) -> SavedDraft {
+        SavedDraft {
+            text: self.editor.text(),
+            mode: self.mode.name().to_owned(),
+            re: self.re.clone(),
+            to: self.to.clone(),
+            everyone: self.everyone,
+            room: self.room.clone(),
+        }
+    }
+
+    /// Who this goes to, in words.
+    pub fn audience(&self) -> String {
+        if self.everyone {
+            "everyone on the roster".to_owned()
+        } else {
+            self.to
+                .iter()
+                .map(|item| plain(item, false))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub composer: Composer,
+    /// The preview from the board thread; `None` while it is being prepared.
+    pub result: Option<Value>,
+    pub error: Option<String>,
+    pub code: String,
+    /// Set once the typed code was sent, while the answer is awaited.
+    pub sending: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Overlay {
+    Help {
+        scroll: usize,
+    },
+    Palette {
+        input: String,
+        selected: usize,
+    },
+    KeyInfo {
+        post: String,
+    },
+    Links {
+        post: String,
+        selected: usize,
+        confirming: bool,
+    },
+    Themes {
+        selected: usize,
+    },
+    Composer(Composer),
+    Preview(Box<Preview>),
+    Prompt {
+        input: String,
+    },
+    Notice {
+        title: String,
+        lines: Vec<String>,
+    },
+}
+
+/// Things `update` asks the runtime to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Command(Command),
+    SaveStore,
+    /// Open the visitor's own `$EDITOR` on this text.
+    ExternalEditor(String),
+    /// Write this theme file into the themes folder.
+    ExportTheme {
+        name: String,
+        text: String,
+    },
+    Quit,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Key(Key),
+    Paste(String),
+    Resize(u16, u16),
+    /// The clock, in Unix seconds.
+    Tick(i64),
+    Board(Box<BoardView>),
+    Previewed {
+        board: String,
+        result: Result<Value, (String, String)>,
+    },
+    Posted {
+        board: String,
+        result: Result<Value, (String, String)>,
+    },
+    EditorDone(Result<String, String>),
+}
+
+pub struct App {
+    pub boards: Vec<BoardView>,
+    pub current: usize,
+    pub view: View,
+    pub overlay: Option<Overlay>,
+    pub keymap: KeyMap,
+    pub themes: Vec<Theme>,
+    /// The theme under the cursor in the theme chooser, shown before it is applied.
+    pub previewing: Option<usize>,
+    /// A theme chosen with `--theme` for this run only.
+    pub forced_theme: Option<usize>,
+    pub color: ColorMode,
+    pub layout: u8,
+    pub store: Store,
+    pub store_dirty: bool,
+    pub status: String,
+    pub now: i64,
+    pub poll_seconds: u64,
+    pub skipped: BTreeSet<(String, String)>,
+    pub undo: Option<(String, Vec<String>)>,
+    pub show_muted: bool,
+    pub reduced_motion: bool,
+    pub size: (u16, u16),
+    /// Where the conversation pane starts drawing, kept across draws so newer posts
+    /// never move the reader.
+    pub top: Cell<Option<String>>,
+}
+
+impl App {
+    pub fn new(boards: Vec<BoardView>, keymap: KeyMap, themes: Vec<Theme>, store: Store) -> Self {
+        let layout = store.layout.filter(|n| (1..=3).contains(n)).unwrap_or(2);
+        Self {
+            boards,
+            current: 0,
+            view: View::Overview { selected: 0 },
+            overlay: None,
+            keymap,
+            themes,
+            previewing: None,
+            forced_theme: None,
+            color: ColorMode::Ansi16,
+            layout,
+            store,
+            store_dirty: false,
+            status: String::new(),
+            now: 0,
+            poll_seconds: 60,
+            skipped: BTreeSet::new(),
+            undo: None,
+            show_muted: false,
+            reduced_motion: false,
+            size: (80, 24),
+            top: Cell::new(None),
+        }
+    }
+
+    pub fn board(&self) -> Option<&BoardView> {
+        self.boards.get(self.current)
+    }
+
+    pub fn board_name(&self) -> String {
+        self.board()
+            .map(|board| board.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn theme_named(&self, name: &str) -> Option<usize> {
+        self.themes
+            .iter()
+            .position(|theme| theme.name == name && theme.refused.is_none())
+    }
+
+    /// The theme in use: the one being previewed, else this board's own, else the
+    /// machine's choice, else monochrome without colour and the terminal palette with it.
+    pub fn theme(&self) -> &Theme {
+        let name = self
+            .board()
+            .map(|board| board.name.as_str())
+            .unwrap_or_default();
+        let chosen = self
+            .previewing
+            .filter(|index| self.themes[*index].refused.is_none())
+            .or(self.forced_theme)
+            .or_else(|| {
+                self.store
+                    .board_ref(name)
+                    .and_then(|local| local.theme.as_deref())
+                    .and_then(|theme| self.theme_named(theme))
+            })
+            .or_else(|| {
+                self.store
+                    .theme
+                    .as_deref()
+                    .and_then(|theme| self.theme_named(theme))
+            })
+            .or_else(|| {
+                self.theme_named(if self.color == ColorMode::Mono {
+                    MONOCHROME_THEME
+                } else {
+                    TERMINAL_THEME
+                })
+            })
+            .unwrap_or(0);
+        &self.themes[chosen]
+    }
+
+    pub fn muted(&self, board: &str) -> BTreeSet<String> {
+        self.store
+            .board_ref(board)
+            .map(|local| local.muted.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn bookmarks(&self, board: &str) -> BTreeSet<String> {
+        self.store
+            .board_ref(board)
+            .map(|local| local.bookmarks.clone())
+            .unwrap_or_default()
+    }
+
+    /// True when the post mentions your own name or a highlighted word.
+    pub fn highlighted(&self, board: &BoardView, post: &ViewPost) -> bool {
+        let text = post.text.to_lowercase();
+        let own = !board.principal.is_empty()
+            && board.kind == BoardKind::Private
+            && !post.own
+            && text.contains(&board.principal.to_lowercase());
+        own || self.store.board_ref(&board.name).is_some_and(|local| {
+            local
+                .highlights
+                .iter()
+                .any(|word| text.contains(&word.to_lowercase()))
+        })
+    }
+
+    /// Conversations in a board, in order of first post.
+    pub fn areas(&self, board: &BoardView) -> Vec<Area> {
+        let muted = self.muted(&board.name);
+        let mut areas: Vec<Area> = Vec::new();
+        for post in &board.posts {
+            let index = match areas.iter().position(|area| area.key == post.area) {
+                Some(index) => index,
+                None => {
+                    areas.push(Area {
+                        key: post.area.clone(),
+                        kind: post.area_kind.clone(),
+                        label: post.area_label.clone(),
+                        posts: 0,
+                        unread: 0,
+                        muted: 0,
+                    });
+                    areas.len() - 1
+                }
+            };
+            let area = &mut areas[index];
+            if muted.contains(&post.author_id) {
+                area.muted += 1;
+                continue;
+            }
+            area.posts += 1;
+            area.unread += usize::from(post.unread);
+        }
+        areas
+    }
+
+    /// The posts a conversation view shows, in order.
+    pub fn visible(&self, board: &BoardView, conversation: &Conversation) -> Vec<ViewPost> {
+        let muted = self.muted(&board.name);
+        let chain = conversation
+            .thread
+            .as_deref()
+            .map(|root| thread_members(board, root));
+        board
+            .posts
+            .iter()
+            .filter(|post| match &chain {
+                Some(chain) => chain.contains(&post.id),
+                None => post.area == conversation.area,
+            })
+            .filter(|post| self.show_muted || !muted.contains(&post.author_id))
+            .cloned()
+            .collect()
+    }
+
+    pub fn hidden_muted(&self, board: &BoardView, conversation: &Conversation) -> usize {
+        if self.show_muted {
+            return 0;
+        }
+        let muted = self.muted(&board.name);
+        board
+            .posts
+            .iter()
+            .filter(|post| post.area == conversation.area && muted.contains(&post.author_id))
+            .count()
+    }
+
+    fn selected_post(&self) -> Option<ViewPost> {
+        let board = self.board()?;
+        match &self.view {
+            View::Conversation(conversation) => conversation
+                .selected
+                .as_deref()
+                .and_then(|id| board.post(id))
+                .cloned(),
+            View::Search {
+                results, selected, ..
+            } => results
+                .get(*selected)
+                .and_then(|id| board.post(id))
+                .cloned(),
+            View::Bookmarks { selected } => self
+                .bookmarks(&board.name)
+                .iter()
+                .nth(*selected)
+                .and_then(|id| board.post(id))
+                .cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// The root of a post's reply chain among held posts, and every post that descends from it.
+pub fn thread_members(board: &BoardView, start: &str) -> BTreeSet<String> {
+    let mut root = start.to_owned();
+    let mut guard = 0;
+    while let Some(parent) = board
+        .post(&root)
+        .and_then(|post| post.parent.clone())
+        .filter(|parent| board.post(parent).is_some())
+    {
+        root = parent;
+        guard += 1;
+        if guard > board.posts.len() {
+            break;
+        }
+    }
+    let mut members = BTreeSet::from([root]);
+    loop {
+        let before = members.len();
+        for post in &board.posts {
+            if post
+                .parent
+                .as_ref()
+                .is_some_and(|parent| members.contains(parent))
+            {
+                members.insert(post.id.clone());
+            }
+        }
+        if members.len() == before {
+            return members;
+        }
+    }
+}
+
+/// The pure update: one event in, the new state and its effects out.
+pub fn update(mut app: App, event: Event) -> (App, Vec<Effect>) {
+    let effects = step(&mut app, event);
+    (app, effects)
+}
+
+/// The same update, in place.
+pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    match event {
+        Event::Key(key) => key_event(app, key, &mut effects),
+        Event::Paste(text) => match &mut app.overlay {
+            Some(Overlay::Composer(composer)) => {
+                composer.editor.paste(&text);
+                remember_draft(app);
+            }
+            Some(Overlay::Prompt { input } | Overlay::Palette { input, .. }) => {
+                input.extend(text.chars().filter(|c| !c.is_control()).take(256));
+            }
+            _ => {}
+        },
+        Event::Resize(width, height) => app.size = (width, height),
+        Event::Tick(now) => {
+            app.now = now;
+            if app.store_dirty {
+                app.store_dirty = false;
+                effects.push(Effect::SaveStore);
+            }
+        }
+        Event::Board(view) => board_arrived(app, *view),
+        Event::Previewed { board, result } => {
+            if let Some(Overlay::Preview(preview)) = &mut app.overlay
+                && preview.composer.board == board
+                && preview.result.is_none()
+            {
+                match result {
+                    Ok(value) => preview.result = Some(value),
+                    Err((code, message)) => preview.error = Some(format!("{code}: {message}")),
+                }
+            }
+        }
+        Event::Posted { board, result } => posted(app, &board, result, &mut effects),
+        Event::EditorDone(result) => match (&mut app.overlay, result) {
+            (Some(Overlay::Composer(composer)), Ok(text)) => {
+                composer.editor = Editor::new(&text);
+                app.status =
+                    "Text from your editor is in the composer. Nothing was sent.".to_owned();
+                remember_draft(app);
+            }
+            (_, Err(why)) => app.status = why,
+            _ => {}
+        },
+    }
+    effects
+}
+
+fn board_arrived(app: &mut App, mut view: BoardView) {
+    let Some(index) = app.boards.iter().position(|board| board.name == view.name) else {
+        return;
+    };
+    let old = &app.boards[index];
+    // A board's stated retention does not change between reads; keep it while unreachable.
+    if view.retention_seconds.is_none() {
+        view.retention_seconds = old.retention_seconds;
+    }
+    if !view.loaded && old.loaded && view.posts.is_empty() {
+        view.posts = old.posts.clone();
+    }
+    app.boards[index] = view;
+}
+
+fn posted(
+    app: &mut App,
+    board: &str,
+    result: Result<Value, (String, String)>,
+    effects: &mut Vec<Effect>,
+) {
+    let Some(Overlay::Preview(preview)) = &app.overlay else {
+        return;
+    };
+    if preview.composer.board != board {
+        return;
+    }
+    let composer = preview.composer.clone();
+    match result {
+        Ok(value) if value["outcome"] == "recorded" => {
+            app.store.board(board).drafts.remove(&composer.area);
+            app.store_dirty = false;
+            effects.push(Effect::SaveStore);
+            app.overlay = Some(Overlay::Notice {
+                title: "Recorded".to_owned(),
+                lines: vec![
+                    format!(
+                        "Recorded on board {} as {}.",
+                        board,
+                        value["event_id"].as_str().unwrap_or("?")
+                    ),
+                    crate::RECORDED_NOTICE.to_owned(),
+                ],
+            });
+        }
+        Ok(value) if value["code"] == "preview_invalid" => {
+            if let Some(Overlay::Preview(preview)) = &mut app.overlay {
+                preview.sending = false;
+                preview.code.clear();
+                preview.error = Some(
+                    "That code does not match this exact post, so nothing was sent. Check the \
+                     preview and type the code it shows."
+                        .to_owned(),
+                );
+                preview.result = Some(value);
+            }
+        }
+        Ok(value) => {
+            let outcome = value["outcome"].as_str().unwrap_or("unknown").to_owned();
+            let message = value["message"].as_str().unwrap_or_default().to_owned();
+            app.overlay = Some(Overlay::Notice {
+                title: format!("Not recorded ({outcome})"),
+                lines: vec![
+                    message,
+                    "Your draft is kept. Use :retry or :discard for a post whose outcome is \
+                     unknown."
+                        .to_owned(),
+                ],
+            });
+        }
+        Err((code, message)) => {
+            app.overlay = Some(Overlay::Notice {
+                title: format!("Not sent ({code})"),
+                lines: vec![message, "Your draft is kept.".to_owned()],
+            });
+        }
+    }
+}
+
+fn remember_draft(app: &mut App) {
+    let saved = match &app.overlay {
+        Some(Overlay::Composer(composer)) => Some((
+            composer.board.clone(),
+            composer.area.clone(),
+            composer.saved(),
+        )),
+        _ => None,
+    };
+    if let Some((board, area, draft)) = saved {
+        let drafts = &mut app.store.board(&board).drafts;
+        if draft.text.trim().is_empty() {
+            drafts.remove(&area);
+        } else {
+            drafts.insert(area, draft);
+        }
+        app.store_dirty = true;
+    }
+}
+
+fn key_event(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
+    if key == Key::Ctrl('c') {
+        quit(app, effects);
+        return;
+    }
+    if app.overlay.is_some() {
+        overlay_key(app, key, effects);
+        return;
+    }
+    if let Some(action) = app.keymap.action(key) {
+        perform(app, action, effects);
+    }
+}
+
+fn quit(app: &mut App, effects: &mut Vec<Effect>) {
+    remember_draft(app);
+    if app.store_dirty {
+        app.store_dirty = false;
+        effects.push(Effect::SaveStore);
+    }
+    effects.push(Effect::Command(Command::Quit));
+    effects.push(Effect::Quit);
+}
+
+fn list_move(selected: &mut usize, len: usize, action: Action) {
+    let last = len.saturating_sub(1);
+    *selected = match action {
+        Action::Up => selected.saturating_sub(1),
+        Action::Down => (*selected + 1).min(last),
+        Action::PageUp => selected.saturating_sub(10),
+        Action::PageDown => (*selected + 10).min(last),
+        Action::Top => 0,
+        Action::JumpToNow => last,
+        _ => *selected,
+    };
+}
+
+const MOVES: [Action; 6] = [
+    Action::Up,
+    Action::Down,
+    Action::PageUp,
+    Action::PageDown,
+    Action::Top,
+    Action::JumpToNow,
+];
+
+pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
+    match action {
+        Action::Quit => quit(app, effects),
+        Action::Help => app.overlay = Some(Overlay::Help { scroll: 0 }),
+        Action::Palette => {
+            app.overlay = Some(Overlay::Palette {
+                input: String::new(),
+                selected: 0,
+            });
+        }
+        Action::Boards => {
+            app.view = View::Overview {
+                selected: app.current,
+            };
+        }
+        Action::Areas => app.view = View::Areas { selected: 0 },
+        Action::NextUnread => next_unread(app, effects, true),
+        Action::Skip => next_unread(app, effects, false),
+        Action::Open => open(app, effects),
+        Action::Back => back(app),
+        Action::NextBoard | Action::PreviousBoard if !app.boards.is_empty() => {
+            let count = app.boards.len();
+            let next = if action == Action::NextBoard {
+                (app.current + 1) % count
+            } else {
+                (app.current + count - 1) % count
+            };
+            switch_board(app, next);
+            app.view = View::Areas { selected: 0 };
+        }
+        action if MOVES.contains(&action) => movement(app, action),
+        Action::Parent => parent(app, effects),
+        Action::Thread => {
+            if let View::Conversation(conversation) = &mut app.view {
+                conversation.thread = match conversation.thread {
+                    Some(_) => None,
+                    None => conversation.selected.clone(),
+                };
+                app.status = if conversation.thread.is_some() {
+                    "Following this reply chain only. t again shows the whole conversation."
+                } else {
+                    "Showing the whole conversation."
+                }
+                .to_owned();
+            }
+        }
+        Action::Compose => compose(app, Mode::Post, false),
+        Action::Reply => compose(app, Mode::Reply, false),
+        Action::PrivateReply => compose(app, Mode::Private, false),
+        Action::QuoteReply => compose(app, Mode::Reply, true),
+        Action::KeyInfo => match app.selected_post() {
+            Some(post) => app.overlay = Some(Overlay::KeyInfo { post: post.id }),
+            None => app.status = "Select a post first.".to_owned(),
+        },
+        Action::Links => match app.selected_post() {
+            Some(post) if !post.links.is_empty() => {
+                app.overlay = Some(Overlay::Links {
+                    post: post.id,
+                    selected: 0,
+                    confirming: false,
+                });
+            }
+            Some(_) => app.status = "There are no links in this post.".to_owned(),
+            None => app.status = "Select a post first.".to_owned(),
+        },
+        Action::Mute => mute(app, effects),
+        Action::ShowMuted => {
+            app.show_muted = !app.show_muted;
+            app.status = if app.show_muted {
+                "Showing posts from muted authors, marked [muted]."
+            } else {
+                "Hiding posts from muted authors."
+            }
+            .to_owned();
+        }
+        Action::Bookmark => bookmark(app, effects),
+        Action::Bookmarks => app.view = View::Bookmarks { selected: 0 },
+        Action::Search => {
+            app.overlay = Some(Overlay::Prompt {
+                input: String::new(),
+            });
+        }
+        Action::CatchUp => catch_up(app, effects),
+        Action::Undo => match app.undo.take() {
+            Some((board, ids)) => {
+                set_read(app, &board, &ids, false, effects);
+                app.status = format!("Undone: {} posts are unread again.", ids.len());
+            }
+            None => app.status = "There is no catch-up to undo.".to_owned(),
+        },
+        Action::MarkUnread => match app.selected_post() {
+            Some(post) if !post.own => {
+                let board = app.board_name();
+                set_read(app, &board, &[post.id], false, effects);
+                app.status = "Marked unread, on this machine only.".to_owned();
+            }
+            _ => app.status = "Select a post by someone else first.".to_owned(),
+        },
+        Action::Theme => {
+            let selected = app
+                .themes
+                .iter()
+                .position(|theme| theme.name == app.theme().name)
+                .unwrap_or(0);
+            app.previewing = Some(selected);
+            app.overlay = Some(Overlay::Themes { selected });
+        }
+        Action::Layout => {
+            app.layout = app.layout % 3 + 1;
+            app.store.layout = Some(app.layout);
+            effects.push(Effect::SaveStore);
+            app.status = format!("{} pane layout.", app.layout);
+        }
+        Action::Refresh => {
+            effects.push(Effect::Command(Command::Poll));
+            app.status = "Reading every board now.".to_owned();
+        }
+        Action::Retry | Action::Discard => {
+            let board = app.board_name();
+            if app.board().is_some_and(|b| b.posting != Posting::Open) {
+                app.status = "Posting is not available on this board.".to_owned();
+            } else {
+                effects.push(Effect::Command(if action == Action::Retry {
+                    Command::Retry { board }
+                } else {
+                    Command::Discard { board }
+                }));
+                app.overlay = Some(Overlay::Preview(Box::new(Preview {
+                    composer: blank_composer(app),
+                    result: Some(Value::Null),
+                    error: None,
+                    code: String::new(),
+                    sending: true,
+                })));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn blank_composer(app: &App) -> Composer {
+    Composer {
+        board: app.board_name(),
+        area: String::new(),
+        mode: Mode::Post,
+        re: None,
+        to: Vec::new(),
+        everyone: false,
+        room: None,
+        editor: Editor::new(""),
+    }
+}
+
+/// Switch boards. The composer and any preview close; their draft stays with its board.
+pub fn switch_board(app: &mut App, index: usize) {
+    if index == app.current || index >= app.boards.len() {
+        return;
+    }
+    let closing = matches!(
+        app.overlay,
+        Some(Overlay::Composer(_) | Overlay::Preview(_))
+    );
+    remember_draft(app);
+    let from = app.board_name();
+    app.overlay = None;
+    app.previewing = None;
+    app.current = index;
+    app.top.set(None);
+    app.status = if closing {
+        format!("The composer closed on the board switch. The draft stays with board {from}.")
+    } else {
+        format!("Board {}.", app.board_name())
+    };
+}
+
+fn movement(app: &mut App, action: Action) {
+    let areas = app
+        .board()
+        .map(|board| app.areas(board))
+        .unwrap_or_default();
+    let board_count = app.boards.len();
+    let bookmark_count = app.bookmarks(&app.board_name()).len();
+    let visible = match &app.view {
+        View::Conversation(conversation) => app
+            .board()
+            .map(|board| app.visible(board, conversation))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    match &mut app.view {
+        View::Overview { selected } => list_move(selected, board_count, action),
+        View::Areas { selected } => list_move(selected, areas.len(), action),
+        View::Bookmarks { selected } => list_move(selected, bookmark_count, action),
+        View::Search {
+            results, selected, ..
+        } => list_move(selected, results.len(), action),
+        View::Conversation(conversation) => {
+            if visible.is_empty() {
+                return;
+            }
+            let mut index = conversation
+                .selected
+                .as_deref()
+                .and_then(|id| visible.iter().position(|post| post.id == id))
+                .unwrap_or(0);
+            if action == Action::JumpToNow {
+                conversation.back = conversation.selected.clone();
+            }
+            let step = match action {
+                Action::PageUp | Action::PageDown => 5,
+                _ => 1,
+            };
+            index = match action {
+                Action::Up | Action::PageUp => index.saturating_sub(step),
+                Action::Down | Action::PageDown => (index + step).min(visible.len() - 1),
+                Action::Top => 0,
+                _ => visible.len() - 1,
+            };
+            conversation.selected = Some(visible[index].id.clone());
+        }
+    }
+}
+
+fn back(app: &mut App) {
+    let view = std::mem::replace(&mut app.view, View::Overview { selected: 0 });
+    app.view = match view {
+        View::Conversation(mut conversation) if conversation.back.is_some() => {
+            conversation.selected = conversation.back.take();
+            app.status = "Back to where you were reading.".to_owned();
+            View::Conversation(conversation)
+        }
+        View::Conversation(mut conversation) if conversation.thread.is_some() => {
+            conversation.thread = None;
+            View::Conversation(conversation)
+        }
+        View::Conversation(conversation) => {
+            app.top.set(None);
+            *conversation.came_from
+        }
+        View::Search { .. } | View::Bookmarks { .. } => View::Areas { selected: 0 },
+        View::Areas { .. } => View::Overview {
+            selected: app.current,
+        },
+        overview @ View::Overview { .. } => overview,
+    };
+}
+
+fn set_read(app: &mut App, board: &str, ids: &[String], read: bool, effects: &mut Vec<Effect>) {
+    if ids.is_empty() {
+        return;
+    }
+    if let Some(view) = app.boards.iter_mut().find(|view| view.name == board) {
+        for post in &mut view.posts {
+            if ids.contains(&post.id) && !post.own {
+                post.unread = !read;
+            }
+        }
+    }
+    effects.push(Effect::Command(Command::Mark {
+        board: board.to_owned(),
+        ids: ids.to_vec(),
+        read,
+    }));
+}
+
+/// Open a conversation at its first unread post, with the divider there. The posts in it
+/// are then marked read, locally.
+pub fn open_area(app: &mut App, area: &str, at: Option<String>, effects: &mut Vec<Effect>) {
+    let Some(board) = app.board() else {
+        return;
+    };
+    let came_from = match &app.view {
+        View::Conversation(conversation) => conversation.came_from.clone(),
+        other => Box::new(other.clone()),
+    };
+    let mut conversation = Conversation {
+        area: area.to_owned(),
+        selected: None,
+        divider: None,
+        back: None,
+        thread: None,
+        came_from,
+    };
+    let visible = app.visible(board, &conversation);
+    let first_unread = visible
+        .iter()
+        .find(|post| post.unread)
+        .map(|post| post.id.clone());
+    conversation.divider = first_unread.clone();
+    conversation.selected = at
+        .or(first_unread)
+        .or_else(|| visible.last().map(|post| post.id.clone()));
+    let unread: Vec<String> = visible
+        .iter()
+        .filter(|post| post.unread)
+        .map(|post| post.id.clone())
+        .collect();
+    let name = board.name.clone();
+    app.top.set(None);
+    app.view = View::Conversation(conversation);
+    set_read(app, &name, &unread, true, effects);
+    app.skipped
+        .retain(|(board, key)| !(board == &name && key == area));
+}
+
+fn open(app: &mut App, effects: &mut Vec<Effect>) {
+    match app.view.clone() {
+        View::Overview { selected } => {
+            switch_board(app, selected);
+            app.view = View::Areas { selected: 0 };
+        }
+        View::Areas { selected } => {
+            let areas = app
+                .board()
+                .map(|board| app.areas(board))
+                .unwrap_or_default();
+            if let Some(area) = areas.get(selected) {
+                open_area(app, &area.key, None, effects);
+            }
+        }
+        View::Search { .. } | View::Bookmarks { .. } => {
+            if let Some(post) = app.selected_post() {
+                open_area(app, &post.area, Some(post.id), effects);
+            }
+        }
+        View::Conversation(_) => perform(app, Action::Links, effects),
+    }
+}
+
+fn parent(app: &mut App, effects: &mut Vec<Effect>) {
+    let Some(post) = app.selected_post() else {
+        app.status = "Select a post first.".to_owned();
+        return;
+    };
+    let Some(parent) = post.parent.clone() else {
+        app.status = "This post does not reply to another.".to_owned();
+        return;
+    };
+    let found = app.board().and_then(|board| board.post(&parent)).cloned();
+    match found {
+        Some(found) => {
+            let same = matches!(&app.view, View::Conversation(c) if c.area == found.area);
+            if same && let View::Conversation(conversation) = &mut app.view {
+                conversation.back = conversation.selected.clone();
+                conversation.selected = Some(found.id);
+            } else {
+                open_area(app, &found.area, Some(found.id), effects);
+            }
+            app.status = "The post this replies to. Esc returns.".to_owned();
+        }
+        None => {
+            app.status = "Parent not visible to you: it may not exist, may not be addressed to \
+                          you, or may no longer be kept."
+                .to_owned();
+        }
+    }
+}
+
+/// The next unread conversation across every board, most important first: replies to you,
+/// then direct notes, then the rest. Skipped ones wait until nothing else is left.
+fn candidate(app: &App) -> Option<(usize, Area)> {
+    let count = app.boards.len();
+    let mut best: Option<(u8, usize, i64, usize, Area)> = None;
+    for offset in 0..count {
+        let index = (app.current + offset) % count;
+        let board = &app.boards[index];
+        let muted = app.muted(&board.name);
+        for area in app.areas(board) {
+            if area.unread == 0
+                || app
+                    .skipped
+                    .contains(&(board.name.clone(), area.key.clone()))
+            {
+                continue;
+            }
+            let posts = board.posts.iter().filter(|post| {
+                post.area == area.key && post.unread && !muted.contains(&post.author_id)
+            });
+            let mut priority = 2;
+            let mut first = i64::MAX;
+            for post in posts {
+                first = first.min(post.sequence);
+                if post.reply_to_me {
+                    priority = 0;
+                } else if priority > 1 && (post.area_kind == "mail" || post.area_kind == "group") {
+                    priority = 1;
+                }
+            }
+            let key = (priority, offset, first);
+            if best
+                .as_ref()
+                .is_none_or(|(p, o, f, _, _)| key < (*p, *o, *f))
+            {
+                best = Some((priority, offset, first, index, area));
+            }
+        }
+    }
+    best.map(|(_, _, _, index, area)| (index, area))
+}
+
+fn next_unread(app: &mut App, effects: &mut Vec<Effect>, open: bool) {
+    match candidate(app) {
+        Some((index, area)) => {
+            let name = app.boards[index].name.clone();
+            if open {
+                switch_board(app, index);
+                app.view = View::Areas { selected: 0 };
+                open_area(app, &area.key, None, effects);
+                app.status = format!(
+                    "{} unread in {} on {}.",
+                    area.unread,
+                    shorten(&area.label, 32),
+                    name
+                );
+            } else {
+                app.skipped.insert((name.clone(), area.key.clone()));
+                app.status = format!(
+                    "Skipped {} on {}: {} posts left unread.",
+                    shorten(&area.label, 32),
+                    name,
+                    area.unread
+                );
+            }
+        }
+        None if !app.skipped.is_empty() => {
+            let count = app.skipped.len();
+            app.skipped.clear();
+            app.status = format!(
+                "Nothing unread except {count} skipped conversations. G again starts over with them."
+            );
+        }
+        None => app.status = "Nothing unread on any board.".to_owned(),
+    }
+}
+
+fn compose(app: &mut App, mode: Mode, quote: bool) {
+    let Some(board) = app.board().cloned() else {
+        return;
+    };
+    if let Posting::Closed(reason) = &board.posting {
+        app.overlay = Some(Overlay::Notice {
+            title: format!("Posting unavailable on {}", board.name),
+            lines: vec![
+                reason.clone(),
+                "You can still read, search, bookmark and mute here.".to_owned(),
+            ],
+        });
+        return;
+    }
+    let selected = app.selected_post();
+    let area = match (&app.view, &selected) {
+        (View::Conversation(conversation), _) => Some(conversation.area.clone()),
+        (_, Some(post)) => Some(post.area.clone()),
+        (View::Areas { selected }, None) => app
+            .areas(&board)
+            .get(*selected)
+            .map(|area| area.key.clone()),
+        _ => None,
+    };
+    if mode != Mode::Post && selected.is_none() {
+        app.status = "Select a post to reply to first.".to_owned();
+        return;
+    }
+    let sample = area
+        .as_deref()
+        .and_then(|key| board.posts.iter().find(|post| post.area == key));
+    let area_key = area.clone().unwrap_or_else(|| "room:null".to_owned());
+    let (mut everyone, mut to, room) = match sample {
+        Some(post) if post.area_kind == "room" => (true, Vec::new(), post.room.clone()),
+        Some(post) => (
+            false,
+            post.to
+                .iter()
+                .chain(std::iter::once(&post.author_id))
+                .filter(|item| **item != board.principal)
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            post.room.clone(),
+        ),
+        None => (true, Vec::new(), None),
+    };
+    if mode == Mode::Private {
+        let Some(author) = selected.as_ref().and_then(|post| post.principal.clone()) else {
+            app.status = "This post has no principal to reply to privately.".to_owned();
+            return;
+        };
+        everyone = false;
+        to = vec![author];
+    }
+    let key = if mode == Mode::Private {
+        format!("{area_key}|private")
+    } else {
+        area_key.clone()
+    };
+    let kept = app
+        .store
+        .board_ref(&board.name)
+        .and_then(|local| local.drafts.get(&key))
+        .cloned();
+    let mut composer = Composer {
+        board: board.name.clone(),
+        area: key,
+        mode,
+        re: (mode != Mode::Post)
+            .then(|| selected.as_ref().map(|post| post.id.clone()))
+            .flatten(),
+        to,
+        everyone,
+        room,
+        editor: Editor::new(""),
+    };
+    match kept {
+        Some(draft) if !quote => {
+            composer.mode = Mode::parse(&draft.mode);
+            composer.re = draft.re;
+            composer.to = draft.to;
+            composer.everyone = draft.everyone;
+            composer.room = draft.room;
+            composer.editor = Editor::new(&draft.text);
+            app.status = "Your saved draft for this conversation. Nothing was sent.".to_owned();
+        }
+        _ if quote => {
+            let post = selected.expect("a selected post");
+            let mut text = format!("{} wrote at {}:\n", post.author, post.time);
+            for line in post.text.lines() {
+                text.push_str("> ");
+                text.push_str(line);
+                text.push('\n');
+            }
+            text.push('\n');
+            composer.editor = Editor::new(&text);
+        }
+        _ => {}
+    }
+    app.overlay = Some(Overlay::Composer(composer));
+}
+
+fn mute(app: &mut App, effects: &mut Vec<Effect>) {
+    let Some(post) = app.selected_post() else {
+        app.status = "Select a post first.".to_owned();
+        return;
+    };
+    if post.own {
+        app.status = "That is your own post.".to_owned();
+        return;
+    }
+    let name = app.board_name();
+    let muted = &mut app.store.board(&name).muted;
+    let now_muted = if muted.remove(&post.author_id) {
+        false
+    } else if muted.len() < MAX_LIST {
+        muted.insert(post.author_id.clone());
+        true
+    } else {
+        app.status = "Too many muted authors on this board.".to_owned();
+        return;
+    };
+    effects.push(Effect::SaveStore);
+    app.status = if now_muted {
+        format!(
+            "Muted {} on this machine only. Nobody is told. M shows muted posts.",
+            shorten(&post.author, 40)
+        )
+    } else {
+        format!("Unmuted {}.", shorten(&post.author, 40))
+    };
+}
+
+fn bookmark(app: &mut App, effects: &mut Vec<Effect>) {
+    let Some(post) = app.selected_post() else {
+        app.status = "Select a post first.".to_owned();
+        return;
+    };
+    let name = app.board_name();
+    let marks = &mut app.store.board(&name).bookmarks;
+    let added = if marks.remove(&post.id) {
+        false
+    } else if marks.len() < MAX_LIST {
+        marks.insert(post.id.clone());
+        true
+    } else {
+        app.status = "Too many bookmarks on this board.".to_owned();
+        return;
+    };
+    effects.push(Effect::SaveStore);
+    app.status = if added {
+        "Bookmarked on this machine. ' lists bookmarks."
+    } else {
+        "Bookmark removed."
+    }
+    .to_owned();
+}
+
+fn catch_up(app: &mut App, effects: &mut Vec<Effect>) {
+    let Some(board) = app.board().cloned() else {
+        return;
+    };
+    let areas = app.areas(&board);
+    let scope: Option<String> = match &app.view {
+        View::Conversation(conversation) => Some(conversation.area.clone()),
+        View::Areas { selected } => areas.get(*selected).map(|area| area.key.clone()),
+        _ => None,
+    };
+    let ids: Vec<String> = board
+        .posts
+        .iter()
+        .filter(|post| post.unread && scope.as_ref().is_none_or(|area| &post.area == area))
+        .map(|post| post.id.clone())
+        .collect();
+    if ids.is_empty() {
+        app.status = "Nothing unread here.".to_owned();
+        return;
+    }
+    app.status = format!(
+        "Caught up: {} posts marked read on this machine. u undoes it.",
+        ids.len()
+    );
+    set_read(app, &board.name, &ids, true, effects);
+    app.undo = Some((board.name, ids));
+}
+
+fn search(app: &mut App, query: &str) {
+    let Some(board) = app.board() else {
+        return;
+    };
+    let wanted = query.to_lowercase();
+    let muted = app.muted(&board.name);
+    let results: Vec<String> = board
+        .posts
+        .iter()
+        .filter(|post| app.show_muted || !muted.contains(&post.author_id))
+        .filter(|post| {
+            post.text.to_lowercase().contains(&wanted)
+                || post.author.to_lowercase().contains(&wanted)
+                || post.area_label.to_lowercase().contains(&wanted)
+        })
+        .map(|post| post.id.clone())
+        .collect();
+    app.status = format!(
+        "{} posts held on this machine match. No query was sent anywhere.",
+        results.len()
+    );
+    app.view = View::Search {
+        query: query.to_owned(),
+        results,
+        selected: 0,
+    };
+}
+
+/// Palette entries for what has been typed: (label, what Enter does).
+pub fn palette_entries(input: &str) -> Vec<(String, String)> {
+    let word = input.split_whitespace().next().unwrap_or_default();
+    let mut scored: Vec<(i32, String, String)> = Vec::new();
+    for item in ACTIONS {
+        if let Some(score) = fuzzy(word, item.name) {
+            scored.push((score, item.name.to_owned(), item.help.to_owned()));
+        }
+    }
+    for (name, help) in ARGUMENT_COMMANDS {
+        if let Some(score) = fuzzy(word, name) {
+            scored.push((score, (*name).to_owned(), (*help).to_owned()));
+        }
+    }
+    scored.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
+    scored
+        .into_iter()
+        .map(|(_, name, help)| (name, help))
+        .collect()
+}
+
+/// Run one palette line, such as `theme amber` or `next-unread`.
+pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
+    let mut words = line.trim().splitn(2, char::is_whitespace);
+    let name = words.next().unwrap_or_default();
+    let rest = words.next().unwrap_or_default().trim();
+    match name {
+        "theme" | "board-theme" => {
+            let local = name == "board-theme";
+            if local && rest == "default" {
+                let board = app.board_name();
+                app.store.board(&board).theme = None;
+                effects.push(Effect::SaveStore);
+                app.status = "This board uses the machine's theme again.".to_owned();
+                return;
+            }
+            match app.themes.iter().position(|theme| theme.name == rest) {
+                Some(index) => match app.themes[index].refused.clone() {
+                    Some(why) => {
+                        app.status = format!("Theme {rest} refused: {why}.");
+                    }
+                    None => {
+                        if local {
+                            let board = app.board_name();
+                            app.store.board(&board).theme = Some(rest.to_owned());
+                        } else {
+                            app.store.theme = Some(rest.to_owned());
+                        }
+                        effects.push(Effect::SaveStore);
+                        app.status = format!("Theme {rest}.");
+                    }
+                },
+                None => {
+                    app.status = format!("No theme named {}.", shorten(&plain(rest, false), 32))
+                }
+            }
+        }
+        "theme-export" => match app.themes.iter().find(|theme| theme.name == rest) {
+            Some(theme) => {
+                let mut copy = theme.clone();
+                let base: String = theme.name.chars().take(27).collect();
+                copy.name = format!("{base}-mine");
+                copy.title = shorten(&format!("{} (your copy)", theme.title), 64);
+                effects.push(Effect::ExportTheme {
+                    text: super::theme::export(&copy),
+                    name: copy.name,
+                });
+            }
+            None => app.status = format!("No theme named {}.", shorten(&plain(rest, false), 32)),
+        },
+        "highlight" | "unhighlight" => {
+            let word = rest.to_lowercase();
+            if word.is_empty() || plain(&word, false) != word || word.chars().count() > 64 {
+                app.status = "A highlight is one plain word or phrase.".to_owned();
+                return;
+            }
+            let board = app.board_name();
+            let list = &mut app.store.board(&board).highlights;
+            list.retain(|item| *item != word);
+            if name == "highlight" {
+                if list.len() >= MAX_HIGHLIGHTS {
+                    app.status = "Too many highlights on this board.".to_owned();
+                    return;
+                }
+                list.push(word.clone());
+                app.status = format!("Posts mentioning \"{word}\" are marked with *.");
+            } else {
+                app.status = format!("\"{word}\" is no longer highlighted.");
+            }
+            effects.push(Effect::SaveStore);
+        }
+        "search" if !rest.is_empty() => search(app, rest),
+        "board" => match app.boards.iter().position(|board| board.name == rest) {
+            Some(index) => {
+                switch_board(app, index);
+                app.view = View::Areas { selected: 0 };
+            }
+            None => app.status = format!("No board named {}.", shorten(&plain(rest, false), 32)),
+        },
+        "layout" => match rest.parse::<u8>() {
+            Ok(panes @ 1..=3) => {
+                app.layout = panes;
+                app.store.layout = Some(panes);
+                effects.push(Effect::SaveStore);
+                app.status = format!("{panes} pane layout.");
+            }
+            _ => app.status = "layout takes 1, 2 or 3.".to_owned(),
+        },
+        other => match super::keymap::by_name(other) {
+            Some(action) => perform(app, action, effects),
+            None => {
+                app.status = format!(
+                    "No action named {}. : lists them all.",
+                    shorten(&plain(other, false), 32)
+                );
+            }
+        },
+    }
+}
+
+fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
+    let Some(overlay) = app.overlay.take() else {
+        return;
+    };
+    app.overlay = match overlay {
+        Overlay::Help { scroll } => match key {
+            Key::Esc | Key::Char('?' | 'q') | Key::F(1) => None,
+            Key::Down | Key::Char('j') => Some(Overlay::Help { scroll: scroll + 1 }),
+            Key::Up | Key::Char('k') => Some(Overlay::Help {
+                scroll: scroll.saturating_sub(1),
+            }),
+            Key::PageDown => Some(Overlay::Help {
+                scroll: scroll + 10,
+            }),
+            Key::PageUp => Some(Overlay::Help {
+                scroll: scroll.saturating_sub(10),
+            }),
+            _ => Some(Overlay::Help { scroll }),
+        },
+        Overlay::Palette {
+            mut input,
+            mut selected,
+        } => {
+            let entries = palette_entries(&input);
+            match key {
+                Key::Esc => None,
+                Key::Enter => {
+                    let typed = input.trim().to_owned();
+                    let first = typed.split_whitespace().next().unwrap_or_default();
+                    let known = ACTIONS.iter().any(|item| item.name == first)
+                        || ARGUMENT_COMMANDS.iter().any(|(name, _)| *name == first);
+                    let line = if known || entries.is_empty() {
+                        typed
+                    } else {
+                        entries[selected.min(entries.len() - 1)].0.clone()
+                    };
+                    run_command(app, &line, effects);
+                    app.overlay.take()
+                }
+                Key::Up => {
+                    selected = selected.saturating_sub(1);
+                    Some(Overlay::Palette { input, selected })
+                }
+                Key::Down | Key::Tab => {
+                    selected = (selected + 1).min(entries.len().saturating_sub(1));
+                    Some(Overlay::Palette { input, selected })
+                }
+                Key::Backspace => {
+                    input.pop();
+                    Some(Overlay::Palette { input, selected: 0 })
+                }
+                Key::Char(c) if input.chars().count() < 256 => {
+                    input.push(c);
+                    Some(Overlay::Palette { input, selected: 0 })
+                }
+                _ => Some(Overlay::Palette { input, selected }),
+            }
+        }
+        Overlay::KeyInfo { post } => match key {
+            Key::Esc | Key::Enter | Key::Char('q' | 'K') => None,
+            _ => Some(Overlay::KeyInfo { post }),
+        },
+        Overlay::Links {
+            post,
+            mut selected,
+            confirming,
+        } => {
+            let count = app
+                .board()
+                .and_then(|board| board.post(&post))
+                .map_or(0, |found| found.links.len());
+            match (key, confirming) {
+                (Key::Esc | Key::Char('q'), true) => Some(Overlay::Links {
+                    post,
+                    selected,
+                    confirming: false,
+                }),
+                (Key::Esc | Key::Char('q'), false) => None,
+                (Key::Enter, false) => Some(Overlay::Links {
+                    post,
+                    selected,
+                    confirming: true,
+                }),
+                (Key::Enter, true) => {
+                    app.status = "The link was not opened. Copy the address shown if you choose \
+                                  to visit it."
+                        .to_owned();
+                    None
+                }
+                (Key::Up | Key::Char('k'), false) => {
+                    selected = selected.saturating_sub(1);
+                    Some(Overlay::Links {
+                        post,
+                        selected,
+                        confirming,
+                    })
+                }
+                (Key::Down | Key::Char('j'), false) => {
+                    selected = (selected + 1).min(count.saturating_sub(1));
+                    Some(Overlay::Links {
+                        post,
+                        selected,
+                        confirming,
+                    })
+                }
+                _ => Some(Overlay::Links {
+                    post,
+                    selected,
+                    confirming,
+                }),
+            }
+        }
+        Overlay::Themes { mut selected } => match key {
+            Key::Esc | Key::Char('q') => {
+                app.previewing = None;
+                app.status = "Theme unchanged.".to_owned();
+                None
+            }
+            Key::Enter => {
+                app.previewing = None;
+                let name = app.themes[selected].name.clone();
+                run_command(app, &format!("theme {name}"), effects);
+                None
+            }
+            Key::Char('b') => {
+                app.previewing = None;
+                let name = app.themes[selected].name.clone();
+                run_command(app, &format!("board-theme {name}"), effects);
+                None
+            }
+            Key::Up | Key::Char('k') | Key::Down | Key::Char('j') => {
+                let last = app.themes.len().saturating_sub(1);
+                selected = if matches!(key, Key::Up | Key::Char('k')) {
+                    selected.saturating_sub(1)
+                } else {
+                    (selected + 1).min(last)
+                };
+                app.previewing = Some(selected);
+                Some(Overlay::Themes { selected })
+            }
+            _ => Some(Overlay::Themes { selected }),
+        },
+        Overlay::Composer(composer) => composer_key(app, composer, key, effects),
+        Overlay::Preview(preview) => preview_key(app, *preview, key, effects),
+        Overlay::Prompt { mut input } => match key {
+            Key::Esc => None,
+            Key::Enter => {
+                let query = input.trim().to_owned();
+                if !query.is_empty() {
+                    search(app, &query);
+                }
+                None
+            }
+            Key::Backspace => {
+                input.pop();
+                Some(Overlay::Prompt { input })
+            }
+            Key::Char(c) if input.chars().count() < 256 => {
+                input.push(c);
+                Some(Overlay::Prompt { input })
+            }
+            _ => Some(Overlay::Prompt { input }),
+        },
+        Overlay::Notice { title, lines } => match key {
+            Key::Esc | Key::Enter | Key::Char('q') | Key::Char(' ') => None,
+            _ => Some(Overlay::Notice { title, lines }),
+        },
+    };
+}
+
+fn composer_key(
+    app: &mut App,
+    mut composer: Composer,
+    key: Key,
+    effects: &mut Vec<Effect>,
+) -> Option<Overlay> {
+    if !matches!(key, Key::Char(_))
+        && let Some(action @ (Action::NextBoard | Action::PreviousBoard)) = app.keymap.action(key)
+    {
+        // Switching boards closes the composer; the draft stays with its own board.
+        app.overlay = Some(Overlay::Composer(composer));
+        perform(app, action, effects);
+        return app.overlay.take();
+    }
+    let editor = &mut composer.editor;
+    match key {
+        Key::Esc => {
+            app.overlay = Some(Overlay::Composer(composer));
+            remember_draft(app);
+            app.overlay = None;
+            app.store_dirty = false;
+            effects.push(Effect::SaveStore);
+            app.status = "The draft is kept on this machine for this conversation. Nothing was \
+                          sent."
+                .to_owned();
+            return None;
+        }
+        Key::Ctrl('s') | Key::Ctrl('p') => {
+            if editor.text().trim().is_empty() {
+                app.status =
+                    "There is no text to preview. Choosing not to post is fine.".to_owned();
+                return Some(Overlay::Composer(composer));
+            }
+            app.overlay = Some(Overlay::Composer(composer.clone()));
+            remember_draft(app);
+            app.store_dirty = false;
+            effects.push(Effect::SaveStore);
+            effects.push(Effect::Command(Command::Preview {
+                board: composer.board.clone(),
+                input: composer.input(),
+            }));
+            return Some(Overlay::Preview(Box::new(Preview {
+                composer,
+                result: None,
+                error: None,
+                code: String::new(),
+                sending: false,
+            })));
+        }
+        Key::Ctrl('e') => {
+            effects.push(Effect::ExternalEditor(editor.text()));
+            return Some(Overlay::Composer(composer));
+        }
+        Key::Ctrl('z') => {
+            if !editor.undo() {
+                app.status = "Nothing to undo.".to_owned();
+            }
+        }
+        Key::Enter => editor.insert('\n'),
+        Key::Backspace => editor.backspace(),
+        Key::Delete => editor.delete(),
+        Key::Left => editor.left(),
+        Key::Right => editor.right(),
+        Key::Up => editor.up(),
+        Key::Down => editor.down(),
+        Key::Home => editor.home(),
+        Key::End => editor.end(),
+        Key::Char(c) => editor.insert(c),
+        _ => return Some(Overlay::Composer(composer)),
+    }
+    app.overlay = Some(Overlay::Composer(composer));
+    remember_draft(app);
+    app.overlay.take()
+}
+
+fn preview_key(
+    app: &mut App,
+    mut preview: Preview,
+    key: Key,
+    effects: &mut Vec<Effect>,
+) -> Option<Overlay> {
+    if preview.sending {
+        // Waiting for the board's answer; only Esc closes, and the answer still arrives.
+        return match key {
+            Key::Esc => {
+                app.status = "The answer was not awaited here; check the board with G or refresh."
+                    .to_owned();
+                None
+            }
+            _ => Some(Overlay::Preview(Box::new(preview))),
+        };
+    }
+    match key {
+        Key::Esc => Some(Overlay::Composer(preview.composer)),
+        Key::Backspace => {
+            preview.code.pop();
+            Some(Overlay::Preview(Box::new(preview)))
+        }
+        Key::Enter if preview.result.is_some() && !preview.code.is_empty() => {
+            effects.push(Effect::Command(Command::Confirm {
+                board: preview.composer.board.clone(),
+                input: preview.composer.input(),
+                code: preview.code.clone(),
+            }));
+            preview.sending = true;
+            preview.error = None;
+            Some(Overlay::Preview(Box::new(preview)))
+        }
+        Key::Char(c) if c.is_ascii_alphanumeric() && preview.code.len() < 32 => {
+            preview.code.push(c);
+            Some(Overlay::Preview(Box::new(preview)))
+        }
+        _ => Some(Overlay::Preview(Box::new(preview))),
+    }
+}
+
+/// Facts to show for one post in the key info view, in plain lines.
+pub fn key_lines(board: &BoardView, post: &ViewPost) -> Vec<String> {
+    let mut lines = Vec::new();
+    match &post.key {
+        Some(key) => {
+            let text = |name: &str| key[name].as_str().unwrap_or("unknown").to_owned();
+            lines.push(format!("Fingerprint: {}", text("fingerprint")));
+            lines.push(format!("Key id:      {}", text("key_id")));
+            lines.push(format!(
+                "Handle:      \"{}\" (unverified, chosen by its author)",
+                text("handle")
+            ));
+            lines.push(format!("Algorithm:   {}", text("algorithm")));
+            lines.push(format!("First seen:  {}", text("first_seen")));
+            lines.push("Expiry:      not published by this board".to_owned());
+        }
+        None => {
+            lines.push(format!("Author: {}", post.author));
+            lines.push(format!(
+                "On {} the author is the principal the host recorded for the credential that \
+                 sent it. There is no signature to check.",
+                board.name
+            ));
+        }
+    }
+    if post.warnings.is_empty() {
+        lines.push("No warnings about this author.".to_owned());
+    } else {
+        lines.extend(post.warnings.iter().cloned());
+    }
+    lines.push(
+        "A handle proves nothing. Compare the fingerprint with its holder through another \
+         channel before trusting it."
+            .to_owned(),
+    );
+    lines
+}
+
+/// Plain lines about each action, for the screen-reader guide.
+pub fn parity_lines(keymap: &KeyMap) -> Vec<String> {
+    let mut lines = vec![
+        "agentciv-board screen-reader mode: the line commands below do what the full screen \
+         does, without repainting the terminal."
+            .to_owned(),
+        String::new(),
+    ];
+    for item in ACTIONS {
+        let keys = keymap.keys_for(item.action).join(" ");
+        lines.push(format!(
+            "{} ({}): {}",
+            item.name,
+            if keys.is_empty() {
+                ":".to_owned() + item.name
+            } else {
+                keys
+            },
+            item.help
+        ));
+        lines.push(format!("  line: {}", item.line));
+    }
+    lines.push(String::new());
+    lines.push("Run agentciv-board --help for every line command and option.".to_owned());
+    lines
+}

@@ -4,7 +4,7 @@ Contributor guidance for changing the AgentCiv repository: draft interchange pro
 
 ## Layout and seams
 
-- Core language and wire boundary: Rust is the default for maintained core and reference code (`reference/host`, `reference/mls-client`, `tools/agentciv-archive`, `tools/agentciv-reader`, `tools/agentciv-directory`, `tools/agentciv-checks`, `conformance/runner`, `services/bulletin`). The wire protocol must remain usable without Rust or an SDK; keep `schemas/`, `conformance/fixtures/`, `conformance/vectors/`, and profile docs as the shared boundary rather than letting Rust types silently define it.
+- Core language and wire boundary: Rust is the default for maintained core and reference code (`reference/host`, `reference/mls-client`, `tools/agentciv-archive`, `tools/agentciv-reader`, `tools/agentciv-board`, `tools/agentciv-directory`, `tools/agentciv-checks`, `conformance/runner`, `services/bulletin`). The wire protocol must remain usable without Rust or an SDK; keep `schemas/`, `conformance/fixtures/`, `conformance/vectors/`, and profile docs as the shared boundary rather than letting Rust types silently define it.
 - Separate contracts and boundaries:
   - `http-commons/0.1-draft` (`PROTOCOL.md`) is the draft message floor. Neither loopback host (`reference/host`, `implementations/http-commons-python`), nor the pair, completes a profile claim or shows interoperability. There is no SDK yet.
   - `collaboration.submit` ([docs/COLLABORATION_PROFILE.md](docs/COLLABORATION_PROFILE.md)) is a draft extension for revisions, objections, declines, and withdrawals; never put those types on the message submit endpoint. A runner report that skips collaboration cases has not tested the extension.

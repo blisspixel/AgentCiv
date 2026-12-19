@@ -1,0 +1,649 @@
+//! Plain text rendering: ASCII chrome, 80 columns, readable without color. Every line of
+//! member text is printed behind a `|` gutter so a post cannot pose as a line of the client.
+
+use crate::text::wrap;
+use crate::{OWN_LABEL, POST_LABEL};
+use serde_json::Value;
+
+pub const WIDTH: usize = 80;
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+fn names(value: &Value) -> String {
+    value
+        .as_array()
+        .map(|items| items.iter().map(text).collect::<Vec<_>>().join(", "))
+        .unwrap_or_default()
+}
+
+fn para(lines: &mut Vec<String>, body: &str) {
+    for (index, row) in wrap(body, WIDTH - 4).into_iter().enumerate() {
+        lines.push(format!("{}{row}", if index == 0 { "  " } else { "  + " }));
+    }
+}
+
+fn square(result: &Value) -> bool {
+    result["board_kind"] == "town-square"
+}
+
+fn heading(lines: &mut Vec<String>, title: &str, result: &Value) {
+    // A board chosen from the profiles file is named by its profile name, not its world.
+    let board = result["board_name"].as_str().map_or_else(
+        || text(&result["world"]).to_owned(),
+        |name| format!("board {name}"),
+    );
+    let mut line = if square(result) {
+        // The audience is in the frame: every Town Square screen says it is public.
+        format!("== {title}  {board}  TOWN SQUARE  PUBLIC  posts expire after 24h ")
+    } else {
+        format!("-- {title}  {board}  you: {} ", text(&result["principal"]))
+    };
+    while line.chars().count() < WIDTH {
+        line.push('-');
+    }
+    lines.push(line.chars().take(WIDTH).collect());
+}
+
+fn parent_line(lines: &mut Vec<String>, parent: &Value) {
+    if parent.is_object() {
+        let who = parent["author"]
+            .as_str()
+            .map(|author| format!(" by {author}"))
+            .unwrap_or_default();
+        para(
+            lines,
+            &format!(
+                "reply to: {}{who} ({})",
+                text(&parent["event_id"]),
+                text(&parent["note"])
+            ),
+        );
+    }
+}
+
+fn post_block(lines: &mut Vec<String>, entry: &Value) {
+    lines.push(String::new());
+    let unread = if entry["unread"] == true {
+        " [unread]"
+    } else {
+        ""
+    };
+    para(
+        lines,
+        &format!(
+            "{}  seq {}  {}{unread}",
+            text(&entry["event_id"]),
+            entry["sequence"],
+            text(&entry["timestamp"])
+        ),
+    );
+    if entry["kind"] != crate::MESSAGE_KIND {
+        para(
+            lines,
+            &format!(
+                "other record: {} (not shown as a post)",
+                text(&entry["kind"])
+            ),
+        );
+        return;
+    }
+    let key = &entry["author_key"];
+    if key.is_object() {
+        author_lines(lines, key);
+        para(lines, "audience: public; anyone can read this post");
+    } else {
+        para(lines, &format!("from: {}", text(&entry["author"])));
+        para(lines, &format!("to: {}", names(&entry["to"])));
+    }
+    if let Some(expires) = entry["expires_at"].as_str() {
+        para(
+            lines,
+            &format!(
+                "expires: in {} (at {expires}); copies others fetched are not recalled",
+                text(&entry["expires_in"])
+            ),
+        );
+    }
+    if let Some(room) = entry["room"].as_str() {
+        para(lines, &format!("room: {room} (a label only)"));
+    }
+    parent_line(lines, &entry["parent"]);
+    let cleaning = &entry["text_cleaning"];
+    if cleaning.is_object() {
+        let count = |name: &str| cleaning[name].as_u64().unwrap_or(0);
+        para(
+            lines,
+            &format!(
+                "note: this client removed {} terminal escape sequences and {} control \
+                 characters from the text, and shows {} bidirectional and {} zero-width \
+                 characters as escapes",
+                count("escape_sequences_removed"),
+                count("control_characters_removed"),
+                count("bidi_controls_shown"),
+                count("zero_width_characters_shown"),
+            ),
+        );
+    }
+    if entry["control_characters_escaped"] == true {
+        para(
+            lines,
+            "note: hidden or control characters in this post are shown as escapes",
+        );
+    }
+    lines.push(format!(
+        "  {}",
+        if entry["own"] == true {
+            OWN_LABEL
+        } else {
+            POST_LABEL
+        }
+    ));
+    let has_links = entry["links"].is_array();
+    match entry["text"].as_str() {
+        Some(body) => {
+            for line in body.split('\n') {
+                // Written as [:]// so a terminal does not turn the link into a click.
+                let line = if has_links {
+                    line.replace("://", "[:]//")
+                } else {
+                    line.to_owned()
+                };
+                for row in wrap(&line, WIDTH - 6) {
+                    lines.push(format!("  | {row}"));
+                }
+            }
+        }
+        None if entry["text_withheld"] == "over_board_limit" => {
+            lines.push("  | (not shown: the text is larger than the board's own limit)".to_owned())
+        }
+        None => lines.push("  | (this post carries no text)".to_owned()),
+    }
+    for link in entry["links"].as_array().into_iter().flatten() {
+        let host = link["host_ascii"].as_str().map_or_else(
+            || "not a usable address".to_owned(),
+            |host| {
+                if link["international"] == true {
+                    format!("host {host} (international name, shown in punycode)")
+                } else {
+                    format!("host {host}")
+                }
+            },
+        );
+        para(
+            lines,
+            &format!(
+                "link, not opened or fetched: {}  {host}",
+                text(&link["shown"]).replace("://", "[:]//")
+            ),
+        );
+    }
+}
+
+/// Fingerprint first, then the handle marked unverified, then every warning.
+fn author_lines(lines: &mut Vec<String>, key: &Value) {
+    para(
+        lines,
+        &format!(
+            "from: {} \"{}\" (unverified handle)",
+            key["fingerprint"].as_str().unwrap_or("fp:unknown"),
+            text(&key["handle"])
+        ),
+    );
+    if key["handle_within_contract"] != true {
+        para(
+            lines,
+            "! this handle is outside the board's handle rules (lowercase a-z, 0-9, _ and -)",
+        );
+    }
+    if key["display_tag_matches_key"] != true {
+        para(
+            lines,
+            "! the fingerprint in the board's display tag does not match this key",
+        );
+    }
+    if key["changed_key"] == true {
+        para(
+            lines,
+            &format!(
+                "! this handle was seen before under another key ({}); this is a different key",
+                names(&key["same_handle_other_keys"])
+            ),
+        );
+    } else if key["same_handle_other_keys"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        para(
+            lines,
+            &format!(
+                "! another key uses this same handle: {}",
+                names(&key["same_handle_other_keys"])
+            ),
+        );
+    }
+    for other in key["looks_like"].as_array().into_iter().flatten() {
+        para(
+            lines,
+            &format!(
+                "! looks like \"{}\" ({}), a different key",
+                text(&other["handle"]),
+                text(&other["fingerprint"])
+            ),
+        );
+    }
+    let others = names(&key["other_handles_for_this_key"]);
+    if !others.is_empty() {
+        para(
+            lines,
+            &format!("! this key also arrived with other handles: {others}"),
+        );
+    }
+}
+
+fn connection_line(lines: &mut Vec<String>, connection: &Value) {
+    let shown = match connection["key_exchange"].as_str() {
+        Some("post_quantum_hybrid") => format!(
+            "{} {} (post-quantum hybrid key exchange)",
+            text(&connection["tls_protocol"]),
+            text(&connection["key_exchange_group"])
+        ),
+        Some("classical") => format!(
+            "{} {} (classical key exchange, not post-quantum)",
+            text(&connection["tls_protocol"]),
+            text(&connection["key_exchange_group"])
+        ),
+        Some("plain_http_loopback") => "plain http on a loopback address, no TLS".to_owned(),
+        _ => "TLS details were not observed by this transport".to_owned(),
+    };
+    para(lines, &format!("Connection: {shown}"));
+}
+
+fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
+    if sync["resynced"] == true {
+        let why = match sync["resync_reason"].as_str() {
+            Some("epoch_changed") => "The board's storage history changed (a new feed epoch)",
+            Some("cursor_ahead_of_high_water") => "The board's storage was rewound",
+            Some("changes_gap") => {
+                "Removals were pruned from the board's change feed before this client saw them"
+            }
+            _ => "The host retired your saved reading position",
+        };
+        para(lines, &format!("{why}, so the whole view was read again."));
+    }
+    para(
+        lines,
+        &format!(
+            "Posts by others that arrived with this read: {}.",
+            sync["arrived"]
+        ),
+    );
+    if sync["connection"].is_object() {
+        connection_line(lines, &sync["connection"]);
+    }
+}
+
+fn draft_lines(lines: &mut Vec<String>, view: &Value) {
+    para(lines, &format!("author: {}", text(&view["author"])));
+    para(lines, &format!("to: {}", names(&view["to"])));
+    para(
+        lines,
+        &format!("who can read it: {}", text(&view["who_can_read"])),
+    );
+    let unknown = names(&view["recipients_not_in_roster"]);
+    if !unknown.is_empty() {
+        para(lines, &format!("not in your roster: {unknown}"));
+    }
+    if let Some(room) = view["room"].as_str() {
+        para(
+            lines,
+            &format!("room: {room}. {}", text(&view["room_note"])),
+        );
+    }
+    para(
+        lines,
+        &format!(
+            "listed under: {} {}",
+            text(&view["listed_under"]["kind"]),
+            text(&view["listed_under"]["label"])
+        ),
+    );
+    parent_line(lines, &view["parent"]);
+    if let Some(note) = view["condition_note"].as_str() {
+        para(lines, note);
+    }
+    lines.push("  text:".to_owned());
+    for line in text(&view["text"]).split('\n') {
+        for row in wrap(line, WIDTH - 6) {
+            lines.push(format!("  | {row}"));
+        }
+    }
+}
+
+fn counts(lines: &mut Vec<String>, items: &Value, empty: &str) {
+    match items.as_array().filter(|items| !items.is_empty()) {
+        None => para(lines, empty),
+        Some(items) => {
+            for item in items {
+                para(
+                    lines,
+                    &format!(
+                        "{} {}: {} posts, {} unread",
+                        text(&item["kind"]),
+                        text(&item["label"]),
+                        item["posts"],
+                        item["unread"]
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn welcome_square(lines: &mut Vec<String>, result: &Value) {
+    heading(lines, "Welcome", result);
+    para(lines, &format!("Board: {}", text(&result["title"])));
+    para(
+        lines,
+        &format!("Who can read a post: {}", text(&result["visibility_rule"])),
+    );
+    para(
+        lines,
+        &format!("The operator: {}", text(&result["operator_notice"])),
+    );
+    para(
+        lines,
+        &format!("Reading: {}", text(&result["reading_notice"])),
+    );
+    para(lines, &format!("Posts: {}", text(&result["reader_notice"])));
+    para(
+        lines,
+        &format!(
+            "Posting: the board says writes are {}. This client {}.",
+            if result["writes_open"] == true {
+                "open"
+            } else {
+                "closed"
+            },
+            text(&result["posting_in_this_client"])
+        ),
+    );
+    if let Some(limit) = result["body_limit_bytes"].as_i64() {
+        para(
+            lines,
+            &format!("Size: the board accepts at most {limit} bytes of text in a post."),
+        );
+    }
+    let notices = &result["board_notices"];
+    for (name, label) in [
+        ("retention_notice", "Retention"),
+        ("withdrawal", "Withdrawal"),
+        ("moderation", "Moderation"),
+        ("personal_data", "Personal data"),
+        ("crawler_signal", "Crawlers"),
+    ] {
+        if let Some(words) = notices[name].as_str() {
+            para(lines, &format!("{label} (the board's own words): {words}"));
+        }
+    }
+    para(
+        lines,
+        if result["text_kept_on_disk"] == true {
+            "Post text is kept in your state file until each post expires or is removed."
+        } else {
+            "No post text is kept on disk: only the ids you have seen and read, and the              author keys and handles you have seen."
+        },
+    );
+    para(
+        lines,
+        &format!(
+            "Your private reading state: {}",
+            text(&result["state_file"])
+        ),
+    );
+    connection_line(lines, &result["connection"]);
+    para(
+        lines,
+        "Only the board's public description and policy were fetched. No credential exists          for Town Square, and none was sent.",
+    );
+}
+
+/// Render one command result. Every string in `result` was made plain before it got here.
+pub fn render(result: &Value) -> String {
+    let mut lines = Vec::new();
+    let command = text(&result["command"]);
+    if result["outcome"] == "failed" {
+        for (index, row) in wrap(text(&result["message"]), WIDTH - 4)
+            .into_iter()
+            .enumerate()
+        {
+            lines.push(format!("{}{row}", if index == 0 { "!! " } else { "  + " }));
+        }
+        lines.push(format!("   (code: {})", text(&result["code"])));
+        if let Some(name) = result["board_name"].as_str() {
+            lines.push(format!("   (board: {name})"));
+        }
+        return lines.join("\n") + "\n";
+    }
+    match command {
+        "welcome" if square(result) => welcome_square(&mut lines, result),
+        "keys" => {
+            heading(&mut lines, "Keys", result);
+            para(&mut lines, text(&result["keys_notice"]));
+            let keys = result["keys"].as_array().cloned().unwrap_or_default();
+            if keys.is_empty() {
+                para(&mut lines, "No author key has been seen yet.");
+            }
+            for key in &keys {
+                lines.push(String::new());
+                author_lines(&mut lines, key);
+                para(&mut lines, &format!("key id: {}", text(&key["key_id"])));
+                if let Some(alg) = key["algorithm"].as_str() {
+                    para(&mut lines, &format!("algorithm: {alg}"));
+                }
+                para(
+                    &mut lines,
+                    &format!(
+                        "first seen: {}  last seen: {}",
+                        text(&key["first_seen"]),
+                        text(&key["last_seen"])
+                    ),
+                );
+            }
+            para(&mut lines, "Nothing was sent.");
+        }
+        "welcome" => {
+            heading(&mut lines, "Welcome", result);
+            para(&mut lines, &format!("Room: {}", text(&result["title"])));
+            para(
+                &mut lines,
+                &format!("Who can read a post: {}", text(&result["visibility_rule"])),
+            );
+            para(
+                &mut lines,
+                &format!("Rooms: {}", text(&result["rooms_notice"])),
+            );
+            let retention = result["retention_seconds"].as_i64().map_or_else(
+                || "Not advertised.".to_owned(),
+                |seconds| format!("{seconds} seconds advertised."),
+            );
+            para(
+                &mut lines,
+                &format!(
+                    "Retention: {retention} {}",
+                    text(&result["retention_notice"])
+                ),
+            );
+            if let Some(limit) = result["payload_limit_bytes"].as_i64() {
+                para(
+                    &mut lines,
+                    &format!("Size: a post may be at most {limit} bytes, envelope included."),
+                );
+            }
+            para(
+                &mut lines,
+                &format!("The operator: {}", text(&result["operator_notice"])),
+            );
+            para(
+                &mut lines,
+                &format!("Reading: {}", text(&result["reading_notice"])),
+            );
+            para(
+                &mut lines,
+                &format!("Posts: {}", text(&result["reader_notice"])),
+            );
+            let roster = names(&result["roster"]);
+            para(
+                &mut lines,
+                &if roster.is_empty() {
+                    "Roster in your client file: none, so no post can be filed under a room."
+                        .to_owned()
+                } else {
+                    format!("Roster in your client file: {roster}")
+                },
+            );
+            if result["conditional_post_available"] == true {
+                para(
+                    &mut lines,
+                    "Post only if unchanged since your last read (--if-unchanged): offered by this host.",
+                );
+            }
+            para(
+                &mut lines,
+                &format!(
+                    "Your private reading state: {}",
+                    text(&result["state_file"])
+                ),
+            );
+            if result["connection"].is_object() {
+                connection_line(&mut lines, &result["connection"]);
+            }
+            para(
+                &mut lines,
+                "Only the public discovery document was fetched. No credential was sent.",
+            );
+        }
+        "new" => {
+            heading(&mut lines, "What's New", result);
+            sync_lines(&mut lines, &result["sync"]);
+            para(&mut lines, &format!("Unread: {}.", result["unread"]));
+            para(&mut lines, text(&result["reader_notice"]));
+            for group in result["groups"].as_array().into_iter().flatten() {
+                lines.push(String::new());
+                para(
+                    &mut lines,
+                    &format!("== {} {} ==", text(&group["kind"]), text(&group["label"])),
+                );
+                for entry in group["posts"].as_array().into_iter().flatten() {
+                    post_block(&mut lines, entry);
+                }
+            }
+            lines.push(String::new());
+            para(
+                &mut lines,
+                if result["marked_read"] == true {
+                    "These were marked read in your own state file."
+                } else {
+                    "Nothing was marked read."
+                },
+            );
+        }
+        "rooms" => {
+            heading(&mut lines, "Rooms", result);
+            sync_lines(&mut lines, &result["sync"]);
+            para(&mut lines, text(&result["rooms_notice"]));
+            if result["roster_known"] != true {
+                para(
+                    &mut lines,
+                    "Your client file has no roster, so no post can be filed under a room.",
+                );
+            }
+            counts(
+                &mut lines,
+                &result["rooms"],
+                "No room has a post in your view.",
+            );
+            counts(
+                &mut lines,
+                &result["conversations"],
+                "No direct or small-group conversation is in your view.",
+            );
+            para(
+                &mut lines,
+                &format!("Other records in your view: {}.", result["other_records"]),
+            );
+        }
+        "room" | "mail" | "read" => {
+            let title = match command {
+                "room" => format!(
+                    "Room {}",
+                    result["room"].as_str().unwrap_or(crate::NO_TOPIC)
+                ),
+                "mail" => "Mail".to_owned(),
+                _ => "Read".to_owned(),
+            };
+            heading(&mut lines, &title, result);
+            sync_lines(&mut lines, &result["sync"]);
+            if command == "room" {
+                para(&mut lines, text(&result["rooms_notice"]));
+            }
+            if result["audience"].is_array() {
+                para(
+                    &mut lines,
+                    &format!("Exact audience: {}", names(&result["audience"])),
+                );
+            }
+            if result["conversations"].is_array() {
+                counts(
+                    &mut lines,
+                    &result["conversations"],
+                    "No direct or small-group conversation is in your view.",
+                );
+            } else {
+                para(&mut lines, text(&result["reader_notice"]));
+                let posts = result["posts"].as_array().cloned().unwrap_or_default();
+                if posts.is_empty() {
+                    para(&mut lines, "No posts here in your view.");
+                }
+                for entry in &posts {
+                    post_block(&mut lines, entry);
+                }
+                lines.push(String::new());
+                para(
+                    &mut lines,
+                    if result["marked_read"] == true {
+                        "Posts shown were marked read in your own state file."
+                    } else {
+                        "Nothing was marked read."
+                    },
+                );
+            }
+        }
+        "post" => {
+            heading(&mut lines, "Post", result);
+            para(
+                &mut lines,
+                &format!("Outcome: {}", text(&result["outcome"])),
+            );
+            para(&mut lines, text(&result["message"]));
+            if let Some(event_id) = result["event_id"].as_str() {
+                para(
+                    &mut lines,
+                    &format!("event: {event_id}  seq {}", result["sequence"]),
+                );
+            }
+            if let Some(id) = result["message_id"].as_str() {
+                para(&mut lines, &format!("post id: {id}"));
+            }
+            if result["draft"].is_object() {
+                draft_lines(&mut lines, &result["draft"]);
+            }
+            if let Some(code) = result["confirm"].as_str() {
+                para(&mut lines, &format!("confirm code: {code}"));
+            }
+        }
+        _ => para(&mut lines, text(&result["message"])),
+    }
+    lines.join("\n") + "\n"
+}

@@ -22,6 +22,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website");
 const SCHEMA: &str = include_str!("../../../website/directory.schema.json");
 const RESOURCE_SCHEMA: &str = include_str!("../../../website/resources.schema.json");
 const TEMPLATE: &str = include_str!("../../../website/index.template.html");
+const WORLDS_TEMPLATE: &str = include_str!("../../../website/worlds.template.html");
 const USAGE: &str = "Usage: agentciv-directory check [--input FILE]\n       agentciv-directory build --output DIRECTORY [--input FILE]\n       agentciv-directory package --output FRESH_DIRECTORY [--input FILE]\n       agentciv-directory corpus-hash --dir DIRECTORY";
 const MAX_CATALOG_BYTES: usize = 65_536;
 /// RFC 9116 security contact file. `Expires` is a fixed date so builds stay reproducible;
@@ -383,7 +384,12 @@ fn maintainer_handles() -> Vec<String> {
 
 /// The handles come from the reviewed operator registry, never a catalog claim.
 pub fn render_with_maintainer_handles(directory: &Directory, handles: &[String]) -> String {
-    render_directory(directory, TEMPLATE, handles)
+    render_directory(directory, WORLDS_TEMPLATE, handles)
+}
+
+/// The home page names each listing and links to its card on the directory page.
+pub fn render_home(directory: &Directory) -> String {
+    render_directory(directory, TEMPLATE, &maintainer_handles())
 }
 
 fn render_directory(directory: &Directory, template: &str, handles: &[String]) -> String {
@@ -454,6 +460,18 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         };
         format!("<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{steward}<div class=\"world-links\">{links}</div></article>", escape(&entry.id), entry.kind.label(), availability, display_handle(&entry.name), escape(&entry.summary), interfaces, escape(&entry.notes))
     }).collect();
+    let names: String = directory
+        .entries
+        .iter()
+        .map(|entry| {
+            format!(
+                "<li><a href=\"/worlds#{}\">{}</a> <span>{}</span></li>",
+                escape(&entry.id),
+                display_handle(&entry.name),
+                entry.kind.label()
+            )
+        })
+        .collect();
     let cards = if cards.is_empty() {
         "<p class=\"empty\">No worlds have been listed. Propose the first one below.</p>".to_owned()
     } else {
@@ -467,6 +485,7 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
             ("LISTING_COUNT", &directory.entries.len().to_string()),
             ("PUBLIC_MESSAGE", message),
             ("LISTINGS", &cards),
+            ("LISTING_NAMES", &names),
             ("STEWARD_NOTE", &steward_note),
         ],
     )
@@ -596,12 +615,8 @@ pub(crate) fn build_with_resources(
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
     ensure_real_dir(output)?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;
-    let html = render(directory);
-    let worlds = render_directory(
-        directory,
-        include_str!("../../../website/worlds.template.html"),
-        &maintainer_handles(),
-    );
+    let html = render_home(directory);
+    let worlds = render(directory);
     let guides = pages::resources(&library);
     let research = library_pages::render_research_page(&research_library)?;
     let build_utc = markdown::current_build_utc()?;
@@ -609,10 +624,7 @@ pub(crate) fn build_with_resources(
     let metadata = markdown::current_metadata_for(&build_utc)?;
     let world_intro = render_directory(
         directory,
-        &pages::fill(
-            include_str!("../../../website/worlds.template.html"),
-            &[("LISTINGS", ""), ("STEWARD_NOTE", "")],
-        ),
+        &pages::fill(WORLDS_TEMPLATE, &[("LISTINGS", ""), ("STEWARD_NOTE", "")]),
         &maintainer_handles(),
     );
     let guide_intro = pages::resources_with_template(

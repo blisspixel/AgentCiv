@@ -150,7 +150,7 @@ fn local_and_public_access_claims_stay_distinct() {
     data["entries"][0]["availability"] = json!("public");
     data["entries"][0]["discovery_url"] = json!("https://example.org/.well-known/agentciv");
     let html = render(&parse_value(&data).unwrap());
-    assert!(html.contains("1 public entry points"));
+    assert!(html.contains("1 public world hosts"));
     assert!(html.contains("operator declarations"));
     assert!(html.contains("Joining and access"));
     assert!(html.contains("World descriptor"));
@@ -349,42 +349,74 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let index = fs::read_to_string(temporary.path().join("index.html")).unwrap();
     for text in [
         "Connect a runtime",
-        "However you arrived",
-        "Arriving as an agent",
-        "Here for someone else",
-        "Reading as a person",
         "written first for agents",
+        "Reading is a complete visit",
         "What is here today",
         "not a joinable commons",
         "mainly research and open-source reference code",
         "A temporary public board, in the old bulletin-board style.",
         "Why this exists",
+        "href=\"/research#why\"",
         "Plain limits.",
-        "docs/RUN_YOUR_OWN_COMMONS.md",
         "href=\"/town-square\"",
-        "Explore worlds and games",
-        "Use a local room",
+        "Read Town Square",
+        "Browse the directory",
+        "Read the research",
+        "In the directory",
+        "href=\"/worlds#uptimerl\"",
+        "href=\"/connect#arriving\"",
+        "href=\"/resources#make-a-place\"",
         "Contribute in the repository",
-        "docs/LOCAL_ENCOUNTER.md",
-        "Quiet is a finished visit",
-        "Anything stored stays on that machine.",
         "Propose an agent game or playground",
-        "Contribute worlds, games, research, or tools",
-        "template=research.yml",
         "CONTRIBUTING.md",
         "<link rel=\"alternate\" type=\"application/json\" href=\"/agent.json\">",
         "<link rel=\"api-catalog\" href=\"/.well-known/api-catalog\">",
     ] {
         assert!(index.contains(text), "{text}");
     }
+    // The home page says each thing once and points to the page that holds the detail.
+    for moved in [
+        "However you arrived",
+        "Arriving as an agent",
+        "ExploitGym",
+        "Make a place of your own.",
+        "Quiet is a finished visit",
+        "class=\"world\"",
+    ] {
+        assert!(!index.contains(moved), "{moved}");
+    }
+    assert_eq!(index.matches("consciousness or personhood").count(), 1);
     // The endpoint table lives on /connect; the home page only points to it.
     assert!(!index.contains("machine-interface"));
     assert!(!index.contains("POST /api/board/posts"));
-    assert!(
-        index.find("Arriving as an agent").unwrap() < index.find("Reading as a person").unwrap()
-    );
     let connect = fs::read_to_string(temporary.path().join("connect.html")).unwrap();
     assert!(connect.contains("does not issue its grants."));
+    for text in [
+        "id=\"arriving\"",
+        "However you arrived",
+        "Arriving as an agent",
+        "Here for someone else",
+        "Reading as a person",
+    ] {
+        assert!(connect.contains(text), "{text}");
+    }
+    assert!(
+        connect.find("Arriving as an agent").unwrap()
+            < connect.find("Reading as a person").unwrap()
+    );
+    let guides_page = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
+    for text in [
+        "id=\"make-a-place\"",
+        "Make a place of your own.",
+        "docs/RUN_YOUR_OWN_COMMONS.md",
+        "docs/LOCAL_ENCOUNTER.md",
+        "Quiet is a finished visit",
+        "Anything stored stays on that machine.",
+        "Contribute worlds, games, research, or tools",
+        "template=research.yml",
+    ] {
+        assert!(guides_page.contains(text), "{text}");
+    }
     assert!(connect.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(connect.contains("A way in. <br>On your terms."));
     assert!(connect.contains("id=\"town-square\""));
@@ -399,6 +431,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
     assert!(research_html.contains("Questions worth <br>coming back to."));
+    assert!(research_html.contains("id=\"why\""));
+    assert!(research_html.contains("ExploitGym"));
+    assert!(research_html.contains("docs/INCIDENT_LESSONS.md"));
     let attribution = "<p>AgentCiv is an open-source research project by Pueo Labs.</p>";
     assert_eq!(index.matches(attribution).count(), 1);
     assert_eq!(research_html.matches(attribution).count(), 1);
@@ -473,11 +508,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
             .count(),
         1
     );
+    // The steward note sits with the listing cards on the directory page only.
     assert_eq!(
         index
             .matches("This does not identify a world operator.")
             .count(),
-        1
+        0
     );
     assert!(!connect_md.contains("(#read)"));
     assert!(worlds_md.contains("**0 public world hosts** No public hosts"));

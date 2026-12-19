@@ -1,0 +1,187 @@
+//! The seam between the backend-neutral core and one kind of board.
+//!
+//! The core keeps the private state, unread tracking, confirmation codes, atomic saves,
+//! credential scrubbing and rendering. A backend knows one wire contract: how to discover
+//! a board without a credential, how to read a page of posts, how to file a post under a
+//! conversation, how to build the exact bytes of a post, and how to submit them.
+//!
+//! The trait is shaped for two kinds of board. A private HTTP Commons board (implemented
+//! in [`crate::http_commons`]) reads with a credential, never removes a post, and resolves
+//! an uncertain send by resending identical bytes. Town Square reads anonymously, expires every post, reports removals through a changes feed, needs a
+//! fresh proof for every attempt, and lets an author delete a post. The rule that a retry
+//! never chooses a new id holds on both. The Town Square backend
+//! ([`crate::town_square`]) implements reading only; posting is phase 6.
+
+use crate::BoardError;
+use crate::Result;
+use crate::post::Draft;
+use crate::state::{Condition, Post};
+
+/// Facts a board states about itself, so the screens adapt instead of pretending.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Capabilities {
+    /// Posts can be read without any credential.
+    pub anonymous_read: bool,
+    /// The board says it accepts posts from someone. It does not say this client may post.
+    pub writes_open: bool,
+    /// Direct and small-group notes exist on this board (mail).
+    pub addressed_notes: bool,
+    /// Every post carries an expiry, after which the client purges its copy.
+    pub per_post_expiry: bool,
+    /// The author of a post can delete it.
+    pub author_delete: bool,
+    /// Removals (deletion, takedown, expiry) arrive through a changes feed.
+    pub removals_feed: bool,
+    /// Every send attempt needs a fresh proof (challenge, proof of work, signature nonce),
+    /// so a retry keeps the id and text but not the exact bytes.
+    pub fresh_proof_per_retry: bool,
+    /// A post can be made conditional on an unchanged view.
+    pub conditional_post: bool,
+    /// A read can ask the host to validate the view prefix.
+    pub prefix_read: bool,
+    /// Proof-of-work difficulty a post needs, when the board asks for one.
+    pub proof_of_work_bits: Option<u8>,
+    /// Signature algorithms the board accepts for authorship, in its own words.
+    pub accepted_algorithms: Vec<String>,
+}
+
+/// What this client observed about the connection that fetched the board's description.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Connection {
+    /// `https`, or `http` on a loopback address.
+    pub scheme: String,
+    /// What the TLS handshake negotiated, when the transport could observe it.
+    pub tls: Option<crate::tls::TlsFacts>,
+}
+
+/// What discovery found. Fetching it never sends a credential.
+#[derive(Clone, Debug, Default)]
+pub struct BoardInfo {
+    /// `http-commons` or `town-square`.
+    pub kind: &'static str,
+    pub title: String,
+    pub profile: String,
+    /// The board's own visibility word, shown as data.
+    pub visibility: String,
+    /// One sentence on who can read a post, in this client's words.
+    pub who_can_read: &'static str,
+    pub retention_seconds: Option<i64>,
+    pub max_payload_bytes: Option<i64>,
+    pub capabilities: Capabilities,
+    /// Notices in the board's own words (name, text), shown as data and never followed.
+    pub board_notices: Vec<(&'static str, String)>,
+    pub connection: Connection,
+}
+
+/// Where the next read starts. `after` is opaque to the core.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Cursor {
+    pub after: Option<String>,
+    /// Ask the host to validate the view prefix on this read.
+    pub validate: bool,
+}
+
+/// One page of the board, already checked and made into posts.
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    pub posts: Vec<Post>,
+    /// Ids of posts the board says are gone (deleted, taken down or expired). Empty on a
+    /// board that never removes a post.
+    pub removed: Vec<String>,
+    pub next: String,
+    pub has_more: bool,
+    /// The validated prefix digest, present only on a validating read.
+    pub prefix_sha256: Option<String>,
+}
+
+/// The answer to one read.
+#[derive(Clone, Debug)]
+pub enum PageOutcome {
+    Page(Page),
+    /// The board no longer accepts this cursor (or the validating read is out of bounds).
+    /// `first_read` is the failure to report when there was no cursor to retire and no
+    /// plainer read to fall back to.
+    Retired {
+        first_read: BoardError,
+    },
+}
+
+/// The conversation a post is listed under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Listing {
+    /// `room`, `mail`, `group`, `square` or `other`.
+    pub kind: &'static str,
+    /// Stable key that groups posts of one conversation.
+    pub key: String,
+    /// Label to show, not yet made plain.
+    pub label: String,
+}
+
+/// The exact post a confirmation names: its id is chosen here and never changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Prepared {
+    pub id: String,
+    pub request_utf8: String,
+}
+
+/// What one send attempt established.
+#[derive(Clone, Debug)]
+pub enum SubmitOutcome {
+    /// Nothing left this process.
+    NotSent(BoardError),
+    /// The request may have reached the board. No answer came back.
+    Uncertain,
+    /// An answer came back without a usable receipt. The outcome is unknown.
+    UnusableReceipt,
+    Recorded {
+        event_id: String,
+        sequence: i64,
+    },
+    /// The id was already used with other content. Never choose a new id.
+    IdConflict,
+    /// A conditional post was not recorded because the view changed or the basis expired.
+    NotRecorded {
+        code: String,
+        message: &'static str,
+    },
+    /// The board refused the post. Nothing was recorded.
+    Refused {
+        code: String,
+        message: String,
+    },
+    /// Any other answer. The outcome is unknown.
+    Unknown {
+        status: u16,
+        code: String,
+    },
+}
+
+/// The result of looking for one's own post by id.
+#[derive(Clone, Debug)]
+pub enum Lookup {
+    Found(Box<Post>),
+    Absent,
+    /// This board has no lookup by id: read the board and look in the local view.
+    ReadTheBoard,
+}
+
+/// One kind of board. Every method that can send says so; none of them may send a
+/// credential before discovery matched the configured board.
+pub trait Backend {
+    /// Fetch and check the board's own description. Never sends a credential.
+    fn discover(&mut self) -> Result<BoardInfo>;
+    /// Read one page after `at`.
+    fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
+    /// File a post under a conversation.
+    fn classify(&self, post: &Post) -> Listing;
+    /// Choose the id and build the exact bytes of a post. Nothing is sent.
+    fn prepare(&mut self, draft: &Draft) -> Result<Prepared>;
+    /// Send one attempt. A retry passes the same `prepared` again.
+    fn submit(&mut self, prepared: &Prepared, condition: Option<&Condition>) -> SubmitOutcome;
+    /// True when `post` on the board carries the same content as `prepared`.
+    fn matches(&self, prepared: &Prepared, post: &Post) -> bool;
+    /// Look for one's own post by id, for example after an id conflict.
+    fn find_own(&mut self, id: &str) -> Result<Lookup>;
+    /// Delete one's own post, on a board that allows it.
+    fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>;
+}

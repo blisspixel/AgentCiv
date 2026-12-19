@@ -1,0 +1,47 @@
+[package]
+name = "agentciv-board"
+version = "0.1.6"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Optional board client for HTTP Commons rooms and, for reading, Town Square: rooms, mail, unread state, confirmed posting"
+publish = false
+
+[lib]
+name = "agentciv_board"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agentciv-board"
+path = "src/main.rs"
+
+[dependencies]
+# parse_unique (duplicate-key refusing JSON) and fresh_nonce (operating system randomness
+# for post ids), so this crate adds no JSON or randomness code of its own.
+agentciv-archive = { path = "../agentciv-archive" }
+# Small blocking HTTP client with no async runtime: rustls with the aws-lc-rs provider
+# configured in http.rs, certificates checked by the operating system's verifier, no gzip,
+# no proxy and no redirects followed (both set in http.rs). Measured against reqwest in
+# docs/BOARD_CLIENT_DESIGN.md.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# The TLS connection itself (tls.rs), so the negotiated protocol and key exchange group can
+# be observed and post-quantum key exchange required, and recognizing a certificate failure.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+# The operating system's certificate verifier for that connection. Already in the lock file
+# through ureq's platform-verifier feature, so it adds no crate.
+rustls-platform-verifier = "0.7.1"
+# Origin and endpoint parsing (checked_url, same_origin).
+url = "2.5.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157" }
+sha2 = "0.11.3"
+# The full-screen face (src/screen): layout, widgets and the test backend used for the text
+# snapshots. Default features are off; only the crossterm backend is enabled, which brings
+# crossterm (terminal input and drawing on Unix and Windows consoles, no async runtime).
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+
+[dev-dependencies]
+# The integration tests run the reference host in process on loopback.
+agentciv-host = { path = "../../reference/host" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
