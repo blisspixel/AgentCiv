@@ -212,13 +212,74 @@ fn date(value: &str) -> bool {
     year > 0 && (1..=12).contains(&month) && (1..=days[(month - 1) as usize]).contains(&day)
 }
 
+/// Walks one JSON value and refuses an object that names a member twice.
+/// `serde_json` keeps the last duplicate silently, so a catalog could otherwise
+/// pass review with one value and build with another.
+struct UniqueMembers;
+
+impl<'de> serde::de::DeserializeSeed<'de> for UniqueMembers {
+    type Value = ();
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for UniqueMembers {
+    type Value = ();
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("JSON without duplicate object members")
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element_seed(UniqueMembers)?.is_some() {}
+        Ok(())
+    }
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut seen = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                return Err(serde::de::Error::custom(format!(
+                    "duplicate JSON member: {key}"
+                )));
+            }
+            map.next_value_seed(UniqueMembers)?;
+        }
+        Ok(())
+    }
+}
+
+/// Parse catalog JSON, refusing duplicate object members at any depth.
+pub(crate) fn parse_unique_json(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    serde::de::DeserializeSeed::deserialize(UniqueMembers, &mut deserializer)
+        .and_then(|()| deserializer.end())
+        .map_err(|error| error.to_string())?;
+    serde_json::from_slice(bytes).map_err(|error| error.to_string())
+}
+
 /// Validate bounded catalog shape, URLs, dates, and public versus local entry points.
 pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
     if bytes.len() > MAX_CATALOG_BYTES {
         return Err("directory exceeds 65536 bytes".into());
     }
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let value = parse_unique_json(bytes)?;
     let schema: serde_json::Value =
         serde_json::from_str(SCHEMA).map_err(|error| error.to_string())?;
     jsonschema::validator_for(&schema)
@@ -291,8 +352,7 @@ pub fn parse_resources(bytes: &[u8]) -> Result<Library, String> {
     if bytes.len() > MAX_CATALOG_BYTES {
         return Err("orientation library exceeds 65536 bytes".into());
     }
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let value = parse_unique_json(bytes)?;
     let schema: serde_json::Value =
         serde_json::from_str(RESOURCE_SCHEMA).map_err(|error| error.to_string())?;
     jsonschema::validator_for(&schema)

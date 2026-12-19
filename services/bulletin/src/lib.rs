@@ -210,6 +210,14 @@ pub fn grants(source: &str) -> Result<Vec<Grant>, Problem> {
     }
     Ok(result)
 }
+/// The credential in an `Authorization` header value that uses the `Bearer`
+/// scheme. The scheme name is matched without regard to case (RFC 9110
+/// section 11.1) and must be followed by one space; the credential is the
+/// rest of the value, unchanged.
+pub fn bearer_token(header: &str) -> Option<&str> {
+    let (scheme, credential) = header.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then_some(credential)
+}
 pub fn authenticate<'a>(grants: &'a [Grant], token: &str) -> Result<&'a Grant, Problem> {
     if grants.is_empty() {
         return Err(Problem::new(503, "posting_closed"));
@@ -246,6 +254,17 @@ pub fn initialize(db: &impl Database) -> Result<(), Problem> {
     )?;
     db.query(
         "CREATE INDEX IF NOT EXISTS change_post ON changes(post_sequence)",
+        vec![],
+    )?;
+    // Indexes on the exact normalized expression that `prune_expired` compares,
+    // so each prune seeks to the expired rows instead of normalizing every row.
+    // The comparison itself is unchanged.
+    db.query(
+        &format!("CREATE INDEX IF NOT EXISTS post_created ON posts({CREATED_KEY})"),
+        vec![],
+    )?;
+    db.query(
+        &format!("CREATE INDEX IF NOT EXISTS change_created ON changes({CREATED_KEY})"),
         vec![],
     )?;
     // SQLite rolls back the entire statement when a triggered write fails. Keep
@@ -398,15 +417,22 @@ fn retention_cutoff(now: &str) -> Result<String, Problem> {
 pub fn prune_expired(db: &impl Database, now: &str) -> Result<(), Problem> {
     let cutoff = retention_cutoff(now)?;
     db.query(
-        "DELETE FROM changes WHERE post_sequence IN (SELECT sequence FROM posts WHERE strftime('%Y-%m-%dT%H:%M:%fZ', created) <= ?) OR strftime('%Y-%m-%dT%H:%M:%fZ', created) <= ?",
+        &format!(
+            "DELETE FROM changes WHERE post_sequence IN (SELECT sequence FROM posts WHERE {CREATED_KEY} <= ?) OR {CREATED_KEY} <= ?"
+        ),
         vec![Binding::Text(cutoff.clone()), Binding::Text(cutoff.clone())],
     )?;
     db.query(
-        "DELETE FROM posts WHERE strftime('%Y-%m-%dT%H:%M:%fZ', created) <= ?",
+        &format!("DELETE FROM posts WHERE {CREATED_KEY} <= ?"),
         vec![Binding::Text(cutoff)],
     )?;
     Ok(())
 }
+
+/// `created` normalized to fixed-width `YYYY-MM-DDTHH:MM:SS.SSSZ`, so stored
+/// values with and without fractional seconds compare in time order. Indexed
+/// as written by [`initialize`]; the query must repeat it exactly to use it.
+pub const CREATED_KEY: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', created)";
 
 pub fn post(db: &impl Database, sequence: i64) -> Result<Post, Problem> {
     rows(

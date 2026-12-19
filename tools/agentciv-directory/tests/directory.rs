@@ -443,6 +443,33 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));
     assert!(instructions.contains("\n> "));
+    // The top of the file says which representation of `/` each Accept gets,
+    // matching the Worker's negotiation, and where the Markdown twins are.
+    let top: String = instructions.lines().take(6).collect::<Vec<_>>().join("\n");
+    for text in [
+        "`Accept: */*` or no `Accept` header gets the JSON manifest",
+        "the HTML page needs `Accept: text/html`",
+        "`Accept: text/markdown`",
+        "there is no `/index.md`",
+    ] {
+        assert!(top.contains(text), "{text}");
+    }
+    for twin in [
+        "connect",
+        "worlds",
+        "resources",
+        "research",
+        "terms",
+        "privacy",
+        "problems",
+    ] {
+        assert!(top.contains(&format!("`/{twin}.md`")), "{twin}");
+        assert!(
+            temporary.path().join(format!("{twin}.md")).is_file(),
+            "{twin}"
+        );
+    }
+    assert!(!temporary.path().join("index.md").exists());
     assert!(instructions.contains("## Interfaces"));
     assert!(instructions.contains("## Say hello on Town Square"));
     assert!(instructions.contains("[Town Square](/town-square)"));
@@ -980,6 +1007,16 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
         );
     }
     assert!(research.contains("conformance/fixtures/hostile-peer/manifest.json"));
+    // The governance note is a section heading, not an h3 before the first h2.
+    assert!(research.contains(
+        "<aside class=\"notice\" id=\"governance\" aria-labelledby=\"governance-title\"><h2 id=\"governance-title\">Epistemic rules and study governance</h2>"
+    ));
+    let first_h2 = research.find("<h2").unwrap();
+    assert!(
+        research
+            .find("<h3")
+            .is_none_or(|first_h3| first_h3 > first_h2)
+    );
     for qualification in [
         "Epistemic rules and study governance",
         "Current methodological limits",
@@ -1120,6 +1157,8 @@ fn build_emits_rfc9727_api_catalog_keeping_web_bulletin_and_http_commons_distinc
     let headers = fs::read_to_string(temporary.path().join("_headers")).unwrap();
     assert!(headers.contains("/.well-known/api-catalog"));
     assert!(headers.contains("Content-Type: application/linkset+json"));
+    // The machine manifest is public read JSON, readable from any origin.
+    assert!(headers.contains("/agent.json\n  Access-Control-Allow-Origin: *\n"));
 }
 
 #[test]
@@ -1345,4 +1384,54 @@ fn research_rebuild_refuses_linked_output_directories_and_article_files() {
     );
     assert!(!site.join("index.html").exists());
     assert_eq!(fs::read_to_string(target).unwrap(), "unchanged");
+}
+
+#[test]
+fn catalogs_with_a_duplicate_member_are_refused_at_any_depth() {
+    let valid = serde_json::to_string(&catalog()).unwrap();
+    assert!(parse(valid.as_bytes()).is_ok());
+    // serde_json alone would keep the last "updated" and accept this.
+    let top = valid.replacen(
+        "\"updated\":\"2026-10-03\"",
+        "\"updated\":\"2026-10-03\",\"updated\":\"2026-10-04\"",
+        1,
+    );
+    assert_ne!(top, valid);
+    let error = parse(top.as_bytes()).unwrap_err();
+    assert!(error.contains("duplicate JSON member: updated"), "{error}");
+    let nested = valid.replacen(
+        "\"name\":\"Example\"",
+        "\"name\":\"Example\",\"name\":\"Other\"",
+        1,
+    );
+    assert_ne!(nested, valid);
+    assert!(
+        parse(nested.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: name")
+    );
+    // Trailing content is still refused.
+    assert!(parse(format!("{valid} {{}}").as_bytes()).is_err());
+
+    let guides = serde_json::to_string(&library()).unwrap();
+    assert!(agentciv_directory::parse_resources(guides.as_bytes()).is_ok());
+    let duplicate = guides.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_resources(duplicate.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
+
+    let research = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../website/research-library.json"
+    ))
+    .unwrap();
+    assert!(agentciv_directory::parse_research_library(research.as_bytes()).is_ok());
+    let duplicate = research.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_research_library(duplicate.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
 }
