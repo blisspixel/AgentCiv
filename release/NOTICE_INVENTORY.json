@@ -3,7 +3,7 @@
   "status": "reviewed_complete",
   "source_lock_sha256": "aa5a5f8ece8f503a1aad4c474cb67928fbf470c570a97636f344b0ecdc639b70",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "560827d4b9599421f1a533722dea558ea3988333cdbfb2a3de18d12d35166555",
+  "notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
   "scope": "All 490 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -18,12 +18,12 @@
   "counts": {
     "locked_registry_packages": 490,
     "available_crate_sources": 490,
-    "crate_source_notice_files": 813,
+    "crate_source_notice_files": 817,
     "compiler_notice_files": 21,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1612,
+    "total_embedded_source_sections": 1616,
     "additional_original_source_headers": 724,
-    "source_notice_sections_including_headers": 1589,
+    "source_notice_sections_including_headers": 1593,
     "non_crate_notice_sections": 2
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -21470,12 +21470,51 @@
           "byte_offset": 22672707,
           "byte_length": 378,
           "kind": "original_source_header"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "byte_offset": 22674142,
+          "byte_length": 11357,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-APACHE",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "5b19674a1db628a475850a131956ed49521b744e3dda8f5a94141f9aba681219",
+          "byte_offset": 22685632,
+          "byte_length": 1068,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-MIT",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
         }
       ],
-      "notice_status": "no_notice_file_in_archive",
+      "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "The published archive has no license file. Supplemented by hand with the winapi-rs repository root license files at fabf3269896206909b884e6f4651f201e30a0337, the last commit to change either file before this crate was published on 2018-01-18; the next change, fa4e2c5 on 2018-06-07, only widened the MIT copyright year and added these files to the import library crates. The crate manifest names that repository and MIT/Apache-2.0."
     },
     {
       "name": "winapi-util",
@@ -21547,12 +21586,51 @@
           "byte_offset": 22673628,
           "byte_length": 378,
           "kind": "original_source_header"
+        },
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+          "byte_offset": 22686838,
+          "byte_length": 11357,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-APACHE",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "5b19674a1db628a475850a131956ed49521b744e3dda8f5a94141f9aba681219",
+          "byte_offset": 22698330,
+          "byte_length": 1068,
+          "kind": "license_text",
+          "source_kind": "upstream_repository_file_in_effect_at_publication",
+          "vcs_commit": "fabf3269896206909b884e6f4651f201e30a0337",
+          "published_crate_member": false,
+          "applicability_evidence": {
+            "repository": "https://github.com/retep998/winapi-rs",
+            "upstream_path": "LICENSE-MIT",
+            "crate_published": "2018-01-18 (crates.io API)",
+            "file_unchanged_between": [
+              "fabf3269896206909b884e6f4651f201e30a0337 (2016-10-29)",
+              "fa4e2c5a6dc495c71e6031bdde2e52870ebf6fdf (2018-06-07)"
+            ]
+          }
         }
       ],
-      "notice_status": "no_notice_file_in_archive",
+      "notice_status": "source_notice_files_found_review_required",
       "included_in_native_windows_metadata": false,
       "cached_archive_verified": true,
-      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review.",
+      "notice_review_note": "The published archive has no license file. Supplemented by hand with the winapi-rs repository root license files at fabf3269896206909b884e6f4651f201e30a0337, the last commit to change either file before this crate was published on 2018-01-18; the next change, fa4e2c5 on 2018-06-07, only widened the MIT copyright year and added these files to the import library crates. The crate manifest names that repository and MIT/Apache-2.0."
     },
     {
       "name": "windows-link",
@@ -23175,16 +23253,7 @@
       }
     ]
   },
-  "release_blockers": [
-    {
-      "package": "winapi-i686-pc-windows-gnu:0.4.0",
-      "reason": "The locked archive has no license or notice file. Supplement original notice bytes from the exact upstream source by hand, then remove this blocker."
-    },
-    {
-      "package": "winapi-x86_64-pc-windows-gnu:0.4.0",
-      "reason": "The locked archive has no license or notice file. Supplement original notice bytes from the exact upstream source by hand, then remove this blocker."
-    }
-  ],
+  "release_blockers": [],
   "source_review_date": "2026-12-19",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
@@ -28755,5 +28824,19 @@
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "notice_review_2026_12_19_winapi_gnu_import_libraries": {
+    "reviewed": "2026-12-19",
+    "packages": [
+      "winapi-i686-pc-windows-gnu:0.4.0",
+      "winapi-x86_64-pc-windows-gnu:0.4.0"
+    ],
+    "reason": "ratatui 0.30 brings crossterm 0.29, whose Windows backend depends on winapi 0.3.9, which locks these two import library crates for the windows-gnu targets. Their 0.4.0 archives carry no license file and no .cargo_vcs_info.json, so the refresh recorded two release blockers. They are not part of the native Windows (MSVC) release metadata.",
+    "method": "Upstream file history for LICENSE-MIT and LICENSE-APACHE in retep998/winapi-rs, read through the GitHub API: the only commits touching them are fabf326 (2016-10-29) and fa4e2c5 (2018-06-07, MIT year only). Both crates were published on 2018-01-18, between the two, so the bytes in effect at publication are the bytes at fabf326 whatever the exact publishing commit. The LICENSE-APACHE bytes match the locked winapi 0.3.9 archive (sha256 b40930bb...).",
+    "previous_notices_sha256": "560827d4b9599421f1a533722dea558ea3988333cdbfb2a3de18d12d35166555",
+    "previous_notices_bytes": 22674007,
+    "current_notices_bytes": 22699399,
+    "append_method": "Four sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged.",
+    "release_blockers_cleared": 2
   }
 }
