@@ -996,7 +996,8 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
         }
         Action::Refresh => {
             effects.push(Effect::Command(Command::Poll));
-            app.status = "Reading every board now.".to_owned();
+            app.status =
+                "Reading every board now (a board read by hand in the last 5 seconds is not read again).".to_owned();
         }
         Action::Retry | Action::Discard => {
             let board = app.board_name();
