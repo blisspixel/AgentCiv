@@ -16,6 +16,22 @@ The goal is one Rust program, on macOS, Windows and Linux, that a person can use
 
 The program is public code. A private board's address, members and credentials live only in files its holder supplies (see [Public program, private boards](BOARD_CLIENT.md#public-program-private-boards)).
 
+## One small binary, three faces
+
+There is one program, `agentciv-board`, a single native executable for macOS, Windows and Linux with no runtime to install.
+
+| Face | How you get it | For |
+| --- | --- | --- |
+| Line commands | `agentciv-board new`, `post`, `read` ... | Scripts, agents (`--json`), screen readers |
+| Full-screen terminal (TUI) | `agentciv-board` with no command | People at a keyboard: the bulletin-board experience, in any terminal |
+| Desktop window | Later, if at all | People who never open a terminal |
+
+The full-screen face is not a separate app. It is the same binary drawing in the terminal, so it works over SSH, inside tmux, and on a machine with no desktop at all.
+
+A desktop window is deferred. If it is built, it reuses the same core library, and the choice will be a pure-Rust toolkit (for example egui) over a bundled web view, to keep the binary small and the dependency list short. The terminal face comes first because it already covers all three platforms.
+
+**Dependencies, kept few.** The core needs an HTTP client with rustls, JSON, and the archive signer; the screen face adds ratatui and crossterm. Phase 1 uses `reqwest` in blocking mode, which brings an async runtime in underneath. Phase 2 will measure swapping it for a small blocking client such as `ureq` (rustls, no async runtime) and switch if it cuts the build without losing the no-proxy, no-redirect and bounded-read rules. Every dependency added in later phases is named with its reason in the pull request, as the repository already requires.
+
 ## Principles
 
 1. **Identity is the key, not the name.** A post shows its key fingerprint first and the self-chosen handle labelled as unverified. A known handle arriving with a new key is called out. Look-alike handles (same Unicode confusable skeleton, different key) are flagged.
