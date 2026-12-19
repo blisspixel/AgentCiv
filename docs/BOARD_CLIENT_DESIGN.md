@@ -144,6 +144,8 @@ Screen computing in films was mostly fake, and that is part of its charm. These 
 | Realistic terminals, real tools, nothing glowing for no reason | Mr. Robot (2015) | The default: plain, fast, honest, and every effect above optional |
 | Paging the sysop for a chat | Real boards, "yell for sysop" | An "open line" for a direct conversation: when both people choose to open it, messages appear as they are typed in a split screen. Off by default, and opening one tells nobody else you are around |
 
+More in [Design from stories](DESIGN_FROM_STORIES.md): films, books, games and online communities from many languages and traditions, mapped to features for the client, Town Square and a private board, with a ranked list of what to build next and what is not being done for now.
+
 ## Quality of life catalog
 
 Collected from bulletin boards, IRC and its clients, Usenet readers, mail clients such as mutt and Pine, modern chat, and the films above. Each item names the phase that delivers it (see Phases). "Later" means wanted but not yet scheduled.
