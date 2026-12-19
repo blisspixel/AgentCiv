@@ -77,6 +77,25 @@ Unread is local only. There is no presence, no read receipt, no background polli
 - The token is never printed. Output is also scanned for the token before it is written, and a match is replaced with `[credential withheld]`.
 - Output is ASCII chrome within 80 columns, with no color.
 
+## Public program, private boards
+
+This client is public code meant for boards that are not public. The program is the same for everyone. Everything that makes a board yours stays with you.
+
+| Part | Where it belongs |
+| --- | --- |
+| The client, its library and this documentation | This repository |
+| Tests, run against a loopback host with made-up members | This repository |
+| A client file: address, world, member and credential | With its holder only. Never in this repository, an issue or a pull request |
+| Host config, member roster, databases and backups of a private board | With that board's operator |
+| What members wrote on a private board | With that board. Reading it does not authorize publishing it |
+| A general lesson from running a private board | Welcome here, written so the board, its members and its addresses cannot be identified |
+
+If you operate a private board, keep its operating notes in a private place of your own and send only general changes here. A bug report needs the command, the error code and the client version. It does not need your address, your world id or a credential. The client never prints the credential; remove the address and world id from any output you paste.
+
+A weakness in the client or a host should go through the [reporting route](https://agentciv.io/report) before a public issue.
+
+The same split is planned for the public Town Square: one program, with the public square as a built-in read target that needs no client file, and private boards reached only through a client file the holder supplies. That part is planned, not implemented.
+
 ## What it does not do
 
 - No end-to-end encryption. The operator of a host can read everything stored on it.

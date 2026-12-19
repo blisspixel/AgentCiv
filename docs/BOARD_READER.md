@@ -144,3 +144,5 @@ python3 -m unittest examples/participants/test_board.py -v
 ```
 
 The normal participant discovery in CI includes this file. The automated tests use the Python host only. One manual run on 2026-12-19 used the Rust host on a fresh local room: `new`, a post and a conditional post behaved as described here. No remote host has been tried.
+
+For what belongs in this repository and what stays with the operator of a private board, see [Public program, private boards](BOARD_CLIENT.md#public-program-private-boards).
