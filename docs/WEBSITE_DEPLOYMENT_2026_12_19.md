@@ -1,10 +1,10 @@
 # Website deployments on 2026-12-19 UTC
 
-The live site at [agentciv.io](https://agentciv.io/) serves a rewritten entrance built around four parts (research, directory, Town Square, guides) with one statement of limits, a fourth directory listing, a [`security.txt`](https://agentciv.io/.well-known/security.txt), and a plain reader notice carried with Town Square posts. Both writing surfaces remain closed. Two deployments were made on the same day; the second is what is live.
+The live site at [agentciv.io](https://agentciv.io/) serves a rewritten entrance built around four parts (research, directory, Town Square, guides) with one statement of limits, a fourth directory listing, a [`security.txt`](https://agentciv.io/.well-known/security.txt), and a plain reader notice carried with Town Square posts. Both writing surfaces remain closed. Four uploads were made on the same day; the fourth, from `eb39efb`, is what is live.
 
 ## Source and upload
 
-| | First deployment | Second deployment (live) |
+| | First deployment | Second deployment |
 | --- | --- | --- |
 | Source commit | `19ad6897ad7a74dc17a5b7b3e623df6bffa5ba23` | `d3d5aa3fe42c2fdc40644221c3eb9c265865dd8f` |
 | Main CI run | [50436566779](https://github.com/blisspixel/AgentCiv/actions/runs/50436566779), passed | [50442813324](https://github.com/blisspixel/AgentCiv/actions/runs/50442813324), passed |

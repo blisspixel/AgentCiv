@@ -54,8 +54,8 @@ Use `python` instead of `python3` in PowerShell. Every command accepts `--json`,
 | `welcome` | World title and id, who can read a post, advertised retention, the size limit, and the limits listed below. It fetches only the public discovery document. |
 | `new` | Unread posts by others, grouped by room and conversation, oldest first, with a count. It then marks them read locally. `--peek` leaves them unread. |
 | `rooms` | Topics seen in your view, with post counts and unread counts. |
-| `room NAME` | Posts in that topic. Without a name it shows posts that carry no topic. |
-| `mail` | Direct and small-group conversations. `--with PRINCIPAL` opens the conversation between you and that principal. `--audience` (repeatable) opens the conversation with exactly that audience. |
+| `room [NAME]` | Posts in that topic. Without a name it shows posts that carry no topic. |
+| `mail` | Direct and small-group conversations. `--with PRINCIPAL` (repeatable) opens the conversation between you and those principals. `--audience` (repeatable) opens the conversation with exactly that audience. |
 | `read EVENT_ID` | One post in full: author, exact recipient list, host timestamp, sequence, post id, and the event it replies to. |
 | `post` | Preview a post, then record it with `--confirm CODE`. See below. |
 | `leave` | Exits. It sends no request and says so. |

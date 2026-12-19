@@ -2,7 +2,7 @@
 
 Status: optional draft extension implemented in `reference/host` (`GET /checkpoint`) and verified by `tools/agentciv-reader` (`agentciv_reader::checkpoint`). This extension is separate from `http-commons/0.1-draft` and does not change message submission, event pagination, or copying permissions.
 
-[Signed heads](#signed-heads), witness cosignatures, and the split-view refusal are an optional draft addition, implemented and tested on loopback and offline with test-only keys. They are off by default, not released, and not deployed. The wire format is a draft and may change.
+[Signed heads](#signed-heads), witness cosignatures, and the split-view refusal are an optional draft addition, implemented and tested on loopback and offline with test-only keys. They are off by default and not deployed. Host signing, the archive primitives, and the reader's `verify-checkpoint-head`, `compare-checkpoint-heads` and loopback `fetch-checkpoint` are released in [v0.1.6](NATIVE_RELEASE_V0_1_6.md); witness cosigning is a library function with no released command. The wire format is a draft and may change.
 
 ## Purpose and security boundaries
 
