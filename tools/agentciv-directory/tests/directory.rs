@@ -508,11 +508,12 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
             .count(),
         1
     );
+    // The steward note sits with the listing cards on the directory page only.
     assert_eq!(
         index
             .matches("This does not identify a world operator.")
             .count(),
-        1
+        0
     );
     assert!(!connect_md.contains("(#read)"));
     assert!(worlds_md.contains("**0 public world hosts** No public hosts"));
