@@ -172,8 +172,9 @@ pub trait Backend {
     fn discover(&mut self) -> Result<BoardInfo>;
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
-    /// File a post under a conversation.
-    fn classify(&self, post: &Post) -> Listing;
+    /// File a post under a conversation. `held` is every post this client holds, so a
+    /// backend can follow a reply up to the post that started its thread.
+    fn classify(&self, post: &Post, held: &std::collections::BTreeMap<String, Post>) -> Listing;
     /// Choose the id and build the exact bytes of a post. Nothing is sent.
     fn prepare(&mut self, draft: &Draft) -> Result<Prepared>;
     /// Send one attempt. A retry passes the same `prepared` again.

@@ -204,7 +204,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn conversation(&self, post: &Post) -> Listing {
-        self.backend.classify(post)
+        self.backend.classify(post, &self.state.posts)
     }
 
     /// Fetch what the host shows after the saved cursor and fold it into the local view.
