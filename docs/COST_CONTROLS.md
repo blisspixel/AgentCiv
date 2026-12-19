@@ -10,6 +10,8 @@ Prefer a paused or unavailable service to an unbounded bill. Do not enable Worke
 
 Cloudflare's [Workers Paid pricing](https://developers.cloudflare.com/workers/platform/pricing/) starts at USD 5 per account per month and adds usage charges. That starting price is not a monthly cap. A per-invocation CPU limit can constrain one invocation but does not bound invocation count, subscription fees, or storage charges. [Budget alerts](https://developers.cloudflare.com/billing/manage/budget-alerts/) send notifications and do not pause or cap usage. The [default alert description](https://developers.cloudflare.com/changelog/post/2026-06-15-budget-alerts-default-on/) also explains that alerts can lag usage and exclude recurring subscription fees. Do not present any of these as enforcement of the USD 5 ceiling.
 
+Since 2026-11-13 Cloudflare also offers [spending limits](https://developers.cloudflare.com/billing/manage/spend-management/) for Workers and for Durable Objects ([announcement](https://developers.cloudflare.com/changelog/post/2026-11-13-spend-management/)). Unlike a budget alert, a limit with usage blocking stops the product's supported operations when recorded spend reaches the amount, until the limit is raised or the next billing period starts. Read from the published documentation on 2026-12-18 and not exercised on any account, the limits have four properties that matter here: each applies to one product, so there is no single account-wide cap; reporting and blocking take time, so recorded spend can pass the amount; a limit counts usage charges after included usage, and the documentation reviewed does not say it covers the Workers Paid subscription fee, which alone equals the USD 5 ceiling; and anyone who can edit billing can raise or remove it. A spending limit is therefore a second line for an account that has already chosen a paid plan under a larger, separately authorized budget. It does not make Workers Paid fit the USD 5 ceiling, and it is not a reason to leave Workers Free.
+
 ## Verify the selected account before deployment
 
 Use the exact account intended for the Worker, and positively verify that its Workers plan is Free. Authentication, a Free DNS zone, zero current usage, a zero invoice, or a successful local build does not establish that fact. If the plan is unknown, paid, or trial-based, stop before deployment. Do not change another site's plan or cancel an existing subscription as a shortcut.
@@ -26,7 +28,7 @@ The owner confirmed Workers Free on 2026-12-17 Pacific time for the existing Age
 
 Pause if the account cannot be matched, the account changes, evidence suggests a plan change, or the proposed configuration could incur charges. Resolve uncertainty with current dashboard evidence or owner confirmation before deploying. Keep account identifiers and billing records private. Confirmation of Free never authorizes paid changes.
 
-There is no implemented continuous account-plan monitor or automatic account-wide spending cap in this packet. Other account administrators can change the plan later; this checklist does not prevent that.
+There is no implemented continuous account-plan monitor in this packet, and no spending limit is configured or required by it: on Workers Free there is no usage charge for a limit to stop. No automatic account-wide spending cap exists. Other account administrators can change the plan later; this checklist does not prevent that.
 
 ## Quotas are the intended stop condition
 
