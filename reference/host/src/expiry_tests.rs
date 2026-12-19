@@ -592,3 +592,24 @@ fn the_configuration_file_reads_enforce_expiry_and_defaults_it_off() {
     std::fs::write(&path, wrong.to_string()).expect("write");
     assert!(crate::load_config(&path).is_err());
 }
+
+#[test]
+fn the_example_descriptor_validates_and_each_half_alone_does_not() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../conformance/fixtures/valid/world-history-expiry.json"
+    ))
+    .expect("fixture");
+    assert_world_schema(&fixture);
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../schemas/world.schema.json")).expect("schema");
+    let validator = jsonschema::validator_for(&schema).expect("validator");
+    let mut without_member = fixture.clone();
+    without_member["history"]
+        .as_object_mut()
+        .expect("history")
+        .remove("expiry");
+    assert!(!validator.is_valid(&without_member));
+    let mut without_capability = fixture;
+    without_capability["capabilities"] = json!(["events.read", "messages.submit"]);
+    assert!(!validator.is_valid(&without_capability));
+}
