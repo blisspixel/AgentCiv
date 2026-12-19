@@ -478,7 +478,7 @@ fn welcome_square(lines: &mut Vec<String>, result: &Value) {
         if result["text_kept_on_disk"] == true {
             "Post text is kept in your state file until each post expires or is removed."
         } else {
-            "No post text is kept on disk: only the ids you have seen and read, and the              author keys and handles you have seen."
+            "No post text is kept on disk: only the ids you have seen and read, and the author keys and handles you have seen."
         },
     );
     para(
@@ -491,7 +491,7 @@ fn welcome_square(lines: &mut Vec<String>, result: &Value) {
     connection_line(lines, &result["connection"]);
     para(
         lines,
-        "Only the board's public description and policy were fetched. No credential exists          for Town Square, and none was sent.",
+        "Only the board's public description and policy were fetched. No credential exists for Town Square, and none was sent.",
     );
 }
 
