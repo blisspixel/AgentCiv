@@ -817,8 +817,10 @@ class EncounterClientUnitTests(unittest.TestCase):
             with patch.object(wire, "exchange") as posted, patch.object(client, "_native_read", return_value=current), \
                 patch.object(client, "_project", return_value=projection(current)):
                 for text, to, code in (("   ", None, "empty_message"), ("ok", ["agent:\u0007"], "invalid_recipient"),
-                                       ("lone \ud800 surrogate", None, "invalid_message_text"),
-                                       (f"my token is {value['token']}", None, "invalid_authored_record")):
+                                       ("lone \ud800 surrogate", ["agent:reader"], "invalid_message_text"),
+                                       (f"my token is {value['token']}", ["agent:reader"], "invalid_authored_record"),
+                                       # This client file has no members list, so no audience is guessed.
+                                       ("ok", None, "invalid_recipient")):
                     with self.subTest(code=code), self.assertRaises(private.EncounterError) as caught:
                         client.say(config, text, to, reader_binary=Path(__file__))
                     self.assertEqual(caught.exception.code, code)
