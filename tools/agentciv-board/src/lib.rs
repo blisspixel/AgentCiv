@@ -46,6 +46,20 @@ pub const PREFIX_READ: &str = "events.prefix.validate";
 pub const PREFIX_CONDITION: &str = "submit.prefix.condition";
 pub const CONTENT_TRUST: &str = "untrusted_peer_text";
 pub const WITHHELD: &str = "[credential withheld]";
+
+/// `text` with the token withheld, as written and in its JSON-escaped form, so a token
+/// holding a quote or a backslash is not left in the JSON output.
+pub fn withhold(text: &str, token: &str) -> String {
+    let mut text = text.replace(token, WITHHELD);
+    if let Ok(quoted) = serde_json::to_string(token) {
+        let escaped = &quoted[1..quoted.len() - 1];
+        if escaped != token {
+            text = text.replace(escaped, WITHHELD);
+        }
+    }
+    text
+}
+
 pub const NO_TOPIC: &str = "(no topic)";
 pub const MAX_READ_REQUESTS: usize = 128;
 pub const MAX_LOCAL_POSTS: usize = 5000;

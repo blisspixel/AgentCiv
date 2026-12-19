@@ -39,6 +39,11 @@ sha2 = "0.11.3"
 # snapshots. Default features are off; only the crossterm backend is enabled, which brings
 # crossterm (terminal input and drawing on Unix and Windows consoles, no async runtime).
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+# Terminal column widths (text.rs), so wrapping and shortening count a wide or fullwidth
+# character as two columns and a combining mark as none, and member text cannot run past
+# the 80 column frame or the gutter. Already in the lock file through ratatui, at the same
+# version, so it adds no crate.
+unicode-width = { version = "0.2.3", default-features = false }
 
 [dev-dependencies]
 # The integration tests run the reference host in process on loopback.

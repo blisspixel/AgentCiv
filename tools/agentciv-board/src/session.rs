@@ -104,8 +104,44 @@ fn fit(mut entry: Value, budget: usize) -> Value {
         room -= cost;
         kept.push(character);
     }
+    // The links listed are the ones in the text shown, so a link cut off is not listed
+    // as if it were there. The cleaning counts still describe the whole text.
+    let mut found = links_json(&kept);
+    // A link with no separator between it and the cut may itself be cut (trailing
+    // punctuation included), so it is not listed with a wrong host.
+    let separator = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`');
+    if found
+        .last()
+        .and_then(|link| link["shown"].as_str())
+        .and_then(|shown| kept.rfind(shown).map(|at| &kept[at + shown.len()..]))
+        .is_some_and(|rest| !rest.contains(separator))
+    {
+        found.pop();
+    }
+    if let Some(object) = entry.as_object_mut() {
+        if found.is_empty() {
+            object.remove("links");
+        } else if object.contains_key("links") {
+            object.insert("links".to_owned(), Value::Array(found));
+        }
+    }
     entry["text"] = json!(kept);
     entry
+}
+
+/// The links in already sanitized text, as an entry lists them. Never opened.
+fn links_json(text: &str) -> Vec<Value> {
+    links(text)
+        .iter()
+        .map(|link| {
+            json!({
+                "shown": link.shown,
+                "host_ascii": link.host_ascii,
+                "international": link.international,
+                "opened": false,
+            })
+        })
+        .collect()
 }
 
 pub struct Session<'a> {
@@ -204,7 +240,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn conversation(&self, post: &Post) -> Listing {
-        self.backend.classify(post)
+        self.backend.classify(post, &self.state.posts)
     }
 
     /// Fetch what the host shows after the saved cursor and fold it into the local view.
@@ -405,19 +441,9 @@ impl<'a> Session<'a> {
                     "other_hidden_characters_shown": cleaned.other_shown,
                 });
             }
-            let found = links(&cleaned.text);
+            let found = links_json(&cleaned.text);
             if !found.is_empty() {
-                entry["links"] = json!(
-                    found
-                        .iter()
-                        .map(|link| json!({
-                            "shown": link.shown,
-                            "host_ascii": link.host_ascii,
-                            "international": link.international,
-                            "opened": false,
-                        }))
-                        .collect::<Vec<_>>()
-                );
+                entry["links"] = Value::Array(found);
             }
         }
         if let Some(reason) = &post.withheld {
@@ -698,7 +724,7 @@ impl<'a> Session<'a> {
         let invalid = || {
             refuse(
                 "invalid_digest_cursor",
-                "That digest cursor is not one this client wrote for this board and identity. \
+                "That is not a digest cursor for this board and identity. \
                  Run digest without --after to start at the first unread post. Nothing was sent.",
             )
         };
@@ -946,7 +972,20 @@ impl<'a> Session<'a> {
 
     pub fn read(&mut self, event_id: &str, peek: bool) -> Result<Value> {
         let sync = self.sync()?;
-        let post = self.state.posts.get(event_id).cloned().ok_or_else(|| {
+        // The id exactly, or else the id as this client displays it (hidden characters
+        // shown as escapes), when exactly one held post shows that way.
+        let post = self.state.posts.get(event_id).cloned().or_else(|| {
+            let mut shown = self
+                .state
+                .posts
+                .values()
+                .filter(|post| plain(&post.event_id, false) == event_id);
+            match (shown.next(), shown.next()) {
+                (Some(only), None) => Some(only.clone()),
+                _ => None,
+            }
+        });
+        let post = post.ok_or_else(|| {
             refuse(
                 "not_in_view",
                 "No event with that id is in your view. It may not exist, may not be addressed \
@@ -963,5 +1002,63 @@ impl<'a> Session<'a> {
         result["sent"] = json!(false);
         result["message"] = json!(LEAVE_NOTICE);
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_text_lists_only_the_links_still_whole_in_it() {
+        let text = format!(
+            "see https://first.example {} https://second.example",
+            "x".repeat(400)
+        );
+        let entry = json!({
+            "event_id": "e1",
+            "text": text,
+            "links": links_json(&text),
+        });
+        assert_eq!(entry["links"].as_array().unwrap().len(), 2);
+        let mut only_first = false;
+        let mut none = false;
+        for budget in (150..700).step_by(5) {
+            let cut = fit(entry.clone(), budget);
+            assert!(
+                json_length(&cut)
+                    <= budget.max(json_length(&json!({
+                "event_id": "e1", "text": "", "text_truncated": true,
+                "text_full_bytes": text.len()})))
+            );
+            let shown = cut["text"].as_str().unwrap();
+            let listed: Vec<&str> = cut["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|link| link["host_ascii"].as_str().unwrap())
+                .collect();
+            for host in &listed {
+                assert!(
+                    ["first.example", "second.example"].contains(host),
+                    "a cut link was listed: {host}"
+                );
+                assert!(shown.contains(host));
+            }
+            only_first |= listed == ["first.example"] && !shown.contains("second");
+            none |= listed.is_empty() && cut.get("links").is_none();
+        }
+        assert!(only_first && none);
+        // A link cut just after its host and a dot is not listed with the wrong host.
+        let dotted = fit(
+            json!({"text": "go https://fir.example/x and more", "links": []}),
+            json_length(&json!({"text": "go https://fir.", "links": [],
+                "text_truncated": true, "text_full_bytes": 33})),
+        );
+        assert_eq!(dotted["text"], "go https://fir.");
+        assert!(dotted.get("links").is_none(), "{dotted}");
+        // An entry with no links gains none.
+        let plain_entry = fit(json!({"text": "y".repeat(50)}), 40);
+        assert!(plain_entry.get("links").is_none());
     }
 }

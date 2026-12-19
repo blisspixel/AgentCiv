@@ -42,6 +42,44 @@ const FORMAT_RANGES: &[(u32, u32)] = &[
     (0xE0020, 0xE007F),
 ];
 
+/// Default-ignorable characters that are not format characters but draw nothing, so a
+/// name holding one can look exactly like a name without it: the combining grapheme
+/// joiner, the Hangul fillers, the Khmer inherent vowels, the Mongolian free variation
+/// selectors, the variation selectors and the variation selector supplement. In post
+/// text a text or emoji presentation selector (U+FE0E, U+FE0F) after an emoji is kept.
+const IGNORABLE_RANGES: &[(u32, u32)] = &[
+    (0x034F, 0x034F),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180D),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFFA0, 0xFFA0),
+    (0xE0100, 0xE01EF),
+];
+
+/// Characters outside the emoji blocks that take an emoji presentation selector: the
+/// copyright, registered and trade marks, a few punctuation and arrow forms, and the
+/// ideographic marks used as emoji.
+const EMOJI_BASES: &[(u32, u32)] = &[
+    (0x00A9, 0x00A9),
+    (0x00AE, 0x00AE),
+    (0x203C, 0x203C),
+    (0x2049, 0x2049),
+    (0x2122, 0x2122),
+    (0x2139, 0x2139),
+    (0x2194, 0x21AA),
+    (0x24C2, 0x24C2),
+    (0x25AA, 0x25FE),
+    (0x3030, 0x3030),
+    (0x303D, 0x303D),
+    (0x3297, 0x3297),
+    (0x3299, 0x3299),
+];
+
+const COMBINING_KEYCAP: char = '\u{20e3}';
+const VARIATION_SELECTOR_15: char = '\u{fe0e}';
+
 /// Bidirectional controls: the Arabic letter mark, the left-to-right and right-to-left
 /// marks, the embeddings and overrides, and the isolates.
 const BIDI_RANGES: &[(u32, u32)] = &[
@@ -73,11 +111,15 @@ fn within(ranges: &[(u32, u32)], character: char) -> bool {
         .any(|&(first, last)| (first..=last).contains(&code))
 }
 
-/// True for a control character (C0, DEL, C1), a format character from the list above, or
-/// a line or paragraph separator.
+/// True for a control character (C0, DEL, C1), a format or default-ignorable character
+/// from the lists above, or a line or paragraph separator.
 pub fn is_hidden(character: char) -> bool {
     let code = character as u32;
-    character.is_control() || code == 0x2028 || code == 0x2029 || within(FORMAT_RANGES, character)
+    character.is_control()
+        || code == 0x2028
+        || code == 0x2029
+        || within(FORMAT_RANGES, character)
+        || within(IGNORABLE_RANGES, character)
 }
 
 pub fn is_bidi(character: char) -> bool {
@@ -238,6 +280,14 @@ pub fn sanitize(value: &str) -> Cleaned {
                 skip_string(&mut chars);
             }
             other if other.is_control() => cleaned.controls_removed += 1,
+            VARIATION_SELECTOR_15 | VARIATION_SELECTOR_16
+                if previous.is_some_and(|c| is_emoji(c) || within(EMOJI_BASES, c))
+                    || (previous.is_some_and(|c| c.is_ascii_digit() || c == '#' || c == '*')
+                        && chars.peek() == Some(&COMBINING_KEYCAP)) =>
+            {
+                cleaned.text.push(character);
+                kept = Some(character);
+            }
             ZERO_WIDTH_JOINER
                 if previous.is_some_and(|c| is_emoji(c) || c == VARIATION_SELECTOR_16)
                     && chars.peek().is_some_and(|c| is_emoji(*c)) =>
@@ -291,12 +341,53 @@ pub fn clean_line(value: &str, maximum: usize) -> bool {
     !value.is_empty() && value.len() <= maximum && plain(value, false) == value
 }
 
-/// At most `maximum` characters of an already plain line, marked when cut.
+/// Terminal columns one character takes after `previous`: two for wide and fullwidth
+/// characters, none for combining marks and other zero-width characters, and one more
+/// for an emoji presentation selector after a narrow character, which a terminal may draw
+/// two columns wide. Counting a character wider than a terminal draws it only makes a row
+/// shorter. East Asian ambiguous-width characters count as one column, as ratatui counts
+/// them.
+fn char_columns(previous: Option<char>, character: char) -> usize {
+    use unicode_width::UnicodeWidthChar;
+    if character == VARIATION_SELECTOR_16 {
+        return usize::from(previous.is_some_and(|c| c.width().unwrap_or(0) == 1));
+    }
+    character.width().unwrap_or(0)
+}
+
+/// Terminal columns an already plain line takes, as [`wrap`] and [`shorten`] count them.
+pub fn columns(value: &str) -> usize {
+    let mut previous = None;
+    let mut total = 0;
+    for character in value.chars() {
+        total += char_columns(previous, character);
+        previous = Some(character);
+    }
+    total
+}
+
+/// The longest start of `value` that fits in `maximum` columns, as a byte index. Zero-width
+/// characters stay with the character before them.
+fn fit(value: &str, maximum: usize) -> usize {
+    let mut previous = None;
+    let mut used = 0;
+    for (index, character) in value.char_indices() {
+        let width = char_columns(previous, character);
+        if used + width > maximum {
+            return index;
+        }
+        used += width;
+        previous = Some(character);
+    }
+    value.len()
+}
+
+/// At most `maximum` terminal columns of an already plain line, marked when cut.
 pub fn shorten(value: &str, maximum: usize) -> String {
-    if value.chars().count() <= maximum {
+    if columns(value) <= maximum {
         return value.to_owned();
     }
-    let mut out: String = value.chars().take(maximum.saturating_sub(3)).collect();
+    let mut out = value[..fit(value, maximum.saturating_sub(3))].to_owned();
     out.push_str("...");
     out
 }
@@ -360,13 +451,16 @@ pub fn links(text: &str) -> Vec<Link> {
     found
 }
 
-/// Wrap one already-plain line to `width` columns, breaking at spaces where possible.
+/// Wrap one already-plain line to `width` terminal columns, breaking at spaces where
+/// possible. A word wider than a row is split between characters, never inside one, and a
+/// zero-width character stays on the row of the character before it.
 pub fn wrap(line: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
     let mut rows = Vec::new();
     let mut current = String::new();
     let mut count = 0;
     for word in line.split(' ') {
-        let length = word.chars().count();
+        let length = columns(word);
         if count > 0 && count + 1 + length > width {
             rows.push(std::mem::take(&mut current));
             count = 0;
@@ -376,18 +470,23 @@ pub fn wrap(line: &str, width: usize) -> Vec<String> {
             count += 1;
         }
         let mut rest = word;
-        while rest.chars().count() > width {
-            let cut = rest
-                .char_indices()
-                .nth(width - count)
-                .map_or(rest.len(), |(index, _)| index);
+        while count + columns(rest) > width {
+            let mut cut = fit(rest, width - count);
+            if cut == 0 && count == 0 {
+                // Nothing fits on an empty row only when a wide character is wider than
+                // the row; it goes on a row of its own rather than looping forever.
+                cut = rest.chars().next().map_or(rest.len(), char::len_utf8);
+                if cut == rest.len() {
+                    break;
+                }
+            }
             current.push_str(&rest[..cut]);
             rows.push(std::mem::take(&mut current));
             count = 0;
             rest = &rest[cut..];
         }
+        count += columns(rest);
         current.push_str(rest);
-        count += rest.chars().count();
     }
     rows.push(current);
     rows
@@ -505,5 +604,66 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("", 4), [""]);
         assert_eq!(wrap("ab cdefgh", 4), ["ab", "cdef", "gh"]);
+        assert_eq!(wrap("abc", 1), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn wide_and_zero_width_characters_are_counted_in_columns() {
+        let wide = "\u{ff21}".repeat(5);
+        assert_eq!(columns(&wide), 10);
+        assert_eq!(columns("e\u{301}"), 1);
+        assert_eq!(columns("\u{2764}\u{fe0f}"), 2);
+        assert_eq!(columns("\u{1f525}\u{fe0f}"), 2);
+        assert_eq!(
+            wrap(&wide, 4),
+            ["\u{ff21}\u{ff21}", "\u{ff21}\u{ff21}", "\u{ff21}"]
+        );
+        // An odd width leaves a column empty rather than splitting a wide character.
+        assert_eq!(wrap(&wide, 5)[0], "\u{ff21}\u{ff21}");
+        // A wide character wider than the row still moves on.
+        assert_eq!(wrap("\u{4e2d}\u{4e2d}", 1), ["\u{4e2d}", "\u{4e2d}"]);
+        // Combining marks stay with their letter.
+        assert_eq!(
+            wrap("e\u{301}e\u{301}e\u{301}", 2),
+            ["e\u{301}e\u{301}", "e\u{301}"]
+        );
+        for row in wrap(&format!("ab {wide} {wide}{wide}"), 7) {
+            assert!(columns(&row) <= 7, "{row}");
+        }
+        assert_eq!(shorten(&wide, 10), wide);
+        assert_eq!(shorten(&wide, 9), "\u{ff21}\u{ff21}\u{ff21}...");
+        assert!(columns(&shorten(&wide, 8)) <= 8);
+    }
+
+    #[test]
+    fn default_ignorables_are_shown_in_names_and_presentation_selectors_kept_after_emoji() {
+        for code in [
+            0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x3164, 0xFE00, 0xFE0E,
+            0xFE0F, 0xFFA0, 0xE0100, 0xE01EF,
+        ] {
+            let hidden = char::from_u32(code).unwrap();
+            let name = format!("nova{hidden}");
+            assert_ne!(plain(&name, false), name, "{code:#x} is shown in a name");
+            assert!(!clean_line(&name, 64), "{code:#x} makes a name unclean");
+            // In post text, outside an emoji, it is shown and counted too.
+            let cleaned = sanitize(&format!("a{hidden}b"));
+            assert!(cleaned.text.contains('\\'), "{code:#x} in post text");
+            assert_eq!(cleaned.other_shown, 1);
+        }
+        // Emoji and text presentation after an emoji, a marked sign and a keycap stay.
+        for kept in [
+            "\u{2764}\u{fe0f}",
+            "\u{1f600}\u{fe0e}",
+            "\u{a9}\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "#\u{fe0f}\u{20e3}",
+        ] {
+            let cleaned = sanitize(kept);
+            assert_eq!(cleaned.text, kept);
+            assert!(!cleaned.changed());
+        }
+        // A selector after a plain letter, or a keycap base without the keycap, is shown.
+        assert_eq!(sanitize("a\u{fe0f}").text, "a\\ufe0f");
+        assert_eq!(sanitize("1\u{fe0f}").text, "1\\ufe0f");
     }
 }

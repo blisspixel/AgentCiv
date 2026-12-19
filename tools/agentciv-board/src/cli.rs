@@ -13,7 +13,7 @@ use crate::session::{
 };
 use crate::state::default_directory;
 use crate::town_square::{POSTING_CLOSED, TownSquare, square_client};
-use crate::{BOARD_FORMAT, BoardError, Result, WITHHELD, refuse};
+use crate::{BOARD_FORMAT, BoardError, Result, refuse};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
@@ -132,8 +132,11 @@ fn parse(arguments: &[String]) -> Result<Args> {
     if args.config.is_some() && args.board.is_some() {
         return Err(usage("Use --config or --board, not both"));
     }
-    if args.positional.len() > most || args.positional.len() < least {
+    if args.positional.len() > most {
         return Err(usage("There are more arguments than this command takes"));
+    }
+    if args.positional.len() < least {
+        return Err(usage("This command needs more arguments than were given"));
     }
     if args.command == "post" {
         let drafting = args.text_given
@@ -370,8 +373,14 @@ pub fn run_with(
         }
         _ => {}
     }
-    let json_wanted = arguments.iter().any(|argument| argument == "--json");
-    let (result, token) = match parse(arguments) {
+    // The parsed flag, so `--text --json` posts the text "--json" and prints text. Only
+    // when the arguments do not parse is a bare `--json` anywhere taken as the wish.
+    let parsed = parse(arguments);
+    let json_wanted = match &parsed {
+        Ok(args) => args.json,
+        Err(_) => arguments.iter().any(|argument| argument == "--json"),
+    };
+    let (result, token) = match parsed {
         Ok(args) => execute(&args, wire, clock),
         Err(error) => (
             json!({
@@ -392,7 +401,7 @@ pub fn run_with(
         text.push_str(&usage_text());
     }
     if let Some(token) = token.filter(|token| !token.is_empty()) {
-        text = text.replace(&token, WITHHELD);
+        text = crate::withhold(&text, &token);
     }
     let failed = result["outcome"] == "failed";
     let target: &mut dyn Write = if failed && !json_wanted { err } else { out };
@@ -408,6 +417,34 @@ mod tests {
 
     fn arguments(args: &[&str]) -> Vec<String> {
         args.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_token_is_withheld_as_written_and_as_json_escapes_it() {
+        let token = "a\"b\\c";
+        let json = serde_json::to_string(&json!({"m": format!("x {token} y")})).unwrap();
+        assert!(!json.contains(token));
+        let withheld = crate::withhold(&json, token);
+        assert!(!withheld.contains("a\\\"b"), "{withheld}");
+        assert!(withheld.contains(crate::WITHHELD));
+        assert_eq!(
+            crate::withhold(&format!("raw {token}"), token),
+            format!("raw {}", crate::WITHHELD)
+        );
+        assert_eq!(crate::withhold("plain", "tok"), "plain");
+    }
+
+    #[test]
+    fn too_few_and_too_many_arguments_are_told_apart() {
+        let few = parse(&arguments(&["read", "--config", "c"])).err().unwrap();
+        assert!(few.message.contains("exactly one EVENT_ID"));
+        let many = parse(&arguments(&["rooms", "extra", "--config", "c"]))
+            .err()
+            .unwrap();
+        assert!(
+            many.message
+                .contains("more arguments than this command takes")
+        );
     }
 
     #[test]

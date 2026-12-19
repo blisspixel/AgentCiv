@@ -209,6 +209,45 @@ fn owner_only(path: &Path, directory: bool) {
 #[cfg(not(unix))]
 fn owner_only(_path: &Path, _directory: bool) {}
 
+/// Replace `path` with `bytes` in one atomic rename. The bytes go first to a new file
+/// beside it with a random name, created with `create_new` (so an existing file or link
+/// at that name, a symbolic link included, is refused rather than followed or truncated),
+/// owner-only (mode 600) on Unix, and flushed to disk before the rename. On Windows the
+/// new file takes the directory's access list. If anything fails, the new file is removed
+/// and `path` is untouched.
+pub fn replace_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let suffix = agentciv_archive::request_signing::fresh_nonce()
+        .map_err(|_| std::io::Error::other("no operating system randomness"))?;
+    replace_using(path, bytes, &suffix)
+}
+
+fn replace_using(path: &Path, bytes: &[u8], suffix: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let temporary = path.with_file_name(format!("{}.{suffix}.tmp", name.to_string_lossy()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            owner_only(&temporary, false);
+            std::fs::rename(&temporary, path)
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 impl State {
     fn fresh(path: PathBuf, client: &ClientFile) -> Self {
         Self {
@@ -321,20 +360,7 @@ impl State {
             std::fs::create_dir_all(parent).map_err(|_| failed())?;
             owner_only(parent, true);
         }
-        let temporary = self.path.with_extension("json.tmp");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temporary).map_err(|_| failed())?;
-        file.write_all(&bytes).map_err(|_| failed())?;
-        file.sync_all().map_err(|_| failed())?;
-        drop(file);
-        owner_only(&temporary, false);
-        std::fs::rename(&temporary, &self.path).map_err(|_| failed())
+        replace_private(&self.path, &bytes).map_err(|_| failed())
     }
 }
 
@@ -350,6 +376,59 @@ mod tests {
             token: "secret-token-value".to_owned(),
             members: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_replace_never_follows_or_truncates_what_is_already_at_its_temporary_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.json");
+        std::fs::write(&path, b"old").unwrap();
+        // Something already sits at the temporary name: it is refused, not truncated,
+        // and the file being replaced keeps its bytes.
+        let taken = directory.path().join("state.json.fixed.tmp");
+        std::fs::write(&taken, b"someone else's").unwrap();
+        assert!(replace_using(&path, b"new", "fixed").is_err());
+        assert_eq!(std::fs::read(&taken).unwrap(), b"someone else's");
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        // The old fixed temporary name is no longer used, so a file there is left alone.
+        let stale = directory.path().join("state.json.tmp");
+        std::fs::write(&stale, b"stale").unwrap();
+        replace_private(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::read(&stale).unwrap(), b"stale");
+        // No temporary file is left behind.
+        let left: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left.len(), 3, "{left:?}");
+        // A failed rename removes its temporary file: the target is a directory.
+        let blocked = directory.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("inside"), b"x").unwrap();
+        assert!(replace_using(&blocked, b"new", "gone").is_err());
+        assert!(!directory.path().join("blocked.gone.tmp").exists());
+        assert!(replace_private(Path::new(""), b"x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_temporary_name_is_not_followed() {
+        let directory = tempfile::tempdir().unwrap();
+        let victim = directory.path().join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let path = directory.path().join("state.json");
+        std::os::unix::fs::symlink(&victim, directory.path().join("state.json.link.tmp")).unwrap();
+        assert!(replace_using(&path, b"new", "link").is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        // A dangling link is refused too.
+        std::os::unix::fs::symlink(
+            directory.path().join("nowhere"),
+            directory.path().join("state.json.dangling.tmp"),
+        )
+        .unwrap();
+        assert!(replace_using(&path, b"new", "dangling").is_err());
+        assert!(!directory.path().join("nowhere").exists());
     }
 
     #[test]

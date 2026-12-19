@@ -84,14 +84,7 @@ impl BoardProfile {
 /// A loopback origin with no path, for pointing a Town Square board at a local test host.
 fn loopback_origin(value: &str) -> Option<String> {
     let url = checked_url(value)?;
-    let host = url
-        .host_str()?
-        .trim_start_matches('[')
-        .trim_end_matches(']');
-    let loopback = host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback());
+    let loopback = crate::client::loopback(url.host_str()?);
     (loopback && url.path() == "/" && url.query().is_none())
         .then(|| url.origin().ascii_serialization())
 }

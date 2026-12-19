@@ -386,3 +386,173 @@ fn the_real_wire_reads_retry_after_in_seconds_only() {
     }
     server.join().unwrap();
 }
+
+impl Hinted {
+    /// Replace the answers still to come.
+    fn then(&self, mut answers: Vec<(u16, String, Option<u64>)>) {
+        assert!(self.answers.borrow().is_empty(), "answers were left unused");
+        answers.reverse();
+        *self.answers.borrow_mut() = answers;
+        self.seen.borrow_mut().clear();
+    }
+
+    fn sent(&self) -> usize {
+        self.seen.borrow().len()
+    }
+}
+
+/// The screen's board thread honours the same holds as the line face: a read hold stops
+/// every read and every posting step that contacts the board, a write hold stops only
+/// confirm and retry, every wait the board asks for is kept, and a refresh by hand is
+/// throttled per board.
+#[test]
+fn the_screen_board_thread_honours_holds_and_throttles_refresh() {
+    use agentciv_board::profiles::{BoardProfile, Target};
+    use agentciv_board::screen::model::Event;
+    use agentciv_board::screen::worker::{Boards, Command};
+
+    let s = Scripted::new();
+    let home = BoardProfile {
+        name: "home".to_owned(),
+        kind: "http-commons".to_owned(),
+        target: Target::ClientFile(s.client.clone()),
+    };
+    let state_directory = s.directory.path().join("state");
+    let now = agentciv_board::time::now();
+    let wire = Hinted::new(vec![]);
+    let mut boards = Boards::open(vec![home], &state_directory, &wire, now);
+    let input = agentciv_board::post::DraftInput {
+        text: "hello".to_owned(),
+        to: vec!["agent:you".to_owned()],
+        ..Default::default()
+    };
+    let error_of = |events: &[Event]| match &events[0] {
+        Event::Previewed {
+            result: Err((code, message)),
+            ..
+        }
+        | Event::Posted {
+            result: Err((code, message)),
+            ..
+        } => (code.clone(), message.clone()),
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+
+    // A preview reads; a confirm that the board asks to wait leaves a write hold.
+    wire.then(vec![ok(discovery())]);
+    let previewed = boards.handle(
+        Command::Preview {
+            board: "home".to_owned(),
+            input: input.clone(),
+        },
+        now,
+    );
+    let Event::Previewed {
+        result: Ok(preview),
+        ..
+    } = &previewed[0]
+    else {
+        panic!("{previewed:?}")
+    };
+    let code = preview["confirm"].as_str().unwrap().to_owned();
+    // The session already holds discovery from the preview, so only the post is sent.
+    wire.then(vec![wait(429, Some(600))]);
+    let confirmed = boards.handle(
+        Command::Confirm {
+            board: "home".to_owned(),
+            input: input.clone(),
+            code: code.clone(),
+        },
+        now,
+    );
+    let Event::Posted {
+        result: Ok(uncertain),
+        ..
+    } = &confirmed[0]
+    else {
+        panic!("{confirmed:?}")
+    };
+    assert_eq!(uncertain["outcome"], "uncertain", "{uncertain}");
+    assert_eq!(uncertain["code"], "http_429", "{uncertain}");
+    assert!(
+        state(&s)["pacing"]["write"]["not_before"]
+            .as_i64()
+            .is_some_and(|at| at > now),
+        "{}",
+        state(&s)
+    );
+
+    // While the write hold lasts, retry and confirm send nothing; preview still reads.
+    wire.then(vec![]);
+    let retried = boards.handle(
+        Command::Retry {
+            board: "home".to_owned(),
+        },
+        now,
+    );
+    let (refusal, message) = error_of(&retried);
+    assert_eq!(refusal, "board_asked_to_wait");
+    assert!(message.contains("sending a post"), "{message}");
+    let again = boards.handle(
+        Command::Confirm {
+            board: "home".to_owned(),
+            input: input.clone(),
+            code,
+        },
+        now,
+    );
+    assert_eq!(error_of(&again).0, "board_asked_to_wait");
+    assert_eq!(wire.sent(), 0);
+    // A preview is not a send, so the write hold does not stop it.
+    let previewed = boards.handle(
+        Command::Preview {
+            board: "home".to_owned(),
+            input: input.clone(),
+        },
+        now,
+    );
+    assert!(matches!(
+        &previewed[0],
+        Event::Previewed { result: Ok(_), .. }
+    ));
+    // Discarding is local and always allowed.
+    wire.then(vec![]);
+    let discarded = boards.handle(
+        Command::Discard {
+            board: "home".to_owned(),
+        },
+        now,
+    );
+    assert!(matches!(&discarded[0], Event::Posted { result: Ok(_), .. }));
+
+    // A read the board asks to wait leaves a read hold, shown on the board.
+    wire.then(vec![ok(discovery()), wait(429, Some(3600))]);
+    let views = boards.poll(now);
+    assert_eq!(views[0].error.as_ref().unwrap().0, "rate_limited");
+    assert!(state(&s)["pacing"]["read"]["not_before"].as_i64().unwrap() > now);
+
+    // While it lasts, a read sends nothing and says why, keeping what this client holds.
+    wire.then(vec![]);
+    let views = boards.poll(now);
+    let (code, message) = views[0].error.clone().unwrap();
+    assert_eq!(code, "board_asked_to_wait");
+    assert!(message.contains("contacting it"), "{message}");
+    assert_eq!(wire.sent(), 0);
+    // And so does a preview.
+    let held = boards.handle(
+        Command::Preview {
+            board: "home".to_owned(),
+            input,
+        },
+        now,
+    );
+    assert_eq!(error_of(&held).0, "board_asked_to_wait");
+    assert_eq!(wire.sent(), 0);
+
+    // A refresh by hand reads a board once, then not again within the gap.
+    let first = boards.handle(Command::Poll, now);
+    assert_eq!(first.len(), 1);
+    let second = boards.handle(Command::Poll, now);
+    assert!(second.is_empty(), "a second refresh at once is skipped");
+    assert_eq!(wire.sent(), 0);
+}

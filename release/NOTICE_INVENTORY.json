@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "aa5a5f8ece8f503a1aad4c474cb67928fbf470c570a97636f344b0ecdc639b70",
+  "source_lock_sha256": "502c89a78dc52c21c2e4cc3ba255b5070f2cf64b65af69b50bdbb8523fb57842",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
   "scope": "All 490 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -28838,5 +28838,23 @@
     "current_notices_bytes": 22699399,
     "append_method": "Four sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged.",
     "release_blockers_cleared": 2
+  },
+  "automated_refresh_2026_12_19_5": {
+    "refreshed": "2026-12-19",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "aa5a5f8ece8f503a1aad4c474cb67928fbf470c570a97636f344b0ecdc639b70",
+    "current_lock_sha256": "502c89a78dc52c21c2e4cc3ba255b5070f2cf64b65af69b50bdbb8523fb57842",
+    "previous_notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
+    "previous_notices_bytes": 22699399,
+    "current_notices_bytes": 22699399,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
   }
 }

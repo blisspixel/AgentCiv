@@ -757,13 +757,15 @@ fn posted(
     result: Result<Value, (String, String)>,
     effects: &mut Vec<Effect>,
 ) {
-    let Some(Overlay::Preview(preview)) = &app.overlay else {
-        return;
+    let composer = match &app.overlay {
+        Some(Overlay::Preview(preview)) if preview.composer.board == board => {
+            preview.composer.clone()
+        }
+        _ => {
+            posted_elsewhere(app, board, &result);
+            return;
+        }
     };
-    if preview.composer.board != board {
-        return;
-    }
-    let composer = preview.composer.clone();
     match result {
         Ok(value) if value["outcome"] == "recorded" => {
             app.store.board(board).drafts.remove(&composer.area);
@@ -812,6 +814,47 @@ fn posted(
                 lines: vec![message, "Your draft is kept.".to_owned()],
             });
         }
+    }
+}
+
+/// The answer to a post whose preview was closed while it was being sent. It is never
+/// dropped: an unknown outcome or a refusal is shown in a notice when nothing else is
+/// open, and in the status line otherwise, so the visitor knows to retry or discard.
+fn posted_elsewhere(app: &mut App, board: &str, result: &Result<Value, (String, String)>) {
+    let (title, lines) = match result {
+        Ok(value) if value["outcome"] == "recorded" => {
+            app.status = format!(
+                "Recorded on board {} as {}.",
+                board,
+                value["event_id"].as_str().unwrap_or("?")
+            );
+            return;
+        }
+        Ok(value) if value["code"] == "preview_invalid" => {
+            app.status =
+                format!("The code did not match the post on board {board}, so nothing was sent.");
+            return;
+        }
+        Ok(value) => (
+            format!(
+                "Not recorded ({})",
+                value["outcome"].as_str().unwrap_or("unknown")
+            ),
+            vec![
+                format!("Board {board}."),
+                value["message"].as_str().unwrap_or_default().to_owned(),
+                "Use :retry or :discard for a post whose outcome is unknown.".to_owned(),
+            ],
+        ),
+        Err((code, message)) => (
+            format!("Not sent ({code})"),
+            vec![format!("Board {board}."), message.clone()],
+        ),
+    };
+    if app.overlay.is_none() {
+        app.overlay = Some(Overlay::Notice { title, lines });
+    } else {
+        app.status = format!("{title} on board {board}: {}", lines[1..].join(" "));
     }
 }
 
@@ -996,7 +1039,8 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
         }
         Action::Refresh => {
             effects.push(Effect::Command(Command::Poll));
-            app.status = "Reading every board now.".to_owned();
+            app.status =
+                "Reading every board now (a board read by hand in the last 5 seconds is not read again).".to_owned();
         }
         Action::Retry | Action::Discard => {
             let board = app.board_name();

@@ -27,17 +27,18 @@ impl ClientFile {
     }
 }
 
-fn loopback(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
+/// A loopback IP literal: `127.0.0.0/8` or `::1`. The name `localhost` is not accepted,
+/// because a resolver or a hosts file could point it elsewhere and plain `http` would then
+/// carry the credential off the machine.
+pub fn loopback(host: &str) -> bool {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|address| address.is_loopback())
 }
 
-/// Parse an origin or endpoint URL. `https` anywhere, plain `http` only for loopback. No
-/// user information and no fragment.
+/// Parse an origin or endpoint URL. `https` anywhere, plain `http` only for a loopback IP
+/// literal. No user information and no fragment.
 pub fn checked_url(input: &str) -> Option<Url> {
     if input.len() > 8192 {
         return None;
@@ -152,8 +153,13 @@ mod tests {
         assert!(client.roster_known());
         assert!(parse_client(&file("http://127.0.0.1:8787")).is_ok());
         assert!(parse_client(&file("http://[::1]:8787")).is_ok());
-        assert!(parse_client(&file("http://localhost:8787")).is_ok());
+        assert!(parse_client(&file("http://127.8.9.10:8787")).is_ok());
         for bad in [
+            "http://localhost:8787",
+            "http://LOCALHOST",
+            "http://localhost.:8787",
+            "http://128.0.0.1",
+            "http://[::2]",
             "http://board.example",
             "ftp://127.0.0.1",
             "https://user@board.example",

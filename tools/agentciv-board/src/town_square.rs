@@ -31,6 +31,7 @@ use crate::time::{MAX_UNIX, rfc3339};
 use crate::{BoardError, MESSAGE_KIND, Result, refuse};
 use agentciv_archive::parse_unique;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const CONTRACT: &str = "ephemeral-bbs/0.1-draft";
 /// The public square's origin, compiled in. A board profile may point a Town Square board
@@ -577,10 +578,11 @@ impl Backend for TownSquare<'_> {
         }))
     }
 
-    /// Every post is on the square. A reply is filed under the post it replies to; a post
-    /// that replies to nothing starts its own thread.
-    fn classify(&self, post: &Post) -> Listing {
-        let root = post.re.as_deref().unwrap_or(&post.event_id);
+    /// Every post is on the square. A reply is filed under the post that started its
+    /// thread (see [`thread_root`]); a post that replies to nothing starts its own thread.
+    fn classify(&self, post: &Post, held: &BTreeMap<String, Post>) -> Listing {
+        let root = thread_root(post, held);
+        let root = root.as_str();
         Listing {
             kind: "square",
             key: format!("square:{root}"),
@@ -613,10 +615,100 @@ impl Backend for TownSquare<'_> {
     }
 }
 
+/// How many parents [`thread_root`] follows at most.
+pub const MAX_THREAD_DEPTH: usize = 256;
+
+/// The post that started the thread `post` is in: its parent's parent and so on, through
+/// the posts this client holds. A parent this client does not hold (expired, removed or
+/// never seen) is the root as far as anyone here can tell. The walk stops after
+/// [`MAX_THREAD_DEPTH`] parents, and a chain that loops back on itself is filed under the
+/// smallest id in the loop, so every post in it lands in the same thread.
+pub fn thread_root(post: &Post, held: &BTreeMap<String, Post>) -> String {
+    let mut visited = BTreeSet::new();
+    let mut current = post;
+    visited.insert(current.event_id.as_str());
+    for _ in 0..MAX_THREAD_DEPTH {
+        let Some(parent) = current.re.as_deref() else {
+            return current.event_id.clone();
+        };
+        if visited.contains(parent) {
+            // A loop: the board sent parents that point back into the chain.
+            return visited
+                .iter()
+                .next()
+                .map_or_else(|| parent.to_owned(), |id| (*id).to_owned());
+        }
+        match held.get(parent) {
+            Some(found) => {
+                visited.insert(parent);
+                current = found;
+            }
+            None => return parent.to_owned(),
+        }
+    }
+    current.event_id.clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn reply(id: &str, re: Option<&str>) -> Post {
+        Post {
+            event_id: id.to_owned(),
+            re: re.map(str::to_owned),
+            ..Post::default()
+        }
+    }
+
+    #[test]
+    fn replies_are_filed_under_the_post_that_started_the_thread() {
+        let a = reply("a", None);
+        let b = reply("b", Some("a"));
+        let c = reply("c", Some("b"));
+        let held: BTreeMap<String, Post> = [a.clone(), b.clone(), c.clone()]
+            .into_iter()
+            .map(|post| (post.event_id.clone(), post))
+            .collect();
+        let wire = crate::http::HttpWire::default();
+        let square = TownSquare::new("https://square.example", &wire, 0);
+        for post in [&a, &b, &c] {
+            let listing = square.classify(post, &held);
+            assert_eq!(listing.key, "square:a", "{}", post.event_id);
+            assert_eq!(listing.label, "thread a");
+        }
+        // A parent this client does not hold is the root as far as it can tell.
+        assert_eq!(thread_root(&reply("d", Some("gone")), &held), "gone");
+        // A loop is filed under its smallest id, whichever post it is reached from.
+        let looped: BTreeMap<String, Post> = [
+            reply("x", Some("z")),
+            reply("y", Some("x")),
+            reply("z", Some("y")),
+        ]
+        .into_iter()
+        .map(|post| (post.event_id.clone(), post))
+        .collect();
+        for post in looped.values() {
+            assert_eq!(thread_root(post, &looped), "x");
+        }
+        assert_eq!(
+            thread_root(&reply("self", Some("self")), &BTreeMap::new()),
+            "self"
+        );
+        // A chain longer than the bound stops walking.
+        let chain: BTreeMap<String, Post> = (0..=MAX_THREAD_DEPTH + 10)
+            .map(|index| {
+                let parent = index.checked_sub(1).map(|p| format!("p{p:04}"));
+                let post = reply(&format!("p{index:04}"), parent.as_deref());
+                (post.event_id.clone(), post)
+            })
+            .collect();
+        let last = chain.values().last().unwrap();
+        let root = thread_root(last, &chain);
+        assert_ne!(root, "p0000");
+        assert_eq!(root, format!("p{:04}", 10));
+    }
 
     const EPOCH: &str = "0123456789abcdef0123456789abcdef";
 

@@ -446,7 +446,7 @@ impl Backend for HttpCommons<'_> {
         }))
     }
 
-    fn classify(&self, post: &Post) -> Listing {
+    fn classify(&self, post: &Post, _held: &std::collections::BTreeMap<String, Post>) -> Listing {
         conversation(post, &self.client)
     }
 

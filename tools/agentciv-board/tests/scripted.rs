@@ -757,3 +757,58 @@ fn the_real_wire_follows_no_redirect_bounds_the_answer_and_sends_only_its_own_he
         "{request}"
     );
 }
+
+#[test]
+fn a_json_flag_given_as_a_value_is_the_value_not_the_output_format() {
+    let s = Scripted::new();
+    // `--json` here is the text of the post, so the preview is printed as text.
+    let (code, out) = s.text(
+        vec![world()],
+        &["post", "--text", "--json", "--to", "agent:you"],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
+    assert!(out.contains("  | --json"), "{out}");
+    assert!(out.contains("confirm code:"), "{out}");
+}
+
+#[test]
+fn read_takes_an_event_id_as_displayed_when_it_names_one_post() {
+    let s = Scripted::new();
+    let mut hidden = event(1, "agent:you", "hidden id");
+    hidden["id"] = json!("event:\u{202e}1");
+    // Two ids that display the same, neither exactly as displayed: one hidden character
+    // then a typed escape, and the other way round.
+    let mut twin_a = event(2, "agent:you", "twin a");
+    twin_a["id"] = json!("event:\u{200b}\\u200b");
+    let mut twin_b = event(3, "agent:you", "twin b");
+    twin_b["id"] = json!("event:\\u200b\u{200b}");
+    let (code, read, _) = s.run(
+        vec![
+            world(),
+            Ok((200, page(json!([hidden, twin_a, twin_b]), "c1", false))),
+        ],
+        &["read", "event:\\u202e1", "--peek"],
+    );
+    assert_eq!(code, 0, "{read}");
+    assert_eq!(read["posts"][0]["text"], "hidden id");
+    // The exact id still works, and a displayed id that names two posts is refused.
+    let (code, exact, _) = s.run(
+        vec![world(), Ok((200, page(json!([]), "c1", false)))],
+        &["read", "event:\\u200b\u{200b}", "--peek"],
+    );
+    assert_eq!(
+        (code, exact["posts"][0]["text"].as_str()),
+        (0, Some("twin b"))
+    );
+    let (_, ambiguous, _) = s.run(
+        vec![world(), Ok((200, page(json!([]), "c1", false)))],
+        &["read", "event:\\u200b\\u200b", "--peek"],
+    );
+    assert_eq!(ambiguous["code"], "not_in_view");
+    let (_, missing, _) = s.run(
+        vec![world(), Ok((200, page(json!([]), "c1", false)))],
+        &["read", "event:\\u202e9", "--peek"],
+    );
+    assert_eq!(missing["code"], "not_in_view");
+}

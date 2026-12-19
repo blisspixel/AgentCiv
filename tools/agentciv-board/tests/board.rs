@@ -403,6 +403,20 @@ fn hostile_text_is_rendered_inert_and_no_token_is_printed() {
         room.json("a", &["post", "--all", "--text", &leaking])["code"],
         "credential_in_text"
     );
+    // Every other field of a draft is refused the same way, and the output never echoes it.
+    let secret = token("a");
+    let recipient = format!("agent:{secret}");
+    for arguments in [
+        vec!["--text", "x", "--to", recipient.as_str()],
+        vec!["--text", "x", "--all", "--re", secret.as_str()],
+        vec!["--text", "x", "--all", "--room", secret.as_str()],
+    ] {
+        let mut all = vec!["post"];
+        all.extend(arguments);
+        let refused = room.json("a", &all);
+        assert_eq!(refused["code"], "credential_in_text", "{all:?}");
+        assert!(!refused.to_string().contains(&secret));
+    }
     for (arguments, code) in [
         (vec!["--text", "x"], "no_recipients"),
         (

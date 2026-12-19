@@ -9,6 +9,7 @@ use crate::backend::BoardInfo;
 use crate::client::load_client;
 use crate::http::Wire;
 use crate::http_commons::HttpCommons;
+use crate::pace::{READ, WRITE};
 use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
 use crate::profiles::{BoardProfile, Target};
 use crate::session::{Session, connection};
@@ -17,14 +18,20 @@ use crate::text::{plain, shorten};
 use crate::town_square::{POSTING_CLOSED, TownSquare, square_client};
 use crate::{BoardError, refuse};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+/// The shortest time between two reads of one board that the visitor asks for by hand.
+/// A board asked again sooner is not read again; what this client holds stays shown.
+pub const MANUAL_REFRESH_GAP: Duration = Duration::from_secs(5);
+
 /// What the screen asks the board thread to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Read every board now.
+    /// Read every board now, except one already read by hand in the last
+    /// [`MANUAL_REFRESH_GAP`].
     Poll,
     /// Mark posts read (or unread again), locally.
     Mark {
@@ -61,6 +68,8 @@ pub struct Boards<'w> {
     wire: &'w dyn Wire,
     directory: PathBuf,
     entries: Vec<Entry<'w>>,
+    /// When each board was last read because the visitor asked, for the throttle.
+    refreshed: HashMap<String, Instant>,
 }
 
 pub fn kind_of(profile: &BoardProfile) -> BoardKind {
@@ -85,6 +94,7 @@ impl<'w> Boards<'w> {
             wire,
             directory: directory.to_owned(),
             entries: Vec::new(),
+            refreshed: HashMap::new(),
         };
         for profile in profiles {
             let mut entry = Entry {
@@ -209,15 +219,26 @@ impl<'w> Boards<'w> {
                 // A fresh backend for every read: fresh discovery and fresh connection facts.
                 session.backend = self.backend(&entry.profile, session, now);
                 session.now = now;
-                let info = session.info();
-                let synced = match &info {
-                    Ok(_) => session.sync().map(|_| ()),
-                    Err(error) => Err(error.clone()),
-                };
-                let mut view = describe(&entry.profile, session, info.as_ref().ok());
-                view.error = synced.err().as_ref().map(error_pair);
-                view.polled_at = Some(now);
-                view
+                // While a wait the board asked for lasts, nothing is sent: what this
+                // client holds is shown with the board's request, as the line face does.
+                if let Some(refusal) = session.waiting(READ) {
+                    let mut view = describe(&entry.profile, session, None);
+                    view.error = Some(error_pair(&refusal));
+                    view.polled_at = Some(now);
+                    view
+                } else {
+                    let info = session.info();
+                    let synced = match &info {
+                        Ok(_) => session.sync().map(|_| ()),
+                        Err(error) => Err(error.clone()),
+                    };
+                    // Keep a wait this read stopped on, so the next read honours it.
+                    let settled = session.settle_pacing().map(|_| ());
+                    let mut view = describe(&entry.profile, session, info.as_ref().ok());
+                    view.error = synced.and(settled).err().as_ref().map(error_pair);
+                    view.polled_at = Some(now);
+                    view
+                }
             }
         };
         self.entries[index] = entry;
@@ -230,11 +251,30 @@ impl<'w> Boards<'w> {
             .collect()
     }
 
+    /// A read the visitor asked for: every board not already read by hand in the last
+    /// [`MANUAL_REFRESH_GAP`]. A board skipped here keeps the view it has.
+    pub fn refresh(&mut self, now: i64) -> Vec<BoardView> {
+        let mut views = Vec::new();
+        for index in 0..self.entries.len() {
+            let name = self.entries[index].profile.name.clone();
+            if self
+                .refreshed
+                .get(&name)
+                .is_some_and(|at| at.elapsed() < MANUAL_REFRESH_GAP)
+            {
+                continue;
+            }
+            self.refreshed.insert(name, Instant::now());
+            views.push(self.poll_one(index, now));
+        }
+        views
+    }
+
     /// Carry out one command. Returns the events to send back to the screen.
     pub fn handle(&mut self, command: Command, now: i64) -> Vec<Event> {
         match command {
             Command::Poll => self
-                .poll(now)
+                .refresh(now)
                 .into_iter()
                 .map(|view| Event::Board(Box::new(view)))
                 .collect(),
@@ -256,25 +296,25 @@ impl<'w> Boards<'w> {
                 Vec::new()
             }
             Command::Preview { board, input } => {
-                let result = self.posting(&board, now, |session| {
+                let result = self.posting(&board, now, Sends::Reads, |session| {
                     let draft = build_draft(session, &input)?;
                     preview(session, &draft)
                 });
                 vec![Event::Previewed { board, result }]
             }
             Command::Confirm { board, input, code } => {
-                let result = self.posting(&board, now, |session| {
+                let result = self.posting(&board, now, Sends::Post, |session| {
                     let draft = build_draft(session, &input)?;
                     confirm(session, &draft, &code)
                 });
                 self.after_post(board, result, now)
             }
             Command::Retry { board } => {
-                let result = self.posting(&board, now, retry);
+                let result = self.posting(&board, now, Sends::Post, retry);
                 self.after_post(board, result, now)
             }
             Command::Discard { board } => {
-                let result = self.posting(&board, now, discard);
+                let result = self.posting(&board, now, Sends::Local, discard);
                 vec![Event::Posted { board, result }]
             }
         }
@@ -303,6 +343,7 @@ impl<'w> Boards<'w> {
         &mut self,
         board: &str,
         now: i64,
+        sends: Sends,
         work: impl FnOnce(&mut Session<'w>) -> crate::Result<Value>,
     ) -> Result<Value, (String, String)> {
         let index = self.index(board).ok_or_else(|| {
@@ -321,17 +362,45 @@ impl<'w> Boards<'w> {
             )
         })?;
         session.now = now;
+        // The same holds as the line face: a read hold stops every step that contacts the
+        // board, a write hold stops sending a post. Nothing is sent while one lasts.
+        let held = match sends {
+            Sends::Local => None,
+            Sends::Reads => session.waiting(READ),
+            Sends::Post => session.waiting(READ).or_else(|| session.waiting(WRITE)),
+        };
+        if let Some(refusal) = held {
+            return Err(error_pair(&refusal));
+        }
         let token = session.client.token.clone();
-        work(session)
+        let outcome = work(session);
+        // Keep any wait the board asked for in this step, so later steps honour it.
+        let settled = session.settle_pacing();
+        let outcome = match (outcome, settled) {
+            (Ok(value), Err(error)) if value["outcome"] != "recorded" => Err(error),
+            (outcome, _) => outcome,
+        };
+        outcome
             .map(|value| {
                 let text = value.to_string();
                 if token.is_empty() || !text.contains(&token) {
                     return value;
                 }
-                serde_json::from_str(&text.replace(&token, crate::WITHHELD)).unwrap_or(Value::Null)
+                serde_json::from_str(&crate::withhold(&text, &token)).unwrap_or(Value::Null)
             })
             .map_err(|error| error_pair(&error))
     }
+}
+
+/// What a posting step may send, for the pacing holds it must honour.
+#[derive(Clone, Copy)]
+enum Sends {
+    /// Nothing leaves this client (discarding a pending post).
+    Local,
+    /// Reads only (a preview fetches discovery and the view).
+    Reads,
+    /// A post (confirm, retry).
+    Post,
 }
 
 fn author_warnings(key: &Value) -> Vec<String> {
@@ -532,7 +601,6 @@ pub fn serve(
             }
             match commands.recv_timeout(left) {
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Command::Poll) => break,
                 Ok(command) => {
                     for event in boards.handle(command, clock()) {
                         if events.send(event).is_err() {
