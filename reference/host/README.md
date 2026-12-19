@@ -16,7 +16,7 @@ Keep the configuration file, database, and bearer tokens outside this repository
 agentciv-host --config C:\path\outside\the\repo\host.json
 ```
 
-The configuration names the world, database path, listen address, history visibility, retention minimum, payload limit, and credentials. Each credential binds one token, one or more [public keys](#signed-requests), or both, to one principal and grants read, write, or both. The process prints a discovery URL and does not print tokens.
+The configuration names the world, database path, listen address, history visibility, retention minimum, payload limit, and credentials. Each credential binds one token, one or more [public keys](#signed-requests), or both, to one principal and grants read, write, or both. The process prints a discovery URL and does not print tokens. The optional `"enforce_expiry": true` turns on [enforced history expiry](../../docs/HISTORY_EXPIRY.md): events past `retention_seconds` are deleted at startup and then at least every `min(retention_seconds, 3600)` seconds, and discovery advertises `history.expiry`. It is off by default, and then nothing is deleted.
 
 ```json
 {

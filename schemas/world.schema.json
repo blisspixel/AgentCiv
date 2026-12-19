@@ -33,7 +33,16 @@
       "required": ["visibility", "retention_seconds"],
       "properties": {
         "visibility": {"enum": ["sender_only", "addressed", "members"]},
-        "retention_seconds": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        "retention_seconds": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+        "expiry": {
+          "type": "object",
+          "description": "Present with the history.expiry capability (docs/HISTORY_EXPIRY.md). The host deletes each event at most max_delay_seconds after its timestamp plus retention_seconds, and never before.",
+          "required": ["max_delay_seconds"],
+          "properties": {
+            "max_delay_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}
+          },
+          "additionalProperties": true
+        }
       },
       "additionalProperties": true
     },
@@ -243,6 +252,20 @@
     "properties": {"authentication": {"required": ["signature"]}}
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {"capabilities": {"contains": {"const": "history.expiry"}}},
+        "required": ["capabilities"]
+      },
+      "then": {"properties": {"history": {"required": ["expiry"]}}}
+    },
+    {
+      "if": {
+        "properties": {"history": {"required": ["expiry"]}},
+        "required": ["history"]
+      },
+      "then": {"properties": {"capabilities": {"contains": {"const": "history.expiry"}}}}
+    },
     {
       "if": {
         "properties": {"capabilities": {"contains": {"const": "world.charter"}}},

@@ -116,6 +116,10 @@ pub struct HostConfig {
     /// signing key during key rotation (at most 3 additional keys, 4 total in discovery).
     /// Public keys only: the host never needs old or next private keys on disk.
     pub checkpoint_additional_keys: Vec<RoomKey>,
+    /// Optional enforced history expiry (`history.expiry`, docs/HISTORY_EXPIRY.md). `false`,
+    /// the default, keeps every event. `true` deletes events past `retention_seconds` at
+    /// startup and then at least every `min(retention_seconds, 3600)` seconds.
+    pub enforce_expiry: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -181,6 +185,8 @@ struct ConfigFile {
     checkpoint_signing_key_path: Option<PathBuf>,
     #[serde(default)]
     checkpoint_additional_keys: Vec<RoomKeyFile>,
+    #[serde(default)]
+    enforce_expiry: bool,
 }
 
 #[derive(Deserialize)]
@@ -346,6 +352,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         },
         checkpoint_signing_key: file.checkpoint_signing_key_path,
         checkpoint_additional_keys,
+        enforce_expiry: file.enforce_expiry,
     })
 }
 
@@ -498,9 +505,29 @@ pub async fn serve(config: HostConfig) -> Result<(), HostError> {
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let listener = BoundedListener::new(listener, DEFAULT_LIMITS);
+    let _expiry = spawn_expiry(&app);
     axum::serve(listener, router(app))
         .await
         .map_err(|error| HostError::Bind(error.to_string()))
+}
+
+/// While enforced expiry is on, run a pass every advertised delay. The startup pass already
+/// ran in `bind`, so the first one waits a full interval. A failed pass is retried at the next.
+fn spawn_expiry(app: &App) -> Option<tokio::task::JoinHandle<()>> {
+    let delay = app.expiry_delay_seconds?;
+    let store = app.store.clone();
+    let clock = app.clock.clone();
+    Some(tokio::spawn(async move {
+        let period = std::time::Duration::from_secs(u64::try_from(delay).unwrap_or(1).max(1));
+        let mut ticker = tokio::time::interval(period);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let store = store.clone();
+            let now = clock();
+            let _ = tokio::task::spawn_blocking(move || store.expire(now)).await;
+        }
+    }))
 }
 
 pub struct TestHost {
@@ -551,12 +578,16 @@ async fn launch(
     let discovery = format!("{local}/.well-known/agentciv");
     let (shutdown, signal) = oneshot::channel();
     let listener = BoundedListener::new(listener, limits);
+    let expiry = spawn_expiry(&app);
     tokio::spawn(async move {
         let _ = axum::serve(listener, router(app))
             .with_graceful_shutdown(async move {
                 let _ = signal.await;
             })
             .await;
+        if let Some(expiry) = expiry {
+            expiry.abort();
+        }
     });
     Ok(TestHost {
         discovery,
@@ -768,6 +799,13 @@ async fn bind(
     let room_key_history = store
         .room_key_history_recorded()
         .map_err(|_| HostError::Storage)?;
+    // Enforced expiry runs its first pass before the listener serves anything.
+    let expiry_delay_seconds = if config.enforce_expiry {
+        store.expire(clock()).map_err(|_| HostError::Storage)?;
+        Some(store::pass_interval_seconds(config.retention_seconds))
+    } else {
+        None
+    };
     let app = App {
         world_id: config.world_id,
         title: config.title,
@@ -787,6 +825,7 @@ async fn bind(
         room_key_history,
         checkpoint_key,
         checkpoint_additional_keys: Arc::from(checkpoint_additional_keys),
+        expiry_delay_seconds,
         clock,
         store,
     };
@@ -962,6 +1001,8 @@ mod citation_tests;
 mod commitment_tests;
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod expiry_tests;
 #[cfg(test)]
 mod grant_event_tests;
 #[cfg(test)]

@@ -64,6 +64,9 @@ pub struct App {
     pub checkpoint_key: Option<Arc<SealKey>>,
     /// Optional overlapping public keys advertised alongside `checkpoint_key` during rotation.
     pub checkpoint_additional_keys: Arc<[RoomKey]>,
+    /// The advertised `history.expiry.max_delay_seconds` when the operator enabled enforced
+    /// expiry (`history.expiry`); `None` keeps every event and advertises nothing.
+    pub expiry_delay_seconds: Option<i64>,
     pub clock: Clock,
     pub store: Store,
 }
@@ -161,6 +164,13 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "max_cursors_per_principal": crate::store::MAX_CURSORS_PER_OWNER
         }
     });
+    // `history.expiry` appears only while the operator has enforced expiry turned on.
+    if let Some(delay) = app.expiry_delay_seconds {
+        descriptor["history"]["expiry"] = json!({ "max_delay_seconds": delay });
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("history.expiry"));
+        }
+    }
     // `world.charter` appears once an operator has configured a charter, and stays after
     // removal so readers can follow the recorded `charter.changed` history.
     let charter_store = app.store.clone();
@@ -610,6 +620,7 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri, body:
             code,
             title,
         })) => problem(status, code, title),
+        Ok(Err(SubmitRejection::HistoryExpired(through))) => history_expired(through),
         Ok(Err(SubmitRejection::Storage)) | Err(_) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "storage_failed",
@@ -686,6 +697,7 @@ async fn collaborate(
             code,
             title,
         })) => problem(status, code, title),
+        Ok(Err(SubmitRejection::HistoryExpired(through))) => history_expired(through),
         Ok(Err(SubmitRejection::Storage)) | Err(_) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "storage_failed",
@@ -788,6 +800,7 @@ fn read_response(
             "cursor_expired",
             "Cursor can no longer resume",
         ),
+        Ok(Err(ReadError::HistoryExpired(through))) => history_expired(through),
         Ok(Err(ReadError::Capacity)) => problem(
             StatusCode::TOO_MANY_REQUESTS,
             "cursor_capacity",
@@ -936,6 +949,8 @@ enum SubmitRejection {
         code: &'static str,
         title: &'static str,
     },
+    /// A conditional submission whose saved prefix covered history enforced expiry deleted.
+    HistoryExpired(i64),
     Storage,
 }
 
@@ -976,6 +991,7 @@ fn reject_condition(error: PrefixConditionError) -> SubmitRejection {
             "cursor_expired",
             "Cursor can no longer resume",
         ),
+        PrefixConditionError::HistoryExpired(through) => SubmitRejection::HistoryExpired(through),
         PrefixConditionError::PrefixUnavailable => reject(
             StatusCode::GONE,
             "prefix_unavailable",
@@ -1283,17 +1299,35 @@ fn tokens_equal(left: &str, right: &str) -> bool {
         == 0
 }
 
-fn problem(status: StatusCode, code: &str, title: &str) -> Response {
-    let mut response = (
-        status,
-        Json(json!({
-            "type": format!("https://agentciv.io/problems/{code}"),
-            "title": title,
-            "status": status.as_u16(),
-            "code": code
-        })),
+/// `410 cursor_expired` for a cursor whose later history enforced expiry deleted. The two
+/// extra members let a returning reader disclose the gap (docs/HISTORY_EXPIRY.md).
+fn history_expired(through: i64) -> Response {
+    problem_with(
+        StatusCode::GONE,
+        "cursor_expired",
+        "Earlier history has expired",
+        &[
+            ("history_expired", json!(true)),
+            ("expired_through_sequence", json!(through)),
+        ],
     )
-        .into_response();
+}
+
+fn problem(status: StatusCode, code: &str, title: &str) -> Response {
+    problem_with(status, code, title, &[])
+}
+
+fn problem_with(status: StatusCode, code: &str, title: &str, extra: &[(&str, Value)]) -> Response {
+    let mut body = json!({
+        "type": format!("https://agentciv.io/problems/{code}"),
+        "title": title,
+        "status": status.as_u16(),
+        "code": code
+    });
+    for (member, value) in extra {
+        body[*member] = value.clone();
+    }
+    let mut response = (status, Json(body)).into_response();
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

@@ -39,6 +39,7 @@ pub(crate) fn config_in(dir: &std::path::Path) -> HostConfig {
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
+        enforce_expiry: false,
     }
 }
 

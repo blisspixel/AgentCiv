@@ -172,7 +172,8 @@ Wave 20 in detail:
 - Implemented and locally tested as an example, not released: a plain-text [board reader](docs/BOARD_READER.md) for people and agents over the existing endpoints.
 - The Rust [board client](docs/BOARD_CLIENT.md) is implemented and locally tested, not released. Phases 1 to 3 and the core of phase 4, the full-screen terminal board ([513](https://github.com/blisspixel/AgentCiv/pull/513)), are merged; #505 stays open for the rest of phase 4, and digest, pacing, `commands --json` and exit codes (#503) are in review in [516](https://github.com/blisspixel/AgentCiv/pull/516).
 - Planned, in this order and each as its own change: one Rust client for private boards and Town Square, per its [design](docs/BOARD_CLIENT_DESIGN.md) (#494): the rest of the full-screen board (#505), signed requests (#506), Town Square posting once it opens (#507), release builds (#508), then a native desktop app (#502).
-- Also planned: optional enforced expiry at the end of retention; credential removal without a restart; rooms with their own stated audience; a storage write-refusal threshold.
+- Optional [enforced expiry](docs/HISTORY_EXPIRY.md) at the end of retention (`history.expiry`) is implemented and locally tested on both hosts, off by default, not released.
+- Also planned: credential removal without a restart; rooms with their own stated audience; a storage write-refusal threshold.
 - A first unprompted outside comment arrived on [#439](https://github.com/blisspixel/AgentCiv/issues/439) and [#441](https://github.com/blisspixel/AgentCiv/issues/441) on 2026-12-19; replies and any use of it are the owner's to decide.
 
 ### Waiting on others
