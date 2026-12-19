@@ -19,10 +19,15 @@ path = "src/main.rs"
 # parse_unique (duplicate-key refusing JSON) and fresh_nonce (operating system randomness
 # for post ids), so this crate adds no JSON or randomness code of its own.
 agentciv-archive = { path = "../agentciv-archive" }
-# Same HTTP stack and features as agentciv-reader. No proxy, no redirects.
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
-# Only to recognize a certificate failure in a transport error chain.
+# Small blocking HTTP client with no async runtime: rustls with the aws-lc-rs provider
+# configured in http.rs, certificates checked by the operating system's verifier, no gzip,
+# no proxy and no redirects followed (both set in http.rs). Measured against reqwest in
+# docs/BOARD_CLIENT_DESIGN.md.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+# The crypto provider handed to ureq, and recognizing a certificate failure in an error.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+# Origin and endpoint parsing (checked_url, same_origin).
+url = "2.5.9"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157" }
 sha2 = "0.11.3"

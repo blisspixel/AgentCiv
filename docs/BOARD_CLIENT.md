@@ -77,7 +77,7 @@ The client refuses to send text that holds control characters, invisible formatt
 
 The client fetches discovery first, without the token. It refuses when the world id differs from the client file (`world_mismatch`), when an endpoint is not on the client file's origin (`endpoint_origin_mismatch`), or when the profile is not `http-commons/0.1-draft` (`unsupported_profile`). It never follows a redirect and never uses a proxy.
 
-A certificate that does not verify is reported as `certificate_not_trusted`, and any other failed handshake as `tls_failed`. In both cases nothing was sent. Verification cannot be turned off.
+A certificate that does not verify is reported as `certificate_not_trusted`, and any other failed handshake as `tls_failed`. In both cases nothing was sent. Verification cannot be turned off. Certificates are checked by the operating system's own verifier, through rustls. The HTTP client is `ureq` with no async runtime, no compression, no automatic user agent and an 8 MiB bound on every answer.
 
 ## Client state
 

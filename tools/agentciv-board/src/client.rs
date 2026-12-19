@@ -3,9 +3,9 @@
 use crate::text::clean_line;
 use crate::{BoardError, refuse};
 use agentciv_archive::parse_unique;
-use reqwest::Url;
 use std::io::Read;
 use std::path::Path;
+use url::Url;
 
 pub const MAX_CLIENT_BYTES: usize = 65_536;
 

@@ -1,10 +1,10 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "2555b0536acbe28325c3e0e4f6c37f14207a37cba9b9044519a5a4857897a012",
+  "source_lock_sha256": "e6d699f010afe49483050b84149c342db7b772a1723d42a2fa286f93c9876dcd",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "ad2622f255d2c817d554c0edf34d1f987b146c8c83b9a314bf14a2bdd597dcbf",
-  "scope": "All 451 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
+  "notices_sha256": "f7b59ee0a2199df707f5f7afd9f2634b38323616a9e9054e92f1eeb55411ce62",
+  "scope": "All 454 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
     "full_metadata_status": "succeeded_offline_locked_2026_12_04_all_platform_dependencies",
@@ -16,14 +16,14 @@
     "source_header_review": "Preserved 386 distinct per-package copyright/permission/disclaimer comment blocks across retained packages, including vendored AWS-LC and target-specific sources."
   },
   "counts": {
-    "locked_registry_packages": 451,
-    "available_crate_sources": 451,
-    "crate_source_notice_files": 753,
+    "locked_registry_packages": 454,
+    "available_crate_sources": 454,
+    "crate_source_notice_files": 759,
     "compiler_notice_files": 21,
     "supplemental_repository_notice_files": 52,
-    "total_embedded_source_sections": 1536,
+    "total_embedded_source_sections": 1542,
     "additional_original_source_headers": 708,
-    "source_notice_sections_including_headers": 1513,
+    "source_notice_sections_including_headers": 1519,
     "non_crate_notice_sections": 1
   },
   "workspace_packages_excluded_from_third_party_inventory": [
@@ -19344,6 +19344,72 @@
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
     },
     {
+      "name": "ureq",
+      "version": "3.6.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "315b8a7442b75390b2d214c3dc0a9175d0a74cda408cca3e69c6dec38cd6c878"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "byte_offset": 22392015,
+          "byte_length": 11357,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "7e5886959f67f8c75063a9d55cd3cb08c5a8cbea9a944fa1df2d4ae038f53721",
+          "byte_offset": 22403411,
+          "byte_length": 1072,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
+      "name": "ureq-proto",
+      "version": "0.7.2",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "c410b80bcc379ce0ee5151ba1b1416865fe7b45a49d1caa18c00a5c0b511f0cd"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "byte_offset": 22404535,
+          "byte_length": 11358,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT.txt",
+          "sha256": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b",
+          "byte_offset": 22415942,
+          "byte_length": 1055,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
+    },
+    {
       "name": "url",
       "version": "2.5.9",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
@@ -19411,6 +19477,39 @@
       "included_in_native_windows_metadata": true,
       "cached_archive_verified": true,
       "applicability_review": "Exact locked archive license expression and retained original notices reviewed. Permissive alternatives are used where offered; all conjunctive notices are retained. Original source copyright/license headers are additionally retained when present."
+    },
+    {
+      "name": "utf8-zero",
+      "version": "0.8.1",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "registry_archive_sha256": "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e",
+      "source_available": true,
+      "license": "MIT OR Apache-2.0",
+      "license_file": null,
+      "source_manifest": {
+        "filename": "Cargo.toml",
+        "sha256": "0c761b079e00b5e18a39df6deea12eed548885beb900e66903f61a3616b51760"
+      },
+      "source_notices": [
+        {
+          "filename": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "byte_offset": 22417044,
+          "byte_length": 9723,
+          "kind": "license_text"
+        },
+        {
+          "filename": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "byte_offset": 22426811,
+          "byte_length": 1023,
+          "kind": "license_text"
+        }
+      ],
+      "notice_status": "source_notice_files_found_review_required",
+      "included_in_native_windows_metadata": true,
+      "cached_archive_verified": true,
+      "applicability_review": "Automated refresh: license expression and original notice files recorded from the exact locked archive, which matched its Cargo.lock SHA-256. All conjunctive notices are retained. This is a record of original bytes, not a separate human license review."
     },
     {
       "name": "utf8_iter",
@@ -27297,6 +27396,28 @@
     "previous_notices_bytes": 22391974,
     "current_notices_bytes": 22391974,
     "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_19_2": {
+    "refreshed": "2026-12-19",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "2555b0536acbe28325c3e0e4f6c37f14207a37cba9b9044519a5a4857897a012",
+    "current_lock_sha256": "e6d699f010afe49483050b84149c342db7b772a1723d42a2fa286f93c9876dcd",
+    "previous_notices_sha256": "ad2622f255d2c817d554c0edf34d1f987b146c8c83b9a314bf14a2bdd597dcbf",
+    "previous_notices_bytes": 22391974,
+    "current_notices_bytes": 22427835,
+    "new_or_updated_packages": [
+      "ureq:3.6.0",
+      "ureq-proto:0.7.2",
+      "utf8-zero:0.8.1"
+    ],
     "removed_or_superseded_packages": [],
     "retained_superseded_sections": [],
     "packages_without_selected_notice_files": [],

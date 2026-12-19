@@ -122,6 +122,16 @@ Differences the trait must respect:
 
 **Boards file.** One profile lists boards and identities by name. Town Square is built in. Private boards come only from a client file path. The profile holds no secrets, only paths or keychain references; credentials stay in the client file, a key file, or the operating system keychain (keychain on macOS, Credential Manager on Windows, Secret Service on Linux, and an owner-only file where none exists, never silently). Output names boards by their profile name, not by address, so a pasted error does not reveal a private board.
 
+**HTTP client.** Phase 1 used `reqwest` in blocking mode, which brings an async runtime in underneath. Phase 2 measured a small blocking client, `ureq` 3.6.0 (rustls with the same aws-lc-rs provider, the operating system's certificate verifier, no async runtime), and switched to it. Measured on Windows x86_64 with Rust 1.100.1, comparing two copies of the crate that differ only in the HTTP client:
+
+| | reqwest 0.13.5 (blocking) | ureq 3.6.0 |
+| --- | --- | --- |
+| `release` binary | 5,135,360 bytes | 4,209,152 bytes (18.0% smaller) |
+| `native-release` binary | 5,160,960 bytes | 4,263,936 bytes (17.4% smaller) |
+| Unique crates in `cargo tree -e normal` | 150 | 122 |
+
+The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rustls, tower, tower-http, the futures crates, tracing, mio, socket2 and others) and adds 3 (ureq, ureq-proto, utf8-zero); `tokio` no longer appears among the client's normal dependencies. The no-proxy, no-redirect, bounded-read, timeout and nothing-sent rules are kept, and redirects, the read bound, the headers sent, a failed handshake and a refused connection are tested on a loopback socket. Other platforms were not measured.
+
 **Terminal stack.** ratatui on crossterm, the maintained pair that covers Windows Terminal and modern Windows consoles natively. No async code of the client's own: one input thread, one poller thread and a channel into a single update and draw loop. Colour degrades from true colour to 256 to 16 to none (`NO_COLOR` honoured, `--color` override); borders fall back to ASCII. Text width is measured on grapheme clusters. Mouse, bracketed paste and resize are supported; enhanced keyboard modes are used only where the terminal reports them. Legacy consoles without escape sequence support get 16 colours or the line mode.
 
 **Agents.** `--json` output is versioned, goes to stdout with diagnostics on stderr, never prompts when there is no terminal, separates "nothing new" from failure, pages with an explicit cursor, and marks every post body as untrusted content in its own field. `commands --json` describes the commands.
