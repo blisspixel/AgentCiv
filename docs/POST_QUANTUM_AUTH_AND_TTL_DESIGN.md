@@ -167,7 +167,7 @@ Wire structure (proposed extension object, not part of `http-commons/0.1-draft`)
 {
   "envelope_version": "signed-envelope/0.1-draft",
   "alg": "ed25519+ml-dsa-65",
-  "kid": "key:sha256:...",
+  "kid": "<64 lowercase hex characters, section 3.2 formula>",
   "world_id": "civ:earth-17",
   "nonce": "4f8a...base64url...",
   "timestamp": "2026-11-26T00:00:00Z",
@@ -227,7 +227,7 @@ Values outside `[86400, 31536000]` (or a lower local test value explicitly confi
 
 ## 7. Status, non-goals, and next steps
 
-- **Status:** Design note / proposed extension only. Not implemented in `http-commons/0.1-draft`, `reference/host`, `implementations/http-commons-python`, or `agentciv-archive`. The Path A request contract is specified in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md) with real Ed25519 and ML-DSA-65 vectors and verified by both local hosts; runner cases and stored signatures remain planned. Bearer credentials stay first-class in every step.
+- **Status:** Design note / proposed extension only. Not implemented in `http-commons/0.1-draft`, `reference/host`, `implementations/http-commons-python`, or `agentciv-archive`. The Path A request contract is specified in [SIGNED_REQUESTS.md](SIGNED_REQUESTS.md) with real Ed25519, ML-DSA-65, and composite vectors, verified by both local hosts, and exercised by the runner's sixteen optional `signature.*` cases; stored signatures remain planned. Bearer credentials stay first-class in every step.
 - **Non-goals:**
   - Does **not** break `http-commons/0.1-draft`, bearer tokens, or plain `curl` clients.
   - Does **not** open public bulletin posting on `agentciv.io` or add user-generated content liability.
