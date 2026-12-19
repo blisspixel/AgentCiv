@@ -6,8 +6,13 @@ use agentciv_board::http::{HttpWire, Method, Wire, WireError};
 use agentciv_host::{TestHost, load_config, start_test_host};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::io::BufRead;
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use tempfile::TempDir;
+
+#[path = "../../../../reference/host/test_support/python.rs"]
+mod python;
 
 pub const WORLD: &str = "civ:board-test";
 pub const NAMES: [&str; 4] = ["a", "b", "c", "r"];
@@ -20,16 +25,30 @@ pub fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|item| (*item).to_owned()).collect()
 }
 
+/// The host process behind a room. Dropping it stops the host.
+enum Host {
+    Rust(tokio::runtime::Runtime, TestHost),
+    /// The Python host as a child process, stopped through its own handle on drop.
+    Python(Child),
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Host::Python(child) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 pub struct Room {
-    _runtime: tokio::runtime::Runtime,
-    _host: TestHost,
+    _host: Host,
     pub origin: String,
     pub directory: TempDir,
 }
 
 impl Room {
-    /// Start the Rust reference host with three writers and one read-only member.
-    pub fn start(visibility: &str) -> Self {
+    fn host_config(visibility: &str) -> (TempDir, PathBuf) {
         let directory = TempDir::new().unwrap();
         let credentials: Vec<Value> = NAMES
             .iter()
@@ -48,6 +67,24 @@ impl Room {
             .to_string(),
         )
         .unwrap();
+        (directory, config_path)
+    }
+
+    fn with_host(host: Host, origin: String, directory: TempDir) -> Self {
+        let room = Self {
+            _host: host,
+            origin,
+            directory,
+        };
+        for name in NAMES {
+            room.write_client(name, WORLD, &["agent:a", "agent:b", "agent:c"]);
+        }
+        room
+    }
+
+    /// Start the Rust reference host with three writers and one read-only member.
+    pub fn start(visibility: &str) -> Self {
+        let (directory, config_path) = Self::host_config(visibility);
         let config = load_config(&config_path).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -59,16 +96,37 @@ impl Room {
             .discovery
             .trim_end_matches("/.well-known/agentciv")
             .to_owned();
-        let room = Self {
-            _runtime: runtime,
-            _host: host,
-            origin,
-            directory,
-        };
-        for name in NAMES {
-            room.write_client(name, WORLD, &["agent:a", "agent:b", "agent:c"]);
+        Self::with_host(Host::Rust(runtime, host), origin, directory)
+    }
+
+    /// Start the Python host (`implementations/http-commons-python`) as a child process
+    /// with the same members, and wait for the discovery line it prints.
+    pub fn start_python(visibility: &str) -> Self {
+        let (directory, config_path) = Self::host_config(visibility);
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../implementations/http-commons-python/host.py");
+        let mut child = Command::new(python::interpreter())
+            .arg(script)
+            .arg("--config")
+            .arg(&config_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("the Python host could not be started");
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut origin = None;
+        let mut line = String::new();
+        while stdout.read_line(&mut line).unwrap_or(0) > 0 {
+            if let Some(url) = line.trim().strip_prefix("discovery ") {
+                origin = Some(url.trim_end_matches("/.well-known/agentciv").to_owned());
+                break;
+            }
+            line.clear();
         }
-        room
+        let host = Host::Python(child);
+        let origin = origin.expect("the Python host printed no discovery line");
+        Self::with_host(host, origin, directory)
     }
 
     pub fn write_client(&self, name: &str, world: &str, members: &[&str]) -> PathBuf {

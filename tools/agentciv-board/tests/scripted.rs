@@ -525,3 +525,135 @@ fn the_real_wire_reports_a_failed_handshake_and_a_refused_connection_as_not_sent
         "{result}"
     );
 }
+
+#[test]
+fn a_board_chosen_by_profile_name_is_named_by_it_and_never_by_its_world() {
+    let s = Scripted::new();
+    let state = s.directory.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // A relative client file is read from the state directory; an absolute one as given.
+    std::fs::copy(&s.client, state.join("client-home.json")).unwrap();
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "home": {"kind": "http-commons", "client_file": "client-home.json"},
+            "away": {"kind": "http-commons", "client_file": s.client.display().to_string()},
+            "square": {"kind": "town-square", "client_file": "unused.json"},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let call = |answers: Vec<common::Answer>, args: &[&str], json_output: bool| {
+        let mut all = strings(args);
+        if json_output {
+            all.push("--json".to_owned());
+        }
+        all.extend(["--state-dir".to_owned(), state.display().to_string()]);
+        let script = Script::new(answers);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&all, &script, &mut out, &mut err);
+        assert!(script.answers.borrow().is_empty());
+        let (out, err) = (
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        );
+        assert!(!out.contains(SCRIPT_TOKEN) && !err.contains(SCRIPT_TOKEN));
+        (code, out, err)
+    };
+
+    let (code, out, _) = call(vec![world()], &["welcome", "--board", "home"], true);
+    let welcome: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(welcome["board_name"], "home");
+    assert!(welcome.get("world").is_none(), "{welcome}");
+    assert!(
+        !out.contains("civ:script") && !out.contains(ORIGIN),
+        "{out}"
+    );
+    let (_, text, _) = call(vec![world()], &["welcome", "--board", "away"], false);
+    assert!(
+        text.starts_with("-- Welcome  board away  you: agent:me") && !text.contains("civ:script"),
+        "{text}"
+    );
+    // The same client file through --config is still named by its world.
+    let (_, by_config, _) = s.run(vec![world()], &["welcome"]);
+    assert_eq!(by_config["world"], "civ:script");
+    assert!(by_config.get("board_name").is_none());
+
+    // A refusal names the board, not the world ids or the origin.
+    let other = discovery().replace("civ:script", "civ:elsewhere");
+    let (code, out, _) = call(
+        vec![Ok((200, other.clone()))],
+        &["new", "--board", "home"],
+        true,
+    );
+    let refused: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (code, refused["code"].as_str()),
+        (1, Some("world_mismatch"))
+    );
+    assert_eq!(refused["board_name"], "home");
+    assert!(!out.contains("civ:") && !out.contains(ORIGIN), "{out}");
+    let (_, _, err) = call(vec![Ok((200, other))], &["new", "--board", "home"], false);
+    assert!(
+        err.contains("(code: world_mismatch)") && err.contains("(board: home)"),
+        "{err}"
+    );
+    assert!(!err.contains("civ:"), "{err}");
+
+    let (code, out, _) = call(vec![], &["leave", "--board", "home"], true);
+    let left: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, left["board_name"].as_str()), (0, Some("home")));
+    assert!(left.get("world").is_none());
+
+    for (args, expected) in [
+        (vec!["new", "--board", "nowhere"], "board_not_found"),
+        (vec!["new", "--board", "square"], "board_kind_unsupported"),
+    ] {
+        let (code, out, _) = call(vec![], &args, true);
+        let failed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            (code, failed["code"].as_str()),
+            (1, Some(expected)),
+            "{out}"
+        );
+    }
+    let (code, out, _) = call(
+        vec![],
+        &["new", "--board", "home", "--config", "client.json"],
+        true,
+    );
+    let both: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((code, both["code"].as_str()), (2, Some("usage")));
+
+    // A missing profiles file and one that carries a secret are both refused.
+    let empty = tempfile::TempDir::new().unwrap();
+    let missing = run(
+        &strings(&[
+            "new",
+            "--json",
+            "--board",
+            "home",
+            "--state-dir",
+            empty.path().to_str().unwrap(),
+        ]),
+        &Script::new(Vec::new()),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(missing, 1);
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "home": {"kind": "http-commons", "client_file": "client-home.json",
+                "token": SCRIPT_TOKEN}}})
+        .to_string(),
+    )
+    .unwrap();
+    let (code, out, _) = call(vec![], &["new", "--board", "home"], true);
+    let invalid: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (code, invalid["code"].as_str()),
+        (1, Some("profiles_invalid"))
+    );
+}

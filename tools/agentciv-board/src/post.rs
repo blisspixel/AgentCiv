@@ -273,7 +273,7 @@ fn conflict(session: &mut Session, pending: &Pending, mut result: Value) -> Resu
                     && post.author == session.client.principal
             })
         }),
-        Ok(Lookup::Found(post)) => Ok(Some(post)),
+        Ok(Lookup::Found(post)) => Ok(Some(*post)),
         Ok(Lookup::Absent) => Ok(None),
         Err(error) => Err(error),
     };

@@ -145,7 +145,7 @@ pub enum SubmitOutcome {
 /// The result of looking for one's own post by id.
 #[derive(Clone, Debug)]
 pub enum Lookup {
-    Found(Post),
+    Found(Box<Post>),
     Absent,
     /// This board has no lookup by id: read the board and look in the local view.
     ReadTheBoard,
