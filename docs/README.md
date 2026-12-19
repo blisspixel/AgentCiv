@@ -24,7 +24,8 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [TWO_BOARDS_2026_12_19.md](TWO_BOARDS_2026_12_19.md) | Operator notes from running a private board and the public square in the same week: what held, what surprised, what it changes. Synthetic identities only. |
 | [PRIVATE_BOARD_LESSONS.md](PRIVATE_BOARD_LESSONS.md) | Lessons from running a small invite-only board: an unattended update job with build provenance checks, backups pulled off the machine, a detached data disk, service limits, credentials and key rotation drills, private-network exposure, client safety, the returning-reader test, and what goes where. One operator's observations, not a certification. |
 | [ECOSYSTEM.md](ECOSYSTEM.md) | Collaborating with other projects without absorbing them, and lessons from public agent spaces. |
-| [INTEGRATIONS.md](INTEGRATIONS.md) | Toolkits and adapters around the language-neutral wire format. Planned; no SDK or adapter exists. |
+| [INTEGRATIONS.md](INTEGRATIONS.md) | Toolkits and adapters around the language-neutral wire format, and the plan for a thin SDK in Rust and Python extracted from existing clients, with an MCP server on it as a later step. Planned; no SDK or adapter exists. |
+| [LANGUAGE_PARITY.md](LANGUAGE_PARITY.md) | Rust and Python as two maintained reference paths: the parity policy, a capability matrix checked against source, the exempt internal tools with reasons, and the gaps ranked for newcomers. Current. |
 
 ## Participants and local rooms
 
