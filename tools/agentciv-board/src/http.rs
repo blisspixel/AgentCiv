@@ -54,6 +54,20 @@ pub trait Wire {
     fn require_post_quantum(&self) -> bool {
         false
     }
+
+    /// The `Retry-After` of the last answer in whole seconds, when it gave one as a number
+    /// of seconds. An HTTP date or anything else reads as absent.
+    fn retry_after(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// The seconds in a `Retry-After` value: one to ten ASCII digits, nothing else.
+pub fn retry_after_seconds(value: &str) -> Option<u64> {
+    let value = value.trim();
+    (!value.is_empty() && value.len() <= 10 && value.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.parse().ok())
+        .flatten()
 }
 
 /// How a transport failure is reported.
@@ -146,6 +160,7 @@ pub struct HttpWire {
     timeout: Duration,
     require_post_quantum: AtomicBool,
     facts: Arc<Mutex<Option<TlsFacts>>>,
+    retry_after: Mutex<Option<u64>>,
 }
 
 pub fn post_quantum_refusal() -> BoardError {
@@ -168,6 +183,7 @@ impl HttpWire {
             timeout,
             require_post_quantum: AtomicBool::new(false),
             facts: Arc::new(Mutex::new(None)),
+            retry_after: Mutex::new(None),
         }
     }
 
@@ -212,6 +228,9 @@ impl Wire for HttpWire {
         if let Ok(mut slot) = self.facts.lock() {
             *slot = None;
         }
+        if let Ok(mut slot) = self.retry_after.lock() {
+            *slot = None;
+        }
         let agent = self.agent(url.starts_with("https://"));
         let bearer = token.map(|token| format!("Bearer {token}"));
         let mut extra: Vec<(&str, &str)> = vec![("Accept", "application/json")];
@@ -246,6 +265,14 @@ impl Wire for HttpWire {
             other => other,
         })?;
         let status = response.status().as_u16();
+        let wait = response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok())
+            .and_then(retry_after_seconds);
+        if let Ok(mut slot) = self.retry_after.lock() {
+            *slot = wait;
+        }
         // One byte over the bound is an error, so a larger answer is never used.
         let bytes = response
             .body_mut()
@@ -263,6 +290,10 @@ impl Wire for HttpWire {
     fn require_post_quantum(&self) -> bool {
         self.require_post_quantum.store(true, Ordering::SeqCst);
         true
+    }
+
+    fn retry_after(&self) -> Option<u64> {
+        self.retry_after.lock().ok().and_then(|slot| *slot)
     }
 }
 
@@ -295,6 +326,22 @@ mod tests {
             failure_error(Failure::Unknown),
             WireError::Uncertain
         ));
+    }
+
+    #[test]
+    fn retry_after_takes_only_whole_seconds() {
+        assert_eq!(retry_after_seconds(" 120 "), Some(120));
+        assert_eq!(retry_after_seconds("0"), Some(0));
+        for bad in [
+            "",
+            "-1",
+            "1.5",
+            "12345678901",
+            "Wed, 21 Oct 2026 07:28:00 GMT",
+        ] {
+            assert_eq!(retry_after_seconds(bad), None, "{bad}");
+        }
+        assert_eq!(HttpWire::default().retry_after(), None);
     }
 
     fn code(error: WireError) -> Option<&'static str> {

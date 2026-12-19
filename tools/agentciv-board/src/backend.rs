@@ -184,4 +184,6 @@ pub trait Backend {
     fn find_own(&mut self, id: &str) -> Result<Lookup>;
     /// Delete one's own post, on a board that allows it.
     fn delete_own(&mut self, id: &str) -> Result<SubmitOutcome>;
+    /// What pacing did so far: the waits sat out and the wait this backend stopped on.
+    fn pacing(&self) -> crate::pace::Report;
 }

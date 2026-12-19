@@ -98,6 +98,16 @@ impl<'w> Boards<'w> {
         boards
     }
 
+    /// The screen never sits out a wait on its board thread: a refusal is shown, and the
+    /// next read comes on the screen's own interval.
+    fn paced(&self) -> crate::pace::Paced<'w> {
+        crate::pace::Paced::with(
+            self.wire,
+            &crate::pace::SYSTEM_CLOCK,
+            crate::pace::Policy::NO_WAIT,
+        )
+    }
+
     fn backend(
         &self,
         profile: &BoardProfile,
@@ -105,11 +115,11 @@ impl<'w> Boards<'w> {
         now: i64,
     ) -> Box<dyn crate::backend::Backend + 'w> {
         match &profile.target {
-            Target::Square(origin) => Box::new(TownSquare::new(origin, self.wire, now)),
-            Target::ClientFile(_) => Box::new(HttpCommons::new(
+            Target::Square(origin) => Box::new(TownSquare::paced(origin, self.paced(), now)),
+            Target::ClientFile(_) => Box::new(HttpCommons::paced(
                 session.client.clone(),
                 Some(profile.name.clone()),
-                self.wire,
+                self.paced(),
             )),
         }
     }
@@ -122,7 +132,7 @@ impl<'w> Boards<'w> {
                     client,
                     Some(entry.profile.name.clone()),
                     &self.directory,
-                    Box::new(TownSquare::new(origin, self.wire, now)),
+                    Box::new(TownSquare::paced(origin, self.paced(), now)),
                     now,
                 )
                 .and_then(|mut session| {
@@ -135,8 +145,11 @@ impl<'w> Boards<'w> {
                 })
             }
             Target::ClientFile(path) => load_client(path).and_then(|client| {
-                let backend =
-                    HttpCommons::new(client.clone(), Some(entry.profile.name.clone()), self.wire);
+                let backend = HttpCommons::paced(
+                    client.clone(),
+                    Some(entry.profile.name.clone()),
+                    self.paced(),
+                );
                 Session::open_at(
                     client,
                     Some(entry.profile.name.clone()),

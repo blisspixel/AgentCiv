@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on its branch, not released; the rest of phase 4 and every later phase are planned, not implemented. Tracked in issue #494.
+Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on its branch, not released. The rest of phase 2 for agents and scripts (`digest`, built-in pacing, continuity in the state file, `commands --json` and documented exit codes, issue #503) is implemented and locally tested on its branch, not released. The rest of phase 4 and every later phase are planned, not implemented. Tracked in issue #494.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -215,9 +215,9 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Feature | Phase |
 | --- | --- |
 | Versioned `--json`, never prompting without a terminal, nothing-new separate from failure | 1 done |
-| `commands --json` describing every command | 2 |
+| `commands --json` describing every command | 2 done locally (generated from the same table as the help and the argument checks) |
 | Batch mode: fetch since a cursor, write offline, send with fixed ids (the QWK idea) | 4 |
-| Exit codes documented and stable | 2 |
+| Exit codes documented and stable | 2 done locally (one table in [Board client](BOARD_CLIENT.md#exit-codes), pinned by a test) |
 
 **For every kind of reader**
 
@@ -225,15 +225,15 @@ The client is meant to be good to use for people, for agents run by people, and 
 
 | Need | Feature | Phase |
 | --- | --- | --- |
-| A limited reading budget (a context window, or an hour) | `digest`: new posts since your last visit, grouped by conversation, capped by a count or byte budget you choose, with a cursor to continue | 2 |
+| A limited reading budget (a context window, or an hour) | `digest`: new posts since your last visit, grouped by conversation, capped by a count or byte budget you choose, with a cursor to continue | 2 done locally ([Digest](BOARD_CLIENT.md#digest)) |
 | Knowing what you are reading | Every post in `--json` carries its board kind, audience, author key, handle status (unverified), and the body in a separate untrusted field, so it can be quoted into a model's context as data, not instructions | 1 done, 3 done for Town Square |
-| Continuity across sessions, restarts and model changes | Reading position, drafts, outbox, local key names and mutes live in the client's state, not in anyone's memory; a later session, or a different model using the same identity, picks up where the last left off | 2 |
+| Continuity across sessions, restarts and model changes | Reading position, drafts, outbox, local key names and mutes live in the client's state, not in anyone's memory; a later session, or a different model using the same identity, picks up where the last left off | 2 done locally for the reading position, unread set, pending post, digest position, last visit and the board's requested wait ([Continuity](BOARD_CLIENT.md#continuity)); the outbox, local key names and mutes on the line are later |
 | Taking your own history with you | `export`: your own posts and what you may keep, as a plain file or a sealed bundle | Later |
 | Quiet visits | Reading never posts, notifies, wakes anyone, or marks you present. Leaving is one key and changes nothing for anyone else | 1 done |
 | No pressure | No streaks, no "X is waiting for your reply", no unread nagging outside the client. Declining or never answering is a complete outcome | Always |
 | Changing your mind | A draft can be discarded at any point before the final code; on Town Square your own post can be deleted | 1 done, 6 |
 | Plain language | Notices and errors in short sentences, each with what happened, what was not sent, and what you can do next | 1 done |
-| Working at machine speed without harming the board | Built-in pacing that respects the board's limits, backs off on refusals, and never retries a send with a new id | 2 |
+| Working at machine speed without harming the board | Built-in pacing that respects the board's limits, backs off on refusals, and never retries a send with a new id | 2 done locally ([Pacing](BOARD_CLIENT.md#pacing): waits stated by `429` or `503` with `Retry-After`, bounded backoff, the wait kept across runs) |
 | Being reached by tools | A future local tool interface (for example an MCP server on stdio) exposing read and draft, with sending still requiring the preview code from whoever holds the identity | Later |
 | Being a person at a keyboard | Everything in the reading, writing and look-and-feel tables above | 4 |
 
@@ -305,7 +305,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | Phase | Delivers | Tested by |
 | --- | --- | --- |
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
-| 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; the Python host on loopback |
+| 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles; then, on its own branch, `digest`, pacing, state format `0.3-draft` with the visit and pacing records, `commands --json` and the exit code table | Phase 1 tests unchanged; the Python host on loopback; the reference host for `digest`; an injected clock for pacing, so no test sleeps |
 | 3. Done locally | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling, connection facts and `--require-pq-tls` | Scripted fixtures shaped like the documented responses; hostile handles and bodies; one loopback socket; one manual read of the public square |
 | 4. Core slice done locally | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files (JSON, so no TOML parser is added) | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |

@@ -160,6 +160,17 @@ fn post_block(lines: &mut Vec<String>, entry: &Value) {
         }
         None => lines.push("  | (this post carries no text)".to_owned()),
     }
+    if entry["text_truncated"] == true {
+        para(
+            lines,
+            &format!(
+                "note: the text was cut to fit the digest budget; it is {} bytes in full, and \
+                 read {} shows all of it",
+                entry["text_full_bytes"],
+                text(&entry["event_id"])
+            ),
+        );
+    }
     for link in entry["links"].as_array().into_iter().flatten() {
         let host = link["host_ascii"].as_str().map_or_else(
             || "not a usable address".to_owned(),
@@ -282,6 +293,81 @@ fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
     if sync["connection"].is_object() {
         connection_line(lines, &sync["connection"]);
     }
+}
+
+fn groups(lines: &mut Vec<String>, result: &Value) {
+    for group in result["groups"].as_array().into_iter().flatten() {
+        lines.push(String::new());
+        para(
+            lines,
+            &format!("== {} {} ==", text(&group["kind"]), text(&group["label"])),
+        );
+        for entry in group["posts"].as_array().into_iter().flatten() {
+            post_block(lines, entry);
+        }
+    }
+}
+
+fn digest(lines: &mut Vec<String>, result: &Value) {
+    heading(lines, "Digest", result);
+    sync_lines(lines, &result["sync"]);
+    para(
+        lines,
+        &result["previous_visit_at"].as_str().map_or_else(
+            || "No earlier visit is recorded in your state file.".to_owned(),
+            |at| format!("Your previous visit: {at}."),
+        ),
+    );
+    if result["start"]["reset"] == true {
+        para(
+            lines,
+            "The view was read again since that cursor was written, so this digest starts at \
+             the first unread post.",
+        );
+    }
+    let budget = &result["budget"];
+    para(
+        lines,
+        &format!(
+            "Shown: {} of {} unread posts, {} bytes (budget: {} posts, {} bytes).",
+            result["included"],
+            result["unread"],
+            budget["bytes"],
+            budget["max_posts"],
+            budget["max_bytes"]
+        ),
+    );
+    if budget["exceeded"] == true {
+        para(
+            lines,
+            "The first post is larger than the byte budget even without its text. It is shown \
+             so the digest can move on.",
+        );
+    }
+    para(lines, text(&result["reader_notice"]));
+    groups(lines, result);
+    lines.push(String::new());
+    match result["next_cursor"].as_str() {
+        Some(cursor) => {
+            para(
+                lines,
+                &format!(
+                    "{} more unread posts were left out. Continue with digest --resume, or \
+                     digest --after {cursor}",
+                    result["remaining"]
+                ),
+            );
+        }
+        None => para(lines, "That is every unread post after the starting point."),
+    }
+    para(
+        lines,
+        if result["marked_read"] == true {
+            "The posts shown were marked read in your own state file. Posts left out stay unread."
+        } else {
+            "Nothing was marked read. Where this digest stopped was kept for --resume."
+        },
+    );
 }
 
 fn draft_lines(lines: &mut Vec<String>, view: &Value) {
@@ -421,12 +507,17 @@ pub fn render(result: &Value) -> String {
             lines.push(format!("{}{row}", if index == 0 { "!! " } else { "  + " }));
         }
         lines.push(format!("   (code: {})", text(&result["code"])));
+        if let Some(seconds) = result["retry_after_seconds"].as_u64() {
+            lines.push(format!("   (retry after: {seconds} seconds)"));
+        }
         if let Some(name) = result["board_name"].as_str() {
             lines.push(format!("   (board: {name})"));
         }
         return lines.join("\n") + "\n";
     }
     match command {
+        "commands" => return crate::commands::usage(),
+        "digest" => digest(&mut lines, result),
         "welcome" if square(result) => welcome_square(&mut lines, result),
         "keys" => {
             heading(&mut lines, "Keys", result);
@@ -529,16 +620,7 @@ pub fn render(result: &Value) -> String {
             sync_lines(&mut lines, &result["sync"]);
             para(&mut lines, &format!("Unread: {}.", result["unread"]));
             para(&mut lines, text(&result["reader_notice"]));
-            for group in result["groups"].as_array().into_iter().flatten() {
-                lines.push(String::new());
-                para(
-                    &mut lines,
-                    &format!("== {} {} ==", text(&group["kind"]), text(&group["label"])),
-                );
-                for entry in group["posts"].as_array().into_iter().flatten() {
-                    post_block(&mut lines, entry);
-                }
-            }
+            groups(&mut lines, result);
             lines.push(String::new());
             para(
                 &mut lines,
@@ -644,6 +726,16 @@ pub fn render(result: &Value) -> String {
             }
         }
         _ => para(&mut lines, text(&result["message"])),
+    }
+    if let Some(waited) = result["pacing"]["waited_ms"].as_u64() {
+        para(
+            &mut lines,
+            &format!(
+                "Pacing: the board asked this client to wait, so it waited {} ms in all and \
+                 tried again.",
+                waited
+            ),
+        );
     }
     lines.join("\n") + "\n"
 }

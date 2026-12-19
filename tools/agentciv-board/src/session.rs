@@ -4,16 +4,109 @@
 use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
 use crate::client::ClientFile;
 use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
-use crate::state::{Post, State, path_for};
+use crate::state::{Post, State, identity_tag, path_for};
 use crate::text::{links, plain, sanitize, shorten};
 use crate::time::{countdown, parse_rfc3339, rfc3339};
 use crate::{
     BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
     READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
 };
+use crate::{BoardError, DIGEST_NOTICE};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+/// Where a digest starts.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum DigestStart {
+    /// At the first unread post.
+    #[default]
+    FirstUnread,
+    /// After the post a digest cursor names.
+    After(String),
+    /// After where the last digest stopped, kept in the state file; at the first unread
+    /// post when the last digest finished.
+    Resume,
+}
+
+/// What one digest may hold.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DigestRequest {
+    pub max_posts: usize,
+    pub max_bytes: usize,
+    pub start: DigestStart,
+    pub peek: bool,
+}
+
+impl Default for DigestRequest {
+    fn default() -> Self {
+        Self {
+            max_posts: DIGEST_POSTS,
+            max_bytes: DIGEST_BYTES,
+            start: DigestStart::FirstUnread,
+            peek: false,
+        }
+    }
+}
+
+/// Digest budget defaults and bounds.
+pub const DIGEST_POSTS: usize = 50;
+pub const DIGEST_MAX_POSTS: usize = 1000;
+pub const DIGEST_BYTES: usize = 32 * 1024;
+pub const DIGEST_MIN_BYTES: usize = 1024;
+pub const DIGEST_MAX_BYTES: usize = 8 * 1024 * 1024;
+const DIGEST_CURSOR: &str = "d1";
+const MAX_DIGEST_CURSOR: usize = 4096;
+
+struct DigestPosition {
+    generation: u64,
+    sequence: i64,
+    event_id: String,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2)
+        || !text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
+fn json_length(value: &Value) -> usize {
+    serde_json::to_string(value).map_or(0, |text| text.len())
+}
+
+/// Cut an entry's text so the whole entry fits `budget` bytes of JSON, and say so.
+fn fit(mut entry: Value, budget: usize) -> Value {
+    let Some(text) = entry["text"].as_str().map(str::to_owned) else {
+        return entry;
+    };
+    entry["text"] = json!("");
+    entry["text_truncated"] = json!(true);
+    entry["text_full_bytes"] = json!(text.len());
+    let mut room = budget.saturating_sub(json_length(&entry));
+    let mut kept = String::new();
+    for character in text.chars() {
+        let cost = json_length(&json!(character.to_string())) - 2;
+        if cost > room {
+            break;
+        }
+        room -= cost;
+        kept.push(character);
+    }
+    entry["text"] = json!(kept);
+    entry
+}
 
 pub struct Session<'a> {
     pub client: ClientFile,
@@ -156,6 +249,9 @@ impl<'a> Session<'a> {
                         continue;
                     }
                     reason = Some(first_read.code);
+                    // Positions from before a re-read are never trusted to skip a post.
+                    self.state.visit.generation += 1;
+                    self.state.visit.digest_cursor = None;
                     self.state.cursor = None;
                     self.state.prefix_sha256 = None;
                     self.state.resync_pending = true;
@@ -224,6 +320,9 @@ impl<'a> Session<'a> {
             }
             self.state.cursor = Some(page.next);
             self.state.prefix_sha256 = page.prefix_sha256.filter(|_| prefix_mode);
+            if done {
+                self.state.visit.last_visit_at = Some(seen_at.clone());
+            }
             self.state.save()?;
             if done {
                 let mut result = json!({"arrived": arrived, "resynced": resynced,
@@ -424,6 +523,7 @@ impl<'a> Session<'a> {
             }
         }
         if changed {
+            self.state.visit.last_read_at = rfc3339(self.now);
             self.state.save()?;
         }
         Ok(true)
@@ -550,25 +650,195 @@ impl<'a> Session<'a> {
             .into_iter()
             .filter(|post| self.unread(post))
             .collect();
+        let items: Vec<(Post, Value)> = posts
+            .iter()
+            .map(|post| (post.clone(), self.entry(post)))
+            .collect();
+        let groups = self.grouped(&items);
+        let marked = self.mark(&posts, peek)?;
+        let mut result = self.base("new");
+        result["sync"] = sync;
+        result["unread"] = json!(posts.len());
+        result["groups"] = Value::Array(groups);
+        result["marked_read"] = json!(marked);
+        Ok(result)
+    }
+
+    /// Posts with their entries, grouped by the conversation they are listed under, in
+    /// the order each conversation first appears.
+    fn grouped(&self, items: &[(Post, Value)]) -> Vec<Value> {
         let mut groups: Vec<(String, Value)> = Vec::new();
-        for post in &posts {
+        for (post, entry) in items {
             let Listing { kind, key, label } = self.conversation(post);
-            let entry = self.entry(post);
             match groups.iter_mut().find(|(known, _)| *known == key) {
-                Some((_, group)) => group["posts"].as_array_mut().expect("posts").push(entry),
+                Some((_, group)) => group["posts"]
+                    .as_array_mut()
+                    .expect("posts")
+                    .push(entry.clone()),
                 None => groups.push((
                     key,
                     json!({"kind": kind, "label": plain(&label, false), "posts": [entry]}),
                 )),
             }
         }
-        let marked = self.mark(&posts, peek)?;
-        let mut result = self.base("new");
+        groups.into_iter().map(|(_, group)| group).collect()
+    }
+
+    fn digest_cursor(&self, post: &Post) -> String {
+        format!(
+            "{DIGEST_CURSOR}:{}:{}:{}:{}",
+            identity_tag(&self.client),
+            self.state.visit.generation,
+            post.sequence,
+            hex(post.event_id.as_bytes())
+        )
+    }
+
+    fn digest_position(&self, text: &str) -> Result<DigestPosition> {
+        let invalid = || {
+            refuse(
+                "invalid_digest_cursor",
+                "That digest cursor is not one this client wrote for this board and identity. \
+                 Run digest without --after to start at the first unread post. Nothing was sent.",
+            )
+        };
+        let parts: Vec<&str> = text.split(':').collect();
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let [prefix, tag, generation, sequence, id] = parts[..] else {
+            return Err(invalid());
+        };
+        let sequence_digits = sequence.strip_prefix('-').unwrap_or(sequence);
+        if text.len() > MAX_DIGEST_CURSOR
+            || prefix != DIGEST_CURSOR
+            || tag != identity_tag(&self.client)
+            || !digits(generation)
+            || !digits(sequence_digits)
+        {
+            return Err(invalid());
+        }
+        Ok(DigestPosition {
+            generation: generation.parse().map_err(|_| invalid())?,
+            sequence: sequence.parse().map_err(|_| invalid())?,
+            event_id: unhex(id)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .filter(|id| !id.is_empty())
+                .ok_or_else(invalid)?,
+        })
+    }
+
+    /// New posts by others since the last visit, oldest first, cut to a budget of posts
+    /// and bytes and grouped by conversation, with a cursor where the budget stopped.
+    ///
+    /// "Since the last visit" means unread, as for `new`. Unless `peek` is set, the posts
+    /// included are marked read and the rest stay unread. Either way the place where the
+    /// digest stopped is kept in the state file, so `DigestStart::Resume` continues there
+    /// in a later run or another program using the same identity.
+    pub fn digest(&mut self, request: &DigestRequest) -> Result<Value> {
+        let (mode, after) = match &request.start {
+            DigestStart::FirstUnread => ("first_unread", None),
+            DigestStart::After(text) => ("after_cursor", Some(text.clone())),
+            DigestStart::Resume => ("resume", self.state.visit.digest_cursor.clone()),
+        };
+        // A cursor is checked before any request, so a bad one sends nothing.
+        let mut position = after
+            .as_deref()
+            .map(|text| self.digest_position(text))
+            .transpose()?;
+        let previous_visit = self.state.visit.last_visit_at.clone();
+        let sync = self.sync()?;
+        let reset = position
+            .as_ref()
+            .is_some_and(|at| at.generation != self.state.visit.generation);
+        if reset {
+            position = None;
+        }
+        let candidates: Vec<Post> = self
+            .ordered()
+            .into_iter()
+            .filter(|post| self.unread(post))
+            .filter(|post| {
+                position.as_ref().is_none_or(|at| {
+                    (post.sequence, post.event_id.as_str()) > (at.sequence, at.event_id.as_str())
+                })
+            })
+            .collect();
+        let mut taken: Vec<(Post, Value)> = Vec::new();
+        let mut used = 0;
+        let mut exceeded = false;
+        for post in &candidates {
+            if taken.len() >= request.max_posts {
+                break;
+            }
+            let mut entry = self.entry(post);
+            let mut size = json_length(&entry);
+            if used + size > request.max_bytes {
+                if !taken.is_empty() {
+                    break;
+                }
+                // The first post always goes in, so a later call always moves on; when it
+                // alone is over the budget its text is cut to fit.
+                entry = fit(entry, request.max_bytes);
+                size = json_length(&entry);
+                exceeded = size > request.max_bytes;
+            }
+            used += size;
+            taken.push((post.clone(), entry));
+        }
+        let remaining = candidates.len() - taken.len();
+        let next_cursor = (remaining > 0)
+            .then(|| taken.last().map(|(post, _)| self.digest_cursor(post)))
+            .flatten();
+        let groups = self.grouped(&taken);
+        self.state.visit.digest_cursor = next_cursor.clone();
+        self.state.visit.digest_at = rfc3339(self.now);
+        let posts: Vec<Post> = taken.into_iter().map(|(post, _)| post).collect();
+        let marked = self.mark(&posts, request.peek)?;
+        self.state.save()?;
+        let mut result = self.base("digest");
         result["sync"] = sync;
-        result["unread"] = json!(posts.len());
-        result["groups"] = Value::Array(groups.into_iter().map(|(_, group)| group).collect());
+        result["previous_visit_at"] = json!(previous_visit);
+        result["start"] = json!({"mode": mode, "after": after, "reset": reset});
+        result["budget"] = json!({
+            "max_posts": request.max_posts, "max_bytes": request.max_bytes,
+            "posts": posts.len(), "bytes": used, "exceeded": exceeded,
+        });
+        result["unread"] = json!(candidates.len());
+        result["included"] = json!(posts.len());
+        result["remaining"] = json!(remaining);
+        result["complete"] = json!(remaining == 0);
+        result["next_cursor"] = json!(next_cursor);
+        result["groups"] = Value::Array(groups);
         result["marked_read"] = json!(marked);
+        result["cursor_saved"] = json!(true);
+        result["digest_notice"] = json!(DIGEST_NOTICE);
         Ok(result)
+    }
+
+    /// The refusal for a scope the board asked this client to pause, while it lasts.
+    pub fn waiting(&self, scope: &str) -> Option<BoardError> {
+        self.state
+            .pacing
+            .get(scope)
+            .filter(|hold| hold.not_before > self.now)
+            .map(|hold| crate::pace::waiting(hold, self.now, scope))
+    }
+
+    /// Keep the wait this run stopped on and forget waits that are over, so a later run
+    /// honours the board's request. Returns what pacing did in this run.
+    pub fn settle_pacing(&mut self) -> Result<crate::pace::Report> {
+        let report = self.backend.pacing();
+        let before = self.state.pacing.len();
+        let now = self.now;
+        self.state.pacing.retain(|_, hold| hold.not_before > now);
+        let mut changed = self.state.pacing.len() != before;
+        if let Some((scope, hold)) = &report.hold {
+            self.state.pacing.insert((*scope).to_owned(), hold.clone());
+            changed = true;
+        }
+        if changed {
+            self.state.save()?;
+        }
+        Ok(report)
     }
 
     /// Every conversation in the view with post and unread counts.

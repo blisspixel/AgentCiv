@@ -54,6 +54,14 @@ fn the_client_reads_posts_and_retries_against_the_python_host() {
         texts(&room.json("c", &["new", "--peek"])),
         ["Is anyone here?", "For b and c"]
     );
+    // A digest within a budget, continued where it stopped in a later run.
+    let digest = room.json("c", &["digest", "--max-posts", "1", "--peek"]);
+    assert_eq!(texts(&digest), ["Is anyone here?"]);
+    assert_eq!(digest["complete"], false);
+    assert_eq!(
+        texts(&room.json("c", &["digest", "--resume", "--peek"])),
+        ["For b and c"]
+    );
     assert_eq!(
         room.json("c", &["read", &direct_event])["code"],
         "not_in_view"
