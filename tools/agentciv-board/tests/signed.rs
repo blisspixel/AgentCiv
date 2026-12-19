@@ -5,6 +5,7 @@
 
 mod common;
 
+use agentciv_archive::PQ_SEAL_ENABLED;
 use agentciv_board::cli::run_with;
 use agentciv_board::http::{HttpWire, Method, Wire, WireError};
 use agentciv_board::pace::{Clock, SYSTEM_CLOCK};
@@ -479,8 +480,9 @@ fn keys_new_and_show_work_without_a_board() {
     };
     let path = out.to_str().unwrap();
     let (code, made) = call(&["keys", "new", "--out", path, "--json"]);
-    #[cfg(feature = "pq-seal")]
-    {
+    // Decide by what the linked archive can sign, not by this crate's own feature: a
+    // workspace build can turn on the archive's pq-seal through another crate.
+    if PQ_SEAL_ENABLED {
         assert_eq!(code, 0, "{made}");
         let made: Value = serde_json::from_str(&made).unwrap();
         assert_eq!(made["alg"], "ed25519+ml-dsa-65");
@@ -498,9 +500,7 @@ fn keys_new_and_show_work_without_a_board() {
         for line in text.lines() {
             assert!(line.len() <= 80, "{line}");
         }
-    }
-    #[cfg(not(feature = "pq-seal"))]
-    {
+    } else {
         // The recommended composite needs pq-seal; this build says so and writes nothing.
         assert_eq!(code, 1, "{made}");
         let made: Value = serde_json::from_str(&made).unwrap();
@@ -514,10 +514,11 @@ fn keys_new_and_show_work_without_a_board() {
         assert!(!out.exists());
     }
     let (code, made) = call(&["keys", "new", "--out", path, "--alg", "ed25519"]);
-    #[cfg(feature = "pq-seal")]
-    assert!(code == 1 && made.contains("already exists"), "{made}");
-    #[cfg(not(feature = "pq-seal"))]
-    assert!(code == 0 && made.contains("Wrote a new key file"), "{made}");
+    if PQ_SEAL_ENABLED {
+        assert!(code == 1 && made.contains("already exists"), "{made}");
+    } else {
+        assert!(code == 0 && made.contains("Wrote a new key file"), "{made}");
+    }
     for refused in [
         &["keys", "new"][..],
         &["keys", "new", "--out", path, "--board", "square"],
