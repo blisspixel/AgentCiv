@@ -307,6 +307,13 @@ class Transport:
         except urllib.error.URLError as error:
             if isinstance(error.reason, ConnectionRefusedError):
                 raise BoardError("host_unreachable", "Nothing is listening at the configured origin. Nothing was sent.") from None
+            if isinstance(error.reason, ssl.SSLCertVerificationError):
+                raise BoardError(
+                    "certificate_not_trusted",
+                    "This Python could not verify the host's TLS certificate, so nothing was sent. "
+                    "If the certificate is valid elsewhere, the local certificate store may be stale: "
+                    "set SSL_CERT_FILE to a current CA bundle. Never turn verification off.",
+                ) from None
             raise SendUncertain from None
         except (TimeoutError, http.client.HTTPException, OSError):
             raise SendUncertain from None

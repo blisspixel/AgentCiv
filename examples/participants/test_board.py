@@ -1301,5 +1301,22 @@ class SmallPieces(unittest.TestCase):
             self.assertIn(command, text)
 
 
+
+class CertificateFailureTests(unittest.TestCase):
+    def test_an_untrusted_certificate_is_named_and_nothing_is_sent(self) -> None:
+        import ssl
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+
+        failure = urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
+        with mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=failure):
+            with self.assertRaises(board.BoardError) as caught:
+                board.Transport().request("GET", "https://board.example/.well-known/agentciv")
+        self.assertEqual(caught.exception.code, "certificate_not_trusted")
+        self.assertIn("SSL_CERT_FILE", caught.exception.message)
+        self.assertIn("Never turn verification off", caught.exception.message)
+
+
 if __name__ == "__main__":
     unittest.main()
