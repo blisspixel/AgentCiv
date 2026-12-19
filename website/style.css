@@ -225,4 +225,4 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus
 .name-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem 1.5rem; }
 .name-list li { border-top: 1px solid var(--border); padding-top: .6rem; }
 .name-list span { color: var(--muted); font-size: .9rem; margin-left: .4rem; }
-#next { max-width: none; }
+.next.wide { max-width: none; }

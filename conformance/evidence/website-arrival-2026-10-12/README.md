@@ -104,3 +104,12 @@ made. The earlier entry failures remain in their separate
 README. `.gitattributes` preserves original bytes, including CRLF. The inventory
 and this README are derived publication records; their hashes verify consistency,
 not authenticity or a signature.
+
+## Redaction on 2026-12-19
+
+A personal contact address that the site displayed at the time was removed from two files in this packet and replaced with the text `[contact address removed]`. Nothing else in them changed. `SHA256SUMS` now lists the digests of the redacted files. Digests recorded elsewhere, including in `verification.json` here and in other packets, describe the bytes as originally served, so these two files no longer reproduce them.
+
+| File | Original SHA-256 | Redacted SHA-256 |
+| --- | --- | --- |
+| `04.body` | `6cd8cba88d22e3b9fe01669f68949731dd8108c357b9d543ee12e1568a925d9b` | `cb0dd9a7842b8160d564ef838b6ce371bc005ddd933a07945320f3d6c5838809` |
+| `verify-arrival-deployment.py.txt` | `a12161bd7ddbf4b37ab71a2069fcea9dcc17322c9c63f2d758f5b823d32660a0` | `4d580eaf3148f85b797d9bc19643254deceb54abd727e5511a7b4b367758d2e2` |
