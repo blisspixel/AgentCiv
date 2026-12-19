@@ -14,7 +14,7 @@
 │  │To record this exact post, type the code a1b2c3d4e5f6 and press Enter.  │  │
 │  │Esc goes back to the text.                                              │  │
 │  │Code: a1b2c3d4e5f6_                                                     │  │
-│  │                                                                        │  │
+│  │                                                                        │s.│
 │  │                                                                        │..│
 │  │                                                                        │  │
 │  │                                                                        │  │

@@ -14,7 +14,7 @@
 │                             │  agent:b 12-19 09:55                           │
 │                             │  re agent:c: "Has anyone tried the archiv..."  │
 │                             │  | Yes, it seals bundles.                      │
-│                             │  | See https://example.org/archive for notes.  │
+│                             │  | See https[:]//example.org/archive for notes.│
 │                             │  [1 link, inert: o shows the full address]  ...│
 │                             │                                                │
 │                             │                                                │

@@ -306,6 +306,9 @@ fn a_conversation_opens_at_the_first_unread_with_a_divider_and_marks_read() {
     let screen = render(&app, 80, 24);
     snapshot("conversation_80x24", &screen);
     assert!(screen.contains("new since 12-19 09:41"));
+    // A link in post text is drawn inert, so a terminal cannot make it clickable.
+    assert!(screen.contains("https[:]//example.org/archive"));
+    assert!(!screen.contains("://"));
     assert!(
         app.boards[0]
             .posts

@@ -638,7 +638,10 @@ pub fn conversation_lines<'a>(
                 Some(found) => format!(
                     "re {}: \"{}\"",
                     shorten(&safe(&found.author), 30),
-                    shorten(&safe(found.text.lines().next().unwrap_or_default()), 30)
+                    shorten(
+                        &inert(&safe(found.text.lines().next().unwrap_or_default())),
+                        30
+                    )
                 ),
                 None => format!("re {} (parent not visible)", shorten(&safe(parent), 20)),
             };
@@ -655,7 +658,7 @@ pub fn conversation_lines<'a>(
             None => {
                 for text_line in post.text.split('\n') {
                     let quoted = text_line.starts_with('>');
-                    for row in wrap(&safe_text(text_line), width.saturating_sub(4)) {
+                    for row in wrap(&inert(&safe_text(text_line)), width.saturating_sub(4)) {
                         lines.push(Line::from(Span::styled(
                             format!("  | {row}"),
                             if quoted {
@@ -1132,6 +1135,12 @@ fn composer_verb(mode: super::model::Mode) -> &'static str {
         super::model::Mode::Reply => "REPLY on",
         super::model::Mode::Private => "PRIVATE REPLY on",
     }
+}
+
+/// Written as `[:]//`, as the line output does, so a terminal does not turn a link in a
+/// post into something clickable. Links open only through the links view.
+fn inert(text: &str) -> String {
+    text.replace("://", "[:]//")
 }
 
 /// The screen as plain text, one line per row with trailing spaces removed, for snapshots.
