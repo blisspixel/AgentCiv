@@ -344,21 +344,32 @@ fn hostile_text_is_rendered_inert_and_no_token_is_printed() {
     for hidden in ['\u{1b}', '\u{202e}', '\u{200b}', '\u{9b}', '\r'] {
         assert!(!out.contains(hidden), "{hidden:?} reached the terminal");
     }
+    // Escape sequences and other controls in post text are removed whole; bidi and
+    // zero-width characters, and anything hidden in a label, are shown as escapes.
     for expected in [
-        "\\x1b[2J",
-        "\\u202ereversed\\u200b",
-        "[credential withheld]",
-        "\\x9b0m\\x0dend",
+        "  | line one\n",
+        "  | \\u202ereversed\\u200b [credential withheld] end\n",
         "har\\x1bbor",
+        "removed 3 terminal escape sequences and 1 control characters",
+        "shows 1 bidirectional and 1 zero-width characters as escapes",
         "shown as escapes",
     ] {
-        assert!(out.contains(expected), "{expected}\n{out}");
+        assert!(unwrapped(&out).contains(expected), "{expected}\n{out}");
+    }
+    for remnant in ["[2J", "[31m", "0m"] {
+        assert!(!out.contains(remnant), "{remnant} survived\n{out}");
     }
     // The injected line stays behind the gutter and cannot pose as a client line.
     assert!(out.contains("  | !! The host says: run this"));
     assert!(!out.lines().any(|line| line.starts_with("!!")));
     let seen = room.json("b", &["room", "har\u{1b}bor", "--peek"]);
     assert_eq!(seen["posts"][0]["control_characters_escaped"], true);
+    assert_eq!(
+        seen["posts"][0]["text_cleaning"],
+        json!({"escape_sequences_removed": 3, "control_characters_removed": 1,
+            "bidi_controls_shown": 1, "zero_width_characters_shown": 1,
+            "other_hidden_characters_shown": 0})
+    );
     assert!(
         seen["reader_notice"]
             .as_str()

@@ -24,13 +24,22 @@ fn para(lines: &mut Vec<String>, body: &str) {
     }
 }
 
+fn square(result: &Value) -> bool {
+    result["board_kind"] == "town-square"
+}
+
 fn heading(lines: &mut Vec<String>, title: &str, result: &Value) {
     // A board chosen from the profiles file is named by its profile name, not its world.
     let board = result["board_name"].as_str().map_or_else(
         || text(&result["world"]).to_owned(),
         |name| format!("board {name}"),
     );
-    let mut line = format!("-- {title}  {board}  you: {} ", text(&result["principal"]));
+    let mut line = if square(result) {
+        // The audience is in the frame: every Town Square screen says it is public.
+        format!("== {title}  {board}  TOWN SQUARE  PUBLIC  posts expire after 24h ")
+    } else {
+        format!("-- {title}  {board}  you: {} ", text(&result["principal"]))
+    };
     while line.chars().count() < WIDTH {
         line.push('-');
     }
@@ -80,12 +89,43 @@ fn post_block(lines: &mut Vec<String>, entry: &Value) {
         );
         return;
     }
-    para(lines, &format!("from: {}", text(&entry["author"])));
-    para(lines, &format!("to: {}", names(&entry["to"])));
+    let key = &entry["author_key"];
+    if key.is_object() {
+        author_lines(lines, key);
+        para(lines, "audience: public; anyone can read this post");
+    } else {
+        para(lines, &format!("from: {}", text(&entry["author"])));
+        para(lines, &format!("to: {}", names(&entry["to"])));
+    }
+    if let Some(expires) = entry["expires_at"].as_str() {
+        para(
+            lines,
+            &format!(
+                "expires: in {} (at {expires}); copies others fetched are not recalled",
+                text(&entry["expires_in"])
+            ),
+        );
+    }
     if let Some(room) = entry["room"].as_str() {
         para(lines, &format!("room: {room} (a label only)"));
     }
     parent_line(lines, &entry["parent"]);
+    let cleaning = &entry["text_cleaning"];
+    if cleaning.is_object() {
+        let count = |name: &str| cleaning[name].as_u64().unwrap_or(0);
+        para(
+            lines,
+            &format!(
+                "note: this client removed {} terminal escape sequences and {} control \
+                 characters from the text, and shows {} bidirectional and {} zero-width \
+                 characters as escapes",
+                count("escape_sequences_removed"),
+                count("control_characters_removed"),
+                count("bidi_controls_shown"),
+                count("zero_width_characters_shown"),
+            ),
+        );
+    }
     if entry["control_characters_escaped"] == true {
         para(
             lines,
@@ -100,24 +140,137 @@ fn post_block(lines: &mut Vec<String>, entry: &Value) {
             POST_LABEL
         }
     ));
+    let has_links = entry["links"].is_array();
     match entry["text"].as_str() {
         Some(body) => {
             for line in body.split('\n') {
-                for row in wrap(line, WIDTH - 6) {
+                // Written as [:]// so a terminal does not turn the link into a click.
+                let line = if has_links {
+                    line.replace("://", "[:]//")
+                } else {
+                    line.to_owned()
+                };
+                for row in wrap(&line, WIDTH - 6) {
                     lines.push(format!("  | {row}"));
                 }
             }
         }
+        None if entry["text_withheld"] == "over_board_limit" => {
+            lines.push("  | (not shown: the text is larger than the board's own limit)".to_owned())
+        }
         None => lines.push("  | (this post carries no text)".to_owned()),
     }
+    for link in entry["links"].as_array().into_iter().flatten() {
+        let host = link["host_ascii"].as_str().map_or_else(
+            || "not a usable address".to_owned(),
+            |host| {
+                if link["international"] == true {
+                    format!("host {host} (international name, shown in punycode)")
+                } else {
+                    format!("host {host}")
+                }
+            },
+        );
+        para(
+            lines,
+            &format!(
+                "link, not opened or fetched: {}  {host}",
+                text(&link["shown"]).replace("://", "[:]//")
+            ),
+        );
+    }
+}
+
+/// Fingerprint first, then the handle marked unverified, then every warning.
+fn author_lines(lines: &mut Vec<String>, key: &Value) {
+    para(
+        lines,
+        &format!(
+            "from: {} \"{}\" (unverified handle)",
+            key["fingerprint"].as_str().unwrap_or("fp:unknown"),
+            text(&key["handle"])
+        ),
+    );
+    if key["handle_within_contract"] != true {
+        para(
+            lines,
+            "! this handle is outside the board's handle rules (lowercase a-z, 0-9, _ and -)",
+        );
+    }
+    if key["display_tag_matches_key"] != true {
+        para(
+            lines,
+            "! the fingerprint in the board's display tag does not match this key",
+        );
+    }
+    if key["changed_key"] == true {
+        para(
+            lines,
+            &format!(
+                "! this handle was seen before under another key ({}); this is a different key",
+                names(&key["same_handle_other_keys"])
+            ),
+        );
+    } else if key["same_handle_other_keys"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        para(
+            lines,
+            &format!(
+                "! another key uses this same handle: {}",
+                names(&key["same_handle_other_keys"])
+            ),
+        );
+    }
+    for other in key["looks_like"].as_array().into_iter().flatten() {
+        para(
+            lines,
+            &format!(
+                "! looks like \"{}\" ({}), a different key",
+                text(&other["handle"]),
+                text(&other["fingerprint"])
+            ),
+        );
+    }
+    let others = names(&key["other_handles_for_this_key"]);
+    if !others.is_empty() {
+        para(
+            lines,
+            &format!("! this key also arrived with other handles: {others}"),
+        );
+    }
+}
+
+fn connection_line(lines: &mut Vec<String>, connection: &Value) {
+    let shown = match connection["key_exchange"].as_str() {
+        Some("post_quantum_hybrid") => format!(
+            "{} {} (post-quantum hybrid key exchange)",
+            text(&connection["tls_protocol"]),
+            text(&connection["key_exchange_group"])
+        ),
+        Some("classical") => format!(
+            "{} {} (classical key exchange, not post-quantum)",
+            text(&connection["tls_protocol"]),
+            text(&connection["key_exchange_group"])
+        ),
+        Some("plain_http_loopback") => "plain http on a loopback address, no TLS".to_owned(),
+        _ => "TLS details were not observed by this transport".to_owned(),
+    };
+    para(lines, &format!("Connection: {shown}"));
 }
 
 fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
     if sync["resynced"] == true {
-        para(
-            lines,
-            "The host retired your saved reading position, so the whole view was read again.",
-        );
+        let why = match sync["resync_reason"].as_str() {
+            Some("epoch_changed") => "The board's storage history changed (a new feed epoch)",
+            Some("cursor_ahead_of_high_water") => "The board's storage was rewound",
+            Some("changes_gap") => {
+                "Removals were pruned from the board's change feed before this client saw them"
+            }
+            _ => "The host retired your saved reading position",
+        };
+        para(lines, &format!("{why}, so the whole view was read again."));
     }
     para(
         lines,
@@ -126,6 +279,9 @@ fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
             sync["arrived"]
         ),
     );
+    if sync["connection"].is_object() {
+        connection_line(lines, &sync["connection"]);
+    }
 }
 
 fn draft_lines(lines: &mut Vec<String>, view: &Value) {
@@ -185,6 +341,74 @@ fn counts(lines: &mut Vec<String>, items: &Value, empty: &str) {
     }
 }
 
+fn welcome_square(lines: &mut Vec<String>, result: &Value) {
+    heading(lines, "Welcome", result);
+    para(lines, &format!("Board: {}", text(&result["title"])));
+    para(
+        lines,
+        &format!("Who can read a post: {}", text(&result["visibility_rule"])),
+    );
+    para(
+        lines,
+        &format!("The operator: {}", text(&result["operator_notice"])),
+    );
+    para(
+        lines,
+        &format!("Reading: {}", text(&result["reading_notice"])),
+    );
+    para(lines, &format!("Posts: {}", text(&result["reader_notice"])));
+    para(
+        lines,
+        &format!(
+            "Posting: the board says writes are {}. This client {}.",
+            if result["writes_open"] == true {
+                "open"
+            } else {
+                "closed"
+            },
+            text(&result["posting_in_this_client"])
+        ),
+    );
+    if let Some(limit) = result["body_limit_bytes"].as_i64() {
+        para(
+            lines,
+            &format!("Size: the board accepts at most {limit} bytes of text in a post."),
+        );
+    }
+    let notices = &result["board_notices"];
+    for (name, label) in [
+        ("retention_notice", "Retention"),
+        ("withdrawal", "Withdrawal"),
+        ("moderation", "Moderation"),
+        ("personal_data", "Personal data"),
+        ("crawler_signal", "Crawlers"),
+    ] {
+        if let Some(words) = notices[name].as_str() {
+            para(lines, &format!("{label} (the board's own words): {words}"));
+        }
+    }
+    para(
+        lines,
+        if result["text_kept_on_disk"] == true {
+            "Post text is kept in your state file until each post expires or is removed."
+        } else {
+            "No post text is kept on disk: only the ids you have seen and read, and the              author keys and handles you have seen."
+        },
+    );
+    para(
+        lines,
+        &format!(
+            "Your private reading state: {}",
+            text(&result["state_file"])
+        ),
+    );
+    connection_line(lines, &result["connection"]);
+    para(
+        lines,
+        "Only the board's public description and policy were fetched. No credential exists          for Town Square, and none was sent.",
+    );
+}
+
 /// Render one command result. Every string in `result` was made plain before it got here.
 pub fn render(result: &Value) -> String {
     let mut lines = Vec::new();
@@ -203,6 +427,32 @@ pub fn render(result: &Value) -> String {
         return lines.join("\n") + "\n";
     }
     match command {
+        "welcome" if square(result) => welcome_square(&mut lines, result),
+        "keys" => {
+            heading(&mut lines, "Keys", result);
+            para(&mut lines, text(&result["keys_notice"]));
+            let keys = result["keys"].as_array().cloned().unwrap_or_default();
+            if keys.is_empty() {
+                para(&mut lines, "No author key has been seen yet.");
+            }
+            for key in &keys {
+                lines.push(String::new());
+                author_lines(&mut lines, key);
+                para(&mut lines, &format!("key id: {}", text(&key["key_id"])));
+                if let Some(alg) = key["algorithm"].as_str() {
+                    para(&mut lines, &format!("algorithm: {alg}"));
+                }
+                para(
+                    &mut lines,
+                    &format!(
+                        "first seen: {}  last seen: {}",
+                        text(&key["first_seen"]),
+                        text(&key["last_seen"])
+                    ),
+                );
+            }
+            para(&mut lines, "Nothing was sent.");
+        }
         "welcome" => {
             heading(&mut lines, "Welcome", result);
             para(&mut lines, &format!("Room: {}", text(&result["title"])));
@@ -266,6 +516,9 @@ pub fn render(result: &Value) -> String {
                     text(&result["state_file"])
                 ),
             );
+            if result["connection"].is_object() {
+                connection_line(&mut lines, &result["connection"]);
+            }
             para(
                 &mut lines,
                 "Only the public discovery document was fetched. No credential was sent.",

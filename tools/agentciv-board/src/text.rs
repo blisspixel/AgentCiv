@@ -1,4 +1,17 @@
-//! Plain text that cannot move the cursor, recolor the screen or reorder itself.
+//! The one sanitizer for board text. Nothing it returns can move the cursor, recolor the
+//! screen, set the clipboard, open a link or reorder itself.
+//!
+//! Two forms, for two kinds of string:
+//!
+//! - Post text ([`sanitize`], or [`plain`] with `multiline`): every terminal escape
+//!   sequence (CSI, OSC such as OSC 52, DCS, SOS, PM, APC, and the short ESC forms) and
+//!   every other C0 and C1 control and DEL is removed. A line feed is kept and a tab
+//!   becomes four spaces. Bidirectional embeddings, overrides, isolates and marks are
+//!   shown as visible escapes such as `\u202e`, and so are zero-width characters, except
+//!   a zero-width joiner between two emoji. Every change is counted, so the reader is told.
+//! - Names, ids and labels ([`plain`] without `multiline`): nothing is removed. Every
+//!   hidden or control character, a line feed included, is shown as a visible escape,
+//!   so two names that differ only by a hidden character never look the same.
 
 /// Unicode format characters (general category Cf) that this client shows as escapes.
 /// The list is explicit so the crate needs no Unicode table dependency. It covers the
@@ -29,38 +42,244 @@ const FORMAT_RANGES: &[(u32, u32)] = &[
     (0xE0020, 0xE007F),
 ];
 
+/// Bidirectional controls: the Arabic letter mark, the left-to-right and right-to-left
+/// marks, the embeddings and overrides, and the isolates.
+const BIDI_RANGES: &[(u32, u32)] = &[
+    (0x061C, 0x061C),
+    (0x200E, 0x200F),
+    (0x202A, 0x202E),
+    (0x2066, 0x2069),
+];
+
+/// Characters that take no width: the Mongolian vowel separator, zero width space,
+/// non-joiner and joiner, the word joiner and the byte order mark.
+const ZERO_WIDTH: &[u32] = &[0x180E, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF];
+
+/// Blocks where emoji live, for keeping a zero-width joiner inside an emoji sequence.
+const EMOJI_RANGES: &[(u32, u32)] = &[
+    (0x2300, 0x23FF),
+    (0x2600, 0x27BF),
+    (0x2B00, 0x2BFF),
+    (0x1F000, 0x1FAFF),
+];
+
+const ZERO_WIDTH_JOINER: char = '\u{200d}';
+const VARIATION_SELECTOR_16: char = '\u{fe0f}';
+
+fn within(ranges: &[(u32, u32)], character: char) -> bool {
+    let code = character as u32;
+    ranges
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&code))
+}
+
 /// True for a control character (C0, DEL, C1), a format character from the list above, or
 /// a line or paragraph separator.
 pub fn is_hidden(character: char) -> bool {
     let code = character as u32;
-    character.is_control()
-        || code == 0x2028
-        || code == 0x2029
-        || FORMAT_RANGES
-            .iter()
-            .any(|&(first, last)| (first..=last).contains(&code))
+    character.is_control() || code == 0x2028 || code == 0x2029 || within(FORMAT_RANGES, character)
 }
 
-/// Show hidden characters as visible backslash escapes. A line feed stays a line break
-/// only when `multiline` is set; the renderer then prefixes every line.
+pub fn is_bidi(character: char) -> bool {
+    within(BIDI_RANGES, character)
+}
+
+pub fn is_zero_width(character: char) -> bool {
+    ZERO_WIDTH.contains(&(character as u32))
+}
+
+fn is_emoji(character: char) -> bool {
+    within(EMOJI_RANGES, character)
+}
+
+fn escape(out: &mut String, character: char) {
+    let code = character as u32;
+    if code < 0x100 {
+        out.push_str(&format!("\\x{code:02x}"));
+    } else if code < 0x10000 {
+        out.push_str(&format!("\\u{code:04x}"));
+    } else {
+        out.push_str(&format!("\\U{code:08x}"));
+    }
+}
+
+/// Post text after the sanitizer, with a count of everything it changed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Cleaned {
+    pub text: String,
+    /// Terminal escape sequences removed whole (CSI, OSC, DCS, SOS, PM, APC, short ESC).
+    pub sequences_removed: usize,
+    /// Other control characters removed (C0 except line feed and tab, DEL, C1).
+    pub controls_removed: usize,
+    /// Bidirectional controls shown as visible escapes.
+    pub bidi_shown: usize,
+    /// Zero-width characters shown as visible escapes.
+    pub zero_width_shown: usize,
+    /// Other invisible formatting characters shown as visible escapes.
+    pub other_shown: usize,
+}
+
+impl Cleaned {
+    /// True when anything was removed or shown as an escape. Expanded tabs do not count.
+    pub fn changed(&self) -> bool {
+        self.sequences_removed
+            + self.controls_removed
+            + self.bidi_shown
+            + self.zero_width_shown
+            + self.other_shown
+            > 0
+    }
+}
+
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// After a CSI introducer: parameter and intermediate bytes, then one final byte.
+fn skip_csi(chars: &mut Chars) {
+    while let Some(&next) = chars.peek() {
+        match next as u32 {
+            0x20..=0x3F => {
+                chars.next();
+            }
+            0x40..=0x7E => {
+                chars.next();
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
+/// After a string introducer (OSC, DCS, SOS, PM, APC): everything up to BEL, ST (ESC
+/// backslash) or C1 ST. An unterminated string removes only its introducer, so text a
+/// terminal would have swallowed is still shown to the reader.
+fn skip_string(chars: &mut Chars) {
+    let mut ahead = chars.clone();
+    let mut taken = 0;
+    while let Some(next) = ahead.next() {
+        taken += 1;
+        let end = match next {
+            '\u{7}' | '\u{9c}' => true,
+            '\u{1b}' if ahead.peek() == Some(&'\\') => {
+                taken += 1;
+                true
+            }
+            _ => false,
+        };
+        if end {
+            for _ in 0..taken {
+                chars.next();
+            }
+            return;
+        }
+    }
+}
+
+/// After ESC: the rest of one escape sequence.
+fn skip_escape(chars: &mut Chars) {
+    match chars.peek().copied() {
+        Some('[') => {
+            chars.next();
+            skip_csi(chars);
+        }
+        Some(']' | 'P' | 'X' | '^' | '_') => {
+            chars.next();
+            skip_string(chars);
+        }
+        Some(next) if (0x20..=0x2F).contains(&(next as u32)) => {
+            while chars
+                .peek()
+                .is_some_and(|c| (0x20..=0x2F).contains(&(*c as u32)))
+            {
+                chars.next();
+            }
+            if chars
+                .peek()
+                .is_some_and(|c| (0x30..=0x7E).contains(&(*c as u32)))
+            {
+                chars.next();
+            }
+        }
+        Some(next) if (0x30..=0x7E).contains(&(next as u32)) => {
+            chars.next();
+        }
+        _ => {}
+    }
+}
+
+/// Sanitize post text. See the module notes for exactly what changes.
+pub fn sanitize(value: &str) -> Cleaned {
+    let mut cleaned = Cleaned {
+        text: String::with_capacity(value.len()),
+        ..Cleaned::default()
+    };
+    let mut chars = value.chars().peekable();
+    let mut previous: Option<char> = None;
+    while let Some(character) = chars.next() {
+        let mut kept = None;
+        match character {
+            '\n' => {
+                cleaned.text.push('\n');
+                kept = Some('\n');
+            }
+            '\t' => {
+                cleaned.text.push_str("    ");
+                kept = Some(' ');
+            }
+            '\u{1b}' => {
+                cleaned.sequences_removed += 1;
+                skip_escape(&mut chars);
+            }
+            '\u{9b}' => {
+                cleaned.sequences_removed += 1;
+                skip_csi(&mut chars);
+            }
+            '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => {
+                cleaned.sequences_removed += 1;
+                skip_string(&mut chars);
+            }
+            other if other.is_control() => cleaned.controls_removed += 1,
+            ZERO_WIDTH_JOINER
+                if previous.is_some_and(|c| is_emoji(c) || c == VARIATION_SELECTOR_16)
+                    && chars.peek().is_some_and(|c| is_emoji(*c)) =>
+            {
+                cleaned.text.push(ZERO_WIDTH_JOINER);
+                kept = Some(ZERO_WIDTH_JOINER);
+            }
+            other if is_bidi(other) => {
+                cleaned.bidi_shown += 1;
+                escape(&mut cleaned.text, other);
+            }
+            other if is_zero_width(other) => {
+                cleaned.zero_width_shown += 1;
+                escape(&mut cleaned.text, other);
+            }
+            other if is_hidden(other) => {
+                cleaned.other_shown += 1;
+                escape(&mut cleaned.text, other);
+            }
+            other => {
+                cleaned.text.push(other);
+                kept = Some(other);
+            }
+        }
+        previous = kept;
+    }
+    cleaned
+}
+
+/// Make a string safe to print. With `multiline` this is [`sanitize`] for post text.
+/// Without it, for names, ids and labels, every hidden character is shown as a visible
+/// escape, a line feed as `\n` and a tab as one space.
 pub fn plain(value: &str, multiline: bool) -> String {
+    if multiline {
+        return sanitize(value).text;
+    }
     let mut out = String::with_capacity(value.len());
     for character in value.chars() {
         match character {
-            '\n' if multiline => out.push('\n'),
             '\n' => out.push_str("\\n"),
-            '\t' if multiline => out.push_str("    "),
             '\t' => out.push(' '),
-            other if is_hidden(other) => {
-                let code = other as u32;
-                if code < 0x100 {
-                    out.push_str(&format!("\\x{code:02x}"));
-                } else if code < 0x10000 {
-                    out.push_str(&format!("\\u{code:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08x}"));
-                }
-            }
+            other if is_hidden(other) => escape(&mut out, other),
             other => out.push(other),
         }
     }
@@ -70,6 +289,75 @@ pub fn plain(value: &str, multiline: bool) -> String {
 /// A non-empty single line of at most `maximum` bytes with nothing hidden in it.
 pub fn clean_line(value: &str, maximum: usize) -> bool {
     !value.is_empty() && value.len() <= maximum && plain(value, false) == value
+}
+
+/// At most `maximum` characters of an already plain line, marked when cut.
+pub fn shorten(value: &str, maximum: usize) -> String {
+    if value.chars().count() <= maximum {
+        return value.to_owned();
+    }
+    let mut out: String = value.chars().take(maximum.saturating_sub(3)).collect();
+    out.push_str("...");
+    out
+}
+
+/// A link found in post text. It is never fetched or opened.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Link {
+    /// The link as written, after the sanitizer.
+    pub shown: String,
+    /// The host in ASCII, international names in their punycode (`xn--`) form. `None`
+    /// when the link is not a usable address.
+    pub host_ascii: Option<String>,
+    /// True when the host as written is not plain ASCII, or is already punycode.
+    pub international: bool,
+}
+
+pub const MAX_LINKS: usize = 16;
+
+/// Links (`http://` and `https://`, any case) in already sanitized text, at most
+/// [`MAX_LINKS`].
+pub fn links(text: &str) -> Vec<Link> {
+    let mut found = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')) {
+        if found.len() == MAX_LINKS {
+            break;
+        }
+        let lower = word.to_ascii_lowercase();
+        let Some(start) = lower.find("http://").or_else(|| lower.find("https://")) else {
+            continue;
+        };
+        let candidate =
+            word[start..].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'']);
+        if candidate.len() <= "https://".len() {
+            continue;
+        }
+        let host_written = candidate
+            .split_once("://")
+            .map(|(_, rest)| {
+                rest.split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .rsplit('@')
+                    .next()
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let host_ascii = url::Url::parse(candidate)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned));
+        let international = !host_written.is_ascii()
+            || host_written.to_ascii_lowercase().contains("xn--")
+            || host_ascii
+                .as_deref()
+                .is_some_and(|host| host.contains("xn--"));
+        found.push(Link {
+            shown: candidate.to_owned(),
+            host_ascii,
+            international,
+        });
+    }
+    found
 }
 
 /// Wrap one already-plain line to `width` columns, breaking at spaces where possible.
@@ -110,16 +398,93 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_characters_become_visible_escapes() {
+    fn names_show_hidden_characters_as_visible_escapes() {
         assert_eq!(plain("a\x1b[31mb", false), "a\\x1b[31mb");
         assert_eq!(plain("x\u{202e}y\u{200b}z", false), "x\\u202ey\\u200bz");
         assert_eq!(plain("t\u{e0041}", false), "t\\U000e0041");
         assert_eq!(plain("a\nb\tc", false), "a\\nb c");
-        assert_eq!(plain("a\nb\tc", true), "a\nb    c");
-        assert_eq!(plain("\u{2028}\u{9b}\r", true), "\\u2028\\x9b\\x0d");
+        assert_eq!(plain("\u{2028}\u{9b}\r", false), "\\u2028\\x9b\\x0d");
+        // A joiner in a name is shown, even between emoji.
         assert_eq!(
-            plain("plain text, accents \u{e9}", true),
-            "plain text, accents \u{e9}"
+            plain("\u{1f468}\u{200d}\u{1f469}", false),
+            "\u{1f468}\\u200d\u{1f469}"
+        );
+    }
+
+    #[test]
+    fn post_text_loses_escape_sequences_and_controls() {
+        let cleaned = sanitize("a\x1b[31mb\x1b[2J\x1b[0;1;4mc");
+        assert_eq!(cleaned.text, "abc");
+        assert_eq!(cleaned.sequences_removed, 3);
+        // OSC 52 (set clipboard) with BEL, and OSC 8 (hyperlink) with ST.
+        let osc =
+            sanitize("x\x1b]52;c;cm0gLXJmIH4=\x07y\x1b]8;;https://e.example\x1b\\z\x1b]8;;\x1b\\");
+        assert_eq!(osc.text, "xyz");
+        assert_eq!(osc.sequences_removed, 3);
+        // C1 CSI and C1 OSC ended by C1 ST, DCS, APC, a short ESC form and a charset pick.
+        let c1 = sanitize("p\u{9b}0mq\u{9d}0;t\u{9c}r\x1bPdata\x1b\\s\x1b_apc\x07t\x1b7u\x1b(Bv");
+        assert_eq!(c1.text, "pqrstuv");
+        assert_eq!(c1.sequences_removed, 6);
+        let controls = sanitize("one\r\ntwo\x08\x7f\u{85}\x00 three\tfour");
+        assert_eq!(controls.text, "one\ntwo three    four");
+        assert_eq!(controls.controls_removed, 5);
+        assert!(controls.changed());
+        // A trailing ESC, and an unterminated OSC that keeps the text after it.
+        assert_eq!(sanitize("end\x1b").text, "end");
+        assert_eq!(sanitize("a\x1b]0;still shown").text, "a0;still shown");
+        assert_eq!(sanitize("csi\x1b[12").text, "csi");
+        assert!(!sanitize("plain text, accents \u{e9}\n").changed());
+        assert_eq!(plain("a\nb\tc", true), "a\nb    c");
+    }
+
+    #[test]
+    fn bidi_and_zero_width_are_shown_and_counted_but_emoji_joiners_stay() {
+        let cleaned = sanitize("x\u{202e}y\u{2066}z\u{2069}\u{200f}");
+        assert_eq!(cleaned.text, "x\\u202ey\\u2066z\\u2069\\u200f");
+        assert_eq!(cleaned.bidi_shown, 4);
+        let hidden = sanitize("pay\u{200b}pal\u{feff}\u{2060}\u{200c}");
+        assert_eq!(hidden.text, "pay\\u200bpal\\ufeff\\u2060\\u200c");
+        assert_eq!(hidden.zero_width_shown, 4);
+        // Man, joiner, woman; heart, variation selector, joiner, fire.
+        let family = "\u{1f468}\u{200d}\u{1f469}";
+        let heart = "\u{2764}\u{fe0f}\u{200d}\u{1f525}";
+        let kept = sanitize(&format!("{family} {heart}"));
+        assert_eq!(kept.text, format!("{family} {heart}"));
+        assert!(!kept.changed());
+        // A joiner next to letters is not an emoji joiner.
+        assert_eq!(sanitize("a\u{200d}b").text, "a\\u200db");
+        assert_eq!(sanitize("\u{200d}\u{1f525}").text, "\\u200d\u{1f525}");
+        let tagged = sanitize("t\u{e0041}\u{2028}");
+        assert_eq!(tagged.text, "t\\U000e0041\\u2028");
+        assert_eq!(tagged.other_shown, 2);
+    }
+
+    #[test]
+    fn links_report_their_ascii_host() {
+        let found = links(
+            "see https://ex\u{e4}mple.example/path, (http://plain.example) and \
+             HTTPS://xn--bcher-kva.example. not a link: https:// or ftp://x.example",
+        );
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].shown, "https://ex\u{e4}mple.example/path");
+        assert_eq!(
+            found[0].host_ascii.as_deref(),
+            Some("xn--exmple-cua.example")
+        );
+        assert!(found[0].international);
+        assert_eq!(found[1].shown, "http://plain.example");
+        assert_eq!(found[1].host_ascii.as_deref(), Some("plain.example"));
+        assert!(!found[1].international);
+        assert!(found[2].international);
+        // A backslash is a path separator in a web address, so the host is only "a".
+        let escaped = links("https://a\\u202eb.example");
+        assert_eq!(escaped[0].host_ascii.as_deref(), Some("a"));
+        assert_eq!(links("https://[bad")[0].host_ascii, None);
+        let many = "https://a.example ".repeat(MAX_LINKS + 4);
+        assert_eq!(links(&many).len(), MAX_LINKS);
+        assert_eq!(
+            links("user@https://h.example")[0].shown,
+            "https://h.example"
         );
     }
 
@@ -130,6 +495,8 @@ mod tests {
         assert!(!clean_line("0123456789abcdefg", 16));
         assert!(!clean_line("a\u{feff}", 16));
         assert!(!clean_line("a\nb", 16));
+        assert_eq!(shorten("abcdef", 6), "abcdef");
+        assert_eq!(shorten("abcdefg", 6), "abc...");
     }
 
     #[test]

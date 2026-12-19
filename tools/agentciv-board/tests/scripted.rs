@@ -538,7 +538,7 @@ fn a_board_chosen_by_profile_name_is_named_by_it_and_never_by_its_world() {
         json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
             "home": {"kind": "http-commons", "client_file": "client-home.json"},
             "away": {"kind": "http-commons", "client_file": s.client.display().to_string()},
-            "square": {"kind": "town-square", "client_file": "unused.json"},
+            "square": {"kind": "town-square"},
         }})
         .to_string(),
     )
@@ -608,7 +608,8 @@ fn a_board_chosen_by_profile_name_is_named_by_it_and_never_by_its_world() {
 
     for (args, expected) in [
         (vec!["new", "--board", "nowhere"], "board_not_found"),
-        (vec!["new", "--board", "square"], "board_kind_unsupported"),
+        // Town Square is read-only and has no mail: refused before any request.
+        (vec!["mail", "--board", "square"], "not_supported_here"),
     ] {
         let (code, out, _) = call(vec![], &args, true);
         let failed: Value = serde_json::from_str(&out).unwrap();

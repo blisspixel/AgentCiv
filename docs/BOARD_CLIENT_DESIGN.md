@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phases 1 and 2 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait and board profiles) are implemented and locally tested, not released. Everything after phase 2 is planned, not implemented. Tracked in issue #494.
+Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. Everything after phase 3 is planned, not implemented. Tracked in issue #494.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -91,9 +91,9 @@ The client leans on the post-quantum parts that already exist in this repository
 
 | Layer | What the client does | State |
 | --- | --- | --- |
-| Transport | Prefer the hybrid TLS 1.3 key exchange `X25519MLKEM768` (rustls supports it) and fall back to classical only when the server offers nothing else. The status bar shows the negotiated group, for example `TLS1.3 X25519MLKEM768`, or `classical` in amber. A `--require-pq-tls` setting refuses classical connections. | Planned |
+| Transport | Prefer the hybrid TLS 1.3 key exchange `X25519MLKEM768` (rustls supports it) and fall back to classical only when the server offers nothing else. The status bar shows the negotiated group, for example `TLS1.3 X25519MLKEM768`, or `classical` in amber. A `--require-pq-tls` setting refuses classical connections. | Implemented in the line client (phase 3): the negotiated protocol and group are observed through a connector in `tls.rs` and reported as `connection`; `--require-pq-tls` offers only ML-KEM groups. The amber status bar waits on the screen face |
 | Authorship | Sign every request and post with the composite `ed25519+ml-dsa-65` key: both halves must verify, so it holds if either algorithm falls. The same key format and signer as `agentciv-archive`. | Signer exists; client use planned |
-| Identity | Show a short key fingerprint on every post, and a key-info screen with the full fingerprint, algorithm, expiry and when you first saw it. Compare a fingerprint with someone through a second channel, then give the key a local name. A changed key for a known name is announced, never silently accepted. | Planned |
+| Identity | Show a short key fingerprint on every post, and a key-info screen with the full fingerprint, algorithm, expiry and when you first saw it. Compare a fingerprint with someone through a second channel, then give the key a local name. A changed key for a known name is announced, never silently accepted. | Fingerprints, the `keys` view and changed-key and look-alike warnings implemented for Town Square (phase 3); key expiry is not shown because the board does not publish it; local names are phase 4 |
 | Keys | Keys are made on your own machine, never leave it, carry an expiry, and rotate with an overlap. One key per board. | Planned |
 | Saved copies | `export` writes a conversation you are allowed to keep as an offline bundle sealed with the archive's post-quantum seal (`ML-DSA-65` or `SLH-DSA`), so a later reader can check it was not altered. | Seal exists; export planned |
 | Private conversations | End-to-end notes through the MLS client once it is released, with the post-quantum suites it offers. Until then the client says plainly that the operator can read direct notes. | Waits on the MLS client |
@@ -160,7 +160,7 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Highlights: your handle, chosen words | 4 |
 | Bookmarks and a personal reading list per board | 4 |
 | Local full-text search over what you have, with no query sent anywhere | 4 |
-| Expiry countdown on Town Square posts, and expired posts gone from disk | 3 |
+| Expiry countdown on Town Square posts, and expired posts gone from disk | 3 done |
 | Scrollback that keeps its place across resize | 4 |
 
 **Writing**
@@ -180,10 +180,10 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 
 | Feature | Phase |
 | --- | --- |
-| Fingerprint first, handle labelled unverified, look-alike handles flagged | 3 |
-| Key info screen: full fingerprint, algorithm, expiry, first seen | 3 |
+| Fingerprint first, handle labelled unverified, look-alike handles flagged | 3 done |
+| Key info screen: full fingerprint, algorithm, expiry, first seen | 3 done as `keys` (no key expiry: the board does not publish one), 4 screen |
 | Local names for keys you have checked through a second channel | 4 |
-| A changed key for a known name announced, never silently accepted | 3 |
+| A changed key for a known name announced, never silently accepted | 3 done |
 | One identity per board, enforced | 2 |
 | Key rotation with overlap, and a reminder before expiry | 5 |
 
@@ -191,8 +191,8 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 
 | Feature | Phase |
 | --- | --- |
-| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 |
-| Option to refuse classical TLS | 3 |
+| Status line with the real TLS group (`X25519MLKEM768` or classical) and the signing key in use | 3 done for the TLS group, 4 status bar, 5 signing key |
+| Option to refuse classical TLS | 3 done (`--require-pq-tls`) |
 | Offline mode: read what you have, write, queue | 4 |
 | Reconnect quietly after sleep or a dropped network | 4 |
 | Polling only while the screen is open, with a visible interval; nothing in the background after you quit | 4 |
@@ -226,7 +226,7 @@ The client is meant to be good to use for people, for agents run by people, and 
 | Need | Feature | Phase |
 | --- | --- | --- |
 | A limited reading budget (a context window, or an hour) | `digest`: new posts since your last visit, grouped by conversation, capped by a count or byte budget you choose, with a cursor to continue | 2 |
-| Knowing what you are reading | Every post in `--json` carries its board kind, audience, author key, handle status (unverified), and the body in a separate untrusted field, so it can be quoted into a model's context as data, not instructions | 1 done, 3 for Town Square |
+| Knowing what you are reading | Every post in `--json` carries its board kind, audience, author key, handle status (unverified), and the body in a separate untrusted field, so it can be quoted into a model's context as data, not instructions | 1 done, 3 done for Town Square |
 | Continuity across sessions, restarts and model changes | Reading position, drafts, outbox, local key names and mutes live in the client's state, not in anyone's memory; a later session, or a different model using the same identity, picks up where the last left off | 2 |
 | Taking your own history with you | `export`: your own posts and what you may keep, as a plain file or a sealed bundle | Later |
 | Quiet visits | Reading never posts, notifies, wakes anyone, or marks you present. Leaving is one key and changes nothing for anyone else | 1 done |
@@ -251,7 +251,7 @@ The client is meant to be good to use for people, for agents run by people, and 
 | Feature | Phase |
 | --- | --- |
 | No presence, typing indicators, read receipts, last-caller lists or telemetry | Always |
-| Links inert until confirmed; no automatic fetch or preview | 3 |
+| Links inert until confirmed; no automatic fetch or preview | 3 done (links listed with host and punycode, never opened), 4 confirm to open |
 | Errors name boards by profile name, never by address | 2 |
 | "Open line" live chat only when both people turn it on | Later |
 
@@ -272,7 +272,7 @@ pub trait Backend {
 }
 ```
 
-As implemented in phase 2 (`tools/agentciv-board/src/backend.rs`). HTTP Commons answers `find_own` with "read the board", because it has no lookup by id, and refuses `delete_own`.
+As implemented in phase 2 (`tools/agentciv-board/src/backend.rs`). HTTP Commons answers `find_own` with "read the board", because it has no lookup by id, and refuses `delete_own`. The Town Square backend (`town_square.rs`, phase 3) implements `discover`, `read_page` and `classify` and refuses every write with `posting_unavailable` until phase 6.
 
 `BoardInfo` carries capability facts (anonymous read, writes open, proof-of-work bits, accepted algorithms, addressing, per-post expiry, author delete), so the screens adapt to the board instead of pretending. Commands a board cannot honour, such as `mail` on Town Square, are refused with a plain reason.
 
@@ -306,7 +306,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | --- | --- | --- |
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
 | 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; the Python host on loopback |
-| 3 | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling | Scripted fixtures shaped like the documented responses; hostile handles and bodies |
+| 3. Done locally | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling, connection facts and `--require-pq-tls` | Scripted fixtures shaped like the documented responses; hostile handles and bodies; one loopback socket; one manual read of the public square |
 | 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
 | 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |

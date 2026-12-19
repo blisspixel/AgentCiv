@@ -3,8 +3,10 @@
 
 use crate::backend::{Backend, BoardInfo, Cursor, Listing, PageOutcome};
 use crate::client::ClientFile;
+use crate::keys::{HANDLE_STATUS, short_fingerprint, split_tag, standing, valid_handle};
 use crate::state::{Post, State, path_for};
-use crate::text::plain;
+use crate::text::{links, plain, sanitize, shorten};
+use crate::time::{countdown, parse_rfc3339, rfc3339};
 use crate::{
     BOARD_FORMAT, CONTENT_TRUST, LEAVE_NOTICE, MAX_LOCAL_POSTS, MAX_READ_REQUESTS, OPERATOR_NOTICE,
     READER_NOTICE, READING_NOTICE, RETENTION_NOTICE, ROOMS_NOTICE, Result, WITHHELD, refuse,
@@ -21,7 +23,12 @@ pub struct Session<'a> {
     pub state: State,
     pub state_directory: PathBuf,
     pub backend: Box<dyn Backend + 'a>,
+    /// The time, in Unix seconds, that decides which posts have expired.
+    pub now: i64,
 }
+
+/// The longest handle shown before it is cut; the board's own limit is 24 characters.
+pub const MAX_SHOWN_HANDLE: usize = 40;
 
 /// Name and identity fields shared by every result, the board named by its profile name
 /// when there is one.
@@ -34,6 +41,24 @@ pub fn identity(client: &ClientFile, board_name: Option<&str>) -> Value {
     value
 }
 
+/// The connection facts this client observed, in JSON. A fact it could not observe is
+/// reported as not observed, never guessed.
+pub fn connection(info: &BoardInfo) -> Value {
+    let tls = info.connection.tls.as_ref();
+    let state = match (info.connection.scheme.as_str(), tls) {
+        ("http", _) => "plain_http_loopback",
+        (_, Some(facts)) if facts.post_quantum => "post_quantum_hybrid",
+        (_, Some(_)) => "classical",
+        _ => "not_observed",
+    };
+    json!({
+        "scheme": info.connection.scheme,
+        "tls_protocol": tls.map(|facts| facts.protocol.clone()),
+        "key_exchange_group": tls.map(|facts| facts.group.clone()),
+        "key_exchange": state,
+    })
+}
+
 impl<'a> Session<'a> {
     pub fn open(
         client: ClientFile,
@@ -41,17 +66,42 @@ impl<'a> Session<'a> {
         state_directory: &Path,
         backend: Box<dyn Backend + 'a>,
     ) -> Result<Self> {
-        let state = State::load(state_directory, &client)?;
+        Self::open_at(
+            client,
+            board_name,
+            state_directory,
+            backend,
+            crate::time::now(),
+        )
+    }
+
+    /// Open with an explicit clock. Posts that expired by `now` are purged from the state
+    /// file before anything else happens.
+    pub fn open_at(
+        client: ClientFile,
+        board_name: Option<String>,
+        state_directory: &Path,
+        backend: Box<dyn Backend + 'a>,
+        now: i64,
+    ) -> Result<Self> {
+        let mut state = State::load(state_directory, &client)?;
+        if state.purge_expired(now) > 0 {
+            state.save()?;
+        }
         Ok(Self {
             client,
             board_name,
             state,
             state_directory: state_directory.to_owned(),
             backend,
+            now,
         })
     }
 
     pub fn scrub(&self, text: &str) -> String {
+        if self.client.token.is_empty() {
+            return text.to_owned();
+        }
         text.replace(&self.client.token, WITHHELD)
     }
 
@@ -82,8 +132,11 @@ impl<'a> Session<'a> {
         }
         let mut from_start = self.state.cursor.is_none();
         let mut resynced = self.state.resync_pending;
+        let mut reason: Option<&'static str> = None;
         let mut visited = BTreeSet::new();
         let mut arrived = 0;
+        let expiring = info.capabilities.per_post_expiry;
+        let seen_at = rfc3339(self.now).unwrap_or_default();
         for _ in 0..MAX_READ_REQUESTS {
             let prefix_mode = prefix_ok && self.state.cursor_mode == "prefix";
             let at = Cursor {
@@ -102,6 +155,7 @@ impl<'a> Session<'a> {
                         self.state.cursor_mode = "base".to_owned();
                         continue;
                     }
+                    reason = Some(first_read.code);
                     self.state.cursor = None;
                     self.state.prefix_sha256 = None;
                     self.state.resync_pending = true;
@@ -114,7 +168,26 @@ impl<'a> Session<'a> {
                 }
             };
             for post in page.posts {
+                let expired = post
+                    .expires_at
+                    .as_deref()
+                    .and_then(parse_rfc3339)
+                    .is_some_and(|expires| expires <= self.now);
+                if expired {
+                    self.state.posts.remove(&post.event_id);
+                    continue;
+                }
                 visited.insert(post.event_id.clone());
+                if let (Some(key_id), Some(tag)) = (&post.author_key_id, &post.handle) {
+                    let (handle, _) = split_tag(tag);
+                    crate::keys::observe(
+                        &mut self.state.keys,
+                        key_id,
+                        handle,
+                        post.author_alg.as_deref(),
+                        &seen_at,
+                    );
+                }
                 if self.state.seen.insert(post.event_id.clone())
                     && post.is_message()
                     && post.author != self.client.principal
@@ -126,6 +199,7 @@ impl<'a> Session<'a> {
             // A removal drops the local copy. The id stays seen, so it never counts as new.
             for gone in &page.removed {
                 self.state.posts.remove(gone);
+                visited.remove(gone);
             }
             if self.state.posts.len() > MAX_LOCAL_POSTS {
                 return Err(refuse(
@@ -140,11 +214,24 @@ impl<'a> Session<'a> {
                     .retain(|event_id, _| visited.contains(event_id));
                 self.state.resync_pending = false;
             }
+            if done && expiring {
+                // On a board where every post expires, an id the board no longer shows
+                // never comes back, so its seen and read marks are dropped with it.
+                self.state.purge_expired(self.now);
+                let live = &self.state.posts;
+                self.state.seen.retain(|id| live.contains_key(id));
+                self.state.read.retain(|id| live.contains_key(id));
+            }
             self.state.cursor = Some(page.next);
             self.state.prefix_sha256 = page.prefix_sha256.filter(|_| prefix_mode);
             self.state.save()?;
             if done {
-                return Ok(json!({"arrived": arrived, "resynced": resynced}));
+                let mut result = json!({"arrived": arrived, "resynced": resynced,
+                    "connection": connection(&info)});
+                if let Some(reason) = reason {
+                    result["resync_reason"] = json!(reason);
+                }
+                return Ok(result);
             }
         }
         Err(refuse(
@@ -190,7 +277,7 @@ impl<'a> Session<'a> {
                 .as_ref()
                 .is_some_and(|text| plain(text, true) != *text);
         let line = |item: &String| plain(item, false);
-        json!({
+        let mut entry = json!({
             "event_id": line(&post.event_id),
             "sequence": post.sequence,
             "timestamp": line(&post.timestamp),
@@ -207,7 +294,111 @@ impl<'a> Session<'a> {
             "unread": self.unread(post),
             "control_characters_escaped": escaped,
             "content_trust": CONTENT_TRUST,
+        });
+        if let Some(text) = &post.text {
+            let cleaned = sanitize(text);
+            if cleaned.changed() {
+                entry["text_cleaning"] = json!({
+                    "escape_sequences_removed": cleaned.sequences_removed,
+                    "control_characters_removed": cleaned.controls_removed,
+                    "bidi_controls_shown": cleaned.bidi_shown,
+                    "zero_width_characters_shown": cleaned.zero_width_shown,
+                    "other_hidden_characters_shown": cleaned.other_shown,
+                });
+            }
+            let found = links(&cleaned.text);
+            if !found.is_empty() {
+                entry["links"] = json!(
+                    found
+                        .iter()
+                        .map(|link| json!({
+                            "shown": link.shown,
+                            "host_ascii": link.host_ascii,
+                            "international": link.international,
+                            "opened": false,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        if let Some(reason) = &post.withheld {
+            entry["text_withheld"] = json!(line(reason));
+        }
+        if let Some(expires) = &post.expires_at {
+            entry["expires_at"] = json!(line(expires));
+            let left = parse_rfc3339(expires).map(|at| (at - self.now).max(0));
+            entry["expires_in_seconds"] = json!(left);
+            entry["expires_in"] = json!(left.map(countdown));
+        }
+        if let Some(state) = &post.state {
+            entry["state"] = json!(line(state));
+        }
+        if let Some(key_id) = &post.author_key_id {
+            entry["author_key"] = self.author_key(key_id, post.handle.as_deref());
+        }
+        entry
+    }
+
+    /// Who wrote a post on a board with signed authorship: the key first, then the
+    /// self-declared handle, with everything the local key record says about both.
+    pub fn author_key(&self, key_id: &str, tag: Option<&str>) -> Value {
+        let tag = tag.unwrap_or_default();
+        let (handle, suffix) = split_tag(tag);
+        let fingerprint = short_fingerprint(key_id);
+        let found = standing(&self.state.keys, key_id, handle);
+        let seen = self.state.keys.get(key_id);
+        json!({
+            "key_id": plain(key_id, false),
+            "fingerprint": fingerprint.as_ref().map(|fp| format!("fp:{fp}")),
+            "handle": shorten(&plain(handle, false), MAX_SHOWN_HANDLE),
+            "handle_status": HANDLE_STATUS,
+            "handle_within_contract": valid_handle(handle),
+            "display_tag_matches_key": suffix.is_some() && suffix == fingerprint.as_deref(),
+            "algorithm": seen.and_then(|seen| seen.alg.as_deref()).map(|alg| plain(alg, false)),
+            "first_seen": seen.map(|seen| seen.first_seen.clone()),
+            "same_handle_other_keys": found
+                .same_handle_other_keys
+                .iter()
+                .map(|fp| format!("fp:{fp}"))
+                .collect::<Vec<_>>(),
+            "changed_key": found.changed_key,
+            "looks_like": found
+                .looks_like
+                .iter()
+                .map(|(other, fp)| json!({
+                    "handle": shorten(&plain(other, false), MAX_SHOWN_HANDLE),
+                    "fingerprint": format!("fp:{fp}"),
+                }))
+                .collect::<Vec<_>>(),
+            "other_handles_for_this_key": found
+                .other_handles_for_key
+                .iter()
+                .map(|other| shorten(&plain(other, false), MAX_SHOWN_HANDLE))
+                .collect::<Vec<_>>(),
         })
+    }
+
+    /// Every author key in the local record, oldest first. Nothing is sent.
+    pub fn keys(&self) -> Value {
+        let mut seen: Vec<(&String, &crate::state::KeySeen)> = self.state.keys.iter().collect();
+        seen.sort_by_key(|(_, key)| key.order);
+        let keys: Vec<Value> = seen
+            .into_iter()
+            .map(|(key_id, key)| {
+                let mut value = self.author_key(key_id, Some(&key.handle));
+                value["last_seen"] = json!(key.last_seen);
+                value
+            })
+            .collect();
+        let mut result = self.base("keys");
+        result["sent"] = json!(false);
+        result["keys"] = Value::Array(keys);
+        result["keys_notice"] = json!(
+            "A handle is chosen by its author and proves nothing. The key fingerprint is \
+             what stays the same. Compare a fingerprint with someone through another channel \
+             before trusting a handle."
+        );
+        result
     }
 
     pub fn base(&self, command: &str) -> Value {
@@ -216,6 +407,9 @@ impl<'a> Session<'a> {
         result["command"] = json!(command);
         result["reader_notice"] = json!(READER_NOTICE);
         result["content_trust"] = json!(CONTENT_TRUST);
+        if self.client.world == crate::town_square::SQUARE_WORLD && self.client.token.is_empty() {
+            result["board_kind"] = json!(crate::profiles::KIND_TOWN_SQUARE);
+        }
         result
     }
 
@@ -253,6 +447,9 @@ impl<'a> Session<'a> {
 
     pub fn welcome(&mut self) -> Result<Value> {
         let info = self.info()?;
+        if info.kind == crate::profiles::KIND_TOWN_SQUARE {
+            return Ok(self.welcome_square(&info));
+        }
         let mut result = self.base("welcome");
         let roster: Vec<String> = if self.client.roster_known() {
             self.client
@@ -288,10 +485,61 @@ impl<'a> Session<'a> {
                 ),
             ),
             ("credential_sent", json!(false)),
+            ("connection", connection(&info)),
         ] {
             result[key] = value;
         }
         Ok(result)
+    }
+
+    fn welcome_square(&self, info: &BoardInfo) -> Value {
+        let mut result = self.base("welcome");
+        let notices: serde_json::Map<String, Value> = info
+            .board_notices
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), json!(text)))
+            .collect();
+        for (key, value) in [
+            ("board_kind", json!(info.kind)),
+            ("title", json!(plain(&info.title, false))),
+            ("profile", json!(info.profile)),
+            ("visibility", json!(plain(&info.visibility, false))),
+            ("visibility_rule", json!(info.who_can_read)),
+            ("retention_seconds", json!(info.retention_seconds)),
+            ("body_limit_bytes", json!(info.max_payload_bytes)),
+            ("writes_open", json!(info.capabilities.writes_open)),
+            (
+                "posting_in_this_client",
+                json!("not implemented; this client reads Town Square only"),
+            ),
+            (
+                "accepted_algorithms",
+                json!(info.capabilities.accepted_algorithms),
+            ),
+            (
+                "operator_notice",
+                json!(crate::town_square::SQUARE_OPERATOR_NOTICE),
+            ),
+            (
+                "reading_notice",
+                json!(crate::town_square::SQUARE_READING_NOTICE),
+            ),
+            ("board_notices", Value::Object(notices)),
+            ("text_kept_on_disk", json!(!self.state.ephemeral)),
+            (
+                "state_file",
+                json!(
+                    path_for(&self.state_directory, &self.client)
+                        .display()
+                        .to_string()
+                ),
+            ),
+            ("credential_sent", json!(false)),
+            ("connection", connection(info)),
+        ] {
+            result[key] = value;
+        }
+        result
     }
 
     /// Unread posts by others, oldest first, grouped by the view they are listed under.

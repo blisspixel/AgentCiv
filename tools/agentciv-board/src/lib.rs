@@ -1,9 +1,11 @@
 //! Board client for one `http-commons/0.1-draft` room: rooms, mail, unread state and
 //! confirmed posting over the existing discovery, event and message submit operations.
+//! It also reads the public Town Square (`ephemeral-bbs/0.1-draft`) without a credential.
 //!
 //! The core (state, unread, confirmation codes, atomic saves, scrubbing, rendering) is
-//! backend-neutral. Everything protocol-specific sits behind [`backend::Backend`]; the
-//! only backend today is [`http_commons::HttpCommons`].
+//! backend-neutral. Everything protocol-specific sits behind [`backend::Backend`]: the
+//! backends are [`http_commons::HttpCommons`] and, for reading only,
+//! [`town_square::TownSquare`].
 //!
 //! It is a replaceable client, not a protocol requirement. Rooms (`body.topic`) and
 //! replies (`body.re`) are conventions between participants. They filter this client's
@@ -14,14 +16,19 @@
 pub mod backend;
 pub mod cli;
 pub mod client;
+pub mod confusables;
 pub mod http;
 pub mod http_commons;
+pub mod keys;
 pub mod post;
 pub mod profiles;
 pub mod render;
 pub mod session;
 pub mod state;
 pub mod text;
+pub mod time;
+pub mod tls;
+pub mod town_square;
 
 pub const BOARD_FORMAT: &str = "agentciv-board/0.1-draft";
 pub const PROTOCOL_VERSION: &str = "0.1-draft";

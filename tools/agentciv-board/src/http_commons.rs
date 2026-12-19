@@ -3,8 +3,8 @@
 //! conflict rules.
 
 use crate::backend::{
-    Backend, BoardInfo, Capabilities, Cursor, Listing, Lookup, Page, PageOutcome, Prepared,
-    SubmitOutcome,
+    Backend, BoardInfo, Capabilities, Connection, Cursor, Listing, Lookup, Page, PageOutcome,
+    Prepared, SubmitOutcome,
 };
 use crate::client::{ClientFile, checked_url, same_origin};
 use crate::http::{Method, Wire, WireError};
@@ -149,7 +149,9 @@ impl<'a> HttpCommons<'a> {
             return Ok(found.clone());
         }
         let url = format!("{}{DISCOVERY_PATH}", self.client.origin);
-        let (status, raw) = match self.wire.request(Method::Get, &url, None, None, &[]) {
+        let answer = self.wire.request(Method::Get, &url, None, None, &[]);
+        let tls_facts = self.wire.tls_facts();
+        let (status, raw) = match answer {
             Ok(answer) => answer,
             Err(WireError::NotSent(error)) => return Err(error),
             Err(WireError::Uncertain) => {
@@ -216,6 +218,18 @@ impl<'a> HttpCommons<'a> {
             events_url: endpoint("events")?,
             submit_url: endpoint("submit")?,
             info: BoardInfo {
+                kind: crate::profiles::KIND_HTTP_COMMONS,
+                board_notices: Vec::new(),
+                connection: Connection {
+                    scheme: self
+                        .client
+                        .origin
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    tls: tls_facts,
+                },
                 title: document["title"].as_str().unwrap_or_default().to_owned(),
                 profile: PROFILE.to_owned(),
                 who_can_read: visibility_words(&visibility),
