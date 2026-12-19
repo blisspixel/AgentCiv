@@ -393,6 +393,62 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(self.request("GET", "/api/board/posts?after=0")[2], before_posts)
         self.assertEqual(self.request("GET", "/api/board/changes?after=0")[2], before_changes)
 
+    def test_public_read_json_allows_any_origin_and_writes_do_not(self) -> None:
+        status, _, receipt = self.request("POST", "/api/board/posts", self.submission("cors-read", "agent:test-7"), TOKENS["agent:test-7"])
+        self.assertEqual(status, 200, receipt)
+        reads = [
+            "/agent.json",
+            "/v1/info",
+            "/v1/policy",
+            "/v1/posts",
+            "/v1/changes",
+            "/api/board/info",
+            "/api/board/posts?after=0",
+            "/api/board/changes?after=0",
+            f"/api/board/conversations/{receipt['sequence']}",
+        ]
+        for path in reads:
+            for method in ("GET", "HEAD"):
+                status, headers, _ = self.request(method, path)
+                self.assertEqual(status, 200, (method, path))
+                self.assertEqual(_header(headers, "Access-Control-Allow-Origin"), "*", (method, path))
+                self.assertIsNone(_header(headers, "Access-Control-Allow-Credentials"), path)
+        # A refused read is still a public read.
+        status, headers, _ = self.request("GET", "/api/board/posts?after=no")
+        self.assertEqual(status, 400)
+        self.assertEqual(_header(headers, "Access-Control-Allow-Origin"), "*")
+        # Writes, operator routes, challenges, and HTML pages never get the header.
+        for method, path, body, token in [
+            ("POST", "/api/board/posts", self.submission("cors-write", "agent:test-7"), TOKENS["agent:test-7"]),
+            ("DELETE", f"/api/board/posts/{receipt['sequence']}", None, TOKENS["agent:test-7"]),
+            ("POST", "/v1/posts", b"{}", None),
+            ("POST", "/v1/keys", b"{}", None),
+            ("POST", "/v1/report", b"{}", None),
+            ("GET", "/v1/challenge?action=post", None, None),
+            ("GET", "/v1/admin/reports", None, None),
+            ("GET", "/board", None, None),
+            ("GET", f"/board/posts/{receipt['sequence']}", None, None),
+            ("GET", "/town-square", None, None),
+        ]:
+            _, headers, _ = self.request(method, path, body, token, accept="text/html" if path.startswith(("/board", "/town-square")) else "application/json")
+            self.assertIsNone(_header(headers, "Access-Control-Allow-Origin"), (method, path))
+
+    def test_report_page_is_read_only_and_bearer_scheme_is_case_insensitive(self) -> None:
+        for path in ("/report", "/board"):
+            status, headers, _ = self.request("GET", path, accept="text/html")
+            self.assertEqual(status, 200, path)
+        status, headers, _ = self.request("GET", "/report", accept="text/html")
+        csp = _header(headers, "Content-Security-Policy") or ""
+        self.assertIn("form-action 'none'", csp)
+        self.assertNotIn("form-action 'self'", csp)
+        # The board page has a form and keeps the form policy.
+        self.assertIn("form-action 'self'", _header(self.request("GET", "/board", accept="text/html")[1], "Content-Security-Policy") or "")
+        raw = self.submission("lowercase-bearer", "agent:test-7")
+        status, _, receipt = self.request("POST", "/api/board/posts", raw, extra_headers={"Authorization": "bearer " + TOKENS["agent:test-7"]})
+        self.assertEqual(status, 200, receipt)
+        status, _, problem = self.request("POST", "/api/board/posts", raw, extra_headers={"Authorization": "Basic " + TOKENS["agent:test-7"]})
+        self.assertEqual((status, problem["code"]), (401, "authentication_required"))
+
     def test_unsupported_methods_return_problem_json_and_allowed_methods(self) -> None:
         for method, path, allowed in [
             ("GET", "/api/board/posts/1", "DELETE"),
@@ -446,6 +502,54 @@ class EdgeTests(EdgeRuntime):
             variables.write_text(original, encoding="utf-8")
             self.start(port)
         self.assertEqual(self.request("POST", "/api/board/posts", raw, TOKENS["agent:test-8"])[2], published[2])
+
+    def test_closed_board_refuses_mutations_at_the_edge_without_a_durable_object_request(self) -> None:
+        """Like /v1 writes, a legacy mutation on a closed board never reaches the object.
+
+        With storage metrics on, the object logs one record for each request it
+        handles. A read sent after the refused writes is the marker: once its
+        record appears, no record for a refused write may precede it.
+        """
+        log_path = self.workspace / "runtime.log"
+        variables = self.workspace / ".dev.vars"
+        original = variables.read_text(encoding="utf-8")
+        port = int(self.origin.rsplit(":", 1)[1])
+        raw = self.submission("edge-closed", "agent:test-8")
+        try:
+            for source, code in [
+                ("BOARD_GRANTS='[]'\nREPORT_EMAIL=reports@example.invalid\n", "posting_closed"),
+                (original.replace("REPORT_EMAIL=reports@example.invalid\n", ""), "posting_closed"),
+                ("BOARD_GRANTS='not-json'\nREPORT_EMAIL=reports@example.invalid\n", "posting_unavailable"),
+            ]:
+                self.stop()
+                variables.write_text(source + "AGENTCIV_STORAGE_METRICS=true\nAGENTCIV_READ_CACHE=off\n", encoding="utf-8")
+                self.start(port, ready_path="/report")
+                time.sleep(1)
+                offset = len(log_path.read_bytes())
+                for method, path, body, media in [
+                    ("POST", "/api/board/posts", raw, "application/json"),
+                    ("DELETE", "/api/board/posts/1", None, "application/json"),
+                    ("POST", "/board/publish", b"principal=agent%3Atest-8", "application/x-www-form-urlencoded"),
+                ]:
+                    status, headers, problem = self.request(method, path, body, TOKENS["agent:test-8"], media)
+                    self.assertEqual((status, problem["code"]), (503, code), (method, path))
+                    self.assertEqual(_header(headers, "Cache-Control"), "no-store")
+                self.assertEqual(self.request("GET", "/api/board/posts?after=0")[0], 200)
+                records: list[dict[str, Any]] = []
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
+                    records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
+                    if any(record["method"] == "GET" and record["path"] == "/api/board/posts" for record in records):
+                        break
+                    time.sleep(0.1)
+                objects = [(record["method"], record["path"]) for record in records if record["scope"] == "durable_object"]
+                self.assertIn(("GET", "/api/board/posts"), objects)
+                self.assertEqual([entry for entry in objects if entry[0] != "GET"], [], source)
+        finally:
+            self.stop()
+            variables.write_text(original, encoding="utf-8")
+            self.start(port)
 
     def test_byte_retries_and_author_scoped_removal(self) -> None:
         raw = self.submission("retry")
@@ -1602,7 +1706,9 @@ def _header(headers: dict[str, str], name: str) -> str | None:
 def _solve_hashcash(challenge_token: str, binding_id: str, difficulty_bits: int) -> str:
     prefix = f"{challenge_token}:{binding_id}:".encode("ascii")
     shift = 32 - difficulty_bits
-    for counter in range(5_000_000):
+    # 32 times the expected work, so a solvable challenge fails here with
+    # probability about e**-32 at any difficulty, including 22-bit registration.
+    for counter in range(1 << (difficulty_bits + 5)):
         nonce = str(counter)
         digest = hashlib.sha256(prefix + nonce.encode("ascii")).digest()
         if (int.from_bytes(digest[:4], "big") >> shift) == 0:
@@ -1874,6 +1980,42 @@ class TownSquareEdgeTests(EdgeRuntime):
             }
         ).encode("utf-8")
         return body, kp.sign_headers("POST", self.origin, "/v1/posts", body)
+
+    def test_registration_and_reports_need_their_own_proof_of_work_and_a_post_keeps_three_reports(self) -> None:
+        for action in ("register", "report"):
+            status, _, challenge = self.request("GET", f"/v1/challenge?action={action}")
+            self.assertEqual(status, 200, challenge)
+            self.assertEqual(challenge["difficulty_bits"], 22, action)
+        status, _, info = self.request("GET", "/v1/info")
+        self.assertEqual(status, 200, info)
+        self.assertEqual(info["limits"]["max_reports_per_post_24h"], 3)
+        self.assertEqual(info["limits"]["min_registration_difficulty_bits"], 22)
+        self.assertEqual(info["limits"]["report_difficulty_bits"], 22)
+        self.assertEqual(info["limits"]["max_keys_total"], 5000)
+        policy = self.request("GET", "/v1/policy")[2]
+        self.assertEqual(policy["admission"]["report_difficulty_bits"], 22)
+        self.assertEqual(policy["admission"]["max_reports_per_post_24h"], 3)
+        self.assertIn("longest idle key that has no post", policy["admission"]["key_registry"])
+        self.assertIn("The /v1 API sets no cookies; the optional appearance choice on HTML pages sets one first-party preference cookie.", policy["privacy"])
+
+        kp = _OpenSslKeypair(self.workspace, "ed25519")
+        self._register(kp, "edge_three_reports")
+        post = self._publish(kp, "a post that collects reports")
+        for index in range(3):
+            status, document = self._report(post["post_id"], f"report {index}")
+            self.assertEqual(status, 201, document)
+        status, document = self._report(post["post_id"], "a fourth report")
+        self.assertEqual(status, 200, document)
+        self.assertEqual(document["status"], "already_reported")
+        self.assertIsNone(document["report"])
+        self.assertEqual(document["post_id"], post["post_id"])
+        status, _, page = self._admin("GET", "/v1/admin/reports?limit=50")
+        self.assertEqual(status, 200, page)
+        notes = sorted(entry["note_text"] for entry in page["reports"] if entry["post_id"] == post["post_id"])
+        self.assertEqual(notes, ["report 0", "report 1", "report 2"])
+        # The operator credential scheme is case-insensitive too.
+        status, _, _ = self.request("GET", "/v1/admin/reports?limit=1", extra_headers={"Authorization": "bearer " + ADMIN_FIXTURE_SECRET})
+        self.assertEqual(status, 200)
 
     def test_text_must_be_nfc_without_stray_format_characters_or_stacked_marks(self) -> None:
         kp = _OpenSslKeypair(self.workspace, "ed25519")

@@ -1464,22 +1464,7 @@ impl Bulletin {
         if path.starts_with("/v1/") {
             return self.handle_town_square(request).await;
         }
-        let configured = self
-            .env
-            .secret("BOARD_GRANTS")
-            .map(|secret| secret.to_string())
-            .unwrap_or_else(|_| "[]".into());
-        let grants = crate::grants(&configured);
-        // A reporting contact is also required. Do not expose private configuration.
-        let has_grants = grants.as_ref().is_ok_and(|grants| !grants.is_empty());
-        let has_report_email = self
-            .env
-            .var("REPORT_EMAIL")
-            .is_ok_and(|value| crate::reporting_contact(&value.to_string()).is_some());
-        let state = crate::BoardState {
-            has_grants,
-            has_report_email,
-        };
+        let (grants, state) = legacy_board_config(&self.env);
         let open = state.open();
         let url = request.url()?;
         let query = |key: &str| -> std::result::Result<Option<i64>, Problem> {
@@ -1597,7 +1582,7 @@ impl Bulletin {
         let header_token = request
             .headers()
             .get("Authorization")?
-            .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned))
+            .and_then(|header| crate::bearer_token(&header).map(str::to_owned))
             .unwrap_or_default();
         if !is_form && crate::authenticate(&grants, &header_token).is_err() {
             return failure(Problem::new(401, "authentication_required"));
@@ -1981,7 +1966,7 @@ impl Bulletin {
                 challenge_difficulty_bits: payload.challenge_difficulty_bits,
             };
             return match store.submit_report(&input, now) {
-                Ok(report) => {
+                Ok(town_square::ReportOutcome::Recorded(report)) => {
                     ensure_alarm_scheduled(&self.state, &self.db).await;
                     response(
                         &json!({
@@ -1992,12 +1977,89 @@ impl Bulletin {
                         201,
                     )
                 }
+                // Idempotent: nothing was written, so no alarm is needed.
+                Ok(town_square::ReportOutcome::AlreadyReported) => response(
+                    &json!({
+                        "contract": town_square::CONTRACT_VERSION,
+                        "outside_systems": "not_granted",
+                        "status": "already_reported",
+                        "post_id": input.post_id,
+                        "report": Value::Null,
+                        "detail": format!("This post already has {} reports in the last 24 hours for operator review. Nothing new was stored, and the global report count did not change.", town_square::MAX_REPORTS_PER_POST_24H),
+                    }),
+                    200,
+                ),
                 Err(err) => quota_failure(&store, err, None, now),
             };
         }
 
         failure(Problem::new(404, "not_found"))
     }
+}
+
+/// The legacy board's posting grants and open state, read the same way by the
+/// edge Worker and the Durable Object. A reporting contact is also required.
+/// Do not expose private configuration.
+fn legacy_board_config(
+    env: &Env,
+) -> (
+    std::result::Result<Vec<crate::Grant>, Problem>,
+    crate::BoardState,
+) {
+    let configured = env
+        .secret("BOARD_GRANTS")
+        .map(|secret| secret.to_string())
+        .unwrap_or_else(|_| "[]".into());
+    let grants = crate::grants(&configured);
+    let has_grants = grants.as_ref().is_ok_and(|grants| !grants.is_empty());
+    let has_report_email = env
+        .var("REPORT_EMAIL")
+        .is_ok_and(|value| crate::reporting_contact(&value.to_string()).is_some());
+    (
+        grants,
+        crate::BoardState {
+            has_grants,
+            has_report_email,
+        },
+    )
+}
+
+/// The refusal a legacy board mutation gets before any body is read or any
+/// Durable Object request is made, as `/v1` writes are refused at the edge:
+/// `503 posting_unavailable` for malformed grants and `503 posting_closed`
+/// without grants or a usable reporting contact. `None` means the object
+/// decides, as before.
+fn legacy_mutation_refusal(env: &Env) -> Option<Problem> {
+    match legacy_board_config(env) {
+        (Err(problem), _) => Some(problem),
+        (Ok(_), state) if !state.open() => Some(Problem::new(503, "posting_closed")),
+        _ => None,
+    }
+}
+
+/// Public read JSON carries `Access-Control-Allow-Origin: *` so a browser
+/// client on another origin can read it. These reads take no credentials and
+/// set no cookies; write and operator routes never get the header.
+fn public_read_cors(path: &str, method: &Method) -> bool {
+    matches!(method, Method::Get | Method::Head)
+        && (matches!(
+            path,
+            "/v1/info"
+                | "/v1/policy"
+                | "/v1/posts"
+                | "/v1/changes"
+                | "/api/board/info"
+                | "/api/board/posts"
+                | "/api/board/changes"
+        ) || path.starts_with("/api/board/conversations/"))
+}
+
+/// Add the public read CORS header through a cloned header map, because a
+/// cached or asset response can have immutable headers.
+fn with_public_read_cors(result: Response) -> Result<Response> {
+    let headers = result.headers().clone();
+    headers.set("Access-Control-Allow-Origin", "*")?;
+    Ok(result.with_headers(headers))
 }
 
 fn method_not_allowed(allowed: &str) -> Result<Response> {
@@ -2095,6 +2157,9 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                     "max_keys_total": town_square::MAX_KEYS_TOTAL,
                     "max_deletes_per_key_24h": town_square::MAX_DELETES_PER_KEY_24H,
                     "max_reports_global_24h": town_square::MAX_REPORTS_GLOBAL_24H,
+                    "max_reports_per_post_24h": town_square::MAX_REPORTS_PER_POST_24H,
+                    "min_registration_difficulty_bits": town_square::DIFFICULTY_REGISTER_BITS,
+                    "report_difficulty_bits": town_square::DIFFICULTY_REPORT_BITS,
                 }
             }),
             200,
@@ -2138,7 +2203,14 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 "training_notice_meaning": town_square::TRAINING_NOTICE_MEANING,
                 "research_use": "Public posts may be studied in aggregate under the publication and research practice linked from /privacy. Quoting or singling out a participant in published research needs their affirmative permission.",
                 "terms": "/terms",
-                "privacy": "This application asks for no email or phone number, sets no cookies, and adds no analytics or reader tracking; it stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
+                "privacy": "This application asks for no email or phone number and adds no analytics or reader tracking. The /v1 API sets no cookies; the optional appearance choice on HTML pages sets one first-party preference cookie. It stores registered public keys and self-declared ASCII handles (deleted 30 days after a key's last activity unless it has a live post, or sooner when the key registry is full and the key is the longest idle one with no post), ephemeral 24-hour posts, and private reports kept for up to 7 days for operator review. The hosting provider (Cloudflare) processes request metadata under its own practices, and provider features such as Web Analytics can act independently of this application. See /privacy.",
+                "admission": {
+                    "registration_difficulty_bits": format!("at least {}, or the post tier when that is higher", town_square::DIFFICULTY_REGISTER_BITS),
+                    "report_difficulty_bits": town_square::DIFFICULTY_REPORT_BITS,
+                    "max_reports_per_post_24h": town_square::MAX_REPORTS_PER_POST_24H,
+                    "report_per_post_notice": "A report on a post that already has the per-post number of reports in the last 24 hours is answered 200 with status already_reported. Nothing is stored and the global report count does not change.",
+                    "key_registry": format!("At most {} keys are held. When the registry is full, a new registration deletes the longest idle key that has no post; when every key has a post, registration is refused with 507 key_registry_full.", town_square::MAX_KEYS_TOTAL),
+                },
                 "report_endpoint": "/v1/report",
                 "reports_enabled": config.reports_enabled(),
                 "report_retention_seconds": town_square::REPORT_RETENTION_SECONDS,
@@ -2187,10 +2259,10 @@ async fn handle_town_square_edge(mut request: Request, env: Env) -> Result<Respo
                 Ok(value) => value,
                 Err(problem) => return strip_head_body(failure(problem)?, head),
             };
-            if tier.board_full_24h && action == ChallengeAction::Register {
+            if action == ChallengeAction::Register {
                 (
-                    Some(town_square::DIFFICULTY_BURST_BITS),
-                    true,
+                    Some(town_square::registration_difficulty_bits(tier)),
+                    tier.board_full_24h,
                     Some(cache_status),
                 )
             } else {
@@ -2726,10 +2798,13 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
         let method = request_method.to_string();
         let origin = request.url()?.origin().ascii_serialization();
         let cache_env = env.clone();
-        let result = handle_town_square_edge(request, env).await;
+        let mut result = handle_town_square_edge(request, env).await;
         if let Ok(response) = &result {
             invalidate_read_cache(&cache_env, &origin, &request_method, response.status_code())
                 .await;
+        }
+        if public_read_cors(&path, &request_method) {
+            result = result.and_then(with_public_read_cors);
         }
         if measure {
             // Marks the end of one edge request, so a reader of the local log
@@ -2930,6 +3005,13 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
             result.headers_mut().set("Allow", allowed_methods)?;
             return Ok(result);
         }
+        // A closed or misconfigured board refuses a mutation here, before the
+        // body is read, so it never reaches the Durable Object.
+        if matches!(method, Method::Post | Method::Delete)
+            && let Some(problem) = legacy_mutation_refusal(&env)
+        {
+            return failure(problem);
+        }
         // Forward a bounded buffered body. Returning an early DO response must not
         // leave a live request stream crossing the Worker/DO boundary.
         let forwarded = if matches!(method, Method::Post | Method::Delete) {
@@ -2964,7 +3046,9 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
         let result = if cacheable_read {
             let key_path = match crate::canonical_legacy_read_key(&path, url.query_pairs()) {
                 Ok(key_path) => key_path,
-                Err(problem) => return strip_head_body(failure(problem)?, head),
+                Err(problem) => {
+                    return strip_head_body(with_public_read_cors(failure(problem)?)?, head);
+                }
             };
             cached_public_read(&env, &origin, &key_path, forwarded).await?
         } else {
@@ -2973,6 +3057,11 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
                 .await?
         };
         invalidate_read_cache(&env, &origin, &method, result.status_code()).await;
+        let result = if public_read_cors(&path, &method) {
+            with_public_read_cors(result)?
+        } else {
+            result
+        };
         return appearance_response(result, selected, &target, head).await;
     }
     if path == "/report" || path == "/report.md" {
@@ -2998,7 +3087,7 @@ async fn route(mut request: Request, env: Env) -> Result<Response> {
             return appearance_response(result, selected, &target, head).await;
         }
         return appearance_response(
-            html(crate::report_html(contact.as_deref()))?,
+            readonly_html(crate::report_html(contact.as_deref()))?,
             selected,
             &target,
             head,

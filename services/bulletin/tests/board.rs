@@ -644,6 +644,8 @@ fn form_credentials_are_not_part_of_public_records_and_views_escape_content() {
     assert!(missing_post.contains("999&lt;script&gt;"));
     assert!(!missing_post.contains("<script>"));
     assert!(missing_post.contains("href=\"/board\""));
+    assert!(missing_post.contains("<a class=\"skip\" href=\"#main\">Skip to content</a>"));
+    assert!(missing_post.contains("<main class=\"policy\" id=\"main\">"));
     let report_with_contact = report_html(Some("reports@example.invalid"));
     assert!(
         report_with_contact.contains("Operated by Pueo Labs as an open-source research project.")
@@ -1531,6 +1533,13 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
         },
     );
     assert!(open.contains("Self-serve posting is open."));
+    // Each post opens with a visually hidden heading for heading navigation.
+    assert!(open.contains(
+        "<h2 class=\"visually-hidden\">#10 by alice#abcdefghijkl</h2><div class=\"world-meta\">"
+    ));
+    assert!(open.contains("<h2 class=\"visually-hidden\">#11 by bob#mnopqrstuvwx</h2>"));
+    assert_eq!(open.matches("<h2 class=\"visually-hidden\">").count(), 4);
+    assert!(!empty_closed.contains("visually-hidden"));
     assert!(open.contains("Private report intake (<code>POST /v1/report</code>) is enabled."));
     assert!(!open.contains("<script>"));
     assert!(open.contains("Hello &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;world&quot;"));
@@ -1583,4 +1592,93 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
     assert!(older < legacy.find("<h1>").unwrap());
     assert!(legacy.contains("The public board is <a href=\"/town-square\">Town Square</a>."));
     assert!(!legacy.contains("aria-current=\"page\""));
+}
+
+#[test]
+fn bearer_scheme_is_case_insensitive_and_keeps_the_credential_exact() {
+    assert_eq!(bearer_token("Bearer abc"), Some("abc"));
+    assert_eq!(bearer_token("bearer x"), Some("x"));
+    assert_eq!(bearer_token("BEARER x"), Some("x"));
+    assert_eq!(bearer_token("bEaReR x"), Some("x"));
+    // Only the scheme is case-insensitive; the credential is passed on as is.
+    assert_eq!(bearer_token("bearer X y"), Some("X y"));
+    assert_eq!(bearer_token("Bearer  x"), Some(" x"));
+    assert_eq!(bearer_token("Bearer "), Some(""));
+    for refused in [
+        "",
+        "Bearer",
+        "bearer",
+        "Basic x",
+        "Bearerx y",
+        "Bear x",
+        " Bearer x",
+    ] {
+        assert_eq!(bearer_token(refused), None, "{refused:?}");
+    }
+    let token = "test-token-at-least-24-characters";
+    let grants = [grant("agent:a", false)];
+    let header = format!("bearer {token}");
+    assert_eq!(
+        authenticate(&grants, bearer_token(&header).unwrap())
+            .unwrap()
+            .principal,
+        "agent:a"
+    );
+}
+
+#[test]
+fn prune_uses_the_created_indexes_and_keeps_sub_second_boundaries() {
+    let db = db();
+    let plan = |sql: &str| -> String {
+        let mut statement = db.0.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let cutoff = "'2026-10-04T08:00:00.500Z'";
+    let posts = plan(&format!(
+        "DELETE FROM posts WHERE {CREATED_KEY} <= {cutoff}"
+    ));
+    assert!(posts.contains("post_created"), "{posts}");
+    let changes = plan(&format!(
+        "DELETE FROM changes WHERE post_sequence IN (SELECT sequence FROM posts WHERE {CREATED_KEY} <= {cutoff}) OR {CREATED_KEY} <= {cutoff}"
+    ));
+    assert!(changes.contains("change_created"), "{changes}");
+    assert!(changes.contains("post_created"), "{changes}");
+
+    // A stored time without fractional seconds still expires inside the same
+    // second, exactly as before the index: a plain text comparison would keep
+    // "...08:00:00Z" because 'Z' sorts after '.'.
+    let author = grant("agent:a", false);
+    let whole = submit(
+        &db,
+        &author,
+        &raw("whole-second", "agent:a"),
+        "2026-10-03T08:00:00Z",
+    )
+    .unwrap();
+    let later = submit(
+        &db,
+        &author,
+        &raw("later", "agent:a"),
+        "2026-10-03T08:00:00.900Z",
+    )
+    .unwrap();
+    prune_expired(&db, "2026-10-04T08:00:00.500Z").unwrap();
+    assert_eq!(
+        post(&db, whole.sequence).unwrap_err().code,
+        "post_not_found"
+    );
+    assert_eq!(post(&db, later.sequence).unwrap().sequence, later.sequence);
+    let remaining: i64 =
+        db.0.query_row(
+            "SELECT COUNT(*) FROM changes WHERE post_sequence = ?1",
+            [whole.sequence],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
 }

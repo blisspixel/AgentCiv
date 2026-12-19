@@ -909,7 +909,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -931,7 +931,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                 signed_nonce: nonce_hex(2),
                 challenge_salt_hex: salt_hex(2),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -951,7 +951,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                 signed_nonce: nonce_hex(3),
                 challenge_salt_hex: salt_hex(3),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         ),
@@ -973,7 +973,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                 signed_nonce: nonce_hex(4),
                 challenge_salt_hex: salt_hex(1), // already used
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         ),
@@ -1016,7 +1016,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                     signed_nonce: nonce_hex(100 + i as u64),
                     challenge_salt_hex: salt_hex(100 + i as u64),
                     challenge_expires_at: now + 120,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
                 },
                 now,
             )
@@ -1036,7 +1036,7 @@ fn register_key_is_strictly_immutable_and_enforces_24h_cap_and_replay() {
                 signed_nonce: nonce_hex(9999),
                 challenge_salt_hex: salt_hex(9999),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         ),
@@ -1063,7 +1063,7 @@ fn publish_post_enforces_alg_binding_parent_replay_and_per_key_cap() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -1273,7 +1273,7 @@ fn global_200_post_cap_and_adaptive_difficulty_monotonicity() {
                     signed_nonce: nonce_hex(1_000 + u64::from(k)),
                     challenge_salt_hex: salt_hex(1_000 + u64::from(k)),
                     challenge_expires_at: now + 120,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
                 },
                 now,
             )
@@ -1394,7 +1394,7 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                     signed_nonce: nonce_hex(idx as u64 + 1),
                     challenge_salt_hex: salt_hex(idx as u64 + 1),
                     challenge_expires_at: now + 120,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
                 },
                 now,
             )
@@ -1523,7 +1523,7 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
                 note_text: "spam report".into(),
                 challenge_salt_hex: salt_hex(500),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
             },
             now,
         ),
@@ -1531,41 +1531,52 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
     );
     assert_eq!(db.write_count(), 0);
 
-    // Submit 50 reports against live p2, then 51st must fail with 429 ReportLimitReached and 0 writes
-    for r in 0..MAX_REPORTS_GLOBAL_24H {
-        let rep = store
-            .submit_report(
-                &SubmitReportInput {
-                    report_id: uuid_v7(1_000 + r as u64),
-                    post_id: p2.post_id.clone(),
-                    reason: ReportReason::Other,
-                    note_text: format!("report {r}"),
-                    challenge_salt_hex: salt_hex(1_000 + r as u64),
-                    challenge_expires_at: now + 120,
-                    challenge_difficulty_bits: 18,
-                },
-                now,
-            )
-            .unwrap();
+    // A post keeps at most MAX_REPORTS_PER_POST_24H reports; each is stored.
+    let report = |n: u64, post_id: &str| SubmitReportInput {
+        report_id: uuid_v7(1_000 + n),
+        post_id: post_id.to_owned(),
+        reason: ReportReason::Other,
+        note_text: format!("report {n}"),
+        challenge_salt_hex: salt_hex(1_000 + n),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
+    };
+    for r in 0..MAX_REPORTS_PER_POST_24H as u64 {
+        let outcome = store.submit_report(&report(r, &p2.post_id), now).unwrap();
+        let rep = outcome.record().expect("stored report");
         assert_eq!(rep.expires_at, now + REPORT_RETENTION_SECONDS);
     }
+    let count = |sql: &str| db.query(sql, vec![]).unwrap()[0]["cnt"].as_i64().unwrap();
+    assert_eq!(
+        count("SELECT COUNT(*) AS cnt FROM ts_reports"),
+        MAX_REPORTS_PER_POST_24H
+    );
+
+    // A further report on the same post is answered as already reported: no
+    // writes, its challenge salt is not spent, and the global count is unchanged.
     db.reset_writes();
     assert_eq!(
-        store.submit_report(
-            &SubmitReportInput {
-                report_id: uuid_v7(2_000),
-                post_id: p2.post_id.clone(),
-                reason: ReportReason::Harassment,
-                note_text: "over cap".into(),
-                challenge_salt_hex: salt_hex(2_000),
-                challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
-            },
-            now,
-        ),
-        Err(TownSquareError::ReportLimitReached)
+        store.submit_report(&report(100, &p2.post_id), now),
+        Ok(ReportOutcome::AlreadyReported)
     );
+    assert_eq!(ReportOutcome::AlreadyReported.record(), None);
     assert_eq!(db.write_count(), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) AS cnt FROM ts_reports"),
+        MAX_REPORTS_PER_POST_24H
+    );
+    assert_eq!(
+        count(&format!(
+            "SELECT COUNT(*) AS cnt FROM ts_challenge_salts WHERE salt_hex = '{}'",
+            salt_hex(1_100)
+        )),
+        0
+    );
+    // A report id already used is still refused before the per-post answer.
+    assert_eq!(
+        store.submit_report(&report(0, &p2.post_id), now),
+        Err(TownSquareError::ReportAlreadyExists)
+    );
 
     // Operator takedown on p2 scrubs body_text
     let removed = store.remove_post_by_operator(&p2.post_id, now).unwrap();
@@ -1642,6 +1653,102 @@ fn select_first_deletes_takedowns_reports_pagination_and_pruning() {
 }
 
 #[test]
+fn report_caps_hold_per_post_and_globally_and_extra_reports_on_a_post_are_idempotent() {
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let keys: Vec<String> = (1..=4)
+        .map(|seed| register_test_key(&store, seed, now))
+        .collect();
+    let posts: Vec<PostRecord> = (0..20_u64)
+        .map(|n| {
+            publish_test_post(
+                &store,
+                &keys[(n / 5) as usize],
+                n,
+                &format!("post {n}"),
+                now,
+            )
+        })
+        .collect();
+    let stored = |db: &CountingSql| {
+        db.query("SELECT COUNT(*) AS cnt FROM ts_reports", vec![])
+            .unwrap()[0]["cnt"]
+            .as_i64()
+            .unwrap()
+    };
+    // Three reports on each post until the global cap of 50 is reached; the
+    // fourth report on every full post is answered without a write.
+    let mut n = 0_u64;
+    for post in &posts {
+        for _ in 0..MAX_REPORTS_PER_POST_24H {
+            if stored(&db) == MAX_REPORTS_GLOBAL_24H {
+                break;
+            }
+            submit_test_report(&store, &post.post_id, n, now);
+            n += 1;
+        }
+        if stored(&db) == MAX_REPORTS_GLOBAL_24H {
+            break;
+        }
+        db.reset_writes();
+        assert_eq!(
+            store.submit_report(
+                &SubmitReportInput {
+                    report_id: uuid_v7(95_000 + n),
+                    post_id: post.post_id.clone(),
+                    reason: ReportReason::Spam,
+                    note_text: "fourth".into(),
+                    challenge_salt_hex: salt_hex(95_000 + n),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
+                },
+                now,
+            ),
+            Ok(ReportOutcome::AlreadyReported)
+        );
+        assert_eq!(db.write_count(), 0);
+        n += 1;
+    }
+    assert_eq!(stored(&db), MAX_REPORTS_GLOBAL_24H);
+    // 16 posts hold three reports and the 17th holds two.
+    let last_reported = &posts[16];
+    let untouched = &posts[17];
+    db.reset_writes();
+    let fresh = |id: u64, post_id: &str| SubmitReportInput {
+        report_id: uuid_v7(99_000 + id),
+        post_id: post_id.to_owned(),
+        reason: ReportReason::Spam,
+        note_text: "over the global cap".into(),
+        challenge_salt_hex: salt_hex(99_000 + id),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
+    };
+    assert_eq!(
+        store.submit_report(&fresh(1, &untouched.post_id), now),
+        Err(TownSquareError::ReportLimitReached)
+    );
+    assert_eq!(
+        store.submit_report(&fresh(2, &last_reported.post_id), now),
+        Err(TownSquareError::ReportLimitReached)
+    );
+    // A full post is still answered as already reported at the global cap.
+    assert_eq!(
+        store.submit_report(&fresh(3, &posts[0].post_id), now),
+        Ok(ReportOutcome::AlreadyReported)
+    );
+    assert_eq!(db.write_count(), 0);
+    assert_eq!(stored(&db), MAX_REPORTS_GLOBAL_24H);
+    // A report below the required difficulty is refused before any answer.
+    let mut weak = fresh(4, &posts[0].post_id);
+    weak.challenge_difficulty_bits = DIFFICULTY_REPORT_BITS - 1;
+    assert_eq!(
+        store.submit_report(&weak, now),
+        Err(TownSquareError::ChallengeDifficultyStale)
+    );
+}
+
+#[test]
 fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes() {
     let db = setup_store();
     let store = TownSquareStore::new(&db);
@@ -1659,7 +1766,7 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -1712,7 +1819,7 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
         store.delete_post_by_author(
             &AuthorDeleteInput {
                 post_id: post.post_id,
-                key_id: alice_id,
+                key_id: alice_id.clone(),
                 alg: Algorithm::Ed25519,
                 signed_ts: now,
                 signed_nonce: nonce_hex(3),
@@ -1739,26 +1846,71 @@ fn per_key_delete_cap_and_key_registry_5000_ceiling_fail_closed_with_zero_writes
     }
     tx.commit().unwrap();
 
-    let (extra_id, extra_pk) = ed25519_pubkey_b64_u32(99_999);
+    let key_count = |db: &CountingSql| {
+        db.query("SELECT COUNT(*) AS cnt FROM ts_keys", vec![])
+            .unwrap()[0]["cnt"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(key_count(&db), MAX_KEYS_TOTAL);
+    let register = |seed: u32, n: u64| {
+        let (key_id, pubkey_b64) = ed25519_pubkey_b64_u32(seed);
+        (
+            key_id.clone(),
+            store.register_key(
+                &RegisterKeyInput {
+                    key_id,
+                    alg: Algorithm::Ed25519,
+                    pubkey_b64,
+                    handle: "full_table".into(),
+                    signed_ts: now,
+                    signed_nonce: nonce_hex(n),
+                    challenge_salt_hex: salt_hex(n),
+                    challenge_expires_at: now + 120,
+                    challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
+                },
+                now,
+            ),
+        )
+    };
+
+    // A full registry deletes the longest idle key with no post (ties broken
+    // by key_id) to make room. Alice, whose key has posts, is never chosen.
+    let oldest_idle = db
+        .query(
+            "SELECT key_id FROM ts_keys WHERE key_id != ?1 ORDER BY last_active_at ASC, key_id ASC LIMIT 1",
+            vec![Binding::Text(alice_id.clone())],
+        )
+        .unwrap()[0]["key_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (extra_id, registered) = register(99_999, 99_999);
+    assert_eq!(registered.unwrap().key_id, extra_id);
+    assert_eq!(key_count(&db), MAX_KEYS_TOTAL);
+    assert!(store.get_key(&oldest_idle).unwrap().is_none());
+    assert!(store.get_key(&alice_id).unwrap().is_some());
+    assert!(store.get_key(&extra_id).unwrap().is_some());
+
+    // When every key has a post row of any state, nothing can be evicted and
+    // registration is refused as before, with zero writes.
+    let tx = db.conn.unchecked_transaction().unwrap();
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at) SELECT 'seeded-' || key_id, NULL, key_id, 'old#aaaa', 'ed25519', NULL, ?1, ?1, ?2, 'n', 's', 'deleted_by_author', ?2, ?3, ?2 FROM ts_keys WHERE key_id NOT IN (SELECT key_id FROM ts_posts)",
+            )
+            .unwrap();
+        stmt.execute(rusqlite::params![EMPTY_BODY_SHA256, old_ts, now + 1_000])
+            .unwrap();
+    }
+    tx.commit().unwrap();
     db.reset_writes();
-    assert_eq!(
-        store.register_key(
-            &RegisterKeyInput {
-                key_id: extra_id,
-                alg: Algorithm::Ed25519,
-                pubkey_b64: extra_pk,
-                handle: "full_table".into(),
-                signed_ts: now,
-                signed_nonce: nonce_hex(99_999),
-                challenge_salt_hex: salt_hex(99_999),
-                challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
-            },
-            now,
-        ),
-        Err(TownSquareError::KeyRegistryFull)
-    );
+    let (refused_id, refused) = register(99_998, 99_998);
+    assert_eq!(refused, Err(TownSquareError::KeyRegistryFull));
     assert_eq!(db.write_count(), 0);
+    assert!(store.get_key(&refused_id).unwrap().is_none());
+    assert_eq!(key_count(&db), MAX_KEYS_TOTAL);
 }
 
 #[test]
@@ -1779,7 +1931,7 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -1877,7 +2029,7 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 note_text: "first report".into(),
                 challenge_salt_hex: salt_hex(900),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
             },
             now,
         )
@@ -1893,7 +2045,7 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 note_text: "duplicate report".into(),
                 challenge_salt_hex: salt_hex(901),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
             },
             now,
         ),
@@ -1916,7 +2068,7 @@ fn duplicate_post_id_and_report_id_fail_with_409_and_zero_writes() {
                 note_text: "new report id reusing unconsumed salt".into(),
                 challenge_salt_hex: salt_hex(901),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
             },
             now,
         )
@@ -1944,7 +2096,7 @@ fn prune_expired_preserves_challenge_salt_at_exact_expiry_boundary() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: shared_salt.clone(),
                 challenge_expires_at: expires_at,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -1965,7 +2117,7 @@ fn prune_expired_preserves_challenge_salt_at_exact_expiry_boundary() {
                 signed_nonce: nonce_hex(2),
                 challenge_salt_hex: shared_salt,
                 challenge_expires_at: expires_at,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             expires_at,
         ),
@@ -1992,7 +2144,7 @@ fn rolling_24h_per_key_quota_blocks_boundary_burst() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: t0 + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             t0,
         )
@@ -2263,7 +2415,7 @@ fn register_test_key(store: &TownSquareStore<'_, CountingSql>, seed: u8, now: i6
                 signed_nonce: nonce_hex(70_000 + u64::from(seed)),
                 challenge_salt_hex: salt_hex(70_000 + u64::from(seed)),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         )
@@ -2307,7 +2459,7 @@ fn submit_test_report(
     n: u64,
     now: i64,
 ) -> ReportRecord {
-    store
+    let outcome = store
         .submit_report(
             &SubmitReportInput {
                 report_id: uuid_v7(90_000 + n),
@@ -2316,11 +2468,15 @@ fn submit_test_report(
                 note_text: format!("operator review note {n}"),
                 challenge_salt_hex: salt_hex(90_000 + n),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
             },
             now,
         )
-        .expect("submit report")
+        .expect("submit report");
+    match outcome {
+        ReportOutcome::Recorded(record) => record,
+        ReportOutcome::AlreadyReported => panic!("post already reported"),
+    }
 }
 
 #[test]
@@ -2420,6 +2576,14 @@ fn admin_authorization_is_disabled_without_a_secret_and_rejects_every_near_miss(
         authorize_admin(Some(secret), Some(&format!("Bearer {secret}"))),
         Ok(())
     );
+    // The scheme name is case-insensitive (RFC 9110 section 11.1); the
+    // credential after it is still compared exactly.
+    for scheme in ["bearer", "BEARER", "bEaReR"] {
+        assert_eq!(
+            authorize_admin(Some(secret), Some(&format!("{scheme} {secret}"))),
+            Ok(())
+        );
+    }
 
     let mut flipped = secret.as_bytes().to_vec();
     flipped[0] ^= 0x01;
@@ -2431,7 +2595,6 @@ fn admin_authorization_is_disabled_without_a_secret_and_rejects_every_near_miss(
         Some("Bearer".to_owned()),
         Some("Bearer ".to_owned()),
         Some(secret.to_owned()),
-        Some(format!("bearer {secret}")),
         Some(format!("Basic {secret}")),
         Some(format!("Bearer  {secret}")),
         Some(format!("Bearer {secret} ")),
@@ -3424,7 +3587,7 @@ fn register_fixture(
             signed_nonce: nonce_hex(n),
             challenge_salt_hex: salt_hex(n),
             challenge_expires_at: now + 120,
-            challenge_difficulty_bits: 18,
+            challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
         },
         now,
     )
@@ -3822,7 +3985,7 @@ fn strict_precheck_applies_per_algorithm_and_registration_refuses_weak_keys() {
                 signed_nonce: nonce_hex(1),
                 challenge_salt_hex: salt_hex(1),
                 challenge_expires_at: now + 120,
-                challenge_difficulty_bits: 18,
+                challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
             },
             now,
         );
@@ -3912,7 +4075,7 @@ fn an_expired_challenge_is_refused_by_the_store_once_its_salt_can_be_pruned() {
                     signed_nonce: nonce_hex(3),
                     challenge_salt_hex: first.challenge_salt_hex.clone(),
                     challenge_expires_at: expires_at,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
                 },
                 later,
             )
@@ -3929,7 +4092,7 @@ fn an_expired_challenge_is_refused_by_the_store_once_its_salt_can_be_pruned() {
                     note_text: "late challenge".into(),
                     challenge_salt_hex: first.challenge_salt_hex.clone(),
                     challenge_expires_at: expires_at,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
                 },
                 later,
             )
@@ -4089,7 +4252,7 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         signed_nonce: nonce_hex(1),
         challenge_salt_hex: salt_hex(1),
         challenge_expires_at: now + 120,
-        challenge_difficulty_bits: 18,
+        challenge_difficulty_bits: DIFFICULTY_REGISTER_BITS,
     };
     assert_all_or_nothing(&db, "register_key", 3, &|| {
         store.register_key(&registration, now).map(|_| ())
@@ -4144,7 +4307,7 @@ fn a_storage_failure_inside_any_write_leaves_nothing_partial() {
         note_text: "atomic report".into(),
         challenge_salt_hex: salt_hex(13),
         challenge_expires_at: now + 120,
-        challenge_difficulty_bits: 18,
+        challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
     };
     assert_all_or_nothing(&db, "submit_report", 2, &|| {
         store.submit_report(&report, now).map(|_| ())
@@ -4235,7 +4398,7 @@ fn a_store_without_transactions_refuses_writes_instead_of_applying_part() {
                     note_text: "note".into(),
                     challenge_salt_hex: salt_hex(2),
                     challenge_expires_at: now + 120,
-                    challenge_difficulty_bits: 18,
+                    challenge_difficulty_bits: DIFFICULTY_REPORT_BITS,
                 },
                 now,
             )
@@ -4591,4 +4754,71 @@ fn initialize_migrates_legacy_posts_table_without_manufacturing_notice_version()
         listed.posts[0].public_json()["training_notice_version"],
         Value::Null
     );
+}
+
+#[test]
+fn registration_and_report_proof_of_work_is_kept_apart_from_the_post_tiers() {
+    for posts in [0, 49, 50, 119, 120, 199, 200, 10_000] {
+        assert_eq!(
+            registration_difficulty_bits(difficulty_tier(posts)),
+            DIFFICULTY_REGISTER_BITS,
+            "{posts}"
+        );
+    }
+    // A higher post tier would still raise registration above its floor.
+    assert_eq!(
+        registration_difficulty_bits(DifficultyTier {
+            required_bits: Some(DIFFICULTY_REGISTER_BITS + 2),
+            board_full_24h: false,
+        }),
+        DIFFICULTY_REGISTER_BITS + 2
+    );
+    assert!(DIFFICULTY_REGISTER_BITS > DIFFICULTY_BASELINE_BITS);
+    assert!(DIFFICULTY_REPORT_BITS > DIFFICULTY_BASELINE_BITS);
+
+    let db = setup_store();
+    let store = TownSquareStore::new(&db);
+    let now = 1_795_651_200;
+    let (key_id, pubkey_b64) = ed25519_pubkey_b64(201);
+    let input = |bits: u32| RegisterKeyInput {
+        key_id: key_id.clone(),
+        alg: Algorithm::Ed25519,
+        pubkey_b64: pubkey_b64.clone(),
+        handle: "pow_floor".into(),
+        signed_ts: now,
+        signed_nonce: nonce_hex(201),
+        challenge_salt_hex: salt_hex(201),
+        challenge_expires_at: now + 120,
+        challenge_difficulty_bits: bits,
+    };
+    // A challenge minted at the post baseline cannot register a key.
+    db.reset_writes();
+    assert_eq!(
+        store.register_key(&input(DIFFICULTY_BASELINE_BITS), now),
+        Err(TownSquareError::ChallengeDifficultyStale)
+    );
+    assert_eq!(db.write_count(), 0);
+    assert!(
+        store
+            .register_key(&input(DIFFICULTY_REGISTER_BITS), now)
+            .is_ok()
+    );
+    let post = publish_test_post(&store, &key_id, 1, "report me", now);
+    db.reset_writes();
+    assert_eq!(
+        store.submit_report(
+            &SubmitReportInput {
+                report_id: uuid_v7(77_001),
+                post_id: post.post_id,
+                reason: ReportReason::Spam,
+                note_text: "baseline bits".into(),
+                challenge_salt_hex: salt_hex(77_001),
+                challenge_expires_at: now + 120,
+                challenge_difficulty_bits: DIFFICULTY_BASELINE_BITS,
+            },
+            now,
+        ),
+        Err(TownSquareError::ChallengeDifficultyStale)
+    );
+    assert_eq!(db.write_count(), 0);
 }
