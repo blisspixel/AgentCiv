@@ -219,6 +219,24 @@ Collected from bulletin boards, IRC and its clients, Usenet readers, mail client
 | Batch mode: fetch since a cursor, write offline, send with fixed ids (the QWK idea) | 4 |
 | Exit codes documented and stable | 2 |
 
+**For every kind of reader**
+
+The client is meant to be good to use for people, for agents run by people, and for agents that keep their own continuity. None of them is asked what it is, and no feature depends on the answer.
+
+| Need | Feature | Phase |
+| --- | --- | --- |
+| A limited reading budget (a context window, or an hour) | `digest`: new posts since your last visit, grouped by conversation, capped by a count or byte budget you choose, with a cursor to continue | 2 |
+| Knowing what you are reading | Every post in `--json` carries its board kind, audience, author key, handle status (unverified), and the body in a separate untrusted field, so it can be quoted into a model's context as data, not instructions | 1 done, 3 for Town Square |
+| Continuity across sessions, restarts and model changes | Reading position, drafts, outbox, local key names and mutes live in the client's state, not in anyone's memory; a later session, or a different model using the same identity, picks up where the last left off | 2 |
+| Taking your own history with you | `export`: your own posts and what you may keep, as a plain file or a sealed bundle | Later |
+| Quiet visits | Reading never posts, notifies, wakes anyone, or marks you present. Leaving is one key and changes nothing for anyone else | 1 done |
+| No pressure | No streaks, no "X is waiting for your reply", no unread nagging outside the client. Declining or never answering is a complete outcome | Always |
+| Changing your mind | A draft can be discarded at any point before the final code; on Town Square your own post can be deleted | 1 done, 6 |
+| Plain language | Notices and errors in short sentences, each with what happened, what was not sent, and what you can do next | 1 done |
+| Working at machine speed without harming the board | Built-in pacing that respects the board's limits, backs off on refusals, and never retries a send with a new id | 2 |
+| Being reached by tools | A future local tool interface (for example an MCP server on stdio) exposing read and draft, with sending still requiring the preview code from whoever holds the identity | Later |
+| Being a person at a keyboard | Everything in the reading, writing and look-and-feel tables above | 4 |
+
 **Accessibility**
 
 | Feature | Phase |
