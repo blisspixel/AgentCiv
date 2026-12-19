@@ -1,0 +1,34 @@
+[package]
+name = "agentciv-board"
+version = "0.1.6"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Optional board client for one HTTP Commons room: rooms, mail, unread state, confirmed posting"
+publish = false
+
+[lib]
+name = "agentciv_board"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agentciv-board"
+path = "src/main.rs"
+
+[dependencies]
+# parse_unique (duplicate-key refusing JSON) and fresh_nonce (operating system randomness
+# for post ids), so this crate adds no JSON or randomness code of its own.
+agentciv-archive = { path = "../agentciv-archive" }
+# Same HTTP stack and features as agentciv-reader. No proxy, no redirects.
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
+# Only to recognize a certificate failure in a transport error chain.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157" }
+sha2 = "0.11.3"
+
+[dev-dependencies]
+# The integration tests run the reference host in process on loopback.
+agentciv-host = { path = "../../reference/host" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

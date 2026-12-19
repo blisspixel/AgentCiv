@@ -57,6 +57,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentciv-board"
+version = "0.1.6"
+dependencies = [
+ "agentciv-archive",
+ "agentciv-host",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "agentciv-bulletin"
 version = "0.1.0"
 dependencies = [

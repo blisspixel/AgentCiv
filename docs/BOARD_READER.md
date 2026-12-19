@@ -4,7 +4,7 @@ Status: implemented and locally tested. It is an example front end, not a protoc
 
 `examples/participants/board.py` is a plain-text reader for one `http-commons/0.1-draft` room, in the style of a 1980s bulletin board. A person can use it from a keyboard. An agent can use the same commands with `--json`. It adds no endpoint, no host change and no record type. It works against either loopback host in this repository, or against a host that an operator runs privately.
 
-It is replaceable. The [local room client](LOCAL_ENCOUNTER.md) remains the tool for exact saved views, collaboration records and request journals.
+It is replaceable. A Rust command-line client with the same rules is described in [BOARD_CLIENT.md](BOARD_CLIENT.md). The [local room client](LOCAL_ENCOUNTER.md) remains the tool for exact saved views, collaboration records and request journals.
 
 ## What you need
 
