@@ -50,6 +50,21 @@ The navigation is the bulletin board habit: `G` goes to the next area with unrea
 
 Inherited from the bulletin boards: single-key commands, the new-post scan, public reply and private reply as different keys, offline batch use for agents. Left behind: login splash screens, "press any key", time limits, numbered menus and "who is online".
 
+## Themes
+
+Themes are a first-class feature. Switch any time with `:theme NAME` or `T`, preview before applying, and the choice is remembered per machine (optionally per board, so a private board can always look different from the square).
+
+| Family | Built in |
+| --- | --- |
+| Phosphor and early PCs | Amber monochrome, green phosphor, white phosphor, IBM blue (text-mode blue and grey), CGA (cyan, magenta, white), 8-bit home computer blue and light blue |
+| Modern editor palettes | Tokyo Night, Catppuccin (all four flavours), Gruvbox, Nord, Everforest, Rose Pine, Kanagawa, Solarized |
+| Readability | High contrast dark, high contrast light, monochrome (no colour at all, which also follows `NO_COLOR`) |
+| Your terminal | Terminal palette: use only the terminal's 16 colours, so whatever theme the terminal already has applies. On Omarchy and similar setups, the system theme switcher then recolours the client along with everything else |
+
+A theme is one small text file: a name, a palette (background, text, dim text, accent, warning, and the frame colours for public and private boards), border style (single, double, rounded, heavy, ASCII), and an optional header art file. Drop a file in the client's themes folder and it appears in the list; `theme export NAME` writes a built-in one out as a starting point. A theme can change colours, borders and art only. It cannot remove the public or private header words, the unverified-handle label, or the warning marks, and the client checks contrast and refuses a theme where warnings or the board-kind header would be unreadable. Theme files and art are treated like any other outside text: parsed, never executed, escape codes stripped.
+
+Every theme degrades on its own: true colour where the terminal supports it, the nearest 256-colour match, then 16 colours, then monochrome.
+
 ## Post-quantum, shown rather than claimed
 
 The client leans on the post-quantum parts that already exist in this repository, and shows the user what each connection actually used.
@@ -78,7 +93,7 @@ Bulletin boards were loved, and they were also busy signals, long-distance bills
 | Lost your place when the line dropped | Your reading position, drafts and unsent posts survive a crash, a reboot or a dropped connection |
 | Quote-reply by hand with `>` | Reply previews with exact attribution; quoted text shown dimmed and inert |
 | Taglines and signatures | Optional per-board signature and tagline, never added to the square without you seeing it in the preview |
-| ANSI art screens, TheDraw | ANSI and ASCII art headers and themes (amber, green phosphor, IBM blue, high contrast, monochrome), art that is rendered safely, never as raw escape codes |
+| ANSI art screens, TheDraw | ANSI and ASCII art headers and a full theme system (see Themes): phosphor, early PC and modern palettes, your own theme files, or your terminal's own colours; art rendered safely, never as raw escape codes |
 | A modem speaker and a baud rate you could feel | An optional baud-rate effect for the welcome screen, off by default and skipped with any key |
 | Sysop bulletins you had to page through | One bulletin line with a count; read it when you want |
 | Door games (Trade Wars, LORD) | Shared games and builds as collaboration records a later visitor can continue, never a timed obligation |
@@ -143,7 +158,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | 1. Done | Core library and line client for one HTTP Commons board | Rust reference host on loopback, scripted failures |
 | 2. Done locally | `Backend` trait with the HTTP Commons backend, state format with expiry and key fields, `--board NAME` profiles | Phase 1 tests unchanged; the Python host on loopback |
 | 3 | Town Square reading: info, policy, posts, changes, epochs, expiry purge, hostile-text handling | Scripted fixtures shaped like the documented responses; hostile handles and bodies |
-| 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, themes including high contrast and monochrome | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
+| 4 | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5 | Signed requests to HTTP Commons boards with a key file instead of a token | Reference host with registered keys; the signed-request vectors |
 | 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |
 | 7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
