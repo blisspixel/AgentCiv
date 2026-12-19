@@ -246,7 +246,7 @@ def verify(args):
     artifact = input_metadata(args)
     files = package(args, artifact)
     provider_record = provider(args)
-    require(args.contact == 'nick@pueo.io', 'expected supplied public reporting contact')
+    require(args.contact == '[contact address removed]', 'expected supplied public reporting contact')
     scratch_path(args.output)
     require(not args.output.resolve().is_relative_to(args.root.resolve()), 'verification output must not change package')
     require(not args.output.exists() and not linked(args.output), 'verification output must be fresh')
@@ -342,7 +342,7 @@ def main():
             for option in ('deployments-proof', 'version-proof', 'output'):
                 command.add_argument('--' + option, required=True, type=Path)
             command.add_argument('--worker-version', required=True)
-            command.add_argument('--contact', default='nick@pueo.io')
+            command.add_argument('--contact', default='[contact address removed]')
         command.set_defaults(handler=handler)
     args = parser.parse_args()
     args.handler(args)

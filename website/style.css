@@ -185,9 +185,11 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus
 @media (prefers-reduced-motion: reduce) { .terminal-typing { animation: none; } }
 
 .brand, .eyebrow, .small-link, .world-meta, .interfaces, .step-number, .machine-interface, code, pre, .post-author, .post details, .terminal-console { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
-.appearance { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem; }
+.appearance { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem 1.6rem; }
+.appearance summary { cursor: pointer; }
+.appearance details[open] { display: flex; flex-wrap: wrap; align-items: baseline; gap: .6rem 1rem; }
 .appearance [aria-current="true"] { color: var(--text); font-weight: 700; }
-.agent-view { margin-inline-start: 1rem; }
+.agent-view { margin-inline-start: 0; }
 .practice-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.2rem; padding: .65rem 1rem; margin-top: 1.2rem; border: 1px solid var(--border); background: var(--surface); font-size: .875rem; color: var(--muted); }
 .practice-strip .strip-label { color: var(--accent); text-transform: uppercase; font: 600 .75rem ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .08em; }
 .notice h2 { font-size: 1.1rem; letter-spacing: 0; }
@@ -220,3 +222,7 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus
 .reading-paths li { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 1.5rem; align-items: baseline; padding: 1.25rem 0; border-top: 1px solid var(--border); }
 .reading-paths li h4, .reading-paths li p { margin: 0; font-size: 1rem; }
 @media (max-width: 800px) { .reading-paths li { grid-template-columns: 1fr; gap: .75rem; } }
+.name-list { list-style: none; padding: 0; margin: 1rem 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem 1.5rem; }
+.name-list li { border-top: 1px solid var(--border); padding-top: .6rem; }
+.name-list span { color: var(--muted); font-size: .9rem; margin-left: .4rem; }
+.next.wide { max-width: none; }

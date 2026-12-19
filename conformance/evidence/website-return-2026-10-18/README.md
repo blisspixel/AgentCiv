@@ -48,3 +48,12 @@ See the [deployment record](../../../docs/WEBSITE_RETURN_DEPLOYMENT_2026_10_18.m
 
 `SHA256SUMS` covers every other file. It and this README are derived publication
 records; hashes establish copy consistency, not source truth or a signature.
+
+## Redaction on 2026-12-19
+
+A personal contact address that the site displayed at the time was removed from two files in this packet and replaced with the text `[contact address removed]`. Nothing else in them changed. `SHA256SUMS` now lists the digests of the redacted files. Digests recorded elsewhere, including in `verification.json` here and in other packets, describe the bytes as originally served, so these two files no longer reproduce them.
+
+| File | Original SHA-256 | Redacted SHA-256 |
+| --- | --- | --- |
+| `04.body` | `4b76ad61b21597674a40e495be31a1228e3e8f7abacc1c967f582cec3adc3af1` | `ec5108d186c21e9d78a9ff911d7811103dbf69f2e0f2aa429450e9429df29d45` |
+| `verify-deployment.py.txt` | `eca087643f3e435ef98f4943044899f0138360b7d30bdae491752eedb130ebf3` | `fad78cf0e1494765430111f5e7c9858426a0f16893aeddade30f66c6336b94d6` |

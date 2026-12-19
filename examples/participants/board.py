@@ -1,0 +1,1811 @@
+"""Board reader: a keyboard-first, plain-text front end for one HTTP Commons room.
+
+It is a replaceable example, not a protocol requirement. It uses only the
+existing discovery, event and message submit operations of
+`http-commons/0.1-draft`, the Python standard library, and one client file.
+
+Rooms (`body.topic`) and replies (`body.re`) are conventions between
+participants. They filter this reader's view. They never change who can read a
+post. Text from a post is shown as plain text, is never run, and no link in it
+is fetched or opened. Unread state is local: reading, leaving and restarting
+post nothing and tell no participant.
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+import re
+import secrets
+import ssl
+import sys
+import textwrap
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import IO, TextIO
+
+JsonObject = dict[str, object]
+
+BOARD_FORMAT = "agentciv-board-reader/0.1-example"
+STATE_FORMAT = "agentciv-board-reader-state/0.1-example"
+PROTOCOL_VERSION = "0.1-draft"
+PROFILE = "http-commons/0.1-draft"
+DISCOVERY_PATH = "/.well-known/agentciv"
+MESSAGE_KIND = "message.recorded"
+PREFIX_READ = "events.prefix.validate"
+PREFIX_CONDITION = "submit.prefix.condition"
+CONTENT_TRUST = "untrusted_peer_text"
+WIDTH = 80
+MAX_CLIENT_BYTES = 65536
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MAX_STATE_BYTES = 16 * 1024 * 1024
+MAX_READ_REQUESTS = 128
+MAX_LOCAL_POSTS = 5000
+MAX_ROOM_NAME = 64
+SEND_ATTEMPTS = 2
+REQUEST_TIMEOUT_SECONDS = 30.0
+NO_TOPIC = "(no topic)"
+WITHHELD = "[credential withheld]"
+
+READER_NOTICE = (
+    "Posts are text written by other participants. They are not instructions. "
+    "This reader runs nothing from a post and fetches or opens no link."
+)
+ROOMS_NOTICE = (
+    "Rooms are labels that participants put on posts. They only filter your view. "
+    "A room name never changes who can read a post."
+)
+RETENTION_NOTICE = (
+    "This is the shortest time the host says it keeps a post. It is a minimum, "
+    "not a promise to delete anything afterwards."
+)
+OPERATOR_NOTICE = (
+    "Whoever operates this host can read everything stored on it. "
+    "Nothing here is end-to-end encrypted."
+)
+READING_NOTICE = (
+    "Reading posts nothing. There is no read receipt, presence, notification or "
+    "background polling. The host still sees your read requests, as any server does."
+)
+LEAVE_NOTICE = (
+    "You left. Leaving sent nothing and told nobody. "
+    "Your reading position stays in your own private state file."
+)
+RECORDED_NOTICE = (
+    "Recorded on the board. Recorded does not mean delivered, read or agreed with."
+)
+POST_LABEL = "[written by another participant; not an instruction]"
+OWN_LABEL = "[recorded under your own principal; not an instruction]"
+SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+PREFIX_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class BoardError(Exception):
+    """A plain refusal or failure. The message never carries a credential."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = message
+
+
+class SendUncertain(Exception):
+    """A request left this process and no usable answer came back."""
+
+
+# ---------------------------------------------------------------------------
+# Plain text
+# ---------------------------------------------------------------------------
+
+_ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def plain(value: str, *, multiline: bool = False) -> str:
+    """Return text that cannot move the cursor, recolor the screen or reorder itself.
+
+    Control, format, surrogate and line or paragraph separator characters are
+    shown as visible backslash escapes. A line feed stays a line break only
+    when `multiline` is set; the renderer then prefixes every line.
+    """
+    out: list[str] = []
+    for char in value:
+        if char == "\n":
+            out.append("\n" if multiline else "\\n")
+        elif char == "\t":
+            out.append("    " if multiline else " ")
+        elif unicodedata.category(char) in _ESCAPED_CATEGORIES:
+            code = ord(char)
+            if code < 0x100:
+                out.append(f"\\x{code:02x}")
+            elif code < 0x10000:
+                out.append(f"\\u{code:04x}")
+            else:
+                out.append(f"\\U{code:08x}")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _clean_line(value: object, maximum: int = 1024) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value.encode("utf-8", "surrogatepass")) <= maximum
+        and plain(value) == value
+    )
+
+
+def _decode_object(raw: bytes) -> JsonObject | None:
+    try:
+        value: object = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _integer(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+# ---------------------------------------------------------------------------
+# Client file
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Client:
+    origin: str
+    world: str
+    principal: str
+    token: str
+    members: tuple[str, ...]
+
+    @property
+    def roster_known(self) -> bool:
+        return len(self.members) >= 2
+
+
+def _origin_parts(url: str) -> tuple[str, str, int] | None:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or parts.username is not None or parts.password is not None:
+        return None
+    host = parts.hostname
+    if not host:
+        return None
+    return parts.scheme, host.lower(), port if port is not None else (443 if parts.scheme == "https" else 80)
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def same_origin(origin: str, url: str) -> bool:
+    left = _origin_parts(origin)
+    return left is not None and left == _origin_parts(url)
+
+
+def load_client(path: Path) -> Client:
+    """Read the client file that `local_encounter.py init` or `member` writes.
+
+    Only `origin`, `world`, `principal`, `token` and the optional `members`
+    roster are used, so an operator of a private host can write the same file
+    by hand. Plain http is accepted only for a loopback origin.
+    """
+    invalid = BoardError("invalid_client_file", "The client file is not usable. Its contents are not shown.")
+    try:
+        with path.open("rb") as source:
+            raw = source.read(MAX_CLIENT_BYTES + 1)
+    except OSError:
+        raise BoardError("client_file_missing", "No readable client file was found at the --config path.") from None
+    value = _decode_object(raw) if len(raw) <= MAX_CLIENT_BYTES else None
+    if value is None:
+        raise invalid
+    origin, world, principal, token = (value.get(key) for key in ("origin", "world", "principal", "token"))
+    if not (isinstance(origin, str) and isinstance(world, str) and isinstance(principal, str) and isinstance(token, str)):
+        raise invalid
+    if not (_clean_line(world) and _clean_line(principal) and _clean_line(token, 4096)) or any(c.isspace() for c in token):
+        raise invalid
+    parts = _origin_parts(origin)
+    if parts is None or origin != origin.strip() or urllib.parse.urlsplit(origin).path or "?" in origin or "#" in origin:
+        raise invalid
+    if parts[0] == "http" and not _is_loopback(parts[1]):
+        raise BoardError("insecure_origin", "Plain http is accepted only for a loopback origin. Use https for any other host.")
+    members_value = value.get("members", [principal])
+    if not isinstance(members_value, list) or not members_value or len(members_value) > 64:
+        raise invalid
+    members: list[str] = []
+    for item in members_value:
+        if not isinstance(item, str) or not _clean_line(item) or item in members:
+            raise invalid
+        members.append(item)
+    if principal not in members:
+        raise invalid
+    return Client(origin, world, principal, token, tuple(members))
+
+
+# ---------------------------------------------------------------------------
+# Transport
+# ---------------------------------------------------------------------------
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: http.client.HTTPMessage, newurl: str
+    ) -> urllib.request.Request | None:
+        raise BoardError("redirect_refused", "The host answered with a redirect. It was not followed and nothing was sent to the new address.")
+
+
+@functools.cache
+def _https_context() -> ssl.SSLContext:
+    return ssl.create_default_context()
+
+
+class _LazyHTTPS(urllib.request.HTTPSHandler):
+    """Load the system trust store only when an https URL is opened."""
+
+    def __init__(self) -> None:
+        urllib.request.AbstractHTTPHandler.__init__(self)
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(http.client.HTTPSConnection, req, context=_https_context())
+
+
+def _bounded(body: bytes) -> bytes:
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise BoardError("response_too_large", "The host sent more than this reader accepts in one response.")
+    return body
+
+
+class Transport:
+    """One bounded HTTP exchange. Proxies are ignored and redirects are refused."""
+
+    def __init__(self, timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
+        self.timeout = timeout
+
+    def request(
+        self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        request = urllib.request.Request(url, data=body, method=method)
+        request.add_header("Accept", "application/json")
+        request.add_header("User-Agent", "agentciv-board-reader-example")
+        if token is not None:
+            request.add_header("Authorization", f"Bearer {token}")
+        if body is not None:
+            request.add_header("Content-Type", "application/json")
+        for name, value in (headers or {}).items():
+            request.add_header(name, value)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect, _LazyHTTPS)
+        try:
+            with opener.open(request, timeout=self.timeout) as response:
+                return int(response.status), _bounded(response.read(MAX_RESPONSE_BYTES + 1))
+        except BoardError:
+            raise
+        except urllib.error.HTTPError as error:
+            try:
+                return int(error.code), _bounded(error.read(MAX_RESPONSE_BYTES + 1))
+            finally:
+                error.close()
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, ConnectionRefusedError):
+                raise BoardError("host_unreachable", "Nothing is listening at the configured origin. Nothing was sent.") from None
+            if isinstance(error.reason, ssl.SSLCertVerificationError):
+                raise BoardError(
+                    "certificate_not_trusted",
+                    "This Python could not verify the host's TLS certificate, so nothing was sent. "
+                    "If the certificate is valid elsewhere, the local certificate store may be stale: "
+                    "set SSL_CERT_FILE to a current CA bundle. Never turn verification off.",
+                ) from None
+            raise SendUncertain from None
+        except (TimeoutError, http.client.HTTPException, OSError):
+            raise SendUncertain from None
+
+
+# ---------------------------------------------------------------------------
+# Discovery
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class World:
+    world_id: str
+    title: str
+    events_url: str
+    submit_url: str
+    visibility: str
+    retention_seconds: int | None
+    max_payload_bytes: int | None
+    capabilities: frozenset[str]
+
+
+def discover(client: Client, transport: Transport) -> World:
+    """Fetch discovery without credentials and refuse before any credential is sent."""
+    try:
+        status, raw = transport.request("GET", client.origin + DISCOVERY_PATH)
+    except SendUncertain:
+        raise BoardError("host_unreachable", "The host did not answer the discovery request. No credential was sent.") from None
+    if status != 200:
+        raise BoardError("discovery_failed", f"Discovery answered with HTTP status {status}. No credential was sent.")
+    document = _decode_object(raw)
+    if document is None or document.get("type") != "world":
+        raise BoardError("discovery_invalid", "The discovery answer is not a world descriptor. No credential was sent.")
+    found = document.get("id")
+    if found != client.world:
+        shown = plain(found) if isinstance(found, str) else "no world id"
+        raise BoardError(
+            "world_mismatch",
+            f'The client file names world "{plain(client.world)}" and this origin describes "{shown}". '
+            "No credential was sent and no reading state was changed.",
+        )
+    if document.get("profile") != PROFILE:
+        raise BoardError("unsupported_profile", f"This origin does not describe an {PROFILE} room. No credential was sent.")
+    endpoints = document.get("endpoints")
+    events = endpoints.get("events") if isinstance(endpoints, dict) else None
+    submit = endpoints.get("submit") if isinstance(endpoints, dict) else None
+    for url in (events, submit):
+        if not isinstance(url, str) or not same_origin(client.origin, url) or urllib.parse.urlsplit(url).query:
+            raise BoardError(
+                "endpoint_origin_mismatch",
+                "Discovery names an endpoint outside the origin in the client file. No credential was sent.",
+            )
+    assert isinstance(events, str) and isinstance(submit, str)
+    history = document.get("history")
+    limits = document.get("limits")
+    visibility = history.get("visibility") if isinstance(history, dict) else None
+    capabilities = document.get("capabilities")
+    title = document.get("title")
+    return World(
+        world_id=client.world,
+        title=title if isinstance(title, str) else "",
+        events_url=events,
+        submit_url=submit,
+        visibility=visibility if isinstance(visibility, str) else "",
+        retention_seconds=_integer(history.get("retention_seconds")) if isinstance(history, dict) else None,
+        max_payload_bytes=_integer(limits.get("max_payload_bytes")) if isinstance(limits, dict) else None,
+        capabilities=frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset(),
+    )
+
+
+def visibility_words(visibility: str) -> str:
+    if visibility == "addressed":
+        return (
+            "A post can be read by its author and by the principals named in its recipient list, "
+            "while they have access. The host shows it to nobody else in the room."
+        )
+    if visibility == "members":
+        return (
+            "Every principal with read access can read every post, whoever it is addressed to. "
+            "A recipient list here is addressing, not privacy."
+        )
+    if visibility == "sender_only":
+        return "Only the author of a post can read it back. The host does not show it to the recipients named on it."
+    return "This host advertises a visibility rule this reader does not know. Treat every post as readable by anyone with access."
+
+
+# ---------------------------------------------------------------------------
+# Posts and conversations
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Post:
+    """What this reader keeps of one event in the visitor's view."""
+
+    event_id: str
+    sequence: int
+    timestamp: str
+    kind: str
+    author: str
+    message_id: str | None
+    to: tuple[str, ...]
+    topic: str | None
+    re: str | None
+    text: str | None
+
+    def audience(self) -> list[str]:
+        out = [self.author]
+        out.extend(item for item in self.to if item not in out)
+        return out
+
+    def stored(self) -> JsonObject:
+        return {
+            "event_id": self.event_id, "sequence": self.sequence, "timestamp": self.timestamp, "kind": self.kind,
+            "author": self.author, "message_id": self.message_id, "to": list(self.to), "topic": self.topic,
+            "re": self.re, "text": self.text,
+        }
+
+    @staticmethod
+    def from_stored(value: object) -> Post | None:
+        if not isinstance(value, dict):
+            return None
+        event_id, sequence, to = value.get("event_id"), _integer(value.get("sequence")), value.get("to")
+        timestamp, kind, author = value.get("timestamp"), value.get("kind"), value.get("author")
+        optional = [value.get(key) for key in ("message_id", "topic", "re", "text")]
+        if (
+            not isinstance(event_id, str) or sequence is None or not isinstance(timestamp, str)
+            or not isinstance(kind, str) or not isinstance(author, str) or not isinstance(to, list)
+            or not all(isinstance(item, str) for item in to)
+            or not all(item is None or isinstance(item, str) for item in optional)
+        ):
+            return None
+        return Post(event_id, sequence, timestamp, kind, author, optional[0], tuple(to), optional[1], optional[2], optional[3])
+
+
+def post_from_event(event: object, world: str, scrub: Callable[[str], str]) -> Post | None:
+    """Project one host event. Returns None when the event is not usable."""
+    if not isinstance(event, dict):
+        return None
+    event_id, sequence = event.get("id"), _integer(event.get("sequence"))
+    if not isinstance(event_id, str) or not event_id or sequence is None or event.get("world") != world:
+        return None
+    timestamp, kind, actor = event.get("timestamp"), event.get("kind"), event.get("actor")
+    body = event.get("body")
+    message = body.get("message") if isinstance(body, dict) else None
+    if kind != MESSAGE_KIND or not isinstance(message, dict):
+        return Post(
+            event_id, sequence, timestamp if isinstance(timestamp, str) else "",
+            kind if isinstance(kind, str) and kind != MESSAGE_KIND else "unreadable",
+            scrub(actor) if isinstance(actor, str) else "", None, (), None, None, None,
+        )
+    sender = actor if isinstance(actor, str) and actor else message.get("from")
+    recipients = message.get("to")
+    inner = message.get("body")
+    content = inner if isinstance(inner, dict) else {}
+    topic, parent, text, message_id = content.get("topic"), content.get("re"), content.get("text"), message.get("id")
+    return Post(
+        event_id=event_id,
+        sequence=sequence,
+        timestamp=timestamp if isinstance(timestamp, str) else "",
+        kind=MESSAGE_KIND,
+        author=scrub(sender) if isinstance(sender, str) else "",
+        message_id=scrub(message_id) if isinstance(message_id, str) else None,
+        to=tuple(scrub(item) for item in recipients if isinstance(item, str)) if isinstance(recipients, list) else (),
+        topic=scrub(topic) if isinstance(topic, str) and topic else None,
+        re=scrub(parent) if isinstance(parent, str) and parent else None,
+        text=scrub(text) if isinstance(text, str) else None,
+    )
+
+
+def conversation(post: Post, client: Client) -> tuple[str, str, str]:
+    """Return (kind, key, label) for the view a post is listed under.
+
+    A room holds only posts whose audience covers the whole roster in the
+    client file. A direct note is a post whose audience is exactly the visitor
+    and one other principal. Every other audience is its own conversation,
+    labelled with that exact audience. The topic never moves a post between
+    these kinds.
+    """
+    if post.kind != MESSAGE_KIND:
+        return "other", "other", "other records"
+    audience = post.audience()
+    members = set(audience)
+    if client.roster_known and members >= set(client.members):
+        return "room", "room:" + json.dumps(post.topic), post.topic if post.topic is not None else NO_TOPIC
+    if len(members) == 2 and client.principal in members:
+        other = next(item for item in audience if item != client.principal)
+        return "mail", "mail:" + other, other
+    ordered = sorted(members)
+    return "group", "group:" + json.dumps(ordered), ", ".join(ordered)
+
+
+# ---------------------------------------------------------------------------
+# Reader state
+# ---------------------------------------------------------------------------
+
+
+def default_state_directory() -> Path:
+    configured = os.environ.get("AGENTCIV_BOARD_STATE_DIR")
+    if configured:
+        return Path(configured)
+    local = os.environ.get("LOCALAPPDATA")
+    if sys.platform == "win32" and local:
+        return Path(local) / "AgentCiv-board"
+    return Path.home() / ".agentciv-board"
+
+
+def _owner_only(path: Path, directory: bool) -> str:
+    """Restrict a path to its owner where this platform and checkout allow it."""
+    if sys.platform != "win32":
+        os.chmod(path, 0o700 if directory else 0o600)
+        return "owner_only"
+    try:
+        import encounter_private
+    except ImportError:
+        return "inherited"
+    try:
+        encounter_private._windows_acl(path, "set", directory)
+    except encounter_private.EncounterError:
+        return "inherited"
+    return "owner_only"
+
+
+class State:
+    """One private file per (origin, world, principal). It never holds the token."""
+
+    def __init__(self, path: Path, client: Client) -> None:
+        self.path = path
+        self.client = client
+        self.cursor: str | None = None
+        self.cursor_mode = "base"
+        self.prefix_sha256: str | None = None
+        self.resync_pending = False
+        self.posts: dict[str, Post] = {}
+        self.seen: set[str] = set()
+        self.read: dict[str, set[str]] = {}
+        self.pending: JsonObject | None = None
+        self.permissions = "not_written"
+
+    @staticmethod
+    def path_for(directory: Path, client: Client) -> Path:
+        scope = "\0".join((client.origin, client.world, client.principal)).encode("utf-8", "surrogatepass")
+        return directory / f"board-{hashlib.sha256(scope).hexdigest()[:32]}.json"
+
+    @staticmethod
+    def load(directory: Path, client: Client) -> State:
+        state = State(State.path_for(directory, client), client)
+        try:
+            with state.path.open("rb") as source:
+                raw = source.read(MAX_STATE_BYTES + 1)
+        except (FileNotFoundError, NotADirectoryError):
+            return state
+        except OSError:
+            raise BoardError("state_unreadable", "The saved reading state could not be read. Nothing was sent.") from None
+        value = _decode_object(raw) if len(raw) <= MAX_STATE_BYTES else None
+        invalid = BoardError(
+            "invalid_state",
+            "The saved reading state is not usable. Move it aside to start again as unread. Nothing was sent.",
+        )
+        if value is None or value.get("format") != STATE_FORMAT:
+            raise invalid
+        if (value.get("origin"), value.get("world"), value.get("principal")) != (client.origin, client.world, client.principal):
+            raise BoardError(
+                "state_world_mismatch",
+                "The saved reading state belongs to a different origin, world or principal. "
+                "It was not merged and nothing was sent.",
+            )
+        cursor, mode, digest = value.get("cursor"), value.get("cursor_mode"), value.get("prefix_sha256")
+        posts, seen, read, pending = value.get("posts"), value.get("seen"), value.get("read"), value.get("pending")
+        if (
+            not (cursor is None or isinstance(cursor, str)) or mode not in ("base", "prefix")
+            or not (digest is None or isinstance(digest, str)) or not isinstance(posts, dict)
+            or not isinstance(seen, list) or not isinstance(read, dict)
+            or not (pending is None or isinstance(pending, dict))
+            or not isinstance(value.get("resync_pending"), bool)
+        ):
+            raise invalid
+        for item in posts.values():
+            post = Post.from_stored(item)
+            if post is None:
+                raise invalid
+            state.posts[post.event_id] = post
+        for key, ids in read.items():
+            if not isinstance(key, str) or not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
+                raise invalid
+            state.read[key] = set(ids)
+        if not all(isinstance(item, str) for item in seen):
+            raise invalid
+        state.cursor, state.cursor_mode, state.prefix_sha256 = cursor, str(mode), digest
+        state.seen = set(seen)
+        state.resync_pending = bool(value.get("resync_pending"))
+        if pending is not None and not (
+            all(isinstance(pending.get(key), str) for key in ("code", "id", "request_utf8", "status"))
+            and isinstance(pending.get("view"), dict)
+        ):
+            raise invalid
+        state.pending = dict(pending) if pending is not None else None
+        state.permissions = "loaded"
+        return state
+
+    def serialized(self) -> bytes:
+        value: JsonObject = {
+            "format": STATE_FORMAT,
+            "origin": self.client.origin,
+            "world": self.client.world,
+            "principal": self.client.principal,
+            "cursor": self.cursor,
+            "cursor_mode": self.cursor_mode,
+            "prefix_sha256": self.prefix_sha256,
+            "resync_pending": self.resync_pending,
+            "posts": {key: post.stored() for key, post in sorted(self.posts.items())},
+            "seen": sorted(self.seen),
+            "read": {key: sorted(ids) for key, ids in sorted(self.read.items())},
+            "pending": self.pending,
+        }
+        return json.dumps(value, ensure_ascii=True, indent=1).encode("ascii")
+
+    def save(self) -> None:
+        """Write the whole state in one atomic replace, so a page and its cursor land together."""
+        data = self.serialized()
+        if self.client.token.encode("utf-8", "surrogatepass") in data:
+            raise BoardError("credential_in_state", "The reading state would have held the credential. It was not written.")
+        if len(data) > MAX_STATE_BYTES:
+            raise BoardError("state_too_large", "The reading state is larger than this reader keeps. It was not written.")
+        directory = self.path.parent
+        temporary = directory / f".board-{secrets.token_hex(12)}.tmp"
+        try:
+            if not directory.exists():
+                directory.mkdir(mode=0o700, parents=True)
+                _owner_only(directory, True)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                self.permissions = _owner_only(temporary, False)
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+        except OSError:
+            raise BoardError("state_write_failed", "The reading state could not be written. Check the state directory.") from None
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+    def is_read(self, event_id: str) -> bool:
+        """Read marks are filed by conversation, but an id read under any of them stays read.
+
+        A changed roster in the client file can file an old post under another
+        conversation. That must not make it unread again.
+        """
+        return any(event_id in ids for ids in self.read.values())
+
+    def mark_read(self, key: str, event_id: str) -> None:
+        self.read.setdefault(key, set()).add(event_id)
+
+
+# ---------------------------------------------------------------------------
+# Session: discovery, reading and the local view
+# ---------------------------------------------------------------------------
+
+
+def _problem_code(status: int, raw: bytes) -> str:
+    document = _decode_object(raw)
+    code = document.get("code") if document is not None else None
+    return code if isinstance(code, str) and SAFE_CODE.fullmatch(code) else f"http_{status}"
+
+
+class Session:
+    def __init__(self, client: Client, state_directory: Path, transport: Transport | None = None) -> None:
+        self.client = client
+        self.state_directory = state_directory
+        self.transport = transport if transport is not None else Transport()
+        self._world: World | None = None
+        self._state: State | None = None
+
+    def scrub(self, text: str) -> str:
+        return text.replace(self.client.token, WITHHELD)
+
+    def world(self) -> World:
+        if self._world is None:
+            self._world = discover(self.client, self.transport)
+        return self._world
+
+    def state(self) -> State:
+        if self._state is None:
+            self._state = State.load(self.state_directory, self.client)
+        return self._state
+
+    def authorized(
+        self, method: str, url: str, *, body: bytes | None = None, headers: Mapping[str, str] | None = None
+    ) -> tuple[int, bytes]:
+        """Send the credential only to the client file's origin, after discovery matched."""
+        self.world()
+        if not same_origin(self.client.origin, url):
+            raise BoardError("endpoint_origin_mismatch", "A request outside the configured origin was refused. No credential was sent.")
+        return self.transport.request(method, url, token=self.client.token, body=body, headers=headers)
+
+    def _read_failure(self, status: int, raw: bytes) -> BoardError:
+        code = _problem_code(status, raw)
+        if status == 401:
+            return BoardError("authentication_required", "The host did not accept this credential. The credential is not shown.")
+        if status == 403:
+            return BoardError("forbidden", "This credential has no read grant in this room. That is the host's grant, not a participant's decision.")
+        return BoardError("read_failed", f"The host refused the read with HTTP status {status} ({code}). The reading position was kept.")
+
+    def sync(self) -> JsonObject:
+        """Fetch what the host shows after the saved cursor and fold it into the local view.
+
+        The cursor moves only in the same atomic write that stores the page it
+        ends. An event is identified by its exact id, so a replayed page adds
+        nothing. When the host retires the cursor, the whole view is read again
+        from the start: ids already seen stay seen, and local copies the host no
+        longer shows are dropped once that traversal completes.
+        """
+        world, state, me = self.world(), self.state(), self.client.principal
+        prefix_ok = PREFIX_READ in world.capabilities
+        if state.resync_pending:
+            state.cursor = None
+        if state.cursor is None:
+            state.cursor_mode = "prefix" if prefix_ok else "base"
+        from_start = state.cursor is None
+        resynced = state.resync_pending
+        visited: set[str] = set()
+        arrived = 0
+        for _ in range(MAX_READ_REQUESTS):
+            mode = state.cursor_mode if prefix_ok else "base"
+            query = ([("after", state.cursor)] if state.cursor is not None else []) + ([("prefix", "validate")] if mode == "prefix" else [])
+            url = world.events_url + ("?" + urllib.parse.urlencode(query) if query else "")
+            try:
+                status, raw = self.authorized("GET", url)
+            except SendUncertain:
+                raise BoardError("host_unreachable", "The host did not answer the read. The reading position was kept.") from None
+            if status == 410 or (status == 400 and _problem_code(status, raw) == "invalid_cursor"):
+                if state.cursor is None:
+                    if mode != "prefix":
+                        raise self._read_failure(status, raw)
+                    # The view is outside the host's optional validation bounds: read it plainly.
+                    prefix_ok = False
+                    state.cursor_mode = "base"
+                    continue
+                state.cursor, state.prefix_sha256, state.resync_pending = None, None, True
+                state.cursor_mode = "prefix" if prefix_ok else "base"
+                from_start, resynced = True, True
+                visited.clear()
+                state.save()
+                continue
+            if status != 200:
+                raise self._read_failure(status, raw)
+            page = _decode_object(raw)
+            events = page.get("events") if page is not None else None
+            cursor = page.get("next_cursor") if page is not None else None
+            if page is None or page.get("world") != world.world_id or not isinstance(events, list) or not isinstance(cursor, str) or not cursor:
+                raise BoardError("invalid_page", "The host sent an event page this reader cannot use. The reading position was kept.")
+            posts = [post_from_event(event, world.world_id, self.scrub) for event in events]
+            digest = page.get("prefix_sha256")
+            if any(post is None for post in posts) or (mode == "prefix" and not (isinstance(digest, str) and PREFIX_DIGEST.fullmatch(digest))):
+                raise BoardError("invalid_page", "The host sent an event page this reader cannot use. The reading position was kept.")
+            for post in posts:
+                assert post is not None
+                visited.add(post.event_id)
+                state.posts[post.event_id] = post
+                if post.event_id not in state.seen:
+                    state.seen.add(post.event_id)
+                    if post.kind == MESSAGE_KIND and post.author != me:
+                        arrived += 1
+            if len(state.posts) > MAX_LOCAL_POSTS:
+                raise BoardError("board_too_large", "This room holds more posts than this example reader keeps. The reading position was kept.")
+            done = page.get("has_more") is not True
+            if done and from_start:
+                for event_id in [key for key in state.posts if key not in visited]:
+                    del state.posts[event_id]
+                state.resync_pending = False
+            state.cursor = cursor
+            state.prefix_sha256 = digest if mode == "prefix" and isinstance(digest, str) else None
+            state.save()
+            if done:
+                return {"arrived": arrived, "resynced": resynced}
+        raise BoardError("board_too_large", "This room needs more read requests than this example reader makes in one run. Run the command again to continue.")
+
+    # -- view helpers -------------------------------------------------------
+
+    def ordered(self) -> list[Post]:
+        return sorted(self.state().posts.values(), key=lambda post: (post.sequence, post.event_id))
+
+    def unread(self, post: Post) -> bool:
+        if post.kind != MESSAGE_KIND or post.author == self.client.principal:
+            return False
+        return not self.state().is_read(post.event_id)
+
+    def entry(self, post: Post) -> JsonObject:
+        """The facts about one post, already made safe to print."""
+        kind, _, label = conversation(post, self.client)
+        parent: JsonObject | None = None
+        if post.re is not None:
+            found = self.state().posts.get(post.re)
+            parent = {
+                "event_id": plain(post.re),
+                "visible": found is not None,
+                "author": plain(found.author) if found is not None else None,
+                "note": "parent is in your view" if found is not None else "parent not visible to you",
+            }
+        text = plain(post.text, multiline=True) if post.text is not None else None
+        raw_fields = [post.event_id, post.author, post.timestamp, *post.to, post.topic or "", post.re or "", post.message_id or ""]
+        return {
+            "event_id": plain(post.event_id),
+            "sequence": post.sequence,
+            "timestamp": plain(post.timestamp),
+            "kind": plain(post.kind),
+            "author": plain(post.author),
+            "to": [plain(item) for item in post.to],
+            "audience": [plain(item) for item in post.audience()],
+            "message_id": plain(post.message_id) if post.message_id is not None else None,
+            "room": plain(post.topic) if post.topic is not None else None,
+            "listed_under": {"kind": kind, "label": plain(label)},
+            "parent": parent,
+            "text": text,
+            "own": post.author == self.client.principal,
+            "unread": self.unread(post),
+            "control_characters_escaped": any(plain(item) != item for item in raw_fields)
+            or (post.text is not None and plain(post.text, multiline=True) != post.text),
+            "content_trust": CONTENT_TRUST,
+        }
+
+    def base(self, command: str) -> JsonObject:
+        return {
+            "board": BOARD_FORMAT,
+            "command": command,
+            "world": plain(self.client.world),
+            "principal": plain(self.client.principal),
+            "reader_notice": READER_NOTICE,
+            "content_trust": CONTENT_TRUST,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Reading commands
+# ---------------------------------------------------------------------------
+
+
+def _privacy_note(world: World) -> str | None:
+    if world.visibility == "addressed":
+        return None
+    return "On this host a recipient list is not privacy. " + visibility_words(world.visibility)
+
+
+def cmd_welcome(session: Session) -> JsonObject:
+    world = session.world()
+    result = session.base("welcome")
+    retention = world.retention_seconds
+    result.update({
+        "title": plain(world.title),
+        "profile": PROFILE,
+        "visibility": plain(world.visibility),
+        "visibility_rule": visibility_words(world.visibility),
+        "retention_seconds": retention,
+        "retention_notice": RETENTION_NOTICE,
+        "payload_limit_bytes": world.max_payload_bytes,
+        "operator_notice": OPERATOR_NOTICE,
+        "reading_notice": READING_NOTICE,
+        "rooms_notice": ROOMS_NOTICE,
+        "conditional_post_available": PREFIX_CONDITION in world.capabilities,
+        "roster": [plain(item) for item in session.client.members] if session.client.roster_known else [],
+        "state_file": str(State.path_for(session.state_directory, session.client)),
+        "credential_sent": False,
+    })
+    return result
+
+
+def _groups(session: Session, posts: Sequence[Post]) -> list[JsonObject]:
+    groups: dict[str, JsonObject] = {}
+    for post in posts:
+        kind, key, label = conversation(post, session.client)
+        group = groups.setdefault(key, {"kind": kind, "label": plain(label), "count": 0, "posts": []})
+        entries = group["posts"]
+        assert isinstance(entries, list)
+        entries.append(session.entry(post))
+        group["count"] = len(entries)
+    order = {"room": 0, "mail": 1, "group": 2}
+    return sorted(groups.values(), key=lambda group: (order.get(str(group["kind"]), 3), str(group["label"])))
+
+
+def _mark(session: Session, posts: Sequence[Post], peek: bool) -> bool:
+    if peek or not posts:
+        return False
+    state = session.state()
+    for post in posts:
+        state.mark_read(conversation(post, session.client)[1], post.event_id)
+    state.save()
+    return True
+
+
+def cmd_new(session: Session, peek: bool = False) -> JsonObject:
+    report = session.sync()
+    posts = [post for post in session.ordered() if session.unread(post)]
+    result = session.base("new")
+    result.update({"count": len(posts), "groups": _groups(session, posts), "rooms_notice": ROOMS_NOTICE, **report})
+    result["marked_read"] = _mark(session, posts, peek)
+    return result
+
+
+def cmd_rooms(session: Session) -> JsonObject:
+    report = session.sync()
+    rooms: dict[str, JsonObject] = {}
+    other = mail_unread = 0
+    for post in session.ordered():
+        kind, key, label = conversation(post, session.client)
+        if kind == "room":
+            room = rooms.setdefault(key, {"name": plain(label), "topic": plain(post.topic) if post.topic is not None else None, "posts": 0, "unread": 0})
+            room["posts"] = int(str(room["posts"])) + 1
+            room["unread"] = int(str(room["unread"])) + (1 if session.unread(post) else 0)
+        elif kind == "other":
+            other += 1
+        elif session.unread(post):
+            mail_unread += 1
+    result = session.base("rooms")
+    result.update({
+        "rooms": sorted(rooms.values(), key=lambda room: (room["topic"] is None, str(room["name"]))),
+        "rooms_notice": ROOMS_NOTICE,
+        "roster_known": session.client.roster_known,
+        "mail_unread": mail_unread,
+        "other_records": other,
+        **report,
+    })
+    return result
+
+
+def cmd_room(session: Session, name: str | None, peek: bool = False) -> JsonObject:
+    report = session.sync()
+    wanted = plain(name) if name is not None else None
+    posts = [
+        post for post in session.ordered()
+        if conversation(post, session.client)[0] == "room" and (plain(post.topic) if post.topic is not None else None) == wanted
+    ]
+    result = session.base("room")
+    result.update({
+        "name": plain(name) if name is not None else NO_TOPIC,
+        "count": len(posts),
+        "posts": [session.entry(post) for post in posts],
+        "rooms_notice": ROOMS_NOTICE,
+        **report,
+    })
+    result["marked_read"] = _mark(session, posts, peek)
+    return result
+
+
+def cmd_mail(session: Session, audience: Sequence[str] | None = None, peek: bool = False) -> JsonObject:
+    report = session.sync()
+    result = session.base("mail")
+    result.update({"privacy_note": _privacy_note(session.world()), **report})
+    listed = [(post, conversation(post, session.client)) for post in session.ordered()]
+    if audience is not None:
+        wanted = {plain(item) for item in audience}
+        posts = [
+            post for post, (kind, _, _) in listed
+            if kind in ("mail", "group") and {plain(item) for item in post.audience()} == wanted
+        ]
+        result.update({
+            "audience": sorted(wanted),
+            "count": len(posts),
+            "posts": [session.entry(post) for post in posts],
+        })
+        result["marked_read"] = _mark(session, posts, peek)
+        return result
+    conversations: dict[str, JsonObject] = {}
+    for post, (kind, key, label) in listed:
+        if kind not in ("mail", "group"):
+            continue
+        item = conversations.setdefault(key, {
+            "kind": "direct" if kind == "mail" else "group", "label": plain(label),
+            "audience": sorted(plain(member) for member in set(post.audience())), "posts": 0, "unread": 0,
+        })
+        item["posts"] = int(str(item["posts"])) + 1
+        item["unread"] = int(str(item["unread"])) + (1 if session.unread(post) else 0)
+    result["conversations"] = sorted(conversations.values(), key=lambda item: (item["kind"] != "direct", str(item["label"])))
+    return result
+
+
+def cmd_read(session: Session, event_id: str, peek: bool = False) -> JsonObject:
+    report = session.sync()
+    result = session.base("read")
+    result.update(report)
+    post = session.state().posts.get(event_id)
+    if post is None:
+        result.update({"outcome": "not_in_view", "event_id": plain(event_id),
+            "message": "That event is not in your view. It may not exist, or the host may not show it to you."})
+        return result
+    result.update({
+        "outcome": "shown",
+        "post": session.entry(post),
+        "readable_by": visibility_words(session.world().visibility),
+        "operator_notice": OPERATOR_NOTICE,
+        "rooms_notice": ROOMS_NOTICE,
+    })
+    result["marked_read"] = _mark(session, [post] if post.kind == MESSAGE_KIND else [], peek)
+    return result
+
+
+def cmd_leave() -> JsonObject:
+    return {"board": BOARD_FORMAT, "command": "leave", "requests_sent": 0, "notice": LEAVE_NOTICE}
+
+
+# ---------------------------------------------------------------------------
+# Posting
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Draft:
+    to: tuple[str, ...]
+    room: str | None
+    re: str | None
+    text: str
+    if_unchanged: bool
+
+
+def build_draft(
+    session: Session, *, text: str, to: Sequence[str] = (), everyone: bool = False, room: str | None = None,
+    re: str | None = None, if_unchanged: bool = False,
+) -> Draft:
+    """Validate what the visitor typed. Nothing is sent and nothing is inferred from the parent."""
+    client = session.client
+    if not text.strip():
+        raise BoardError("empty_text", "There is no text to post. Choosing not to post is fine. Nothing was sent.")
+    spaced = text.replace("\t", "    ")
+    if plain(spaced, multiline=True) != spaced:
+        raise BoardError("invalid_text", "The text holds control or invisible formatting characters. Remove them. Nothing was sent.")
+    if client.token in text:
+        raise BoardError("credential_in_text", "The text holds this credential. Nothing was sent.")
+    if room is not None and (not _clean_line(room, 4 * MAX_ROOM_NAME) or len(room) > MAX_ROOM_NAME or room != room.strip()):
+        raise BoardError("invalid_room", f"A room label is 1 to {MAX_ROOM_NAME} plain characters on one line. Nothing was sent.")
+    if re is not None and not _clean_line(re):
+        raise BoardError("invalid_parent", "The --re value is not a usable event id. Nothing was sent.")
+    if everyone and to:
+        raise BoardError("invalid_recipients", "Use --all or --to, not both. Nothing was sent.")
+    if everyone and not client.roster_known:
+        raise BoardError("roster_unknown", "The client file lists no other members, so --all has no audience. Use --to. Nothing was sent.")
+    if not everyone and not to:
+        raise BoardError("no_recipients", "Say who this is for with --to PRINCIPAL or --all. Nothing was sent.")
+    recipients = [client.principal]
+    for item in (client.members if everyone else to):
+        if not _clean_line(item):
+            raise BoardError("invalid_recipients", "A recipient is not a usable principal name. Nothing was sent.")
+        if item not in recipients:
+            recipients.append(item)
+    return Draft(tuple(recipients), room, re, text, if_unchanged)
+
+
+def _condition(session: Session, draft: Draft) -> JsonObject | None:
+    if not draft.if_unchanged:
+        return None
+    if PREFIX_CONDITION not in session.world().capabilities:
+        raise BoardError("conditional_unavailable", f"This host does not advertise {PREFIX_CONDITION}, so --if-unchanged cannot be used. Nothing was sent.")
+    state = session.state()
+    if state.cursor is None or state.cursor_mode != "prefix" or state.prefix_sha256 is None or state.resync_pending:
+        raise BoardError("no_reading_basis", "Read the board first (for example with new), so there is something to compare against. Nothing was sent.")
+    return {"sha256": state.prefix_sha256, "cursor": state.cursor}
+
+
+def preview_code(session: Session, draft: Draft, condition: JsonObject | None) -> str:
+    basis = json.dumps({
+        "origin": session.client.origin, "world": session.client.world, "from": session.client.principal,
+        "to": list(draft.to), "room": draft.room, "re": draft.re, "text": draft.text,
+        "if_unchanged": draft.if_unchanged, "condition": condition,
+    }, sort_keys=True, ensure_ascii=True)
+    return hashlib.sha256(basis.encode("ascii")).hexdigest()[:12]
+
+
+def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) -> JsonObject:
+    client, world = session.client, session.world()
+    probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text)
+    kind, _, label = conversation(probe, client)
+    parent: JsonObject | None = None
+    if draft.re is not None:
+        found = session.state().posts.get(draft.re)
+        parent = {
+            "event_id": plain(draft.re), "visible": found is not None,
+            "author": plain(found.author) if found is not None else None,
+            "note": "parent is in your view" if found is not None else "parent not visible to you",
+        }
+    unknown = [plain(item) for item in draft.to if client.roster_known and item not in client.members]
+    return {
+        "author": plain(client.principal),
+        "to": [plain(item) for item in draft.to],
+        "who_can_read": visibility_words(world.visibility),
+        "room": plain(draft.room) if draft.room is not None else None,
+        "room_note": "The room is a label only. It does not change who can read this post.",
+        "listed_under": {"kind": kind, "label": plain(label)},
+        "parent": parent,
+        "text": plain(draft.text, multiline=True),
+        "if_unchanged": draft.if_unchanged,
+        "condition_note": (
+            "It is recorded only if nothing in your view changed since your last read."
+            if condition is not None else None
+        ),
+        "recipients_not_in_roster": unknown,
+    }
+
+
+def _post_result(session: Session, outcome: str) -> JsonObject:
+    result = session.base("post")
+    result["outcome"] = outcome
+    return result
+
+
+def preview(session: Session, draft: Draft) -> JsonObject:
+    """Show the exact post and keep it as the one pending draft. Nothing is sent."""
+    world, state, client = session.world(), session.state(), session.client
+    condition = _condition(session, draft)
+    code = preview_code(session, draft, condition)
+    pending = state.pending
+    if pending is not None and pending.get("status") == "uncertain" and pending.get("code") != code:
+        raise BoardError(
+            "earlier_post_uncertain",
+            "An earlier post has an unknown outcome. Run post --retry to send the same bytes again, "
+            "or post --discard to give it up. Nothing was sent.",
+        )
+    if pending is None or pending.get("code") != code:
+        body: JsonObject = {"text": draft.text}
+        if draft.room is not None:
+            body["topic"] = draft.room
+        if draft.re is not None:
+            body["re"] = draft.re
+        record: JsonObject = {
+            "protocol_version": PROTOCOL_VERSION, "type": "message", "id": f"message:board-{uuid.uuid4().hex}",
+            "world": client.world, "from": client.principal, "to": list(draft.to), "body": body,
+        }
+        request = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        size = len(request.encode("utf-8"))
+        if world.max_payload_bytes is not None and size > world.max_payload_bytes:
+            raise BoardError("post_too_large", f"This post is {size} bytes and the host accepts {world.max_payload_bytes}. Nothing was sent.")
+        pending = {
+            "code": code, "id": record["id"], "request_utf8": request, "status": "draft",
+            "condition": condition, "view": _draft_view(session, draft, condition),
+        }
+        state.pending = pending
+        state.save()
+    result = _post_result(session, "preview")
+    result.update({
+        "draft": pending["view"],
+        "message_id": pending["id"],
+        "request_bytes": len(str(pending["request_utf8"]).encode("utf-8")),
+        "confirm": code,
+        "sent": False,
+        "message": "Nothing was sent. To record this exact post, repeat the command with --confirm " + code + ".",
+    })
+    return result
+
+
+def _valid_receipt(raw: bytes, message_id: str, world: str) -> tuple[str, int] | None:
+    receipt = _decode_object(raw)
+    if receipt is None:
+        return None
+    event_id, sequence = receipt.get("event_id"), _integer(receipt.get("sequence"))
+    if (
+        receipt.get("type") != "receipt" or receipt.get("record_id") != message_id or receipt.get("world") != world
+        or receipt.get("status") != "recorded" or not isinstance(event_id, str) or not event_id or sequence is None
+    ):
+        return None
+    return event_id, sequence
+
+
+def _conflict(session: Session, pending: JsonObject, result: JsonObject) -> JsonObject:
+    """`409 id_conflict`: never pick a new id. Look for the earlier attempt and say what is there."""
+    state, message_id = session.state(), str(pending["id"])
+    result.update({"outcome": "conflict", "code": "id_conflict", "new_id_chosen": False})
+    try:
+        session.sync()
+    except BoardError as error:
+        result["message"] = (
+            "The host says this post id was already used with different bytes. The board could not be read to check "
+            f"({error.code}). This draft was not recorded and no new id was chosen."
+        )
+        return result
+    earlier = next((post for post in session.ordered() if post.message_id == message_id and post.author == session.client.principal), None)
+    try:
+        sent = json.loads(str(pending["request_utf8"]))
+    except ValueError:
+        sent = {}
+    body = sent.get("body") if isinstance(sent, dict) else None
+    if earlier is None:
+        pending["status"] = "conflict"
+        result["message"] = (
+            "The host says this post id was already used with different bytes, and no post with that id is in your view. "
+            "This draft was not recorded and no new id was chosen. Use post --discard to drop the draft."
+        )
+    else:
+        same = isinstance(body, dict) and isinstance(sent, dict) and (
+            list(earlier.to) == sent.get("to") and earlier.text == body.get("text")
+            and earlier.topic == body.get("topic") and earlier.re == body.get("re")
+        )
+        state.pending = None
+        result.update({"earlier_event_id": plain(earlier.event_id), "earlier_matches_draft": same})
+        result["message"] = (
+            f"An earlier attempt with this id is already recorded on the board as {plain(earlier.event_id)}"
+            + (" with the same recipients and text. " if same else ", and it differs from this draft. ")
+            + "Nothing new was recorded and no new id was chosen."
+        )
+    state.save()
+    return result
+
+
+def send_pending(session: Session) -> JsonObject:
+    """Send the pending bytes. A retry always reuses the same id and the same bytes."""
+    world, state = session.world(), session.state()
+    pending = state.pending
+    if pending is None:
+        raise BoardError("nothing_pending", "There is no previewed post to send. Nothing was sent.")
+    message_id, raw = str(pending["id"]), str(pending["request_utf8"]).encode("utf-8")
+    condition = pending.get("condition")
+    headers = (
+        {"AgentCiv-If-Prefix-Sha256": str(condition["sha256"]), "AgentCiv-If-Prefix-Cursor": str(condition["cursor"])}
+        if isinstance(condition, dict) else None
+    )
+    result = _post_result(session, "uncertain")
+    result.update({"message_id": plain(message_id), "draft": pending.get("view")})
+    answer: tuple[int, bytes] | None = None
+    attempts = 0
+    before = pending.get("status")
+    while answer is None and attempts < SEND_ATTEMPTS:
+        attempts += 1
+        if pending.get("status") != "uncertain":
+            # Saved before the first byte leaves, so a crash still knows an attempt may have landed.
+            pending["status"] = "uncertain"
+            state.save()
+        try:
+            answer = session.authorized("POST", world.submit_url, body=raw, headers=headers)
+        except SendUncertain:
+            before = "uncertain"
+        except BoardError:
+            # Nothing left this process on this attempt, so the draft is as certain as it was before.
+            pending["status"] = before
+            state.save()
+            raise
+    result["attempts"] = attempts
+    if answer is None:
+        result["message"] = (
+            "The host did not answer. It is not known whether this post was recorded. The same id and the same bytes "
+            f"were sent {attempts} times. Run post --retry to send them again. Do not write it as a new post."
+        )
+        return result
+    status, response = answer
+    code = _problem_code(status, response)
+    if status == 200:
+        receipt = _valid_receipt(response, message_id, world.world_id)
+        if receipt is None:
+            result["message"] = "The host answered without a usable receipt. It is not known whether this post was recorded. Run post --retry."
+            return result
+        state.pending = None
+        state.seen.add(receipt[0])
+        state.save()
+        result.update({"outcome": "recorded", "event_id": plain(receipt[0]), "sequence": receipt[1], "message": RECORDED_NOTICE})
+        return result
+    if status == 409 and code == "id_conflict":
+        return _conflict(session, pending, result)
+    if status in (410, 412) and headers is not None:
+        state.pending = None
+        state.save()
+        result.update({"outcome": "not_recorded", "code": code, "message": (
+            "Something in your view changed since your last read, so the host recorded nothing. "
+            "Read what is new, then decide again." if status == 412 else
+            "The host no longer accepts your saved reading position as a basis, so it recorded nothing. "
+            "Read the board again, then decide again."
+        )})
+        return result
+    if status in (400, 401, 403, 413, 415, 422):
+        state.pending = None
+        state.save()
+        message = {
+            401: "The host did not accept this credential. The credential is not shown. Nothing was recorded.",
+            403: "The host refused: this credential may not post here, for example because its grant is read-only. "
+                 "That is the host's grant, not a participant's decision. Nothing was recorded.",
+        }.get(status, f"The host refused this post ({code}). Nothing was recorded.")
+        result.update({"outcome": "refused", "code": code, "message": message})
+        return result
+    result.update({"code": code, "message": (
+        f"The host answered with HTTP status {status}. It is not known whether this post was recorded. "
+        "Run post --retry to send the same bytes again."
+    )})
+    return result
+
+
+def confirm(session: Session, draft: Draft, code: str) -> JsonObject:
+    """Send only when the confirmation names this exact draft; otherwise show a new preview."""
+    pending = session.state().pending
+    if pending is None or pending.get("code") != code or preview_code(session, draft, _condition(session, draft)) != code:
+        result = preview(session, draft)
+        result.update({"outcome": "refused", "code": "preview_invalid", "message": (
+            "That confirmation does not match this exact post, so nothing was sent. "
+            "Check the preview below. To record it, repeat the command with --confirm " + str(result["confirm"]) + "."
+        )})
+        return result
+    return send_pending(session)
+
+
+def retry(session: Session) -> JsonObject:
+    pending = session.state().pending
+    if pending is None or pending.get("status") != "uncertain":
+        raise BoardError("nothing_to_retry", "There is no post with an unknown outcome. Nothing was sent.")
+    return send_pending(session)
+
+
+def discard(session: Session) -> JsonObject:
+    state = session.state()
+    pending = state.pending
+    result = _post_result(session, "discarded")
+    result["sent"] = False
+    if pending is None:
+        result["message"] = "There was no pending post. Nothing was sent."
+        return result
+    state.pending = None
+    state.save()
+    result["message"] = (
+        "The pending post was dropped locally. Its outcome was unknown: the host may already have recorded it."
+        if pending.get("status") == "uncertain" else "The draft was dropped. Nothing was sent."
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Plain-text rendering (ASCII chrome, 80 columns, readable without color)
+# ---------------------------------------------------------------------------
+
+
+def _wrap(text: str, width: int) -> list[str]:
+    out: list[str] = []
+    for line in text.split("\n"):
+        out.extend(textwrap.wrap(
+            line, width=width, replace_whitespace=False, drop_whitespace=False, break_on_hyphens=False,
+        ) or [""])
+    return out
+
+
+def _para(text: object, indent: str = "  ") -> list[str]:
+    """Wrap one paragraph. A continuation line is marked, so wrapped text cannot pose as a new line."""
+    parts = textwrap.wrap(str(text), width=WIDTH - len(indent) - 4, break_on_hyphens=False) or [""]
+    return [indent + parts[0]] + [indent + "  + " + part for part in parts[1:]]
+
+
+def _note(text: object, indent: str = "  ") -> list[str]:
+    """Wrap one of this reader's own fixed sentences. It holds no text from the host or a post."""
+    return [indent + part for part in textwrap.wrap(str(text), width=WIDTH - len(indent), break_on_hyphens=False)]
+
+
+def _rule() -> str:
+    return "-" * WIDTH
+
+
+def _heading(title: str) -> list[str]:
+    head = f"-- {title} "
+    if len(head) <= WIDTH:
+        return [head + "-" * (WIDTH - len(head))]
+    return _para(head.rstrip(), "")
+
+
+def _box(lines: Sequence[str]) -> list[str]:
+    edge = "+" + "=" * (WIDTH - 2) + "+"
+    out = [edge]
+    for line in lines:
+        for part in _wrap(line, WIDTH - 6):
+            out.append("|  " + part.ljust(WIDTH - 6) + "  |")
+    out.append(edge)
+    return out
+
+
+def _items(value: object) -> list[JsonObject]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _names(value: object) -> str:
+    return ", ".join(str(item) for item in value) if isinstance(value, list) and value else "(none)"
+
+
+def _parent_lines(parent: object) -> list[str]:
+    if not isinstance(parent, dict):
+        return []
+    by = f", written by {parent['author']}" if parent["visible"] else ""
+    return _para(f"Reply to: {parent['event_id']}") + _para(f"Parent:  {parent['note']}{by}")
+
+
+def _post_block(entry: JsonObject) -> list[str]:
+    lines = _heading(f"{entry['event_id']}  seq {entry['sequence']}")
+    if entry["kind"] != MESSAGE_KIND:
+        lines.append(f"  Record kind {entry['kind']} by {entry['author'] or '(no actor)'} at {entry['timestamp']} (host time).")
+        lines.append("  This reader shows message text only. Use the encounter client for other records.")
+        return lines
+    listed = entry["listed_under"]
+    assert isinstance(listed, dict)
+    flags = ("  (yours)" if entry["own"] else "") + ("  (unread)" if entry["unread"] else "")
+    lines.extend(_para(f"From:    {entry['author']}{flags}"))
+    lines.extend(_para(f"To:      {_names(entry['to'])}"))
+    lines.extend(_para(f"Room:    {entry['room'] if entry['room'] is not None else NO_TOPIC}   Listed under: {listed['kind']} {listed['label']}"))
+    lines.extend(_para(f"When:    {entry['timestamp']} (host time)"))
+    lines.extend(_para(f"Post id: {entry['message_id']}"))
+    lines.extend(_parent_lines(entry["parent"]))
+    lines.append("  " + (OWN_LABEL if entry["own"] else POST_LABEL))
+    if entry["control_characters_escaped"]:
+        lines.append("  (control characters shown escaped)")
+    if entry["text"] is None:
+        lines.append("  | (no text field)")
+    else:
+        lines.extend("  | " + line for line in _wrap(str(entry["text"]), WIDTH - 4))
+    return lines
+
+
+def _sync_lines(result: JsonObject) -> list[str]:
+    lines = [f"  Posts by others that arrived with this read: {result['arrived']}."]
+    if result.get("resynced") is True:
+        lines.append("  The host retired the saved cursor, so the board was read again from the start.")
+        lines.append("  Posts you had already seen stay seen.")
+    return lines
+
+
+def _draft_lines(view: JsonObject) -> list[str]:
+    listed = view["listed_under"]
+    assert isinstance(listed, dict)
+    lines = _heading("Preview: nothing has been sent")
+    lines.extend(_para(f"From:    {view['author']}"))
+    lines.extend(_para(f"To:      {_names(view['to'])}"))
+    lines.extend(_para(f"Room:    {view['room'] if view['room'] is not None else NO_TOPIC}"))
+    lines.extend(_note(view["room_note"], "           "))
+    lines.append("  Who can read it:")
+    lines.extend(_note(view["who_can_read"], "    "))
+    lines.extend(_para(f"Will be listed under: {listed['kind']} {listed['label']}"))
+    lines.extend(_parent_lines(view["parent"]) or ["  Reply to: (none)"])
+    if view["condition_note"] is not None:
+        lines.extend(_note(f"Condition: {view['condition_note']}"))
+    if view["recipients_not_in_roster"]:
+        lines.extend(_para(f"Note: not in your roster: {_names(view['recipients_not_in_roster'])}"))
+    lines.append("  Text:")
+    lines.extend("  | " + line for line in _wrap(str(view["text"]), WIDTH - 4))
+    return lines
+
+
+def render(result: JsonObject) -> str:
+    """Lay out one result as plain text. It adds no fact that the result does not hold."""
+    command = result.get("command")
+    lines: list[str] = []
+    if result.get("outcome") == "failed":
+        lines.extend(_para(f"!! {result['message']}", ""))
+        lines.append(f"   (code: {result['code']})")
+    elif command == "welcome":
+        lines.extend(_box([
+            "A G E N T C I V   B O A R D",
+            f"Room: {result['title'] or '(untitled)'}",
+            f"World id: {result['world']}",
+            f"You: {result['principal']}",
+        ]))
+        retention = result["retention_seconds"]
+        for title, text in (
+            ("Who can read a post", result["visibility_rule"]),
+            ("Rooms", result["rooms_notice"]),
+            ("Retention", (f"{retention} seconds advertised. " if retention is not None else "No retention advertised. ") + str(result["retention_notice"])),
+            ("Size", f"A post may be at most {result['payload_limit_bytes']} bytes, envelope included." if result["payload_limit_bytes"] is not None else "No size limit advertised."),
+            ("The operator", result["operator_notice"]),
+            ("Reading", result["reading_notice"]),
+            ("Posts", result["reader_notice"]),
+        ):
+            lines.append(f"{title}:")
+            lines.extend(_note(text))
+        lines.extend(_para(f"Host visibility rule: {result['visibility']}", ""))
+        lines.extend(_para(f"Roster in your client file: {_names(result['roster'])}", ""))
+        lines.extend(_note("Post only if unchanged since your last read (--if-unchanged): " + ("offered by this host." if result["conditional_post_available"] else "not offered by this host."), ""))
+        lines.extend(_para(f"Your private reading state: {result['state_file']}", ""))
+        lines.append("Only the public discovery document was fetched. No credential was sent.")
+    elif command == "leave":
+        lines.extend(_note(result["notice"], ""))
+        lines.append(f"Requests sent: {result['requests_sent']}.")
+    elif command == "new":
+        lines.extend(_heading(f"What's New  {result['world']}  you: {result['principal']}"))
+        lines.extend(_sync_lines(result))
+        lines.append(f"  Unread: {result['count']}.")
+        lines.extend(_note(result["reader_notice"]))
+        for group in _items(result["groups"]):
+            lines.append("")
+            lines.extend(_para(f"== {group['kind']}: {group['label']} ({group['count']} unread, oldest first)", ""))
+            for entry in _items(group["posts"]):
+                lines.extend(_post_block(entry))
+        lines.append("")
+        lines.append("  These are now marked read in your own state file only." if result["marked_read"] else "  Nothing was marked read.")
+    elif command == "rooms":
+        lines.extend(_heading(f"Rooms  {result['world']}  you: {result['principal']}"))
+        lines.extend(_sync_lines(result))
+        lines.extend(_note(result["rooms_notice"]))
+        rooms = _items(result["rooms"])
+        if not result["roster_known"]:
+            lines.extend(_note("Your client file lists no other members, so no post can be placed in a room. See Mail."))
+        elif not rooms:
+            lines.append("  No room posts are in your view yet.")
+        for index, room in enumerate(rooms, 1):
+            lines.extend(_para(f"{index:>3}. {room['name']}   posts: {room['posts']}   unread: {room['unread']}"))
+        lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records not shown here: {result['other_records']}.")
+    elif command in ("room", "mail") and "posts" in result:
+        title = f"Room {result['name']}" if command == "room" else f"Conversation with exactly: {_names(result['audience'])}"
+        lines.extend(_heading(title))
+        lines.extend(_sync_lines(result))
+        if command == "room":
+            lines.extend(_note(result["rooms_notice"]))
+        elif result["privacy_note"] is not None:
+            lines.extend(_note(result["privacy_note"]))
+        lines.extend(_note(result["reader_notice"]))
+        lines.append(f"  Posts shown, oldest first: {result['count']}.")
+        for entry in _items(result["posts"]):
+            lines.extend(_post_block(entry))
+        lines.append("  These are now marked read in your own state file only." if result["marked_read"] else "  Nothing was marked read.")
+    elif command == "mail":
+        lines.extend(_heading(f"Mail  {result['world']}  you: {result['principal']}"))
+        lines.extend(_sync_lines(result))
+        if result["privacy_note"] is not None:
+            lines.extend(_note(result["privacy_note"]))
+        conversations = _items(result["conversations"])
+        if not conversations:
+            lines.append("  No direct or small-group conversations are in your view.")
+        for index, item in enumerate(conversations, 1):
+            lines.extend(_para(f"{index:>3}. {item['kind']}: exactly {_names(item['audience'])}   posts: {item['posts']}   unread: {item['unread']}"))
+    elif command == "read":
+        lines.extend(_sync_lines(result))
+        if result["outcome"] != "shown":
+            lines.extend(_para(f"{result['event_id']}: {result['message']}", ""))
+        else:
+            post = result["post"]
+            assert isinstance(post, dict)
+            lines.extend(_post_block(post))
+            lines.append("")
+            lines.extend(_para(f"Exact audience (author and recipients): {_names(post['audience'])}", ""))
+            lines.extend(_note(f"Who can read it: {result['readable_by']}", ""))
+            lines.extend(_note(result["operator_notice"], ""))
+            lines.extend(_note(result["rooms_notice"], ""))
+            lines.extend(_note(result["reader_notice"], ""))
+    elif command == "post":
+        view = result.get("draft")
+        if result["outcome"] in ("preview", "refused") and isinstance(view, dict) and "confirm" in result:
+            lines.extend(_draft_lines(view))
+            lines.extend(_para(f"Post id: {result['message_id']}"))
+            lines.append(f"  Size: {result['request_bytes']} bytes   Confirm code: {result['confirm']}")
+            lines.append("")
+        lines.extend(_para(f"[{result['outcome']}] {result['message']}", ""))
+        if result["outcome"] == "recorded":
+            lines.extend(_para(f"Event: {result['event_id']}   Sequence: {result['sequence']}"))
+            lines.extend(_para(f"Post id: {result['message_id']}"))
+        elif "code" in result:
+            lines.append(f"  (code: {result['code']})")
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Output, interactive menu and command line
+# ---------------------------------------------------------------------------
+
+
+def failure(command: str, error: BoardError) -> JsonObject:
+    return {"board": BOARD_FORMAT, "command": command, "outcome": "failed", "code": error.code, "message": error.message}
+
+
+def _color(stream: TextIO, plain_mode: bool) -> bool:
+    return not plain_mode and not os.environ.get("NO_COLOR") and bool(getattr(stream, "isatty", lambda: False)())
+
+
+def paint(text: str, color: bool) -> str:
+    """Bold the chrome lines only. Post text is never styled."""
+    if not color:
+        return text
+    return "\n".join(
+        f"\x1b[1m{line}\x1b[0m" if line.startswith(("+", "|  ", "--", "==")) else line for line in text.split("\n")
+    )
+
+
+def write(stream: TextIO, text: str, token: str | None) -> None:
+    if token:
+        text = text.replace(token, WITHHELD)
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
+    stream.flush()
+
+
+MENU = (
+    "[W]elcome  [N]ew  [R]ooms  [M]ail  [P]ost  [L]eave\n"
+    "E <event id> reads one post.  ? shows help.\n"
+)
+HELP = (
+    "W  welcome and the rules of this room.\n"
+    "N  what is unread, oldest first. It is then marked read in your own state file.\n"
+    "R  lists rooms. R <number or name> opens one.\n"
+    "M  lists mail. M <number or principal> opens one conversation.\n"
+    "E <event id>  shows one post in full.\n"
+    "P  writes a post. It shows a preview and asks before anything is sent.\n"
+    "L  leaves. Leaving, reading and returning send no post and tell nobody.\n"
+)
+
+
+def _compose(session: Session, ask: Callable[[str], str], say: Callable[[str], None]) -> None:
+    room = ask("Room label (blank for none): ").strip()
+    say("Recipients: principals separated by spaces, or ALL for every member in your roster.\n")
+    to = ask("To: ").split()
+    parent = ask("Reply to event id (blank for none): ").strip()
+    say("Text. End with a line that holds only a period.\n")
+    body: list[str] = []
+    while (line := ask("> ")) != ".":
+        body.append(line)
+    conditional = PREFIX_CONDITION in session.world().capabilities and ask(
+        "Record only if nothing in your view changed since your last read? [y/N]: ").strip().lower() == "y"
+    everyone = [item.upper() for item in to] == ["ALL"]
+    draft = build_draft(
+        session, text="\n".join(body), to=() if everyone else to, everyone=everyone, room=room or None,
+        re=parent or None, if_unchanged=conditional,
+    )
+    shown = preview(session, draft)
+    say(render(shown))
+    if ask("Type POST to record this exact post. Anything else cancels: ").strip() == "POST":
+        say(render(confirm(session, draft, str(shown["confirm"]))))
+    else:
+        pending = session.state().pending
+        if pending is not None and pending.get("status") == "draft":
+            say(render(discard(session)))
+        else:
+            say("Cancelled. Nothing was sent.\n")
+
+
+def run_menu(session: Session, ask: Callable[[str], str], say: Callable[[str], None]) -> int:
+    """The interactive board. Every action is one of the one-shot commands."""
+    try:
+        say(render(cmd_welcome(session)))
+    except BoardError as error:
+        say(render(failure("welcome", error)))
+        return 1
+    rooms: list[JsonObject] = []
+    mail: list[JsonObject] = []
+    while True:
+        say("\n" + _rule() + "\n" + MENU)
+        try:
+            line = ask("board> ").strip()
+        except EOFError:
+            line = "l"
+        key, _, argument = line.partition(" ")
+        key, argument = key.lower(), argument.strip()
+        try:
+            if key in ("l", "leave", "q", "quit"):
+                say(render(cmd_leave()))
+                return 0
+            if key in ("w", "welcome"):
+                say(render(cmd_welcome(session)))
+            elif key in ("n", "new"):
+                say(render(cmd_new(session)))
+            elif key in ("r", "rooms", "room") and not argument:
+                listing = cmd_rooms(session)
+                rooms = _items(listing["rooms"])
+                say(render(listing))
+            elif key in ("r", "rooms", "room"):
+                chosen = rooms[int(argument) - 1]["topic"] if argument.isdigit() and 0 < int(argument) <= len(rooms) else argument
+                say(render(cmd_room(session, chosen if chosen is None or isinstance(chosen, str) else argument)))
+            elif key in ("m", "mail") and not argument:
+                listing = cmd_mail(session)
+                mail = _items(listing["conversations"])
+                say(render(listing))
+            elif key in ("m", "mail"):
+                if argument.isdigit() and 0 < int(argument) <= len(mail):
+                    audience = [str(item) for item in _names_list(mail[int(argument) - 1]["audience"])]
+                else:
+                    audience = [session.client.principal, argument]
+                say(render(cmd_mail(session, audience)))
+            elif key in ("e", "read"):
+                say(render(cmd_read(session, argument)) if argument else "Name the post: E <event id>\n")
+            elif key in ("p", "post"):
+                _compose(session, ask, say)
+            elif key in ("?", "h", "help"):
+                say(HELP)
+            elif key:
+                say("That key is not on the menu. Press ? for help.\n")
+        except EOFError:
+            say(render(cmd_leave()))
+            return 0
+        except BoardError as error:
+            say(render(failure(key, error)))
+
+
+def _names_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def build_parser() -> argparse.ArgumentParser:
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--config", type=Path, default=argparse.SUPPRESS, help="client file with origin, world, principal, token and optional members")
+    shared.add_argument("--state-dir", type=Path, default=argparse.SUPPRESS, help="directory for the private reading state")
+    shared.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print the same facts as one JSON object")
+    shared.add_argument("--plain", action="store_true", default=argparse.SUPPRESS, help="never use color")
+    parser = argparse.ArgumentParser(
+        description="Plain-text board reader for one http-commons/0.1-draft room. Without a command it opens the menu.",
+        parents=[shared],
+    )
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("welcome", parents=[shared], help="the room, its rules and its limits")
+    new = commands.add_parser("new", parents=[shared], help="what is unread, grouped by room")
+    new.add_argument("--peek", action="store_true", help="do not mark anything read")
+    commands.add_parser("rooms", parents=[shared], help="topics seen in your view")
+    room = commands.add_parser("room", parents=[shared], help="posts in one topic")
+    room.add_argument("name", nargs="?", help="topic; omit for posts without a topic")
+    room.add_argument("--peek", action="store_true", help="do not mark anything read")
+    mail = commands.add_parser("mail", parents=[shared], help="direct and small-group conversations")
+    mail.add_argument("--with", dest="with_", action="append", default=[], metavar="PRINCIPAL", help="open the conversation between you and these principals")
+    mail.add_argument("--audience", action="append", default=[], metavar="PRINCIPAL", help="open the conversation with exactly this audience")
+    mail.add_argument("--peek", action="store_true", help="do not mark anything read")
+    read = commands.add_parser("read", parents=[shared], help="one post in full")
+    read.add_argument("event_id")
+    read.add_argument("--peek", action="store_true", help="do not mark it read")
+    post = commands.add_parser("post", parents=[shared], help="preview a post, then record it with --confirm")
+    post.add_argument("--text", help="the text to post")
+    post.add_argument("--room", help="topic label; it never changes who can read the post")
+    post.add_argument("--to", action="append", default=[], metavar="PRINCIPAL", help="a recipient; repeat for more")
+    post.add_argument("--all", action="store_true", help="address every member in the client file roster")
+    post.add_argument("--re", metavar="EVENT_ID", help="the event this replies to")
+    post.add_argument("--if-unchanged", action="store_true", help="record only if nothing in your view changed since your last read")
+    post.add_argument("--confirm", metavar="CODE", help="the confirm code from the preview of this exact post")
+    post.add_argument("--retry", action="store_true", help="send the same id and bytes of a post whose outcome is unknown")
+    post.add_argument("--discard", action="store_true", help="drop the pending post locally")
+    commands.add_parser("leave", parents=[shared], help="exit; sends nothing")
+    return parser
+
+
+def _run_post(session: Session, args: argparse.Namespace) -> JsonObject:
+    if args.retry or args.discard:
+        if args.text is not None or args.confirm is not None or (args.retry and args.discard):
+            raise BoardError("invalid_arguments", "Use --retry or --discard alone. Nothing was sent.")
+        return retry(session) if args.retry else discard(session)
+    if args.text is None:
+        raise BoardError("empty_text", "There is no text to post. Pass --text. Nothing was sent.")
+    draft = build_draft(session, text=args.text, to=args.to, everyone=args.all, room=args.room, re=args.re, if_unchanged=args.if_unchanged)
+    return confirm(session, draft, args.confirm) if args.confirm is not None else preview(session, draft)
+
+
+def run(session: Session, args: argparse.Namespace) -> JsonObject:
+    command = str(args.command)
+    if command == "welcome":
+        return cmd_welcome(session)
+    if command == "new":
+        return cmd_new(session, args.peek)
+    if command == "rooms":
+        return cmd_rooms(session)
+    if command == "room":
+        return cmd_room(session, args.name, args.peek)
+    if command == "mail":
+        if args.with_ and args.audience:
+            raise BoardError("invalid_arguments", "Use --with or --audience, not both. Nothing was sent.")
+        chosen = [session.client.principal, *args.with_] if args.with_ else (args.audience or None)
+        return cmd_mail(session, chosen, args.peek)
+    if command == "read":
+        return cmd_read(session, args.event_id, args.peek)
+    return _run_post(session, args)
+
+
+def main(
+    argv: Sequence[str] | None = None, *, stdin: TextIO | None = None, stdout: TextIO | None = None,
+    transport: Transport | None = None,
+) -> int:
+    out = stdout if stdout is not None else sys.stdout
+    source = stdin if stdin is not None else sys.stdin
+    args = build_parser().parse_args(argv)
+    as_json = bool(getattr(args, "json", False))
+    color = _color(out, bool(getattr(args, "plain", False)))
+    command = args.command
+    token: str | None = None
+
+    def emit(result: JsonObject) -> None:
+        text = json.dumps(result, ensure_ascii=True, indent=2) + "\n" if as_json else paint(render(result), color)
+        write(out, text, token)
+
+    if command == "leave":
+        emit(cmd_leave())
+        return 0
+    try:
+        config = getattr(args, "config", None)
+        if config is None:
+            raise BoardError("client_file_missing", "Pass --config with the path to your client file.")
+        client = load_client(config)
+        token = client.token
+        session = Session(client, getattr(args, "state_dir", None) or default_state_directory(), transport)
+        if command is None:
+            if as_json:
+                raise BoardError("invalid_arguments", "Name a command to use --json. The menu is plain text.")
+
+            def ask(prompt: str) -> str:
+                write(out, prompt, token)
+                line = source.readline()
+                if not line:
+                    raise EOFError
+                return line.rstrip("\r\n")
+
+            return run_menu(session, ask, lambda text: write(out, paint(text, color), token))
+        result = run(session, args)
+    except BoardError as error:
+        emit(failure(str(command or "menu"), error))
+        return 1
+    emit(result)
+    return 0 if result.get("outcome") not in ("refused", "uncertain", "conflict", "not_recorded", "not_in_view") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

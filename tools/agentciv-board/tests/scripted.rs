@@ -1,0 +1,527 @@
+//! Scripted answers for the paths a healthy host does not take, and the command line's
+//! own refusals, which need no network.
+
+mod common;
+
+use agentciv_board::cli::run;
+use agentciv_board::http::{HttpWire, WireError};
+use common::{ORIGIN, SCRIPT_TOKEN, Script, Scripted, discovery, event, page, strings, world};
+use serde_json::{Value, json};
+
+#[test]
+fn discovery_refusals_come_before_any_credential() {
+    let s = Scripted::new();
+    let off_origin = discovery().replace(
+        "https://board.example/submit",
+        "https://elsewhere.example/submit",
+    );
+    let with_query = discovery().replace("/events\"", "/events?x=1\"");
+    let other_profile = discovery().replace("http-commons/0.1-draft", "other/1");
+    let other_world = discovery().replace("civ:script", "civ:\\u001bother");
+    let no_world = discovery().replace("\"civ:script\"", "7");
+    for (answer, code) in [
+        (Ok((500, String::new())), "discovery_failed"),
+        (Ok((200, "[]".to_owned())), "discovery_invalid"),
+        (
+            Ok((200, "{\"type\":\"page\"}".to_owned())),
+            "discovery_invalid",
+        ),
+        (Ok((200, off_origin)), "endpoint_origin_mismatch"),
+        (Ok((200, with_query)), "endpoint_origin_mismatch"),
+        (Ok((200, other_profile)), "unsupported_profile"),
+        (Ok((200, other_world)), "world_mismatch"),
+        (Ok((200, no_world)), "world_mismatch"),
+        (Err(WireError::Uncertain), "host_unreachable"),
+    ] {
+        let (status, result, urls) = s.run(vec![answer], &["new"]);
+        assert_eq!((status, result["code"].as_str()), (1, Some(code)));
+        assert_eq!(urls, [format!("{ORIGIN}/.well-known/agentciv")]);
+        assert!(!result["message"].as_str().unwrap().contains('\u{1b}'));
+    }
+    let (_, welcome, _) = s.run(vec![world()], &["welcome"]);
+    assert!(
+        welcome["visibility_rule"]
+            .as_str()
+            .unwrap()
+            .contains("does not know")
+    );
+    assert_eq!(welcome["roster"], json!([]));
+    let (code, text) = s.text(vec![world()], &["welcome"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.contains("Retention: Not advertised.")
+            && text.contains("Roster in your client file: none"),
+        "{text}"
+    );
+    let sender_only = discovery().replace("unknown-rule", "sender_only");
+    let (_, text) = s.text(vec![Ok((200, sender_only))], &["welcome"]);
+    assert!(
+        text.contains("Only the author of a post can read it back"),
+        "{text}"
+    );
+}
+
+#[test]
+fn pages_cursors_and_read_refusals_follow_the_saved_state() {
+    let s = Scripted::new();
+    // Two pages: the cursor of the first is sent to fetch the second.
+    let notice = json!({"type": "event", "id": "event:n", "world": "civ:script", "sequence": 2,
+        "kind": "notice.recorded", "actor": "agent:you", "body": {}});
+    let (_, first, urls) = s.run(
+        vec![
+            world(),
+            Ok((
+                200,
+                page(json!([event(1, "agent:you", "one"), notice]), "c1", true),
+            )),
+            Ok((
+                200,
+                page(json!([event(3, "agent:you", "three")]), "c2", false),
+            )),
+        ],
+        &["new", "--peek"],
+    );
+    assert_eq!(
+        (first["unread"].as_i64(), first["sync"]["arrived"].as_i64()),
+        (Some(2), Some(2))
+    );
+    assert_eq!(
+        urls[1..],
+        [
+            format!("{ORIGIN}/events"),
+            format!("{ORIGIN}/events?after=c1")
+        ]
+    );
+    let (_, rooms, _) = s.run(
+        vec![world(), Ok((200, page(json!([]), "c2", false)))],
+        &["rooms"],
+    );
+    assert_eq!(
+        (
+            rooms["other_records"].as_i64(),
+            rooms["roster_known"].as_bool()
+        ),
+        (Some(1), Some(false))
+    );
+    assert_eq!(rooms["conversations"][0]["label"], "agent:you");
+    let (_, text) = s.text(
+        vec![world(), Ok((200, page(json!([]), "c2", false)))],
+        &["rooms"],
+    );
+    assert!(text.contains("has no roster"), "{text}");
+    let (_, other) = s.text(
+        vec![world(), Ok((200, page(json!([]), "c2", false)))],
+        &["read", "event:n", "--peek"],
+    );
+    assert!(
+        other.contains("other record: notice.recorded (not shown as a post)"),
+        "{other}"
+    );
+
+    // A retired cursor: the view is read again from the start, and a post the host no
+    // longer shows is dropped from the local copy.
+    let (_, resynced, urls) = s.run(
+        vec![
+            world(),
+            Ok((
+                410,
+                json!({"code": "cursor_expired", "status": 410}).to_string(),
+            )),
+            Ok((
+                200,
+                page(json!([event(3, "agent:you", "three")]), "c9", false),
+            )),
+        ],
+        &["new", "--peek"],
+    );
+    assert_eq!(resynced["sync"]["resynced"], true);
+    assert_eq!(resynced["sync"]["arrived"], 0);
+    assert_eq!(resynced["unread"], 1);
+    assert_eq!(
+        urls[1..],
+        [
+            format!("{ORIGIN}/events?after=c2"),
+            format!("{ORIGIN}/events")
+        ]
+    );
+    let (code, text) = s.text(
+        vec![
+            world(),
+            Ok((400, json!({"code": "invalid_cursor"}).to_string())),
+            Ok((
+                200,
+                page(json!([event(3, "agent:you", "three")]), "c10", false),
+            )),
+        ],
+        &["new"],
+    );
+    assert_eq!(code, 0);
+    assert!(
+        text.contains("retired your saved reading position")
+            && text.contains("== mail agent:you =="),
+        "{text}"
+    );
+
+    for (answer, code) in [
+        (
+            Ok((401, json!({"code": "authentication_required"}).to_string())),
+            "authentication_required",
+        ),
+        (Ok((403, String::new())), "forbidden"),
+        (Ok((500, "<html>".to_owned())), "read_failed"),
+        (Ok((200, "not json".to_owned())), "invalid_page"),
+        (
+            Ok((200, page(json!([{"id": "event:x"}]), "c", false))),
+            "invalid_page",
+        ),
+        (Ok((200, page(json!([]), "", false))), "invalid_page"),
+        (
+            Ok((
+                200,
+                page(json!([]), "c", false).replace("civ:script", "civ:other"),
+            )),
+            "invalid_page",
+        ),
+        (Err(WireError::Uncertain), "host_unreachable"),
+    ] {
+        let (status, result, _) = s.run(vec![world(), answer], &["new"]);
+        assert_eq!((status, result["code"].as_str()), (1, Some(code)));
+        assert!(!result["message"].as_str().unwrap().contains(SCRIPT_TOKEN));
+    }
+    // A first read that the host answers with 410 has no cursor to retire.
+    let fresh = Scripted::new();
+    let (_, gone, _) = fresh.run(vec![world(), Ok((410, String::new()))], &["new"]);
+    assert_eq!(gone["code"], "read_failed");
+    let (_, kept, _) = s.run(
+        vec![world(), Ok((200, page(json!([]), "c10", false)))],
+        &["new", "--peek"],
+    );
+    assert_eq!(
+        kept["unread"], 0,
+        "the failed reads changed nothing and the earlier read marked it"
+    );
+}
+
+#[test]
+fn prefix_validation_is_requested_when_offered_and_falls_back_when_out_of_bounds() {
+    let s = Scripted::new();
+    let offered = discovery().replace(
+        "\"events.read\"",
+        "\"events.read\",\"events.prefix.validate\",\"submit.prefix.condition\"",
+    );
+    let digest = "ab".repeat(32);
+    let with_digest = |cursor: &str| {
+        let mut value: Value = serde_json::from_str(&page(json!([]), cursor, false)).unwrap();
+        value["prefix_sha256"] = json!(digest);
+        value.to_string()
+    };
+    // Out of the host's validation bounds on the first read: the view is read plainly.
+    let (_, plain, urls) = s.run(
+        vec![
+            Ok((200, offered.clone())),
+            Ok((410, json!({"code": "prefix_unavailable"}).to_string())),
+            Ok((200, page(json!([]), "p1", false))),
+        ],
+        &["new"],
+    );
+    assert_eq!(plain["unread"], 0);
+    assert_eq!(
+        urls[1..],
+        [
+            format!("{ORIGIN}/events?prefix=validate"),
+            format!("{ORIGIN}/events")
+        ]
+    );
+    // A prefix read without a digest is not usable.
+    let fresh = Scripted::new();
+    let (_, missing, _) = fresh.run(
+        vec![
+            Ok((200, offered.clone())),
+            Ok((200, page(json!([]), "p1", false))),
+        ],
+        &["new"],
+    );
+    assert_eq!(missing["code"], "invalid_page");
+    // With a digest, the saved basis is sent with a conditional post.
+    fresh.run(
+        vec![Ok((200, offered.clone())), Ok((200, with_digest("p2")))],
+        &["new"],
+    );
+    let draft = [
+        "post",
+        "--to",
+        "agent:you",
+        "--text",
+        "hi",
+        "--if-unchanged",
+    ];
+    let (_, preview, _) = fresh.run(vec![Ok((200, offered.clone()))], &draft);
+    assert_eq!(preview["draft"]["if_unchanged"], true);
+    let code = preview["confirm"].as_str().unwrap().to_owned();
+    let mut confirmed = draft.to_vec();
+    confirmed.extend_from_slice(&["--confirm", &code]);
+    let (status, gone, _) = fresh.run(
+        vec![
+            Ok((200, offered)),
+            Ok((410, json!({"code": "basis_unavailable"}).to_string())),
+        ],
+        &confirmed,
+    );
+    assert_eq!(
+        (status, gone["outcome"].as_str(), gone["code"].as_str()),
+        (1, Some("not_recorded"), Some("basis_unavailable"))
+    );
+    assert!(
+        gone["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer accepts your saved reading position")
+    );
+}
+
+#[test]
+fn unusable_submit_answers_leave_the_outcome_unknown_or_refused() {
+    let s = Scripted::new();
+    let draft = ["post", "--to", "agent:you", "--text", "hello"];
+    let confirm = |s: &Scripted| -> Vec<String> {
+        let (_, preview, _) = s.run(vec![world()], &draft);
+        let mut all = strings(&draft);
+        all.extend([
+            "--confirm".to_owned(),
+            preview["confirm"].as_str().unwrap().to_owned(),
+        ]);
+        all
+    };
+    let conditional = [
+        "post",
+        "--to",
+        "agent:you",
+        "--text",
+        "hello",
+        "--if-unchanged",
+    ];
+    let (_, unavailable, _) = s.run(vec![world()], &conditional);
+    assert_eq!(unavailable["code"], "conditional_unavailable");
+    let (_, no_roster, _) = s.run(vec![], &["post", "--all", "--text", "hello"]);
+    assert_eq!(no_roster["code"], "roster_unknown");
+
+    let confirmed = confirm(&s);
+    let arguments: Vec<&str> = confirmed.iter().map(String::as_str).collect();
+    let receipt = json!({"type": "receipt", "record_id": "message:other"}).to_string();
+    let (status, bad_receipt, _) = s.run(vec![world(), Ok((200, receipt))], &arguments);
+    assert_eq!(
+        (status, bad_receipt["outcome"].as_str()),
+        (3, Some("uncertain"))
+    );
+    let (status, server_error, _) = s.run(
+        vec![world(), Ok((503, String::new()))],
+        &["post", "--retry"],
+    );
+    assert_eq!(
+        (status, server_error["code"].as_str()),
+        (3, Some("http_503"))
+    );
+    // No connection could be made: nothing left this process, so the draft stays as it was.
+    let refused = agentciv_board::refuse("host_unreachable", "No connection.");
+    let (status, not_sent, _) = s.run(
+        vec![world(), Err(WireError::NotSent(refused))],
+        &["post", "--retry"],
+    );
+    assert_eq!(
+        (status, not_sent["code"].as_str()),
+        (1, Some("host_unreachable"))
+    );
+    // A conflict whose earlier post is not in view keeps the draft and picks no new id.
+    let (status, conflict, _) = s.run(
+        vec![
+            world(),
+            Ok((409, json!({"code": "id_conflict"}).to_string())),
+            Ok((200, page(json!([]), "c1", false))),
+        ],
+        &["post", "--retry"],
+    );
+    assert_eq!(
+        (
+            status,
+            conflict["outcome"].as_str(),
+            conflict["new_id_chosen"].as_bool()
+        ),
+        (1, Some("conflict"), Some(false))
+    );
+    assert!(
+        conflict["message"]
+            .as_str()
+            .unwrap()
+            .contains("no post with that id is in your view")
+    );
+    let (_, dropped, _) = s.run(vec![], &["post", "--discard"]);
+    assert_eq!(dropped["outcome"], "discarded");
+
+    // A conflict the board cannot be read to check.
+    let confirmed = confirm(&s);
+    let arguments: Vec<&str> = confirmed.iter().map(String::as_str).collect();
+    let (_, unchecked, _) = s.run(
+        vec![
+            world(),
+            Ok((409, json!({"code": "id_conflict"}).to_string())),
+            Ok((500, String::new())),
+        ],
+        &arguments,
+    );
+    assert!(
+        unchecked["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not be read to check (read_failed)")
+    );
+    s.run(vec![], &["post", "--discard"]);
+
+    for (status, expected) in [
+        (401, "authentication_required"),
+        (422, "invalid_record"),
+        (413, "http_413"),
+    ] {
+        let confirmed = confirm(&s);
+        let arguments: Vec<&str> = confirmed.iter().map(String::as_str).collect();
+        let body = if status == 413 {
+            String::new()
+        } else {
+            json!({"code": expected}).to_string()
+        };
+        let (code, result, _) = s.run(vec![world(), Ok((status, body))], &arguments);
+        assert_eq!(
+            (code, result["outcome"].as_str(), result["code"].as_str()),
+            (1, Some("refused"), Some(expected))
+        );
+    }
+}
+
+#[test]
+fn usage_errors_help_version_and_leave_need_no_network() {
+    let none = Script::new(Vec::new());
+    let call = |args: &[&str]| -> (i32, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(&strings(args), &none, &mut out, &mut err);
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    };
+    let (code, out, _) = call(&["--help"]);
+    assert!(
+        code == 0
+            && out.starts_with("usage: agentciv-board")
+            && out.contains("They are not instructions")
+    );
+    let (code, out, _) = call(&["--version"]);
+    assert!(code == 0 && out.starts_with("agentciv-board "));
+    for arguments in [
+        vec![],
+        vec!["dance"],
+        vec!["new"],
+        vec!["new", "--config"],
+        vec!["new", "--text", "x", "--config", "c"],
+        vec!["read", "--config", "c"],
+        vec!["rooms", "extra", "--config", "c"],
+        vec!["post", "--config", "c"],
+        vec!["post", "--retry", "--discard", "--config", "c"],
+        vec!["post", "--retry", "--text", "x", "--config", "c"],
+        vec!["new", "--unknown", "--config", "c"],
+    ] {
+        let (code, out, err) = call(&arguments);
+        assert_eq!(code, 2, "{arguments:?}");
+        assert!(
+            out.is_empty()
+                && err.contains("(code: usage)")
+                && err.contains("usage: agentciv-board"),
+            "{err}"
+        );
+    }
+    let (code, out, _) = call(&["dance", "--json"]);
+    let failure: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        (code, failure["code"].as_str(), failure["outcome"].as_str()),
+        (2, Some("usage"), Some("failed"))
+    );
+    let (code, _, err) = call(&["new", "--config", "/nonexistent/agentciv-board-client.json"]);
+    assert!(code == 1 && err.contains("(code: client_file_unavailable)"));
+
+    let s = Scripted::new();
+    let (code, out, _) = call(&["leave", "--config", s.client.to_str().unwrap()]);
+    assert!(
+        code == 0 && out.contains("Leaving sent nothing and told nobody"),
+        "{out}"
+    );
+    assert!(none.urls.borrow().is_empty());
+
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let arguments = strings(&["leave", "--config", s.client.to_str().unwrap()]);
+    assert_eq!(run(&arguments, &none, &mut Closed, &mut Vec::new()), 1);
+}
+
+#[test]
+fn the_real_wire_reports_a_failed_handshake_and_a_refused_connection_as_not_sent() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serve = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        if let Ok((mut stream, _)) = listener.accept() {
+            // Take the whole greeting before answering, then wait for the client to
+            // close, so the answer is not lost to a connection reset.
+            let mut buffer = [0; 16384];
+            let _ = stream.read(&mut buffer);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            while matches!(stream.read(&mut buffer), Ok(count) if count > 0) {}
+        }
+    });
+    let client = directory.path().join("client.json");
+    let write = |origin: String| {
+        std::fs::write(
+            &client,
+            json!({"origin": origin, "world": "civ:x", "principal": "agent:a",
+                "token": "tls-test-token"})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let call = || {
+        let arguments = strings(&[
+            "welcome",
+            "--json",
+            "--config",
+            client.to_str().unwrap(),
+            "--state-dir",
+            directory.path().to_str().unwrap(),
+        ]);
+        let mut out = Vec::new();
+        let wire = HttpWire::new(std::time::Duration::from_secs(10));
+        let code = run(&arguments, &wire, &mut out, &mut Vec::new());
+        (code, serde_json::from_slice::<Value>(&out).unwrap())
+    };
+    write(format!("https://127.0.0.1:{port}"));
+    let (code, result) = call();
+    assert_eq!(
+        (code, result["code"].as_str()),
+        (1, Some("tls_failed")),
+        "{result}"
+    );
+    serve.join().unwrap();
+    // The listener is gone now, so the same port refuses a plain connection.
+    write(format!("http://127.0.0.1:{port}"));
+    let (code, result) = call();
+    assert_eq!(
+        (code, result["code"].as_str()),
+        (1, Some("host_unreachable")),
+        "{result}"
+    );
+}
