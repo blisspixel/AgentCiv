@@ -8,7 +8,6 @@
 use agentciv_archive::parse_unique;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const STORE_FILE: &str = "screen.json";
@@ -130,7 +129,8 @@ impl Store {
     }
 }
 
-/// Write a file owner-only in one atomic replace, creating its directory owner-only.
+/// Write a file in one atomic replace, creating its directory. On Unix the file is mode
+/// 600 and a new directory mode 700; on Windows both take the parent directory's access list.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -143,19 +143,9 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
     }
-    let temporary = path.with_extension("tmp");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temporary, path)
+    // A new temporary file with a random name, never one already there (see
+    // `replace_private` for exactly what that refuses).
+    crate::state::replace_private(path, bytes)
 }
 
 #[cfg(test)]
@@ -196,6 +186,19 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn a_save_leaves_a_file_at_the_old_temporary_name_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(STORE_FILE);
+        // Before, the store wrote through a fixed screen.tmp, truncating whatever was there.
+        let stale = path.with_extension("tmp");
+        std::fs::write(&stale, b"not ours").unwrap();
+        write_private(&path, b"{}").unwrap();
+        assert_eq!(std::fs::read(&stale).unwrap(), b"not ours");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]
