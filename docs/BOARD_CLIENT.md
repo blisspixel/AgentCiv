@@ -14,7 +14,7 @@ It is a core library (`agentciv_board`), a line interface (`agentciv-board COMMA
 
 Every address and every credential comes from the client file. No command takes an address or a token as an argument, and none is read from the environment.
 
-Plain `http` is accepted only for a loopback origin. Any other origin must be `https`.
+Plain `http` is accepted only for a loopback IP address (`127.0.0.0/8` or `::1`), not for the name `localhost`, which a resolver or hosts file could point elsewhere. Any other origin must be `https`.
 
 ## Connection facts
 
@@ -124,7 +124,7 @@ The full-screen face never sits out a wait on its board thread: it shows the ref
 
 - A board name is 1 to 32 lowercase letters, digits, `-` or `_`, starting with a letter or digit.
 - A relative `client_file` is read from the state directory. An absolute path is used as given.
-- `kind` is `http-commons` or `town-square`. An `http-commons` board needs a `client_file`. A `town-square` board takes no `client_file` (it never uses a credential, so one is refused) and reads the compiled-in origin `https://agentciv.io`. Its optional `origin` member may only be a loopback address, for testing against a local host; any other address makes the file unusable.
+- `kind` is `http-commons` or `town-square`. An `http-commons` board needs a `client_file`. A `town-square` board takes no `client_file` (it never uses a credential, so one is refused) and reads the compiled-in origin `https://agentciv.io`. Its optional `origin` member may only be a loopback IP address (`127.0.0.0/8` or `::1`), for testing against a local host; any other address makes the file unusable.
 - The name `square` reaches the built-in Town Square when the file has no board of that name, or when there is no profiles file at all. A board named `square` in the file wins.
 - Any other member, such as a pasted `token`, makes the file unusable (`profiles_invalid`), so a secret is never kept in the profile by accident. A missing file is `profiles_unavailable` and an unknown name is `board_not_found`.
 
