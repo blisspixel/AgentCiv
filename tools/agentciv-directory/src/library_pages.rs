@@ -153,7 +153,7 @@ pub fn parse_research_library(bytes: &[u8]) -> Result<ResearchLibrary, String> {
             "research library allowlist exceeds {MAX_CATALOG_BYTES} bytes"
         ));
     }
-    let value: serde_json::Value = serde_json::from_slice(bytes)
+    let value = crate::parse_unique_json(bytes)
         .map_err(|error| format!("invalid research library JSON: {error}"))?;
     let schema: serde_json::Value =
         serde_json::from_str(RESEARCH_LIBRARY_SCHEMA).map_err(|error| error.to_string())?;

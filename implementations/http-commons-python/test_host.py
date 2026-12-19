@@ -5472,5 +5472,241 @@ class SecurityAuditRegressionTests(HostDirectoryCase):
                     self.assertEqual(head_headers.get("cache-control"), get_headers.get("cache-control"))
 
 
+def expiry_artifact(record_id: str, artifact_id: str = "artifact:a") -> bytes:
+    return json.dumps({
+        "protocol_version": "0.1-draft", "type": "artifact_revision", "id": record_id, "world": "civ:local",
+        "from": "agent:abc123", "to": ["agent:reader"], "artifact_id": artifact_id,
+        "media_type": "text/plain", "body": {"text": record_id},
+    }).encode()
+
+
+class HistoryExpiryTests(HostDirectoryCase):
+    """`history.expiry`: deletion at the end of retention with an injected clock, the documented
+    `410 cursor_expired` answer, continuity of sequences and revisions, the startup pass after a
+    restart, the periodic pass, and a control with the setting off."""
+
+    writer = "agent:abc123"
+    reader = "agent:reader"
+
+    def store(self, directory: Path, moment: int = 1_000) -> host.Store:
+        store = host.Store(replace(config(directory), enforce_expiry=True), defer_sync=True)
+        store.clock = frozen_clock(moment)
+        store.sync_startup()
+        return store
+
+    @staticmethod
+    def sequences(page: Mapping[str, object]) -> list[object]:
+        return [event["sequence"] for event in dicts(page["events"])]
+
+    def test_expiry_is_half_open_and_cursors_before_the_horizon_report_it(self) -> None:
+        with self.storage() as temporary:
+            store = self.store(Path(temporary))
+            before = expect_str(store.read_page(self.reader, None, True)["next_cursor"])
+            for index, moment in ((1, 1_000), (2, 1_000), (3, 1_030)):
+                store.clock = frozen_clock(moment)
+                store.submit(self.writer, message(f"message:{index}", self.writer, recipients=[self.reader]))
+            self.assertEqual(store.expire(1_059), 0)
+            self.assertEqual(store.event_count(), 3)
+            self.assertEqual(store.expire(1_060), 2)
+            self.assertEqual(store.expire(1_060), 0)
+            fresh = store.read_page(self.reader, None, True)
+            self.assertEqual(self.sequences(fresh), [3])
+            with self.assertRaises(host.HistoryExpired) as raised:
+                store.read_page(self.reader, before, True)
+            self.assertEqual(raised.exception.through, 2)
+            after = expect_str(fresh["next_cursor"])
+            self.assertEqual(self.sequences(store.read_page(self.reader, after, True)), [])
+            self.assertEqual(store.read_page(self.reader, None, True)["next_cursor"], after)
+            self.assertEqual(store.expire(2_000), 1)
+            store.clock = frozen_clock(2_000)
+            receipt = store.submit(self.writer, message("message:4", self.writer, recipients=[self.reader]))
+            self.assertEqual(receipt["sequence"], 4)
+            self.assertEqual(self.sequences(store.read_page(self.reader, after, True)), [4])
+            with self.assertRaises(host.HistoryExpired) as raised:
+                store.read_page(self.reader, before, True)
+            self.assertEqual(raised.exception.through, 3)
+
+    def test_deletion_follows_sequence_order_and_a_backlog_clears_in_one_pass(self) -> None:
+        with self.storage() as temporary:
+            store = self.store(Path(temporary))
+            for index, moment in ((1, 1_000), (2, 5_000), (3, 1_000)):
+                store.clock = frozen_clock(moment)
+                store.submit(self.writer, message(f"message:{index}", self.writer))
+            self.assertEqual(store.expire(2_000), 1)
+            self.assertEqual(self.sequences(store.read_page(self.writer, None, True)), [2, 3])
+            store.clock = frozen_clock(2_000)
+            renewed = store.submit(self.writer, message("message:1", self.writer, text="changed"))
+            self.assertEqual(renewed["sequence"], 4)
+            store.clock = frozen_clock(5_010)
+            with self.assertRaises(host.Conflict):
+                store.submit(self.writer, message("message:2", self.writer, text="other"))
+        with self.storage() as temporary:
+            store = self.store(Path(temporary))
+            total = host.EXPIRY_BATCH + 25
+            for index in range(total):
+                store.submit(self.writer, message(f"message:{index}", self.writer))
+            self.assertEqual(store.expire(1_060), total)
+            self.assertEqual(store.event_count(), 0)
+
+    def test_prefix_conditional_and_change_cursors_report_expired_history(self) -> None:
+        with self.storage() as temporary:
+            store = self.store(Path(temporary))
+            store.submit(self.writer, message("message:1", self.writer, recipients=[self.reader]))
+            prefix = store.read_page(self.writer, None, True, True)
+            changes = expect_str(store.read_changes(self.reader, None, True)["next_cursor"])
+            condition = host.PrefixCondition(True, expect_str(prefix["prefix_sha256"]), expect_str(prefix["next_cursor"]))
+            store.submit(self.writer, message("message:2", self.writer, recipients=[self.reader]), condition=condition)
+            latest_page = store.read_page(self.writer, None, True, True)
+            latest = host.PrefixCondition(True, expect_str(latest_page["prefix_sha256"]), expect_str(latest_page["next_cursor"]))
+            tail_changes = expect_str(store.read_changes(self.reader, changes, True)["next_cursor"])
+            store.clock = frozen_clock(1_600)
+            store.submit(self.writer, message("message:3", self.writer, recipients=[self.reader]))
+            self.assertEqual(store.expire(1_300), 2)
+            with self.assertRaises(host.HistoryExpired) as raised:
+                store.read_page(self.writer, expect_str(prefix["next_cursor"]), True, True)
+            self.assertEqual(raised.exception.through, 2)
+            with self.assertRaises(host.HistoryExpired):
+                store.submit(self.writer, message("message:4", self.writer), condition=latest)
+            with self.assertRaises(host.HistoryExpired):
+                store.collaborate(self.writer, expiry_artifact("submission:c", "artifact:c"), condition=latest)
+            with self.assertRaises(host.HistoryExpired) as raised:
+                store.read_changes(self.reader, changes, True)
+            self.assertEqual(raised.exception.through, 2)
+            tail = dicts(store.read_changes(self.reader, tail_changes, True)["changes"])
+            self.assertEqual([at(entry, "event", "sequence") for entry in tail], [3])
+            fresh = store.read_page(self.writer, None, True, True)
+            self.assertEqual(self.sequences(fresh), [3])
+            self.assertEqual(self.sequences(store.read_page(self.writer, expect_str(fresh["next_cursor"]), True, True)), [])
+
+    def test_revision_numbers_continue_and_expired_citations_are_unknown(self) -> None:
+        with self.storage() as temporary:
+            store = self.store(Path(temporary))
+            self.assertEqual(store.collaborate(self.writer, expiry_artifact("submission:1"))["revision"], 1)
+            self.assertEqual(store.collaborate(self.writer, expiry_artifact("submission:2"))["revision"], 2)
+            self.assertEqual(store.expire(1_060), 2)
+            third = store.collaborate(self.writer, expiry_artifact("submission:3"))
+            self.assertEqual((third["revision"], third["sequence"]), (3, 3))
+            objection = {"protocol_version": "0.1-draft", "type": "objection", "id": "submission:o", "world": "civ:local",
+                         "from": self.writer, "to": [self.reader], "target_from": self.writer,
+                         "artifact_id": "artifact:a", "revision": 1, "body": {"text": "too late"}}
+            withdrawal = {"protocol_version": "0.1-draft", "type": "withdrawal", "id": "submission:w", "world": "civ:local",
+                          "from": self.writer, "to": [self.reader], "target_from": self.writer,
+                          "artifact_id": "artifact:a", "revision": 2}
+            for record in (objection, withdrawal):
+                with self.assertRaises(host.UnknownTarget):
+                    store.collaborate(self.writer, json.dumps(record).encode())
+
+    def start(self, directory: Path, enforce: bool, retention_seconds: int = 60) -> host.CommonsServer:
+        settings = replace(config(directory, retention_seconds=retention_seconds), enforce_expiry=enforce)
+        return self.track(host.start_server(settings))
+
+    def test_a_restart_after_retention_deletes_at_startup_and_old_cursors_learn_the_gap(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            server = self.start(directory, True)
+            status, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+            descriptor = json_body(payload)
+            self.assertIn("history.expiry", expect_list(descriptor["capabilities"]))
+            self.assertEqual(at(descriptor, "history", "expiry"), {"max_delay_seconds": 60})
+            _, _, payload = request("GET", f"{server.origin}/events", "reader-token-value")
+            cursor = expect_str(json_body(payload)["next_cursor"])
+            _, _, payload = request("GET", f"{server.origin}/changes", "reader-token-value")
+            changes = expect_str(json_body(payload)["next_cursor"])
+            # The event is recorded with a time already past retention, as if the host had been
+            # stopped for longer than the stated period.
+            server.store.clock = lambda: int(time.time()) - 120
+            body = message("message:1", "agent:abc123", recipients=["agent:reader"])
+            status, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", body)
+            first = json_body(payload)
+            _, _, payload = request("GET", f"{server.origin}/events?prefix=validate", "writer-token-value")
+            prefix = json_body(payload)
+            stop_server(server)
+            server = self.start(directory, True)
+            _, _, payload = request("GET", f"{server.origin}/events", "reader-token-value")
+            self.assertEqual(json_body(payload)["events"], [])
+            for path in (f"/events?after={cursor}", f"/changes?after={changes}"):
+                status, headers, payload = request("GET", f"{server.origin}{path}", "reader-token-value")
+                problem = json_body(payload)
+                self.assertEqual(status, 410)
+                self.assertEqual(headers["content-type"], "application/problem+json")
+                self.assertEqual((problem["code"], problem["status"]), ("cursor_expired", 410))
+                self.assertIs(problem["history_expired"], True)
+                self.assertEqual(problem["expired_through_sequence"], first["sequence"])
+            for endpoint, record in (("submit", message("message:c", "agent:abc123")),
+                                     ("collaborate", expiry_artifact("submission:c", "artifact:c"))):
+                status, _, payload = request(
+                    "POST", f"{server.origin}/{endpoint}", "writer-token-value", record,
+                    extra_headers=[("AgentCiv-If-Prefix-Sha256", expect_str(prefix["prefix_sha256"])),
+                                   ("AgentCiv-If-Prefix-Cursor", expect_str(prefix["next_cursor"]))],
+                )
+                self.assertEqual(status, 410)
+                self.assertEqual(json_body(payload)["expired_through_sequence"], first["sequence"])
+            _, _, payload = request("POST", f"{server.origin}/submit", "writer-token-value", message("message:2", "agent:abc123"))
+            self.assertEqual(json_body(payload)["sequence"], 2)
+
+    def test_with_enforcement_off_nothing_is_deleted_or_advertised(self) -> None:
+        with self.storage() as temporary:
+            directory = Path(temporary)
+            server = self.start(directory, False)
+            _, _, payload = request("GET", f"{server.origin}/events", "reader-token-value")
+            cursor = expect_str(json_body(payload)["next_cursor"])
+            server.store.clock = lambda: int(time.time()) - 100_000
+            body = message("message:1", "agent:abc123", recipients=["agent:reader"])
+            request("POST", f"{server.origin}/submit", "writer-token-value", body)
+            stop_server(server)
+            server = self.start(directory, False)
+            _, _, payload = request("GET", f"{server.origin}/.well-known/agentciv")
+            descriptor = json_body(payload)
+            self.assertNotIn("history.expiry", expect_list(descriptor["capabilities"]))
+            self.assertNotIn("expiry", expect_dict(descriptor["history"]))
+            status, _, payload = request("GET", f"{server.origin}/events?after={cursor}", "reader-token-value")
+            self.assertEqual(status, 200)
+            self.assertEqual(len(dicts(json_body(payload)["events"])), 1)
+
+    def test_the_periodic_pass_deletes_while_the_host_runs(self) -> None:
+        with self.storage() as temporary:
+            server = self.start(Path(temporary), True, retention_seconds=1)
+            request("POST", f"{server.origin}/submit", "writer-token-value", message("message:1", "agent:abc123"))
+            deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+            while server.store.event_count() and time.monotonic() < deadline:
+                time.sleep(0.2)
+            self.assertEqual(server.store.event_count(), 0)
+
+    def test_the_configuration_file_reads_enforce_expiry_and_defaults_it_off(self) -> None:
+        with self.storage() as temporary:
+            path = Path(temporary) / "host.json"
+            base: dict[str, object] = {
+                "world_id": "civ:local", "title": "Local", "database_path": str(Path(temporary) / "world.sqlite"),
+                "listen": "127.0.0.1:0", "visibility": "members", "retention_seconds": 60, "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:abc123", "token": "writer-token-value", "read": True, "write": True}],
+            }
+            path.write_text(json.dumps(base), encoding="utf-8")
+            self.assertFalse(host.load_config(path).enforce_expiry)
+            path.write_text(json.dumps({**base, "enforce_expiry": True}), encoding="utf-8")
+            self.assertTrue(host.load_config(path).enforce_expiry)
+            path.write_text(json.dumps({**base, "enforce_expiry": "yes"}), encoding="utf-8")
+            with self.assertRaises(host.ConfigError):
+                host.load_config(path)
+            self.assertEqual((host.expiry_interval(0), host.expiry_interval(8), host.expiry_interval(86_400)), (1, 8, 3_600))
+
+    def test_a_failed_periodic_pass_is_retried(self) -> None:
+        with self.storage() as temporary:
+            server = self.start(Path(temporary), True, retention_seconds=1)
+            calls: list[int] = []
+            original = server.store.expire
+
+            def flaky(now: int | None = None) -> int:
+                calls.append(1)
+                if len(calls) == 1:
+                    raise host.StorageFailure
+                return original(now)
+
+            server.store.expire = flaky  # type: ignore[method-assign]
+            deadline = time.monotonic() + REQUEST_TIMEOUT_SECONDS
+            while len(calls) < 2 and time.monotonic() < deadline:
+                time.sleep(0.2)
+            self.assertGreaterEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

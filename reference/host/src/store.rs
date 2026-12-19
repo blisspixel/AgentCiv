@@ -24,7 +24,11 @@ mod commitment;
 pub(crate) use commitment::binding as succession_binding;
 pub(crate) use commitment::commitment_party;
 mod ending;
+mod expiry;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
+#[cfg(test)]
+pub use expiry::EXPIRY_BATCH;
+pub use expiry::pass_interval_seconds;
 mod grant_event;
 #[cfg(test)]
 pub(crate) use grant_event::emergency_review_state;
@@ -60,6 +64,8 @@ pub enum PrefixCondition {
 pub enum PrefixConditionError {
     Invalid,
     CursorExpired,
+    /// History the saved prefix covered was deleted by enforced expiry; carries the horizon.
+    HistoryExpired(i64),
     PrefixUnavailable,
     BasisChanged,
     Storage,
@@ -101,6 +107,8 @@ pub enum ReadError {
     Forbidden,
     ForeignCursor,
     Expired,
+    /// History after the cursor was deleted by enforced expiry; carries the horizon.
+    HistoryExpired(i64),
     Capacity,
     PrefixChanged,
     PrefixUnavailable,
@@ -191,6 +199,8 @@ impl Store {
         .map_err(|_| StoreError::Storage)?;
         conn.execute_batch(charter::SCHEMA)
             .map_err(|_| StoreError::Storage)?;
+        conn.execute_batch(expiry::SCHEMA)
+            .map_err(|_| StoreError::Storage)?;
         // Additive migration preserves legacy opaque cursors, their quota, and legacy events.
         for (table, column, kind) in [
             ("cursors", "prefix_sha256", "TEXT"),
@@ -198,6 +208,7 @@ impl Store {
             ("cursor_owners", "view_fingerprint", "TEXT"),
             ("events", "original_record_sha256", "TEXT"),
             ("cursors", "feed", "TEXT"),
+            ("cursors", "horizon", "INTEGER"),
         ] {
             let mut statement = conn
                 .prepare(&format!("PRAGMA table_info({table})"))
@@ -660,11 +671,7 @@ fn insert_event(
 ) -> Result<(Value, i64), StoreError> {
     let message: Value = serde_json::from_slice(bytes).map_err(|_| StoreError::Storage)?;
     let sequence: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events",
-            [],
-            |row| row.get(0),
-        )
+        .query_row(expiry::NEXT_SEQUENCE_SQL, [], |row| row.get(0))
         .map_err(|_| StoreError::Storage)?;
     let id: String = conn
         .query_row("SELECT 'event:' || lower(hex(randomblob(16)))", [], |row| {
@@ -1044,10 +1051,12 @@ const ARTIFACT_LOOKUP_SQL: &str = "SELECT sequence, id, actor, event_json, messa
     WHERE json_extract(message_json, '$.type') = 'artifact_revision'
       AND actor = ?1 AND json_extract(message_json, '$.artifact_id') = ?2
       AND json_extract(message_json, '$.revision') = ?3 ORDER BY sequence ASC";
-const NEXT_REVISION_SQL: &str =
-    "SELECT COALESCE(MAX(json_extract(message_json, '$.revision')), 0) FROM events
-    WHERE json_extract(message_json, '$.type') = 'artifact_revision'
-      AND actor = ?1 AND json_extract(message_json, '$.artifact_id') = ?2";
+/// The highest revision of one chain, counting revisions enforced expiry deleted.
+const NEXT_REVISION_SQL: &str = "SELECT MAX(
+    COALESCE((SELECT MAX(json_extract(message_json, '$.revision')) FROM events
+      WHERE json_extract(message_json, '$.type') = 'artifact_revision'
+        AND actor = ?1 AND json_extract(message_json, '$.artifact_id') = ?2), 0),
+    COALESCE((SELECT revision FROM artifact_high_water WHERE actor = ?1 AND artifact_id = ?2), 0))";
 
 fn artifact_rows(
     conn: &Connection,
@@ -1463,11 +1472,7 @@ fn insert_collaboration_routed(
     now: i64,
 ) -> Result<Value, CollaborateError> {
     let sequence: i64 = conn
-        .query_row(
-            "SELECT COALESCE(MAX(sequence), 0) + 1 FROM events",
-            [],
-            |row| row.get(0),
-        )
+        .query_row(expiry::NEXT_SEQUENCE_SQL, [], |row| row.get(0))
         .map_err(|_| CollaborateError::Storage)?;
     let id: String = conn
         .query_row("SELECT 'event:' || lower(hex(randomblob(16)))", [], |row| {
@@ -1619,7 +1624,7 @@ fn read_page_tx(
             Some(token) => {
                 let row = conn
                     .query_row(
-                        "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1 AND feed IS NULL",
+                        "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ?1 AND feed IS NULL",
                         params![token],
                         |row| {
                             Ok((
@@ -1627,12 +1632,13 @@ fn read_page_tx(
                                 row.get::<_, i64>(1)?,
                                 row.get::<_, i64>(2)?,
                                 row.get::<_, Option<String>>(3)?,
+                                row.get::<_, Option<i64>>(4)?,
                             ))
                         },
                     )
                     .optional()
                     .map_err(|_| ReadError::Storage)?;
-                let Some((owner, last, revision, digest)) = row else {
+                let Some((owner, last, revision, digest, issued)) = row else {
                     return Err(ReadError::InvalidCursor);
                 };
                 if owner != principal {
@@ -1640,6 +1646,9 @@ fn read_page_tx(
                 }
                 if revision != current.revision {
                     return Err(ReadError::Expired);
+                }
+                if let Some(through) = expiry::history_gap(conn, None, last, issued, prefix)? {
+                    return Err(ReadError::HistoryExpired(through));
                 }
                 saved_prefix = digest;
                 (last, Some(owner))
@@ -1815,13 +1824,13 @@ fn read_changes_tx(
             Some(token) => {
                 let row = conn
                     .query_row(
-                        "SELECT principal, last_sequence, revision FROM cursors WHERE token = ?1 AND feed = 'changes'",
+                        "SELECT principal, last_sequence, revision, horizon FROM cursors WHERE token = ?1 AND feed = 'changes'",
                         params![token],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, Option<i64>>(3)?)),
                     )
                     .optional()
                     .map_err(|_| ReadError::Storage)?;
-                let Some((owner, last, revision)) = row else {
+                let Some((owner, last, revision, issued)) = row else {
                     return Err(ReadError::InvalidCursor);
                 };
                 if owner != principal {
@@ -1829,6 +1838,11 @@ fn read_changes_tx(
                 }
                 if revision != current.revision {
                     return Err(ReadError::Expired);
+                }
+                if let Some(through) =
+                    expiry::history_gap(conn, Some("changes"), last, issued, false)?
+                {
+                    return Err(ReadError::HistoryExpired(through));
                 }
                 last
             }
@@ -1947,8 +1961,21 @@ fn checkpoint_tx(
     outcome
 }
 
-/// Merkle leaves for every stored event in sequence order (see `docs/MERKLE_CHECKPOINTS.md`).
+/// Merkle leaves for every recorded event in sequence order (see `docs/MERKLE_CHECKPOINTS.md`):
+/// the kept leaf of each event enforced expiry deleted, then each stored event.
 fn checkpoint_leaves(conn: &Connection) -> Result<Vec<[u8; 32]>, StoreError> {
+    let mut leaves = Vec::new();
+    let mut kept = conn
+        .prepare("SELECT leaf FROM expired_leaves ORDER BY sequence ASC")
+        .map_err(|_| StoreError::Storage)?;
+    for leaf in kept
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .map_err(|_| StoreError::Storage)?
+    {
+        let leaf = leaf.map_err(|_| StoreError::Storage)?;
+        leaves.push(<[u8; 32]>::try_from(leaf.as_slice()).map_err(|_| StoreError::Storage)?);
+    }
+    drop(kept);
     let mut statement = conn
         .prepare(
             "SELECT sequence, id, event_json, message_json, original_record_sha256
@@ -1966,20 +1993,36 @@ fn checkpoint_leaves(conn: &Connection) -> Result<Vec<[u8; 32]>, StoreError> {
             ))
         })
         .map_err(|_| StoreError::Storage)?;
-    let mut leaves = Vec::new();
     for row in rows {
         let (sequence, id, event_json, message_json, orig_hex) =
             row.map_err(|_| StoreError::Storage)?;
-        let seq = u64::try_from(sequence).map_err(|_| StoreError::Storage)?;
-        let event: Value = serde_json::from_str(&event_json).map_err(|_| StoreError::Storage)?;
-        let timestamp = event["timestamp"].as_str().ok_or(StoreError::Storage)?;
-        let orig_hash = match orig_hex {
-            Some(hex) => crate::merkle::decode_hex(&hex).ok_or(StoreError::Storage)?,
-            None => crate::merkle::sha256_bytes(message_json.as_bytes()),
-        };
-        leaves.push(crate::merkle::leaf_hash(&id, seq, timestamp, &orig_hash));
+        leaves.push(leaf_of(
+            sequence,
+            &id,
+            &event_json,
+            &message_json,
+            orig_hex,
+        )?);
     }
     Ok(leaves)
+}
+
+/// The Merkle leaf of one stored event row.
+fn leaf_of(
+    sequence: i64,
+    id: &str,
+    event_json: &str,
+    message_json: &str,
+    orig_hex: Option<String>,
+) -> Result<[u8; 32], StoreError> {
+    let seq = u64::try_from(sequence).map_err(|_| StoreError::Storage)?;
+    let event: Value = serde_json::from_str(event_json).map_err(|_| StoreError::Storage)?;
+    let timestamp = event["timestamp"].as_str().ok_or(StoreError::Storage)?;
+    let orig_hash = match orig_hex {
+        Some(hex) => crate::merkle::decode_hex(&hex).ok_or(StoreError::Storage)?,
+        None => crate::merkle::sha256_bytes(message_json.as_bytes()),
+    };
+    Ok(crate::merkle::leaf_hash(id, seq, timestamp, &orig_hash))
 }
 
 /// `collaboration.basis`: in a `members` world, which advertises checkpoints, a stated basis
@@ -2073,7 +2116,7 @@ fn check_prefix_condition(
         .unwrap_or(current.revision);
     let row = conn
         .query_row(
-            "SELECT principal, last_sequence, revision, prefix_sha256 FROM cursors WHERE token = ?1 AND feed IS NULL",
+            "SELECT principal, last_sequence, revision, prefix_sha256, horizon FROM cursors WHERE token = ?1 AND feed IS NULL",
             params![cursor],
             |row| {
                 Ok((
@@ -2081,16 +2124,22 @@ fn check_prefix_condition(
                     row.get::<_, i64>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
                 ))
             },
         )
         .optional()
         .map_err(|_| PrefixConditionError::Storage)?;
-    let Some((owner, last_sequence, revision, saved_prefix)) = row else {
+    let Some((owner, last_sequence, revision, saved_prefix, issued)) = row else {
         return Err(PrefixConditionError::CursorExpired);
     };
     if owner != principal || revision != current.revision {
         return Err(PrefixConditionError::CursorExpired);
+    }
+    if let Some(through) = expiry::history_gap(conn, None, last_sequence, issued, true)
+        .map_err(|_| PrefixConditionError::Storage)?
+    {
+        return Err(PrefixConditionError::HistoryExpired(through));
     }
     let Some(saved_prefix) = saved_prefix else {
         return Err(PrefixConditionError::PrefixUnavailable);
@@ -2177,9 +2226,12 @@ fn cursor_at_feed(
     prefix: Option<&str>,
     feed: Option<&str>,
 ) -> Result<String, ReadError> {
+    // The expiry horizon at issue is part of a cursor's identity, so a token from before an
+    // expiry is never handed out again after it.
+    let issued = expiry::issue_horizon(conn, feed)?;
     let saved: Option<String> = conn.query_row(
-            "SELECT token FROM cursors WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3 AND prefix_sha256 IS ?4 AND feed IS ?5 LIMIT 1",
-            params![principal, revision, last_sequence, prefix, feed], |row| row.get(0),
+            "SELECT token FROM cursors WHERE principal = ?1 AND revision = ?2 AND last_sequence = ?3 AND prefix_sha256 IS ?4 AND feed IS ?5 AND horizon IS ?6 LIMIT 1",
+            params![principal, revision, last_sequence, prefix, feed, issued], |row| row.get(0),
         ).optional().map_err(|_| ReadError::Storage)?;
     if let Some(saved) = saved {
         return Ok(saved);
@@ -2197,8 +2249,8 @@ fn cursor_at_feed(
     }
     let token = new_token(conn)?;
     conn.execute(
-        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![token, principal, last_sequence, revision, prefix, feed],
+        "INSERT INTO cursors (token, principal, last_sequence, revision, prefix_sha256, feed, horizon) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![token, principal, last_sequence, revision, prefix, feed, issued],
     )
     .map_err(|_| ReadError::Storage)?;
     Ok(token)

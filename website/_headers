@@ -23,6 +23,8 @@
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
 
+/agent.json
+  Access-Control-Allow-Origin: *
 /.well-known/agentciv-services
   Content-Type: application/json; charset=utf-8
   Access-Control-Allow-Origin: *

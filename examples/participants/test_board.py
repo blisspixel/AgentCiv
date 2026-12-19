@@ -1,12 +1,16 @@
 """Checks for the plain-text board reader.
 
 Most tests run the reader against the Python host in this repository, started
-in-process on loopback with three principals. Paging, replay, crash and cursor
-expiry cases use a small scripted transport so that page boundaries are exact.
+in-process on loopback with three principals, and again against the Rust
+reference host, built with cargo and started as a child process on loopback
+with the same principals. Paging, replay, crash and cursor expiry cases use a
+small scripted transport so that page boundaries are exact. Pacing cases use
+an injected clock, so nothing really sleeps.
 """
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
@@ -21,15 +25,17 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "http-commons"))
 
 import board  # noqa: E402
+import walk  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORLD = "civ:board-test"
@@ -103,17 +109,26 @@ class Recording(board.Transport):
         return [body for method, _, _, body in self.calls if method == "POST" and body is not None]
 
 
+GRANTS = ((VISITOR, True, True), (WRITER, True, True), (THIRD, True, False))
+Grants = tuple[tuple[str, bool, bool], ...]
+
+
 class BoardCase(unittest.TestCase):
-    """A loopback Python host with two writers and one read-only member."""
+    """A loopback Python host with two writers and one read-only member.
+
+    `RustHost` runs the same cases against the Rust reference host.
+    """
 
     visibility = "addressed"
+    host_name = "python"
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
-        self.server = self.start(self.visibility, 3600, 0)
-        self.port = int(self.server.server_address[1])
+        self.server: ThreadingHTTPServer | None = None
+        self.port = self.start(self.visibility, 3600, 0)
         self.transport = Recording()
+        self.clock: board.Clock | None = None
         self.output: list[str] = []
         for principal in ROSTER:
             self.write_client(principal)
@@ -122,26 +137,26 @@ class BoardCase(unittest.TestCase):
         self.stop()
         self.temporary.cleanup()
 
-    def start(self, visibility: str, retention: int, port: int) -> ThreadingHTTPServer:
+    def start(self, visibility: str, retention: int, port: int, grants: Grants = GRANTS) -> int:
+        """Start the host on `port` (0 for any free port) and return the port it listens on."""
         server = HOST.start_server(HOST.HostConfig(
             world_id=WORLD, title="Harbor Room", database_path=self.directory / "world.sqlite",
             listen=("127.0.0.1", port), visibility=visibility, retention_seconds=retention, max_payload_bytes=4096,
-            credentials=(
-                HOST.Credential(VISITOR, TOKENS[VISITOR], True, True),
-                HOST.Credential(WRITER, TOKENS[WRITER], True, True),
-                HOST.Credential(THIRD, TOKENS[THIRD], True, False),
-            ),
+            credentials=tuple(HOST.Credential(principal, TOKENS[principal], read, write) for principal, read, write in grants),
         ))
         assert isinstance(server, ThreadingHTTPServer)
-        return server
+        self.server = server
+        return int(server.server_address[1])
 
     def stop(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
 
-    def restart(self, visibility: str, retention: int = 3600) -> None:
+    def restart(self, visibility: str, retention: int = 3600, grants: Grants = GRANTS) -> None:
         self.stop()
-        self.server = self.start(visibility, retention, self.port)
+        self.start(visibility, retention, self.port, grants)
 
     def origin(self) -> str:
         return f"http://127.0.0.1:{self.port}"
@@ -166,7 +181,7 @@ class BoardCase(unittest.TestCase):
         out = io.StringIO()
         code = board.main(
             ["--config", str(self.client_path(principal)), "--state-dir", str(self.state_dir(principal)), *argv],
-            stdin=io.StringIO(stdin), stdout=out, transport=self.transport,
+            stdin=io.StringIO(stdin), stdout=out, transport=self.transport, clock=self.clock,
         )
         self.output.append(out.getvalue())
         return code, out.getvalue()
@@ -367,7 +382,7 @@ class WelcomeAndLeaveTests(BoardCase):
         self.assertIn("Leaving sent nothing", text)
         self.assertEqual(self.text(VISITOR, stdin="")[0], 0)
         code, text = self.text(VISITOR, "--json")
-        self.assertEqual((code, json.loads(text)["code"]), (1, "invalid_arguments"))
+        self.assertEqual((code, json.loads(text)["code"]), (board.EXIT_USAGE, "invalid_arguments"))
 
 
 class PostingTests(BoardCase):
@@ -454,7 +469,7 @@ class PostingTests(BoardCase):
             code, raw = self.text(VISITOR, *arguments, "--confirm", str(shown["confirm"]), "--json")
         self.assertEqual((code, json.loads(raw)["code"]), (1, "host_unreachable"))
         self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "draft")
-        self.server = self.start(self.visibility, 3600, self.port)
+        self.start(self.visibility, 3600, self.port)
         done = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
         self.assertEqual(done["outcome"], "recorded")
         self.assertEqual(json.loads(self.transport.posts()[-1])["id"], shown["message_id"])
@@ -465,7 +480,7 @@ class PostingTests(BoardCase):
         self.transport.lose_answers = 2
         code, raw = self.text(VISITOR, *arguments, "--confirm", str(shown["confirm"]), "--json")
         lost = json.loads(raw)
-        self.assertEqual((code, lost["outcome"], lost["attempts"]), (1, "uncertain", 2))
+        self.assertEqual((code, lost["outcome"], lost["attempts"]), (board.EXIT_UNKNOWN, "uncertain", 2))
         self.assertIn("It is not known whether this post was recorded", lost["message"])
         self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "uncertain")
         # A different post is refused while that outcome is unknown.
@@ -610,7 +625,8 @@ class PostingTests(BoardCase):
         for arguments, expected in cases:
             code, raw = self.text(VISITOR, *arguments, "--json")
             result = json.loads(raw)
-            self.assertEqual((code, result.get("code")), (1, expected or "preview_invalid"), arguments)
+            status = board.EXIT_USAGE if expected == "invalid_arguments" else board.EXIT_REFUSED
+            self.assertEqual((code, result.get("code")), (status, expected or "preview_invalid"), arguments)
         self.assertEqual(self.transport.posts(), [])
         # A tab and a line break are ordinary text, and a recipient outside the roster is pointed out.
         shown = self.run_json(VISITOR, "post", "--text", "a\tb\nc", "--to", "agent:stranger")
@@ -766,12 +782,7 @@ class SafetyTests(BoardCase):
             self.assertNotIn(TOKENS[principal], everything)
 
     def test_a_credential_without_a_read_grant_is_refused_plainly(self) -> None:
-        self.stop()
-        self.server = HOST.start_server(HOST.HostConfig(
-            world_id=WORLD, title="Harbor Room", database_path=self.directory / "world.sqlite", listen=("127.0.0.1", self.port),
-            visibility="addressed", retention_seconds=3600, max_payload_bytes=4096,
-            credentials=(HOST.Credential(VISITOR, TOKENS[VISITOR], False, True),),
-        ))
+        self.restart("addressed", grants=((VISITOR, False, True),))
         code, raw = self.text(VISITOR, "new", "--json")
         self.assertEqual((code, json.loads(raw)["code"]), (1, "forbidden"))
 
@@ -818,11 +829,20 @@ class ReturnTests(BoardCase):
         self.assertEqual(code, 1)
         self.assertIn("belongs to a different origin, world or principal", flat(text))
         self.assertIn("(code: state_world_mismatch)", text)
-        self.assertEqual([call[2] for call in self.transport.calls[before:]], [False])
+        # The state is read before any request, so nothing at all was sent.
+        self.assertEqual(self.transport.calls[before:], [])
         self.assertEqual(self.stored_state(VISITOR)["world"], "civ:somewhere-else")
         for broken in ("not json", json.dumps({"format": "other"}), json.dumps({**state, "world": WORLD, "posts": {"e": {}}}),
                 json.dumps({**state, "world": WORLD, "seen": [1]}), json.dumps({**state, "world": WORLD, "read": {"k": [1]}}),
-                json.dumps({**state, "world": WORLD, "pending": {"code": 1}}), json.dumps({**state, "world": WORLD, "cursor": 5})):
+                json.dumps({**state, "world": WORLD, "pending": {"code": 1}}), json.dumps({**state, "world": WORLD, "cursor": 5}),
+                json.dumps({**state, "world": WORLD, "visit": []}), json.dumps({**state, "world": WORLD, "visit": {"other": 1}}),
+                json.dumps({**state, "world": WORLD, "visit": {"generation": -1}}),
+                json.dumps({**state, "world": WORLD, "visit": {"digest_cursor": 7}}),
+                json.dumps({**state, "world": WORLD, "pacing": []}),
+                json.dumps({**state, "world": WORLD, "pacing": {"other": {"not_before": 1, "status": 429, "retry_after_seconds": None}}}),
+                json.dumps({**state, "world": WORLD, "pacing": {"read": {"not_before": "soon", "status": 429, "retry_after_seconds": None}}}),
+                json.dumps({**state, "world": WORLD, "pacing": {"read": {"not_before": 1, "status": 429, "retry_after_seconds": "x"}}}),
+                json.dumps({**state, "world": WORLD, "pacing": {"read": {"not_before": 1, "status": 429}}})):
             self.state_file(VISITOR).write_text(broken, encoding="ascii")
             code, raw = self.text(VISITOR, "new", "--json")
             self.assertEqual((code, json.loads(raw)["code"]), (1, "invalid_state"))
@@ -1221,6 +1241,23 @@ class RefusalTests(unittest.TestCase):
         with patch("urllib.request.OpenerDirector.open", side_effect=urllib.error.URLError(TimeoutError())), self.assertRaises(board.SendUncertain):
             board.Transport().request("POST", self.fake.origin + "/submit", body=b"{}", headers={"X-Test": "1"})
 
+    def test_the_real_wire_reads_retry_after_and_stops_on_a_long_wait(self) -> None:
+        self.fake.describe()
+        self.fake.table["/events"] = (429, {"Retry-After": "99"}, b"{}")
+        code, result, _ = self.run_board("new")
+        self.assertEqual((code, result["code"], result["retry_after_seconds"]), (board.EXIT_WAIT, "rate_limited", 99))
+        self.assertEqual([path for path, _ in self.fake.seen].count("/events"), 1)
+        # A date is not a number of seconds, so a 503 carrying one is an outage.
+        self.fake.table["/events"] = (503, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, b"{}")
+        state = self.directory / "state"
+        for path in state.glob("board-*.json"):
+            path.unlink()
+        code, result, _ = self.run_board("new")
+        self.assertEqual((code, result["code"]), (board.EXIT_REFUSED, "read_failed"))
+        transport = board.Transport()
+        transport.request("GET", self.fake.origin + board.DISCOVERY_PATH)
+        self.assertIsNone(transport.retry_after)
+
     def test_client_file_refusals_do_not_show_its_contents(self) -> None:
         good: JsonObject = {"origin": self.fake.origin, "world": WORLD, "principal": VISITOR, "token": "tok-secret-77"}
         cases: list[tuple[object, str]] = [
@@ -1316,6 +1353,563 @@ class CertificateFailureTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "certificate_not_trusted")
         self.assertIn("SSL_CERT_FILE", caught.exception.message)
         self.assertIn("Never turn verification off", caught.exception.message)
+
+
+# ---------------------------------------------------------------------------
+# Digest, pacing, commands and exit statuses
+# ---------------------------------------------------------------------------
+
+
+class FakeClock(board.Clock):
+    """A clock that moves only when slept on, or when a test moves it."""
+
+    def __init__(self, at: int = 1_900_000_000) -> None:
+        self.at = at
+        self.slept: list[float] = []
+
+    def now(self) -> int:
+        return self.at
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.at += int(seconds)
+
+
+class Throttled(Recording):
+    """The real transport, except that chosen requests are answered here with a request to wait."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waits: list[tuple[str, str, int, int | None]] = []
+
+    def request(
+        self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        path = urllib.parse.urlsplit(url).path
+        for index, (wanted, where, status, hint) in enumerate(self.waits):
+            if (wanted, where) == (method, path):
+                del self.waits[index]
+                self.calls.append((method, url, token is not None, body))
+                self.retry_after = hint
+                return status, json.dumps({"status": status, "code": "rate_limited"}).encode()
+        return super().request(method, url, token=token, body=body, headers=headers)
+
+
+def digest_texts(result: JsonObject) -> list[object]:
+    return [post["text"] for group in items(result["groups"]) for post in items(group["posts"])]
+
+
+class DigestTests(BoardCase):
+    def test_budget_cursor_peek_and_resume_read_everything_once_in_order(self) -> None:
+        for number in range(5):
+            self.post(WRITER, "--all", "--room", "harbor" if number % 2 == 0 else "dock", "--text", f"note {number}")
+        self.post(WRITER, "--to", VISITOR, "--text", "direct one")
+        self.post(VISITOR, "--all", "--text", "my own")
+
+        first = self.run_json(VISITOR, "digest", "--max-posts", "2")
+        self.assertEqual((first["unread"], first["included"], first["remaining"], first["complete"]), (6, 2, 4, False))
+        self.assertEqual(first["start"], {"mode": "first_unread", "after": None, "reset": False})
+        self.assertIsNone(first["previous_visit_at"])
+        self.assertEqual([(group["kind"], group["label"]) for group in items(first["groups"])], [("room", "harbor"), ("room", "dock")])
+        self.assertEqual(digest_texts(first), ["note 0", "note 1"])
+        budget = first["budget"]
+        assert isinstance(budget, dict)
+        entries = [post for group in items(first["groups"]) for post in items(group["posts"])]
+        self.assertEqual(budget, {"max_posts": 2, "max_bytes": board.DIGEST_BYTES, "posts": 2,
+            "bytes": sum(board._json_length(entry) for entry in entries), "exceeded": False})
+        self.assertTrue(first["marked_read"])
+        self.assertEqual((first["cursor_saved"], first["digest_notice"]), (True, board.DIGEST_NOTICE))
+        cursor = first["next_cursor"]
+        assert isinstance(cursor, str)
+        self.assertTrue(cursor.startswith("d1:"))
+        self.assertEqual(self.stored_state(VISITOR)["visit"]["digest_cursor"], cursor)
+
+        second = self.run_json(VISITOR, "digest", "--max-posts", "2", "--after", cursor)
+        self.assertEqual(digest_texts(second), ["note 2", "note 3"])
+        self.assertEqual((second["unread"], second["start"]), (4, {"mode": "after_cursor", "after": cursor, "reset": False}))
+        self.assertIsInstance(second["previous_visit_at"], str)
+
+        # A peek pages on without marking anything read, and still keeps where it stopped.
+        peek = self.run_json(VISITOR, "digest", "--resume", "--peek")
+        self.assertEqual(digest_texts(peek), ["note 4", "direct one"])
+        self.assertEqual((peek["complete"], peek["next_cursor"], peek["marked_read"]), (True, None, False))
+        self.assertEqual(peek["start"], {"mode": "resume", "after": second["next_cursor"], "reset": False})
+        # The last digest finished, so resuming starts at the first unread post.
+        again = self.run_json(VISITOR, "digest", "--resume")
+        self.assertEqual((again["start"], digest_texts(again)), ({"mode": "resume", "after": None, "reset": False}, ["note 4", "direct one"]))
+        done = self.run_json(VISITOR, "digest")
+        self.assertEqual((done["unread"], done["included"], done["complete"], done["groups"]), (0, 0, True, []))
+        self.assertEqual(self.run_json(VISITOR, "new")["count"], 0)
+        code, text = self.text(VISITOR, "digest")
+        self.assertEqual(code, board.EXIT_DONE)
+        self.assertIn("Nothing was left out.", text)
+        self.assertTrue(all(len(line) <= board.WIDTH for line in text.splitlines()), text)
+        self.assertEqual(self.transport.posts().__len__(), 7)
+
+    def test_text_output_names_the_cursor_and_the_budget(self) -> None:
+        for number in range(3):
+            self.post(WRITER, "--all", "--text", f"line {number}")
+        code, text = self.text(VISITOR, "digest", "--max-posts", "1", "--peek")
+        self.assertEqual(code, board.EXIT_DONE)
+        for fact in ("Digest", "Unread: 3.  Shown: 1.  Left out: 2.", "Budget: 1 of 1 posts", "Continue: digest --after d1:",
+                "or: digest --resume", "Nothing was marked read.", board.POST_LABEL, "line 0"):
+            self.assertIn(fact, text)
+        self.assertIn(board.DIGEST_NOTICE, flat(text))
+        self.assertNotIn("line 1", text)
+
+    def test_a_post_over_the_byte_budget_is_cut_to_fit_and_the_next_call_moves_on(self) -> None:
+        long = " ".join(f"word{number}" for number in range(400))
+        self.post(WRITER, "--all", "--text", long)
+        self.post(WRITER, "--all", "--text", "short after")
+        cut = self.run_json(VISITOR, "digest", "--max-bytes", "1024")
+        self.assertEqual((cut["included"], cut["remaining"]), (1, 1))
+        entry = items(items(cut["groups"])[0]["posts"])[0]
+        self.assertTrue(entry["text_truncated"])
+        self.assertEqual(entry["text_full_bytes"], len(long))
+        self.assertTrue(long.startswith(str(entry["text"])) and len(str(entry["text"])) < len(long))
+        self.assertLessEqual(board._json_length(entry), 1024)
+        budget = cut["budget"]
+        assert isinstance(budget, dict)
+        self.assertFalse(budget["exceeded"])
+        self.assertLessEqual(int(budget["bytes"]), 1024)
+        code, text = self.text(VISITOR, "read", str(entry["event_id"]), "--peek")
+        self.assertIn("word399", text)
+        rest = self.run_json(VISITOR, "digest", "--resume", "--max-bytes", "1024")
+        self.assertEqual(digest_texts(rest), ["short after"])
+        self.assertNotIn("text_truncated", items(items(rest["groups"])[0]["posts"])[0])
+
+    def test_refused_cursors_and_budgets_send_nothing(self) -> None:
+        self.post(WRITER, "--all", "--text", "one")
+        self.post(WRITER, "--all", "--text", "two")
+        cursor = str(self.run_json(VISITOR, "digest", "--max-posts", "1", "--peek")["next_cursor"])
+        theirs = str(self.run_json(THIRD, "digest", "--max-posts", "1", "--peek")["next_cursor"])
+        prefix, tag, generation, sequence, event = cursor.split(":")
+        before = len(self.transport.calls)
+        for bad in ("garbage", theirs, f"d2:{tag}:{generation}:{sequence}:{event}", f"{prefix}:{tag}:x:{sequence}:{event}",
+                f"{prefix}:{tag}:{generation}:1.5:{event}", f"{prefix}:{tag}:{generation}:{sequence}:zz",
+                f"{prefix}:{tag}:{generation}:{sequence}:abc", f"{prefix}:{tag}:{generation}:{sequence}:ff",
+                f"{prefix}:{tag}:{generation}:{sequence}:", cursor + "a" * 5000):
+            code, raw = self.text(VISITOR, "digest", "--after", bad, "--json")
+            self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "invalid_digest_cursor"), bad)
+        for arguments in (["--after", cursor, "--resume"], ["--max-posts", "0"], ["--max-posts", "1001"],
+                ["--max-bytes", "1023"], ["--max-bytes", "8388609"], ["--max-posts", "x"], ["--max-posts", "-1"]):
+            code, raw = self.text(VISITOR, "digest", *arguments, "--json")
+            self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_USAGE, "usage"), arguments)
+        code, text = self.text(VISITOR, "digest", "--max-posts", "0")
+        self.assertEqual(code, board.EXIT_USAGE)
+        self.assertIn("(code: usage)", text)
+        self.assertIn("--max-posts takes a number from 1 to 1000", flat(text))
+        self.assertEqual(self.transport.calls[before:], [])
+        # A hand-made cursor of the right shape is a hint: it only chooses where to start.
+        handmade = f"{prefix}:{tag}:{generation}:-1:{'event:none'.encode().hex()}"
+        self.assertEqual(digest_texts(self.run_json(VISITOR, "digest", "--after", handmade, "--peek")), ["one", "two"])
+
+    def test_a_full_reread_resets_an_older_cursor_instead_of_skipping(self) -> None:
+        for number in range(3):
+            self.post(WRITER, "--all", "--text", f"before {number}")
+        first = self.run_json(VISITOR, "digest", "--max-posts", "1")
+        cursor = str(first["next_cursor"])
+        # The operator changes the visibility rule. The host retires the cursor, and the reader reads again.
+        self.restart("members")
+        after = self.run_json(VISITOR, "digest", "--after", cursor)
+        self.assertEqual(after["start"], {"mode": "after_cursor", "after": cursor, "reset": True})
+        sync = after["sync"]
+        assert isinstance(sync, dict)
+        self.assertTrue(sync["resynced"])
+        self.assertEqual(digest_texts(after), ["before 1", "before 2"])
+        self.assertEqual(self.stored_state(VISITOR)["visit"]["generation"], 1)
+        code, text = self.text(VISITOR, "digest", "--after", cursor)
+        self.assertIn("read again from the start since that cursor was written", flat(text))
+
+
+class PacingTests(BoardCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.fake = FakeClock()
+        self.clock = self.fake
+        self.throttled = Throttled()
+        self.transport = self.throttled
+
+    def wait(self, method: str, path: str, status: int, hint: int | None, times: int = 1) -> None:
+        self.throttled.waits.extend([(method, path, status, hint)] * times)
+
+    def test_a_read_backs_off_then_stops_and_a_later_run_honours_the_wait(self) -> None:
+        start = self.fake.at
+        self.wait("GET", "/events", 429, None, times=4)
+        code, raw = self.text(VISITOR, "new", "--json")
+        refused = json.loads(raw)
+        self.assertEqual((code, refused["code"], refused["retry_after_seconds"]), (board.EXIT_WAIT, "rate_limited", 8))
+        self.assertIn("tried 4 times, waited 7 seconds in all, and stopped", refused["message"])
+        self.assertEqual(self.fake.slept, [1.0, 2.0, 4.0])
+        self.assertEqual(self.stored_state(VISITOR)["pacing"], {"read": {"not_before": start + 7 + 8, "status": 429, "retry_after_seconds": None}})
+
+        # Until the wait is over, nothing that contacts the board sends anything.
+        before = len(self.throttled.calls)
+        for command in (["new"], ["welcome"], ["digest"], ["rooms"], ["room", "harbor"], ["mail"], ["read", "event:1"],
+                ["post", "--all", "--text", "x"], ["post", "--retry"]):
+            code, raw = self.text(VISITOR, *command, "--json")
+            held = json.loads(raw)
+            self.assertEqual((code, held["code"], held["retry_after_seconds"]), (board.EXIT_WAIT, "board_asked_to_wait", 8), command)
+            self.assertIn("before contacting it again", held["message"])
+        code, text = self.text(VISITOR, "welcome")
+        self.assertIn("(retry after: 8 seconds)", text)
+        self.assertIn("Nothing was sent.", flat(text))
+        # Commands that send nothing still work.
+        self.assertEqual(self.text(VISITOR, "leave")[0], board.EXIT_DONE)
+        self.assertEqual(self.text(VISITOR, "commands")[0], board.EXIT_DONE)
+        self.assertEqual(self.run_json(VISITOR, "post", "--discard")["outcome"], "discarded")
+        self.assertEqual(self.throttled.calls[before:], [])
+
+        # Once the wait is over the board is read again and the kept wait is dropped.
+        self.fake.at += 8
+        self.post(WRITER, "--all", "--text", "after the wait")
+        self.assertEqual(texts(self.run_json(VISITOR, "new")), ["after the wait"])
+        self.assertNotIn("pacing", self.stored_state(VISITOR))
+
+    def test_a_stated_wait_is_sat_out_and_reported(self) -> None:
+        self.post(WRITER, "--all", "--text", "worth the wait")
+        self.wait("GET", board.DISCOVERY_PATH, 429, 1)
+        self.wait("GET", "/events", 503, 2)
+        result = self.run_json(VISITOR, "new", "--peek")
+        self.assertEqual(texts(result), ["worth the wait"])
+        self.assertEqual(result["pacing"], {"waited_ms": 3000, "waits_ms": [1000, 2000], "note": board.PACING_NOTE})
+        self.assertEqual(self.fake.slept, [1.0, 2.0])
+        self.wait("GET", "/events", 429, 0)
+        code, text = self.text(VISITOR, "new", "--peek")
+        self.assertEqual(code, board.EXIT_DONE)
+        self.assertIn("Pacing: the board asked this client to wait, so it waited 0 ms in all and tried again.", flat(text))
+        self.assertNotIn("pacing", self.stored_state(VISITOR))
+
+    def test_an_outage_and_a_long_wait_are_not_sat_out(self) -> None:
+        # A 503 without Retry-After is an outage: reported, never waited on, nothing kept.
+        self.wait("GET", "/events", 503, None)
+        code, raw = self.text(VISITOR, "new", "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "read_failed"))
+        self.assertEqual(self.fake.slept, [])
+        self.assertFalse(self.state_dir(VISITOR).exists() and "pacing" in self.stored_state(VISITOR))
+        self.wait("GET", "/events", 429, 86_400)
+        code, raw = self.text(VISITOR, "new", "--json")
+        self.assertEqual((code, json.loads(raw)["retry_after_seconds"]), (board.EXIT_WAIT, 86_400))
+        self.assertEqual(self.fake.slept, [])
+        self.assertEqual(self.stored_state(VISITOR)["pacing"]["read"]["retry_after_seconds"], 86_400)
+
+    def test_the_total_wait_in_one_run_is_bounded(self) -> None:
+        self.wait("GET", "/events", 429, 25, times=3)
+        code, raw = self.text(VISITOR, "new", "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_WAIT, "rate_limited"))
+        # A third wait of 25 seconds would pass 60 in all, so it was not sat out.
+        self.assertEqual(self.fake.slept, [25.0, 25.0])
+
+    def test_a_post_asked_to_wait_keeps_its_id_and_bytes_and_only_sending_is_held(self) -> None:
+        arguments = ["post", "--all", "--text", "paced post"]
+        shown = self.run_json(VISITOR, *arguments)
+        self.wait("POST", "/submit", 429, 100)
+        code, raw = self.text(VISITOR, *arguments, "--confirm", str(shown["confirm"]), "--json")
+        waited = json.loads(raw)
+        self.assertEqual((code, waited["outcome"], waited["retry_after_seconds"]), (board.EXIT_UNKNOWN, "uncertain", 100))
+        self.assertIn("Run post --retry after that to send the same id and bytes again", flat(str(waited["message"])))
+        self.assertEqual(self.stored_state(VISITOR)["pending"]["status"], "uncertain")
+        self.assertEqual(self.stored_state(VISITOR)["pacing"]["write"]["retry_after_seconds"], 100)
+        code, text = self.text(VISITOR, "post", "--retry")
+        self.assertEqual(code, board.EXIT_WAIT)
+        self.assertIn("before sending a post again", flat(text))
+        # Reading is not held by a write wait.
+        self.assertEqual(self.text(VISITOR, "new")[0], board.EXIT_DONE)
+        self.fake.at += 100
+        retried = self.run_json(VISITOR, "post", "--retry")
+        self.assertEqual(retried["outcome"], "recorded")
+        sent = self.throttled.posts()
+        self.assertEqual((len(sent), len(set(sent))), (2, 1))
+        self.assertEqual(texts(self.run_json(WRITER, "new")), ["paced post"])
+        self.assertNotIn("pacing", self.stored_state(VISITOR))
+
+    def test_a_short_wait_on_a_post_is_sat_out_with_the_same_bytes(self) -> None:
+        arguments = ["post", "--all", "--text", "sent twice, recorded once"]
+        shown = self.run_json(VISITOR, *arguments)
+        self.wait("POST", "/submit", 429, 1)
+        done = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
+        self.assertEqual(done["outcome"], "recorded")
+        self.assertEqual(done["pacing"], {"waited_ms": 1000, "waits_ms": [1000], "note": board.PACING_NOTE})
+        sent = self.throttled.posts()
+        self.assertEqual((len(sent), len(set(sent))), (2, 1))
+        self.assertEqual(texts(self.run_json(WRITER, "new")), ["sent twice, recorded once"])
+        # A 503 that names no wait stays an unknown outcome, and is never sent again by itself.
+        shown = self.run_json(VISITOR, "post", "--all", "--text", "outage")
+        self.wait("POST", "/submit", 503, None)
+        code, raw = self.text(VISITOR, "post", "--all", "--text", "outage", "--confirm", str(shown["confirm"]), "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_UNKNOWN, "rate_limited"))
+        self.assertEqual(len(self.throttled.posts()), 3)
+
+    def test_a_wait_that_cannot_be_kept_is_reported_and_the_first_failure_wins(self) -> None:
+        real = board.State.save
+
+        def failing(state: board.State) -> None:
+            if state.pacing:
+                raise board.BoardError("state_write_failed", "The reading state could not be written. Check the state directory.")
+            real(state)
+
+        with patch.object(board.State, "save", failing):
+            # A read that stopped on a wait still reports the wait.
+            self.wait("GET", "/events", 429, 600)
+            code, raw = self.text(VISITOR, "new", "--json")
+            self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_WAIT, "rate_limited"))
+            # A post whose outcome is unknown, with a wait that cannot be kept, reports the failed write.
+            shown = self.run_json(VISITOR, "post", "--all", "--text", "kept or not")
+            self.wait("POST", "/submit", 429, 600)
+            code, text = self.text(VISITOR, "post", "--all", "--text", "kept or not", "--confirm", str(shown["confirm"]))
+            self.assertEqual(code, board.EXIT_REFUSED)
+            self.assertIn("(code: state_write_failed)", text)
+            # The menu reports both, at its start and in its loop.
+            self.wait("GET", board.DISCOVERY_PATH, 429, 600)
+            code, text = self.text(VISITOR, stdin="l\n")
+            self.assertEqual(code, board.EXIT_WAIT)
+            self.assertIn("(code: rate_limited)", text)
+            self.assertIn("(code: state_write_failed)", text)
+            self.wait("GET", "/events", 429, 600)
+            code, text = self.text(VISITOR, stdin="n\nl\n")
+            self.assertEqual(code, board.EXIT_DONE)
+            self.assertIn("(code: state_write_failed)", text)
+        # The text form of a post held by a wait names the wait.
+        self.wait("POST", "/submit", 429, 600)
+        code, text = self.text(VISITOR, "post", "--retry")
+        self.assertEqual(code, board.EXIT_UNKNOWN)
+        self.assertIn("(retry after: 600 seconds)", text)
+
+    def test_the_menu_honours_a_kept_wait_and_reports_a_wait_it_sat_out(self) -> None:
+        self.wait("GET", "/events", 429, 1)
+        code, text = self.text(VISITOR, stdin="n\nl\n")
+        self.assertEqual(code, board.EXIT_DONE)
+        self.assertIn("Pacing: the board asked this client to wait", flat(text))
+        self.wait("GET", "/events", 429, 600)
+        code, text = self.text(VISITOR, stdin="n\nn\nl\n")
+        self.assertEqual(code, board.EXIT_DONE)
+        self.assertIn("(code: rate_limited)", text)
+        self.assertIn("(code: board_asked_to_wait)", text)
+        code, text = self.text(VISITOR, stdin="l\n")
+        self.assertEqual(code, board.EXIT_WAIT)
+        self.assertIn("(code: board_asked_to_wait)", text)
+
+
+class CommandsLiveTests(BoardCase):
+    def test_every_command_in_the_table_runs_and_exits_with_a_listed_status(self) -> None:
+        arguments = {"room": ["harbor"], "read": ["event:none"], "post": ["--discard"]}
+        for spec in board.COMMANDS:
+            code, raw = self.text(VISITOR, spec.name, *arguments.get(spec.name, []), "--json")
+            self.assertIn(code, spec.exit_codes, spec.name)
+            self.assertEqual(json.loads(raw)["command"], spec.name)
+        sent = [method for method, _, _, _ in self.transport.calls if method == "POST"]
+        self.assertEqual(sent, [])
+
+
+class CommandTableTests(unittest.TestCase):
+    def run_board(self, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        code = board.main(list(argv), stdout=out, transport=Recording())
+        return code, out.getvalue()
+
+    def test_commands_json_lists_the_table_and_sends_nothing(self) -> None:
+        transport = Recording()
+        out = io.StringIO()
+        self.assertEqual(board.main(["commands", "--json"], stdout=out, transport=transport), board.EXIT_DONE)
+        value = json.loads(out.getvalue())
+        self.assertEqual((value["board"], value["command"], value["format"], value["sent"]),
+            (board.BOARD_FORMAT, "commands", board.COMMANDS_FORMAT, False))
+        names = [spec["name"] for spec in items(value["commands"])]
+        self.assertEqual(names, ["commands", "welcome", "new", "digest", "rooms", "room", "mail", "read", "post", "leave"])
+        self.assertEqual([flag["name"] for flag in items(value["global_flags"])], ["--config", "--state-dir", "--json", "--plain"])
+        self.assertEqual(value["exit_codes"], [{"code": code, "name": name, "meaning": meaning} for code, name, meaning in board.EXIT_CODES])
+        digest = next(spec for spec in items(value["commands"]) if spec["name"] == "digest")
+        self.assertEqual((digest["writes"], digest["network"], digest["needs_board"], digest["exit_codes"]),
+            ("local_state", True, True, [0, 1, 2, 4]))
+        self.assertEqual([flag["name"] for flag in items(digest["flags"])], ["--max-posts", "--max-bytes", "--after", "--resume", "--peek"])
+        post = next(spec for spec in items(value["commands"]) if spec["name"] == "post")
+        self.assertEqual((post["writes"], post["exit_codes"], len(items(post["forms"]))), ("board", [0, 1, 2, 3, 4], 3))
+        read = next(spec for spec in items(value["commands"]) if spec["name"] == "read")
+        self.assertEqual(read["positional"], {"min": 1, "max": 1})
+        self.assertEqual(transport.calls, [])
+        code, text = self.run_board("commands")
+        self.assertEqual(code, board.EXIT_DONE)
+        for name in names:
+            self.assertIn(name, text)
+        self.assertIn("4 wait: The board asked this client to wait", flat(text))
+        self.assertIn("Nothing was sent.", text)
+        self.assertTrue(all(len(line) <= board.WIDTH for line in text.splitlines()), text)
+
+    def test_the_parser_accepts_every_flag_in_the_table(self) -> None:
+        values = {"N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor", "EVENT_ID": "event:1", "CODE": "abc"}
+        positional = {"read": ["event:1"]}
+        for spec in board.COMMANDS:
+            parsed = board.build_parser().parse_args([spec.name, *positional.get(spec.name, [])])
+            self.assertEqual(parsed.command, spec.name)
+            for flag in spec.flags:
+                value = str(flag.bounds[0]) if flag.bounds is not None else values.get(flag.value or "", "")
+                given = [flag.name] + ([value] if flag.value is not None else [])
+                parsed = board.build_parser().parse_args([spec.name, *positional.get(spec.name, []), *given])
+                expected: object = True if flag.value is None else ([value] if flag.repeatable else
+                    (int(value) if flag.bounds is not None else value))
+                self.assertEqual(getattr(parsed, flag.dest), expected, (spec.name, flag.name))
+
+    def test_exit_codes_match_both_board_documents(self) -> None:
+        wanted = [(code, name) for code, name, _ in board.EXIT_CODES]
+        self.assertEqual(wanted, [(0, "done"), (1, "refused"), (2, "usage"), (3, "outcome_unknown"), (4, "wait")])
+        for document in ("BOARD_CLIENT.md", "BOARD_READER.md"):
+            text = (ROOT / "docs" / document).read_text(encoding="utf-8")
+            section = text.split("### Exit codes", 1)[1].split("\n\n", 2)[1]
+            rows = re.findall(r"^\| `(\d)` \| `([a-z_]+)` \|", section, re.MULTILINE)
+            self.assertEqual([(int(code), name) for code, name in rows], wanted, document)
+        help_text = board.build_parser().format_help()
+        self.assertIn("exit status: 0 done, 1 refused, 2 usage, 3 outcome unknown, 4 wait", help_text)
+        self.assertIn("board.py commands --json lists every command", help_text)
+
+    def test_exit_status_follows_the_table(self) -> None:
+        cases: list[tuple[JsonObject, int]] = [
+            ({"outcome": "failed", "code": "usage"}, 2), ({"outcome": "failed", "code": "invalid_arguments"}, 2),
+            ({"outcome": "failed", "code": "rate_limited"}, 4), ({"outcome": "failed", "code": "board_asked_to_wait"}, 4),
+            ({"outcome": "failed", "code": "forbidden"}, 1), ({"outcome": "refused", "code": "forbidden"}, 1),
+            ({"outcome": "not_recorded"}, 1), ({"outcome": "conflict"}, 1), ({"outcome": "not_in_view"}, 1),
+            ({"outcome": "uncertain", "code": "rate_limited"}, 3), ({"outcome": "recorded"}, 0), ({"command": "new"}, 0),
+        ]
+        for result, status in cases:
+            self.assertEqual(board.exit_status(result), status, result)
+
+    def test_an_unusable_command_line_is_a_usage_error_and_sends_nothing(self) -> None:
+        code, raw = self.run_board("dance", "--json")
+        value = json.loads(raw)
+        self.assertEqual((code, value["outcome"], value["code"]), (board.EXIT_USAGE, "failed", "usage"))
+        self.assertIn("Nothing was sent", value["message"])
+        code, text = self.run_board("read")
+        self.assertEqual(code, board.EXIT_USAGE)
+        self.assertIn("(code: usage)", text)
+        code, text = self.run_board("new", "--unknown\x1b[2J")
+        self.assertEqual(code, board.EXIT_USAGE)
+        self.assertNotIn("\x1b", text)
+        code, raw = self.run_board("--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "client_file_missing"))
+
+
+class PacingPieces(unittest.TestCase):
+    def test_retry_after_is_whole_seconds_only(self) -> None:
+        for value, expected in ((" 120 ", 120), ("0", 0), ("9999999999", 9_999_999_999), ("Wed, 21 Oct 2026 07:28:00 GMT", None),
+                ("-1", None), ("1.5", None), ("12345678901", None), ("", None), (None, None)):
+            self.assertEqual(board.retry_after_seconds(value), expected, value)
+        self.assertTrue(board.asks_to_wait(429, None))
+        self.assertTrue(board.asks_to_wait(503, 1))
+        self.assertFalse(board.asks_to_wait(503, None))
+        self.assertFalse(board.asks_to_wait(500, 1))
+
+    def test_holds_round_trip_and_the_real_clock_moves(self) -> None:
+        hold = board.Hold(100, 429, None)
+        self.assertEqual(board.Hold.from_stored(hold.stored()), hold)
+        bad: object
+        for bad in ([], {"not_before": 1}, {"not_before": True, "status": 429, "retry_after_seconds": None},
+                {"not_before": 1, "status": 429, "retry_after_seconds": 1.5}):
+            self.assertIsNone(board.Hold.from_stored(bad), bad)
+        self.assertIn("1970-01-01T00:01:40Z", board.waiting(hold, 0, board.READ_SCOPE).message)
+        clock = board.Clock()
+        before = clock.now()
+        clock.sleep(0)
+        self.assertGreaterEqual(clock.now(), before)
+
+    def test_a_digest_budget_is_checked_when_called_directly(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            host = Scripted([])
+            session = board.Session(board.Client(Scripted.origin, WORLD, VISITOR, TOKENS[VISITOR], tuple(ROSTER)), Path(temporary), host)
+            calls: list[Callable[[], JsonObject]] = [
+                lambda: board.cmd_digest(session, max_posts=0), lambda: board.cmd_digest(session, max_bytes=10),
+                lambda: board.cmd_digest(session, after="d1:x", resume=True),
+            ]
+            for call in calls:
+                with self.assertRaises(board.BoardError) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, "usage")
+            self.assertEqual(host.calls, [])
+
+    def test_a_first_post_over_the_budget_even_without_text_is_shown_and_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            host = Scripted([event(1, WRITER, "hello", topic="t" * 2000), event(2, WRITER, "next")])
+            session = board.Session(board.Client(Scripted.origin, WORLD, VISITOR, TOKENS[VISITOR], tuple(ROSTER)), Path(temporary), host)
+            result = board.cmd_digest(session, max_bytes=1024)
+            budget = result["budget"]
+            assert isinstance(budget, dict)
+            self.assertEqual((result["included"], budget["exceeded"]), (1, True))
+            entry = items(items(result["groups"])[0]["posts"])[0]
+            self.assertEqual((entry["text"], entry["text_truncated"]), ("", True))
+            self.assertIn("over the byte budget even without its text", flat(board.render(result)))
+            textless: JsonObject = {"event_id": "e", "text": None}
+            self.assertIs(board._fit(textless, 10), textless)
+
+
+# ---------------------------------------------------------------------------
+# The same live cases against the Rust reference host
+# ---------------------------------------------------------------------------
+
+
+@functools.cache
+def rust_host_binary() -> Path:
+    """Cargo's actual artifact for the reference host, built once per run."""
+    return walk.build_rust_binaries("agentciv-host")["agentciv-host"]
+
+
+class RustHost(BoardCase):
+    """Run a `BoardCase` against the Rust reference host instead of the Python host."""
+
+    host_name = "rust"
+
+    def setUp(self) -> None:
+        self.running: walk.RunningHost | None = None
+        super().setUp()
+
+    def start(self, visibility: str, retention: int, port: int, grants: Grants = GRANTS) -> int:
+        config = {
+            "world_id": WORLD, "title": "Harbor Room", "database_path": str(self.directory / "rust-world.sqlite"),
+            "listen": f"127.0.0.1:{port}", "visibility": visibility, "retention_seconds": retention, "max_payload_bytes": 4096,
+            "credentials": [{"principal": principal, "token": TOKENS[principal], "read": read, "write": write}
+                for principal, read, write in grants],
+        }
+        path = self.directory / "rust-host.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.running = walk.start_host([str(rust_host_binary()), "--config", str(path)])
+        found = urllib.parse.urlsplit(walk.wait_until_ready(self.running)).port
+        assert found is not None
+        return found
+
+    def stop(self) -> None:
+        if self.running is not None:
+            walk.stop_host(self.running)
+            self.running = None
+
+
+class RustVisibilityTests(RustHost, VisibilityTests):
+    pass
+
+
+class RustWelcomeAndLeaveTests(RustHost, WelcomeAndLeaveTests):
+    pass
+
+
+class RustPostingTests(RustHost, PostingTests):
+    pass
+
+
+class RustSafetyTests(RustHost, SafetyTests):
+    pass
+
+
+class RustReturnTests(RustHost, ReturnTests):
+    pass
+
+
+class RustDigestTests(RustHost, DigestTests):
+    pass
+
+
+class RustPacingTests(RustHost, PacingTests):
+    pass
+
+
+class RustCommandsLiveTests(RustHost, CommandsLiveTests):
+    pass
 
 
 if __name__ == "__main__":

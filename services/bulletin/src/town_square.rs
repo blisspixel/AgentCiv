@@ -76,6 +76,10 @@ pub const MAX_KEYS_GLOBAL_24H: i64 = 200;
 pub const MAX_KEYS_TOTAL: i64 = 5_000;
 pub const MAX_DELETES_PER_KEY_24H: i64 = 10;
 pub const MAX_REPORTS_GLOBAL_24H: i64 = 50;
+/// Reports kept for one post in a rolling 24 hours. A further report on the
+/// same post is answered as already reported, writes nothing, and does not
+/// count against [`MAX_REPORTS_GLOBAL_24H`] (spec section 6.3).
+pub const MAX_REPORTS_PER_POST_24H: i64 = 3;
 
 pub const DEFAULT_POSTS_LIMIT: usize = 50;
 pub const MAX_POSTS_LIMIT: usize = 50;
@@ -99,7 +103,13 @@ pub const TIER_CACHE_TTL_MILLIS: i64 = 10_000;
 pub const DIFFICULTY_BASELINE_BITS: u32 = 18;
 pub const DIFFICULTY_ELEVATED_BITS: u32 = 20;
 pub const DIFFICULTY_BURST_BITS: u32 = 22;
-pub const DIFFICULTY_REPORT_BITS: u32 = 18;
+/// Least proof of work for a key registration, whatever the post tier. Kept
+/// apart from the post tiers so one client cannot cheaply spend the daily key
+/// cap or fill the key registry (spec section 6.2).
+pub const DIFFICULTY_REGISTER_BITS: u32 = 22;
+/// Proof of work for a report, kept apart from the post tiers so one client
+/// cannot cheaply spend the daily report cap (spec section 6.2).
+pub const DIFFICULTY_REPORT_BITS: u32 = 22;
 pub const DIFFICULTY_ELEVATED_THRESHOLD: i64 = 50;
 pub const DIFFICULTY_BURST_THRESHOLD: i64 = 120;
 
@@ -1377,6 +1387,22 @@ pub const fn difficulty_tier(posts_24h: i64) -> DifficultyTier {
     }
 }
 
+/// Proof of work a key registration needs under `tier`: the post tier's bits
+/// (burst bits while the board is full), raised to at least
+/// [`DIFFICULTY_REGISTER_BITS`]. The edge mints with this and the Durable
+/// Object enforces it, so the two cannot disagree.
+pub const fn registration_difficulty_bits(tier: DifficultyTier) -> u32 {
+    let tier_bits = match tier.required_bits {
+        Some(bits) => bits,
+        None => DIFFICULTY_BURST_BITS,
+    };
+    if tier_bits > DIFFICULTY_REGISTER_BITS {
+        tier_bits
+    } else {
+        DIFFICULTY_REGISTER_BITS
+    }
+}
+
 /// Compute required PoW bits or return `BoardFull24h` if saturated (`>= 200` posts/24h).
 pub const fn required_difficulty_bits(posts_24h: i64) -> Result<u32, TownSquareError> {
     match difficulty_tier(posts_24h).required_bits {
@@ -1788,6 +1814,26 @@ pub struct ReportRecord {
     pub expires_at: i64,
 }
 
+/// What a report submission did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportOutcome {
+    /// The report was stored for operator review.
+    Recorded(ReportRecord),
+    /// The post already has [`MAX_REPORTS_PER_POST_24H`] reports in the rolling
+    /// 24 hours, so nothing was written and the global report count is unchanged.
+    AlreadyReported,
+}
+
+impl ReportOutcome {
+    /// The stored report, or `None` when the post was already reported.
+    pub fn record(&self) -> Option<&ReportRecord> {
+        match self {
+            Self::Recorded(record) => Some(record),
+            Self::AlreadyReported => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterKeyInput {
     pub key_id: String,
@@ -2004,9 +2050,7 @@ pub fn authorize_admin(
     let Some(secret) = configured.filter(|value| secret_usable(value)) else {
         return Err(AdminAuthError::Disabled);
     };
-    let presented = authorization
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .unwrap_or("");
+    let presented = authorization.and_then(crate::bearer_token).unwrap_or("");
     let matches = constant_time_eq(
         &sha256_bytes(presented.as_bytes()),
         &sha256_bytes(secret.as_bytes()),
@@ -2520,6 +2564,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             )",
             "CREATE INDEX IF NOT EXISTS idx_ts_reports_expires ON ts_reports(expires_at)",
             "CREATE INDEX IF NOT EXISTS idx_ts_reports_created ON ts_reports(created_at)",
+            // The per-post report count reads only that post's rows.
+            "CREATE INDEX IF NOT EXISTS idx_ts_reports_post ON ts_reports(post_id, created_at)",
             "CREATE TABLE IF NOT EXISTS ts_meta (
                 id               INTEGER PRIMARY KEY CHECK (id = 1),
                 epoch            TEXT NOT NULL,
@@ -2722,10 +2768,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         check_challenge_unexpired(req.challenge_expires_at, now)?;
 
         let posts_24h = self.current_posts_24h_count(now)?;
-        let required_bits = match difficulty_tier(posts_24h).required_bits {
-            Some(bits) => bits,
-            None => DIFFICULTY_BURST_BITS,
-        };
+        let required_bits = registration_difficulty_bits(difficulty_tier(posts_24h));
         check_difficulty_monotonicity(req.challenge_difficulty_bits, required_bits)?;
 
         if self.get_key(&req.key_id)?.is_some() {
@@ -2746,18 +2789,41 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let recent = counts_row["recent"]
             .as_i64()
             .ok_or(TownSquareError::StorageFailed)?;
-        if total >= MAX_KEYS_TOTAL {
-            return Err(TownSquareError::KeyRegistryFull);
-        }
         if recent >= MAX_KEYS_GLOBAL_24H {
             return Err(TownSquareError::KeyRegistrationLimit);
         }
+        // A full registry makes room by deleting the longest idle key that has
+        // no post row of any state, so a key with a live post, a tombstone, or
+        // an expired post not yet pruned is never removed. Only when no key
+        // qualifies is the registration refused, as before.
+        let evicted = if total >= MAX_KEYS_TOTAL {
+            let candidate = self.exec(
+                "SELECT key_id FROM ts_keys AS k WHERE NOT EXISTS (SELECT 1 FROM ts_posts AS p WHERE p.key_id = k.key_id) ORDER BY last_active_at ASC, key_id ASC LIMIT 1",
+                vec![],
+            )?;
+            let Some(key_id) = candidate
+                .first()
+                .and_then(|row| row["key_id"].as_str())
+                .map(str::to_owned)
+            else {
+                return Err(TownSquareError::KeyRegistryFull);
+            };
+            Some(key_id)
+        } else {
+            None
+        };
 
         let short_fp = derive_short_fp(req.alg, &pubkey_bytes);
         let nonce_expires_at = req.signed_ts.saturating_add(NONCE_TTL_SECONDS);
 
         // One transaction: all of these statements are kept, or none is.
         self.atomic(|| {
+        if let Some(key_id) = &evicted {
+            self.exec(
+                "DELETE FROM ts_keys WHERE key_id = ?1",
+                vec![Binding::Text(key_id.clone())],
+            )?;
+        }
         self.exec(
             "INSERT INTO ts_nonces (key_id, nonce_hex, expires_at) VALUES (?1, ?2, ?3)",
             vec![
@@ -3126,12 +3192,16 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         })
     }
 
-    /// `SELECT`-first bounded abuse/takedown report submission (`<= 50/24h` global, 7-day retention).
+    /// `SELECT`-first bounded abuse/takedown report submission (`<= 50/24h`
+    /// global, `<= 3/24h` per post, 7-day retention). A report on a post that
+    /// already has [`MAX_REPORTS_PER_POST_24H`] in the window is answered with
+    /// [`ReportOutcome::AlreadyReported`] and writes nothing: its challenge is
+    /// not spent and the global count does not move.
     pub fn submit_report(
         &self,
         req: &SubmitReportInput,
         now: i64,
-    ) -> Result<ReportRecord, TownSquareError> {
+    ) -> Result<ReportOutcome, TownSquareError> {
         validate_uuid_v4_or_v7(&req.report_id)?;
         validate_uuid_v4_or_v7(&req.post_id)?;
         validate_report_note(&req.note_text)?;
@@ -3163,6 +3233,21 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         self.check_salt_unused(&req.challenge_salt_hex)?;
 
         let window_cutoff = now.saturating_sub(RETENTION_SECONDS);
+        let post_reports = self
+            .exec(
+                "SELECT COUNT(*) AS cnt FROM ts_reports WHERE post_id = ?1 AND created_at > ?2",
+                vec![
+                    Binding::Text(req.post_id.clone()),
+                    Binding::Integer(window_cutoff),
+                ],
+            )?
+            .first()
+            .and_then(|row| row["cnt"].as_i64())
+            .ok_or(TownSquareError::StorageFailed)?;
+        if post_reports >= MAX_REPORTS_PER_POST_24H {
+            return Ok(ReportOutcome::AlreadyReported);
+        }
+
         let counts = self.exec(
             "SELECT COUNT(*) AS cnt FROM ts_reports WHERE created_at > ?1",
             vec![Binding::Integer(window_cutoff)],
@@ -3202,6 +3287,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+            .map(ReportOutcome::Recorded)
         })
     }
 

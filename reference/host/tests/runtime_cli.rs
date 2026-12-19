@@ -186,6 +186,7 @@ async fn fixed_actual_child_runs_once_and_history_denial_never_spawns() {
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
+        enforce_expiry: false,
     })
     .await
     .unwrap();
@@ -242,6 +243,7 @@ async fn wrong_discovered_world_fails_child_without_silent_retry() {
         discovery: Default::default(),
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
+        enforce_expiry: false,
     })
     .await
     .unwrap();
