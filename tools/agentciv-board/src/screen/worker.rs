@@ -386,7 +386,7 @@ impl<'w> Boards<'w> {
                 if token.is_empty() || !text.contains(&token) {
                     return value;
                 }
-                serde_json::from_str(&text.replace(&token, crate::WITHHELD)).unwrap_or(Value::Null)
+                serde_json::from_str(&crate::withhold(&text, &token)).unwrap_or(Value::Null)
             })
             .map_err(|error| error_pair(&error))
     }

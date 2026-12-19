@@ -757,3 +757,17 @@ fn the_real_wire_follows_no_redirect_bounds_the_answer_and_sends_only_its_own_he
         "{request}"
     );
 }
+
+#[test]
+fn a_json_flag_given_as_a_value_is_the_value_not_the_output_format() {
+    let s = Scripted::new();
+    // `--json` here is the text of the post, so the preview is printed as text.
+    let (code, out) = s.text(
+        vec![world()],
+        &["post", "--text", "--json", "--to", "agent:you"],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(serde_json::from_str::<Value>(&out).is_err(), "{out}");
+    assert!(out.contains("  | --json"), "{out}");
+    assert!(out.contains("confirm code:"), "{out}");
+}
