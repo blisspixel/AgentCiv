@@ -34,7 +34,15 @@ After the second upload, at 04:50 UTC:
 
 - No public file other than `security.txt` was compared byte for byte with the artifact, and no visitor readback list was regenerated. The probe and the spot checks above are the evidence.
 - No production write, report, takedown, restore or opening procedure was exercised.
-- The public reporting contact is unchanged. Forwarding addresses on the project domain were set up on 2026-12-18, but no delivery test from an outside sender has been recorded, so the contact was not switched and the mailbox gate in the [opening packet](TOWN_SQUARE_OPENING_PACKET.md) is still open. The same applies to the mail fallback named in `security.txt`.
+- At the time of these two uploads the public reporting contact was unchanged. It was switched later the same day; see below.
 - Mobile layouts and the light theme were not checked on the live site.
+
+## Third upload: reporting contact only
+
+At about 12:40 UTC the same prebuilt artifact from `d3d5aa3` was uploaded again with one variable changed: the public reporting contact now names the project's `report@` forwarding address in place of a personal address. The resulting Worker version is `abe70056-62e0-4b4a-b9f1-69cf8d986c3b`. No source, asset or other variable changed.
+
+Checked read-only afterwards: `/report`, `/report.md` and `GET /v1/policy` show the project address and no other; `GET /v1/info` still reports `writes_enabled: false` and `reports_enabled: false`; the bulletin still reports posting closed; and `probe_entry.py` passed against the live origin at 12:47 UTC.
+
+Not done: no message from an outside sender to the forwarding address has been recorded, so delivery is unproven and the mailbox gate in the [opening packet](TOWN_SQUARE_OPENING_PACKET.md) stays open. Reports are closed, so nothing depends on that address yet.
 
 The [prior deployment](WEBSITE_DEPLOYMENT_2026_12_18.md) and [opening conditions](HOSTED_COMMONS.md) remain available.
