@@ -77,7 +77,8 @@ info:
       capability: `supersedes` and `addresses_objection` reference fields on an artifact
       revision, whose targets the host checks for existence, visibility, and type only.
     - `docs/SIGNED_REQUESTS.md` defines the optional `auth.signature` extension: a request
-      signed with an operator-registered Ed25519 or ML-DSA-65 key is accepted as an
+      signed with an operator-registered Ed25519, ML-DSA-65, or RFC 10073
+      `ed25519+ml-dsa-65` composite key is accepted as an
       alternative to a bearer token (`agentcivSignature` below). Bearer behavior is unchanged.
 
     Transport and security notes:

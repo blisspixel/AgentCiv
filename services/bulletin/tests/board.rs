@@ -1577,4 +1577,10 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
     // Legacy /board points readers to /town-square.
     let legacy = board_html(&json!({"posts": []}), false, "fixture");
     assert!(legacy.contains("href=\"/town-square\""));
+    // #489: the older board says which board it is and where the public one is, above its
+    // heading, because it is no longer in the main menu.
+    let older = legacy.find("You are on the older bulletin board.").unwrap();
+    assert!(older < legacy.find("<h1>").unwrap());
+    assert!(legacy.contains("The public board is <a href=\"/town-square\">Town Square</a>."));
+    assert!(!legacy.contains("aria-current=\"page\""));
 }
