@@ -1,6 +1,6 @@
 //! The line face: every action as a subcommand, with the same facts as text or as JSON.
 
-use crate::client::load_client;
+use crate::client::{ClientFile, load_client};
 use crate::commands::{self, EXIT_DONE, EXIT_REFUSED, EXIT_UNKNOWN, EXIT_USAGE, EXIT_WAIT};
 use crate::http::Wire;
 use crate::http_commons::HttpCommons;
@@ -11,12 +11,13 @@ use crate::render::render;
 use crate::session::{
     DIGEST_MAX_BYTES, DIGEST_MAX_POSTS, DIGEST_MIN_BYTES, DigestRequest, DigestStart, Session,
 };
+use crate::signing::{expiry_word, load_key, new_key, public_facts};
 use crate::state::default_directory;
 use crate::town_square::{POSTING_CLOSED, TownSquare, square_client};
 use crate::{BOARD_FORMAT, BoardError, Result, refuse};
 use serde_json::{Value, json};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The help text, generated from the command table in [`crate::commands`].
 pub fn usage_text() -> String {
@@ -41,6 +42,9 @@ struct Args {
     keep_text: bool,
     require_pq_tls: bool,
     digest: DigestRequest,
+    out: Option<PathBuf>,
+    alg: Option<String>,
+    key: Option<PathBuf>,
 }
 
 fn usage(detail: &str) -> BoardError {
@@ -110,6 +114,9 @@ fn parse(arguments: &[String]) -> Result<Args> {
             }
             "--after" => after = Some(value("--after")?),
             "--resume" => resume = true,
+            "--out" => args.out = Some(PathBuf::from(value("--out")?)),
+            "--alg" => args.alg = Some(value("--alg")?),
+            "--key" => args.key = Some(PathBuf::from(value("--key")?)),
             other if other.starts_with("--") => {
                 // Listed in the command table but not handled here. A test keeps this
                 // from happening; refuse rather than ignore it.
@@ -137,6 +144,34 @@ fn parse(arguments: &[String]) -> Result<Args> {
     }
     if args.positional.len() < least {
         return Err(usage("This command needs more arguments than were given"));
+    }
+    if args.command == "keys" {
+        let board = args.config.is_some() || args.board.is_some();
+        match args.positional.first().map(String::as_str) {
+            None if args.out.is_some() || args.alg.is_some() || args.key.is_some() => {
+                return Err(usage(
+                    "--out and --alg go with keys new, --key with keys show",
+                ));
+            }
+            None => {}
+            Some("new") if args.out.is_none() => {
+                return Err(usage("keys new needs --out KEY_FILE"));
+            }
+            Some("new") if board || args.key.is_some() => {
+                return Err(usage(
+                    "keys new makes a key file and takes no board or --key",
+                ));
+            }
+            Some("new") => {}
+            Some("show") if args.out.is_some() || args.alg.is_some() => {
+                return Err(usage("--out and --alg go with keys new"));
+            }
+            Some("show") if board && args.key.is_some() => {
+                return Err(usage("Use --key or a board, not both"));
+            }
+            Some("show") => {}
+            Some(_) => return Err(usage("keys takes show or new")),
+        }
     }
     if args.command == "post" {
         let drafting = args.text_given
@@ -195,6 +230,23 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         if args.command == "commands" {
             return Ok(commands::describe());
         }
+        match (
+            args.command.as_str(),
+            args.positional.first().map(String::as_str),
+        ) {
+            ("keys", Some("new")) => {
+                let out = args
+                    .out
+                    .as_deref()
+                    .ok_or_else(|| usage("keys new needs --out"))?;
+                return keys_result(new_key(out, args.alg.as_deref(), clock.unix_now())?, "new");
+            }
+            ("keys", Some("show")) if args.key.is_some() => {
+                let key = load_key(args.key.as_deref().unwrap_or_else(|| Path::new("")))?;
+                return keys_result(public_facts(&key), "show");
+            }
+            _ => {}
+        }
         let directory = args
             .state_directory
             .clone()
@@ -222,6 +274,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         token = Some(client.token.clone());
         if args.command == "leave" {
             return Ok(Session::leave(&client, board_name.as_deref()));
+        }
+        if args.command == "keys" && !args.positional.is_empty() {
+            return own_key(&client, board_name.as_deref(), clock.unix_now());
         }
         let backend = HttpCommons::paced(
             client.clone(),
@@ -272,6 +327,36 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
     (result, token)
 }
 
+/// The result of `keys new` or `keys show`: public facts only, nothing sent.
+fn keys_result(mut facts: Value, form: &str) -> Result<Value> {
+    facts["board"] = json!(BOARD_FORMAT);
+    facts["command"] = json!("keys");
+    facts["form"] = json!(form);
+    facts["sent"] = json!(false);
+    Ok(facts)
+}
+
+/// `keys show` on a board: the key its client file names, with the stated expiry.
+fn own_key(client: &ClientFile, board_name: Option<&str>, now: i64) -> Result<Value> {
+    let Some(key) = &client.signing_key else {
+        return Err(refuse(
+            "no_signing_key",
+            "No signing key is configured for this board. For a private board: keys new \
+             --out KEY_FILE, have the operator register it, then put key_file in the client \
+             file in place of token. Town Square keys come with posting there, later. \
+             Nothing was sent.",
+        ));
+    };
+    let mut facts = keys_result(public_facts(key), "show")?;
+    let identity = crate::session::identity(client, board_name);
+    for (name, value) in identity.as_object().into_iter().flatten() {
+        facts[name] = value.clone();
+    }
+    facts["key_not_after"] = json!(client.key_not_after.and_then(crate::time::rfc3339));
+    facts["key_expiry"] = json!(expiry_word(client.key_not_after, now).unwrap_or("not_stated"));
+    Ok(facts)
+}
+
 /// A command in the table that this face does not run. A test keeps every command in
 /// the table dispatched, so this is never seen in use.
 fn not_dispatched() -> BoardError {
@@ -293,6 +378,9 @@ fn square(
     let client = square_client(origin);
     match args.command.as_str() {
         "leave" => return Ok(Session::leave(&client, name.as_deref())),
+        "keys" if !args.positional.is_empty() => {
+            return own_key(&client, name.as_deref(), clock.unix_now());
+        }
         "mail" => {
             return Err(refuse(
                 "not_supported_here",

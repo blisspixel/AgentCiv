@@ -3,13 +3,14 @@
 //! conflict rules.
 
 use crate::backend::{
-    Backend, BoardInfo, Capabilities, Connection, Cursor, Listing, Lookup, Page, PageOutcome,
-    Prepared, SubmitOutcome,
+    Backend, BoardInfo, Capabilities, Connection, Credential, Cursor, Listing, Lookup, Page,
+    PageOutcome, Prepared, SubmitOutcome,
 };
 use crate::client::{ClientFile, checked_url, same_origin};
 use crate::http::{Method, Wire, WireError};
-use crate::pace::{Paced, Retry};
+use crate::pace::{Auth, Paced, Retry};
 use crate::post::Draft;
+use crate::signing::{SignatureOffer, expiry_word, offer};
 use crate::state::{Condition, Post};
 use crate::text::plain;
 use crate::{
@@ -22,6 +23,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub const SUBMIT_CAPABILITY: &str = "messages.submit";
+
+/// A `401` to a signed request. The host says no more than this, on purpose.
+pub const SIGNED_REFUSED: &str = "The host did not accept this signed request. The key may \
+     not be registered for this principal, its registration may have passed its not_after, \
+     or this machine's clock may differ from the host's by more than it allows. The host \
+     does not say which. No private key was shown.";
 
 pub fn visibility_words(visibility: &str) -> &'static str {
     match visibility {
@@ -99,6 +106,8 @@ struct Discovered {
     info: BoardInfo,
     events_url: String,
     submit_url: String,
+    /// What the board says about signed requests, when it offers them.
+    signature: Option<SignatureOffer>,
 }
 
 /// One private HTTP Commons room, reached through a client file.
@@ -127,7 +136,86 @@ impl<'a> HttpCommons<'a> {
     }
 
     fn scrub(&self, text: &str) -> String {
+        if self.client.token.is_empty() {
+            return text.to_owned();
+        }
         text.replace(&self.client.token, WITHHELD)
+    }
+
+    /// The credential facts for this client file against this board's offer.
+    fn credential(&self, signature: Option<&SignatureOffer>) -> Credential {
+        let Some(key) = self
+            .client
+            .key_file
+            .as_ref()
+            .and(self.client.signing_key.as_ref())
+        else {
+            return Credential {
+                method: if self.client.key_file.is_some() {
+                    "signed_request"
+                } else {
+                    "bearer_token"
+                },
+                ..Credential::default()
+            };
+        };
+        let alg = key.alg().as_str();
+        Credential {
+            method: "signed_request",
+            alg: Some(alg.to_owned()),
+            key_id: Some(key.key_id().to_owned()),
+            offered: signature.is_some_and(|offer| offer.algorithms.iter().any(|item| item == alg)),
+            not_after: self.client.key_not_after,
+            expiry: expiry_word(self.client.key_not_after, self.paced.now()),
+        }
+    }
+
+    /// The signer for one request, once every check that needs no network has passed:
+    /// the board offers signed requests with this key's algorithm, binds them to this
+    /// client file's origin, and the key's stated expiry has not passed.
+    fn signer(&self, found: &Discovered) -> Result<Option<SignatureOffer>> {
+        if self.client.key_file.is_none() {
+            return Ok(None);
+        }
+        let key = self.client.signing_key.as_ref().ok_or_else(|| {
+            refuse(
+                "key_unavailable",
+                "The client file names a key file that was not read. Nothing was sent.",
+            )
+        })?;
+        let alg = key.alg().as_str();
+        let Some(offer) = &found.signature else {
+            return Err(refuse(
+                "signing_not_offered",
+                "The client file names a key, and this board does not offer signed requests \
+                 (auth.signature). This client never falls back to a token. Nothing was sent.",
+            ));
+        };
+        if !offer.algorithms.iter().any(|item| item == alg) {
+            return Err(refuse(
+                "signing_not_offered",
+                format!(
+                    "This board offers signed requests, but not with {alg} keys. Make a key \
+                     with an algorithm it lists and have it registered. Nothing was sent."
+                ),
+            ));
+        }
+        if offer.canonical_origin != self.client.origin {
+            return Err(refuse(
+                "canonical_origin_mismatch",
+                "The board binds signed requests to another origin than the one in the client \
+                 file, so nothing was signed or sent.",
+            ));
+        }
+        if expiry_word(self.client.key_not_after, self.paced.now()) == Some("expired") {
+            return Err(refuse(
+                "key_expired",
+                "The client file says this key's registration has passed its not_after, so \
+                 the board would refuse it. Switch to your next key (keys new, then have it \
+                 registered). Nothing was sent.",
+            ));
+        }
+        Ok(Some(offer.clone()))
     }
 
     fn world_mismatch(&self, found: Option<&str>) -> BoardError {
@@ -222,7 +310,10 @@ impl<'a> HttpCommons<'a> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        let signature = offer(&document);
+        let credential = self.credential(signature.as_ref());
         let found = Discovered {
+            signature,
             events_url: endpoint("events")?,
             submit_url: endpoint("submit")?,
             info: BoardInfo {
@@ -237,6 +328,7 @@ impl<'a> HttpCommons<'a> {
                         .unwrap_or_default()
                         .to_owned(),
                     tls: tls_facts,
+                    credential,
                 },
                 title: document["title"].as_str().unwrap_or_default().to_owned(),
                 profile: PROFILE.to_owned(),
@@ -271,7 +363,7 @@ impl<'a> HttpCommons<'a> {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> std::result::Result<(u16, Vec<u8>), WireError> {
-        self.discovered().map_err(WireError::NotSent)?;
+        let found = self.discovered().map_err(WireError::NotSent)?;
         if !same_origin(&self.client.origin, url) {
             return Err(WireError::NotSent(refuse(
                 "endpoint_origin_mismatch",
@@ -280,19 +372,58 @@ impl<'a> HttpCommons<'a> {
         }
         // Every request here may be sent again unchanged: a read, or a post that carries
         // the fixed id and the exact bytes of its first try (HTTP Commons needs no fresh
-        // proof per try), so a second copy can never record a second post.
-        self.paced.request(
+        // proof per try), so a second copy can never record a second post. A signed
+        // request keeps those bytes and is signed again for each try.
+        let Some(offer) = self.signer(&found).map_err(WireError::NotSent)? else {
+            return self.paced.request(
+                method,
+                url,
+                Some(&self.client.token),
+                body,
+                headers,
+                Retry::Safe,
+            );
+        };
+        let key = self.client.signing_key.clone().ok_or_else(|| {
+            WireError::NotSent(refuse(
+                "key_unavailable",
+                "No key was read. Nothing was sent.",
+            ))
+        })?;
+        let verb = match method {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Delete => "DELETE",
+        };
+        let world = self.client.world.clone();
+        let sign = |ts: i64| {
+            crate::signing::sign(
+                &key,
+                &offer.canonical_origin,
+                &world,
+                verb,
+                url,
+                body.unwrap_or_default(),
+                ts,
+            )
+        };
+        self.paced.send(
             method,
             url,
-            Some(&self.client.token),
+            &Auth::Signed(&sign),
             body,
             headers,
             Retry::Safe,
         )
     }
 
-    fn read_failure(status: u16, raw: &[u8]) -> BoardError {
+    fn signed(&self) -> bool {
+        self.client.key_file.is_some()
+    }
+
+    fn read_failure(&self, status: u16, raw: &[u8]) -> BoardError {
         match status {
+            401 if self.signed() => refuse("authentication_required", SIGNED_REFUSED),
             401 => refuse(
                 "authentication_required",
                 "The host did not accept this credential. The credential is not shown.",
@@ -408,11 +539,11 @@ impl Backend for HttpCommons<'_> {
         };
         if status == 410 || (status == 400 && problem_code(status, &raw) == "invalid_cursor") {
             return Ok(PageOutcome::Retired {
-                first_read: Self::read_failure(status, &raw),
+                first_read: self.read_failure(status, &raw),
             });
         }
         if status != 200 {
-            return Err(Self::read_failure(status, &raw));
+            return Err(self.read_failure(status, &raw));
         }
         let page = decode(&raw).ok_or_else(invalid_page)?;
         let events = page["events"].as_array().ok_or_else(invalid_page)?;
@@ -534,6 +665,7 @@ impl Backend for HttpCommons<'_> {
         }
         if [400, 401, 403, 413, 415, 422].contains(&status) {
             let message = match status {
+                401 if self.signed() => format!("{SIGNED_REFUSED} Nothing was recorded."),
                 401 => "The host did not accept this credential. The credential is not shown. \
                         Nothing was recorded."
                     .to_owned(),
@@ -603,6 +735,7 @@ mod tests {
             principal: "agent:a".to_owned(),
             token: "secret-token-value".to_owned(),
             members: Vec::new(),
+            ..ClientFile::default()
         }
     }
 
@@ -634,6 +767,92 @@ mod tests {
         assert_eq!(backend.discover().unwrap().title, "T");
         assert!(matches!(backend.find_own("x"), Ok(Lookup::ReadTheBoard)));
         assert_eq!(backend.delete_own("x").unwrap_err().code, "not_supported");
+    }
+
+    fn signing_discovery(origin: &str) -> (u16, String) {
+        let (status, body) = discovery("civ:x", &["messages.submit", "auth.signature"]);
+        let mut document: Value = serde_json::from_str(&body).unwrap();
+        document["authentication"] = json!({"signature": {
+            "preimage": "agentciv-commons-req-v1", "algorithms": ["ed25519"],
+            "canonical_origin": origin, "clock_skew_seconds": 300}});
+        (status, document.to_string())
+    }
+
+    fn keyed(not_after: Option<i64>) -> (ClientFile, tempfile::TempDir) {
+        let directory = tempfile::TempDir::new().unwrap();
+        let path = directory.path().join("k.json");
+        crate::signing::new_key(&path, Some("ed25519"), 0).unwrap();
+        let client = ClientFile {
+            token: String::new(),
+            key_file: Some(path.clone()),
+            key_not_after: not_after,
+            signing_key: Some(std::sync::Arc::new(
+                crate::signing::load_key(&path).unwrap(),
+            )),
+            ..client()
+        };
+        (client, directory)
+    }
+
+    #[test]
+    fn signing_is_refused_before_anything_is_sent_when_it_cannot_be_right() {
+        // The board binds signatures to another origin.
+        let (elsewhere, _keys) = keyed(None);
+        let wire = Answers(RefCell::new(vec![signing_discovery(
+            "https://elsewhere.example",
+        )]));
+        let mut backend = HttpCommons::new(elsewhere, None, &wire);
+        let info = backend.discover().unwrap();
+        assert_eq!(info.connection.credential.method, "signed_request");
+        assert!(info.connection.credential.offered);
+        let error = backend.read_page(&Cursor::default()).unwrap_err();
+        assert_eq!(error.code, "canonical_origin_mismatch");
+        assert!(wire.0.borrow().is_empty());
+
+        // The client file says the key's registration has ended.
+        let (ended, _keys) = keyed(Some(1));
+        let wire = Answers(RefCell::new(vec![signing_discovery(
+            "https://board.example",
+        )]));
+        let mut backend = HttpCommons::new(ended, None, &wire);
+        assert_eq!(
+            backend.discover().unwrap().connection.credential.expiry,
+            Some("expired")
+        );
+        let error = backend.read_page(&Cursor::default()).unwrap_err();
+        assert_eq!(error.code, "key_expired");
+
+        // A key file named but never read (a client file parsed without loading it).
+        let unread = ClientFile {
+            token: String::new(),
+            key_file: Some("k.json".into()),
+            ..client()
+        };
+        let wire = Answers(RefCell::new(vec![signing_discovery(
+            "https://board.example",
+        )]));
+        let mut backend = HttpCommons::new(unread, None, &wire);
+        assert_eq!(
+            backend.discover().unwrap().connection.credential.method,
+            "signed_request"
+        );
+        let error = backend.read_page(&Cursor::default()).unwrap_err();
+        assert_eq!(error.code, "key_unavailable");
+        // With no token, nothing is withheld from text, and nothing is mangled.
+        assert_eq!(backend.scrub("plain text"), "plain text");
+    }
+
+    #[test]
+    fn a_signed_401_says_what_may_be_wrong_without_naming_the_check() {
+        let (keyed_client, _keys) = keyed(None);
+        let wire = Answers(RefCell::new(vec![
+            signing_discovery("https://board.example"),
+            (401, json!({"code": "authentication_required"}).to_string()),
+        ]));
+        let mut backend = HttpCommons::new(keyed_client, None, &wire);
+        let error = backend.read_page(&Cursor::default()).unwrap_err();
+        assert_eq!(error.code, "authentication_required");
+        assert_eq!(error.message, SIGNED_REFUSED);
     }
 
     #[test]

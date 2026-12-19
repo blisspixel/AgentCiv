@@ -6,8 +6,8 @@
 
 use super::keymap::Action;
 use super::model::{
-    App, BoardKind, BoardView, Conversation, Overlay, Posting, View, ViewPost, key_lines,
-    palette_entries, retention_words,
+    App, BoardKind, BoardView, ConnectionFacts, Conversation, Overlay, Posting, View, ViewPost,
+    key_lines, palette_entries, retention_words,
 };
 use super::theme::{Border, ColorMode, Theme, color};
 use crate::text::{columns, plain, shorten, wrap};
@@ -213,7 +213,17 @@ fn hint(app: &App) -> String {
 
 fn status(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, area: Rect) {
     let (facts, warn) = match (&board.connection, &board.error) {
-        (Some(facts), None) => facts.short(),
+        (Some(facts), None) => {
+            let (tls, warn) = facts.short();
+            match &facts.credential {
+                // A key is named in the frame, so which identity signs is always visible.
+                Some(credential) if credential.starts_with("key ") => (
+                    format!("{tls} | {credential}"),
+                    warn || facts.credential_warning,
+                ),
+                _ => (tls, warn),
+            }
+        }
         (_, Some((code, _))) => (format!("! not reached: {}", safe(code)), true),
         (None, None) => ("not read yet".to_owned(), false),
     };
@@ -504,6 +514,28 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             if warn { styles.warning } else { styles.base },
         ),
     ]));
+    if let Some(credential) = board
+        .connection
+        .as_ref()
+        .filter(|_| board.error.is_none())
+        .and_then(ConnectionFacts::credential_long)
+    {
+        let warn = board
+            .connection
+            .as_ref()
+            .is_some_and(|facts| facts.credential_warning);
+        lines.push(Line::from(vec![
+            Span::raw("Credential: "),
+            Span::styled(
+                if warn {
+                    format!("! {credential}")
+                } else {
+                    credential
+                },
+                if warn { styles.warning } else { styles.base },
+            ),
+        ]));
+    }
     lines.push(Line::from(match board.kind {
         BoardKind::Public => "Readers:    anyone; it is public".to_owned(),
         BoardKind::Private => format!(

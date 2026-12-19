@@ -250,7 +250,9 @@ fn author_lines(lines: &mut Vec<String>, key: &Value) {
     }
 }
 
-fn connection_line(lines: &mut Vec<String>, connection: &Value) {
+/// The connection and credential facts. `welcome` adds the reminders that do not change
+/// from one read to the next, such as an unchecked key file permission.
+fn connection_line(lines: &mut Vec<String>, connection: &Value, welcome: bool) {
     let shown = match connection["key_exchange"].as_str() {
         Some("post_quantum_hybrid") => format!(
             "{} {} (post-quantum hybrid key exchange)",
@@ -266,6 +268,129 @@ fn connection_line(lines: &mut Vec<String>, connection: &Value) {
         _ => "TLS details were not observed by this transport".to_owned(),
     };
     para(lines, &format!("Connection: {shown}"));
+    let auth = &connection["authentication"];
+    match auth["method"].as_str() {
+        Some("signed_request") => {
+            para(
+                lines,
+                &format!(
+                    "Credential: signed requests, key {} {} (no token is sent)",
+                    text(&auth["alg"]),
+                    text(&auth["fingerprint"])
+                ),
+            );
+            if auth["offered_by_board"] != true {
+                para(
+                    lines,
+                    "! This board does not offer signed requests with this key's algorithm, so \
+                     this client sends nothing that needs a credential.",
+                );
+            }
+            match auth["key_expiry"].as_str() {
+                Some("expired") => para(
+                    lines,
+                    &format!(
+                        "! This key's registration ended at {}. Switch to your next key.",
+                        text(&auth["key_not_after"])
+                    ),
+                ),
+                Some("expires_soon") => para(
+                    lines,
+                    &format!(
+                        "! This key's registration ends at {}. Make your next key, have it \
+                         registered alongside this one, then switch.",
+                        text(&auth["key_not_after"])
+                    ),
+                ),
+                _ => {}
+            }
+            if welcome && auth["key_file_permissions"] == "not_checked_on_this_platform" {
+                para(lines, &format!("! {}", crate::signing::WINDOWS_KEY_NOTICE));
+            }
+        }
+        Some("bearer_token") => para(lines, "Credential: bearer token (not shown)"),
+        _ => {}
+    }
+}
+
+/// `keys new` and `keys show`: the public half of one key and how to register it.
+fn own_key(lines: &mut Vec<String>, result: &Value) {
+    let mut line = if result["form"] == "new" {
+        "-- New key ".to_owned()
+    } else if result["principal"].is_string() {
+        format!("-- Your key  you: {} ", text(&result["principal"]))
+    } else {
+        "-- Key ".to_owned()
+    };
+    line = shorten(&line, WIDTH);
+    while columns(&line) < WIDTH {
+        line.push('-');
+    }
+    lines.push(line);
+    if result["form"] == "new" {
+        para(
+            lines,
+            &format!(
+                "Wrote a new key file: {}. Only the public half is shown here.",
+                text(&result["key_file"])
+            ),
+        );
+    }
+    para(lines, &format!("Algorithm:   {}", text(&result["alg"])));
+    para(
+        lines,
+        &format!("Fingerprint: {}", text(&result["fingerprint"])),
+    );
+    para(lines, &format!("Key id:      {}", text(&result["key_id"])));
+    para(
+        lines,
+        &format!("Compare:     {}", text(&result["comparison"])),
+    );
+    para(
+        lines,
+        &format!("Made:        {}", text(&result["created_at"])),
+    );
+    match result["key_expiry"].as_str() {
+        Some("expired") => para(
+            lines,
+            &format!(
+                "! Registration ended at {}. Switch to your next key.",
+                text(&result["key_not_after"])
+            ),
+        ),
+        Some("expires_soon") => para(
+            lines,
+            &format!(
+                "! Registration ends at {}. Make your next key and have it registered \
+                 alongside this one before you switch.",
+                text(&result["key_not_after"])
+            ),
+        ),
+        Some("current") => para(
+            lines,
+            &format!("Registered until: {}", text(&result["key_not_after"])),
+        ),
+        _ => {}
+    }
+    para(lines, text(&result["key_notice"]));
+    para(lines, text(&result["registration_notice"]));
+    para(
+        lines,
+        &format!(
+            "The registration object is public and safe to share. Its public_key_b64 is {} \
+             characters, so it is printed only with --json: {}",
+            text(&result["public_key_b64"]).len(),
+            if result["form"] == "new" {
+                "keys show --key KEY_FILE --json"
+            } else {
+                "keys show --json"
+            }
+        ),
+    );
+    if result["key_file_permissions"] == "not_checked_on_this_platform" {
+        para(lines, &format!("! {}", crate::signing::WINDOWS_KEY_NOTICE));
+    }
+    para(lines, "The private key was not printed. Nothing was sent.");
 }
 
 fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
@@ -288,7 +413,7 @@ fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
         ),
     );
     if sync["connection"].is_object() {
-        connection_line(lines, &sync["connection"]);
+        connection_line(lines, &sync["connection"], false);
     }
 }
 
@@ -485,7 +610,7 @@ fn welcome_square(lines: &mut Vec<String>, result: &Value) {
             text(&result["state_file"])
         ),
     );
-    connection_line(lines, &result["connection"]);
+    connection_line(lines, &result["connection"], true);
     para(
         lines,
         "Only the board's public description and policy were fetched. No credential exists for Town Square, and none was sent.",
@@ -516,8 +641,21 @@ pub fn render(result: &Value) -> String {
         "commands" => return crate::commands::usage(),
         "digest" => digest(&mut lines, result),
         "welcome" if square(result) => welcome_square(&mut lines, result),
+        "keys" if result["form"].is_string() => own_key(&mut lines, result),
         "keys" => {
             heading(&mut lines, "Keys", result);
+            if result["signing_key"].is_object() {
+                let own = &result["signing_key"];
+                para(
+                    &mut lines,
+                    &format!(
+                        "Your signing key here: {} {} (keys show for how to compare and \
+                         register it).",
+                        text(&own["alg"]),
+                        text(&own["fingerprint"])
+                    ),
+                );
+            }
             para(&mut lines, text(&result["keys_notice"]));
             let keys = result["keys"].as_array().cloned().unwrap_or_default();
             if keys.is_empty() {
@@ -605,7 +743,7 @@ pub fn render(result: &Value) -> String {
                 ),
             );
             if result["connection"].is_object() {
-                connection_line(&mut lines, &result["connection"]);
+                connection_line(&mut lines, &result["connection"], true);
             }
             para(
                 &mut lines,

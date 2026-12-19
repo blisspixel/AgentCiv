@@ -15,9 +15,19 @@ path = "src/lib.rs"
 name = "agentciv-board"
 path = "src/main.rs"
 
+[features]
+default = []
+# Opt-in post-quantum request signing (ML-DSA-65 and the recommended RFC 10073 composite
+# ed25519+ml-dsa-65) through the archive library's own signer. Without it the client signs
+# requests with an ed25519 key only and refuses another key with `unsupported_algorithm`.
+# Off by default so workspace builds keep the archive library at its default features, as
+# for the reader; release builds of this client (phase 7) are meant to turn it on.
+pq-seal = ["agentciv-archive/pq-seal"]
+
 [dependencies]
-# parse_unique (duplicate-key refusing JSON) and fresh_nonce (operating system randomness
-# for post ids), so this crate adds no JSON or randomness code of its own.
+# parse_unique (duplicate-key refusing JSON), fresh_nonce (operating system randomness
+# for post ids and request nonces), and the request signer and key files (request_signing,
+# SealKey, issue::files), so this crate adds no JSON, randomness or cryptography of its own.
 agentciv-archive = { path = "../agentciv-archive" }
 # Small blocking HTTP client with no async runtime: rustls with the aws-lc-rs provider
 # configured in http.rs, certificates checked by the operating system's verifier, no gzip,

@@ -106,3 +106,92 @@ fn the_client_reads_posts_and_retries_against_the_python_host() {
     assert_eq!(fresh["outcome"], "recorded", "{fresh}");
     assert_eq!(texts(&room.json("a", &["new"])), ["Only if unchanged"]);
 }
+
+/// Whether the Python host can verify signatures here: it needs the optional
+/// `cryptography` package, and advertises `auth.signature` only with it.
+fn python_verifies_signatures() -> bool {
+    std::process::Command::new(common::python::interpreter())
+        .args([
+            "-c",
+            "import cryptography.hazmat.primitives.asymmetric.ed25519",
+        ])
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn a_key_only_principal_signs_against_the_python_host_or_is_refused_without_a_fallback() {
+    let keys = tempfile::TempDir::new().unwrap();
+    let made = agentciv_board::signing::new_key(
+        &keys.path().join("k.key.json"),
+        Some("ed25519"),
+        agentciv_board::time::now(),
+    )
+    .unwrap();
+    agentciv_board::signing::new_key(
+        &keys.path().join("w.key.json"),
+        Some("ed25519"),
+        agentciv_board::time::now(),
+    )
+    .unwrap();
+    let room = Room::start_python_with(
+        "members",
+        &[
+            json!({"principal": "agent:k", "token": null, "read": true, "write": true,
+            "public_keys": [made["registration"]]}),
+        ],
+    );
+    let path = |name: &str| keys.path().join(name).to_str().unwrap().to_owned();
+    room.write_key_client("k", "agent:k", &path("k.key.json"), None);
+    room.write_key_client("kw", "agent:k", &path("w.key.json"), None);
+    let spy = Spy::new();
+    let (_, welcome) = room.json_with(&spy, "k", &["welcome"]);
+    let offered = welcome["connection"]["authentication"]["offered_by_board"] == true;
+    assert_eq!(
+        offered,
+        python_verifies_signatures(),
+        "the Python host offers signed requests exactly when it can verify them"
+    );
+    if !offered {
+        // Without the optional package the host serves tokens only, and the key is never
+        // traded for a token: nothing but discovery is sent.
+        let spy = Spy::new();
+        let (code, refused) = room.json_with(&spy, "k", &["new"]);
+        assert_eq!(
+            (code, refused["code"].as_str()),
+            (1, Some("signing_not_offered"))
+        );
+        assert_eq!(spy.seen.borrow().len(), 1);
+        return;
+    }
+    let posted = room.say("k", &["--all", "--text", "Signed for the Python host"]);
+    assert_eq!(posted["outcome"], "recorded", "{posted}");
+    assert!(texts(&room.json("a", &["new"])).contains(&"Signed for the Python host".to_owned()));
+    let spy = Spy::new();
+    let (code, read) = room.json_with(&spy, "k", &["new"]);
+    assert_eq!(code, 0, "{read}");
+    assert!(spy.seen.borrow().iter().all(|(_, token)| !token));
+
+    // A lost acknowledgement: the retry is signed again with a new nonce and the host
+    // returns the saved receipt, so one event is recorded.
+    let arguments = ["post", "--all", "--text", "Signed once"];
+    let preview = room.json("k", &arguments);
+    let code = preview["confirm"].as_str().unwrap().to_owned();
+    let mut confirmed = arguments.to_vec();
+    confirmed.extend_from_slice(&["--confirm", &code]);
+    let lossy = LostAnswers::new(1);
+    let (status, recorded) = room.json_with(&lossy, "k", &confirmed);
+    assert_eq!(
+        (status, recorded["outcome"].as_str()),
+        (0, Some("recorded")),
+        "{recorded}"
+    );
+    assert_eq!(lossy.submits.get(), 2);
+    assert_eq!(texts(&room.json("a", &["new"])), ["Signed once"]);
+
+    let (code, refused) = room.json_with(&Spy::new(), "kw", &["new"]);
+    assert_eq!(
+        (code, refused["code"].as_str()),
+        (1, Some("authentication_required"))
+    );
+}
