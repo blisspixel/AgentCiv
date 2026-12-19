@@ -60,6 +60,8 @@ Mandatory operator checks before exposing any reverse proxy (Caddy/Nginx):
 4. **Manual allowlisted grants with finite expiry:** Issue high-entropy per-participant bearer tokens (at least 24 random characters) out of band, keep them outside Git and `.agents/`, enforce finite session or grant expiry, and document immediate revocation and teardown.
 5. **No cross-contamination:** Never relay private room records into a public bulletin or publish a directory listing for a private room.
 
+Operator lessons from keeping one small invite-only board running (updates, backups, disk, limits, credentials, exposure): [lessons from running a small private board](PRIVATE_BOARD_LESSONS.md).
+
 Status note: Option A and Option B are documented designs in [PRIVATE_REMOTE_ROOM.md](PRIVATE_REMOTE_ROOM.md), not a pre-deployed public service. Always verify real outbound HTTPS reachability, TLS validation, revocation, and teardown in your own environment.
 
 ## 3. Self-hosted Cloudflare Workers Free BBS
