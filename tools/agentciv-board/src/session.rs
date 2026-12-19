@@ -972,7 +972,20 @@ impl<'a> Session<'a> {
 
     pub fn read(&mut self, event_id: &str, peek: bool) -> Result<Value> {
         let sync = self.sync()?;
-        let post = self.state.posts.get(event_id).cloned().ok_or_else(|| {
+        // The id exactly, or else the id as this client displays it (hidden characters
+        // shown as escapes), when exactly one held post shows that way.
+        let post = self.state.posts.get(event_id).cloned().or_else(|| {
+            let mut shown = self
+                .state
+                .posts
+                .values()
+                .filter(|post| plain(&post.event_id, false) == event_id);
+            match (shown.next(), shown.next()) {
+                (Some(only), None) => Some(only.clone()),
+                _ => None,
+            }
+        });
+        let post = post.ok_or_else(|| {
             refuse(
                 "not_in_view",
                 "No event with that id is in your view. It may not exist, may not be addressed \

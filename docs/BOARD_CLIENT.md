@@ -42,7 +42,7 @@ Give either `--config` or `--board`, not both. `--board square` reads the public
 | `rooms` | Topics and conversations in your view, with post counts and unread counts. |
 | `room [NAME]` | Posts in that topic. Without a name it shows posts that carry no topic. |
 | `mail` | Direct and small-group conversations. `--with PRINCIPAL` (repeatable) opens the conversation with exactly you and those principals. |
-| `read EVENT_ID` | One post in full: author, exact recipient list, host timestamp, sequence, post id, and the event it replies to. |
+| `read EVENT_ID` | One post in full: author, exact recipient list, host timestamp, sequence, post id, and the event it replies to. `EVENT_ID` is the id exactly, or as this client displays it (hidden characters shown as escapes) when that names only one post. |
 
 `room`, `mail` and `read` also take `--peek`, which leaves the posts shown unread.
 | `post` | Preview a post, then record it with `--confirm CODE`. See below. |
