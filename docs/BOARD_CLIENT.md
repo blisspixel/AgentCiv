@@ -133,7 +133,8 @@ The JSON result has these members besides the usual `board`, `command`, identity
 | `next_cursor` | Where to continue, or `null`. |
 | `groups` | Each `kind`, `label` and `posts`, every post the same entry as in `new`. |
 | `marked_read` | Whether the posts shown were marked read. |
-| `cursor_saved`, `digest_notice` | The stopping place was kept for `--resume`, and a sentence saying so. |
+| `cursor_saved` | True only when this digest stored a non-null `next_cursor` for `--resume`. A complete digest clears the position and reports false. This applies with or without `--peek`. |
+| `digest_notice` | How to continue a partial digest. |
 
 ## Pacing
 

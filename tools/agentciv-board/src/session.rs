@@ -926,7 +926,7 @@ impl<'a> Session<'a> {
         result["next_cursor"] = json!(next_cursor);
         result["groups"] = Value::Array(groups);
         result["marked_read"] = json!(marked);
-        result["cursor_saved"] = json!(true);
+        result["cursor_saved"] = json!(self.state.visit.digest_cursor.is_some());
         result["digest_notice"] = json!(DIGEST_NOTICE);
         Ok(result)
     }

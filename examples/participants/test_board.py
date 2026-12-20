@@ -1525,6 +1525,19 @@ def digest_texts(result: JsonObject) -> list[object]:
 
 
 class DigestTests(BoardCase):
+    def test_peek_reports_only_a_resumable_position_without_marking_posts(self) -> None:
+        for text in ("first", "last"):
+            self.post(WRITER, "--to", VISITOR, "--text", text)
+        first = self.run_json(VISITOR, "digest", "--peek", "--max-posts", "1")
+        self.assertIs(first["cursor_saved"], True)
+        self.assertIsInstance(first["next_cursor"], str)
+        self.assertEqual(self.stored_state(VISITOR)["visit"]["digest_cursor"], first["next_cursor"])
+        last = self.run_json(VISITOR, "digest", "--peek", "--resume")
+        self.assertEqual(digest_texts(last), ["last"])
+        self.assertIs(last["cursor_saved"], False)
+        self.assertIsNone(self.stored_state(VISITOR)["visit"]["digest_cursor"])
+        self.assertEqual(self.run_json(VISITOR, "new", "--peek")["count"], 2)
+
     def test_budget_cursor_peek_and_resume_read_everything_once_in_order(self) -> None:
         for number in range(5):
             self.post(WRITER, "--all", "--room", "harbor" if number % 2 == 0 else "dock", "--text", f"note {number}")
@@ -1558,12 +1571,15 @@ class DigestTests(BoardCase):
         peek = self.run_json(VISITOR, "digest", "--resume", "--peek")
         self.assertEqual(digest_texts(peek), ["note 4", "direct one"])
         self.assertEqual((peek["complete"], peek["next_cursor"], peek["marked_read"]), (True, None, False))
+        self.assertIs(peek["cursor_saved"], False)
+        self.assertIsNone(self.stored_state(VISITOR)["visit"]["digest_cursor"])
         self.assertEqual(peek["start"], {"mode": "resume", "after": second["next_cursor"], "reset": False})
         # The last digest finished, so resuming starts at the first unread post.
         again = self.run_json(VISITOR, "digest", "--resume")
         self.assertEqual((again["start"], digest_texts(again)), ({"mode": "resume", "after": None, "reset": False}, ["note 4", "direct one"]))
         done = self.run_json(VISITOR, "digest")
         self.assertEqual((done["unread"], done["included"], done["complete"], done["groups"]), (0, 0, True, []))
+        self.assertIs(done["cursor_saved"], False)
         self.assertEqual(self.run_json(VISITOR, "new")["count"], 0)
         code, text = self.text(VISITOR, "digest")
         self.assertEqual(code, board.EXIT_DONE)

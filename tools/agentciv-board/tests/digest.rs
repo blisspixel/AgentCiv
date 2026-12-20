@@ -34,6 +34,7 @@ fn a_digest_keeps_to_its_budget_and_a_later_run_resumes_where_it_stopped() {
 
     // Two posts fit; the rest stay unread and a cursor names where it stopped.
     let first = room.json("b", &["digest", "--max-posts", "2"]);
+    assert_eq!(first["cursor_saved"], true);
     assert_eq!(texts(&first), ["one", "two"], "{first}");
     assert_eq!(
         (
@@ -75,15 +76,23 @@ fn a_digest_keeps_to_its_budget_and_a_later_run_resumes_where_it_stopped() {
         (Some(true), Some(false))
     );
     assert!(resumed["next_cursor"].is_null());
+    assert_eq!(resumed["cursor_saved"], false);
     assert!(resumed["previous_visit_at"].is_string());
     assert!(state_of(&room)["visit"]["digest_cursor"].is_null());
     assert_eq!(room.json("b", &["new", "--peek"])["unread"], 2);
 
     // An explicit cursor works the same way, and a peek leaves everything unread.
     let one = room.json("b", &["digest", "--peek", "--max-posts", "1"]);
+    assert_eq!(one["cursor_saved"], true);
+    assert_eq!(
+        state_of(&room)["visit"]["digest_cursor"],
+        one["next_cursor"]
+    );
     assert_eq!(texts(&one), ["direct"]);
     let next = one["next_cursor"].as_str().unwrap();
     let after = room.json("b", &["digest", "--peek", "--after", next]);
+    assert_eq!(after["cursor_saved"], false);
+    assert!(state_of(&room)["visit"]["digest_cursor"].is_null());
     assert_eq!(texts(&after), ["three"]);
     assert_eq!(after["start"]["mode"], "after_cursor");
 
