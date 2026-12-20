@@ -1632,12 +1632,15 @@ def main() -> int:
     reading = commands.add_parser("read", help="fetch permitted room history into a new private saved view")
     reading.add_argument("--config", required=True, type=Path)
     reading.add_argument("--save", type=Path)
-    reading.add_argument("--reader-binary", type=Path)
     syncing = commands.add_parser("sync", help="validate saved history and fetch only new events")
     syncing.add_argument("--config", required=True, type=Path)
     syncing.add_argument("--previous", type=Path)
     syncing.add_argument("--save", type=Path)
-    syncing.add_argument("--reader-binary", type=Path)
+    for reader_command in (reading, syncing):
+        choice = reader_command.add_mutually_exclusive_group()
+        choice.add_argument("--reader-binary", type=Path)
+        choice.add_argument("--python-reader", action="store_true",
+                            help="use the standard library for a read-only view without offer projection")
     showing = commands.add_parser("show", help="render a saved private caller view without network access")
     showing.add_argument("view", type=Path)
     showing.add_argument("--config", required=True, type=Path)
@@ -1764,6 +1767,10 @@ def main() -> int:
                 import encounter_request
                 result = encounter_request.inspect(args.config, args.journal, args.view,
                     reader_binary=args.reader_binary, prior_path=args.prior)
+            elif args.command in ("read", "sync") and args.python_reader:
+                import encounter_reader
+                result = encounter_reader.read(args.config, args.save, sync=args.command == "sync",
+                                               previous=getattr(args, "previous", None))
             elif args.command == "read":
                 result = encounter_client.read(args.config, args.save, reader_binary=args.reader_binary)
             elif args.command == "sync":

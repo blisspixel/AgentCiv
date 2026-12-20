@@ -197,7 +197,7 @@ class LocalRoomSafeNextStepTests(unittest.TestCase):
                     self.assertEqual(payload["next_step"], client.SAFE_NEXT_STEPS[code])
 
 
-WRAPPER_SOURCES = ("local_encounter.py", "encounter_client.py", "encounter_private.py",
+WRAPPER_SOURCES = ("local_encounter.py", "encounter_client.py", "encounter_private.py", "encounter_reader.py",
     "encounter_request.py", "encounter_return.py")
 ERROR_CONSTRUCTORS = ("EncounterError", "BudgetExceededError")
 # Non-literal codes reach EncounterError only through these expressions; each is covered below.

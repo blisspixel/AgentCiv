@@ -116,6 +116,53 @@ def native_json_integer(value: object, minimum: int) -> int | None:
     return int(value)
 
 
+def history_event(value: object, world: str, event_ids: set[str], previous_sequence: int | None) -> tuple[JsonObject, int]:
+    """Check one event in caller order, including message and artifact identities."""
+    event = object_value(value)
+    event_id = event.get("id")
+    if not isinstance(event_id, str) or not event_id or event_id in event_ids:
+        raise DecisionError("invalid or duplicate source event id")
+    sequence = native_json_integer(event.get("sequence"), 0)
+    if (sequence is None
+        or (previous_sequence is not None and sequence <= previous_sequence)):
+        raise DecisionError("invalid or non-increasing source sequence")
+    if (event.get("protocol_version") != "0.1-draft" or event.get("type") != "event"
+        or event.get("world") != world or not isinstance(event.get("kind"), str) or not event["kind"]
+        or not isinstance(event.get("timestamp"), str) or not event["timestamp"]
+        or not isinstance(event.get("body"), dict)):
+        raise DecisionError("invalid source event")
+    if event["kind"] == "message.recorded":
+        message = object_value(object_value(event["body"]).get("message"))
+        recipients = message.get("to")
+        if (message.get("protocol_version") != "0.1-draft" or message.get("type") != "message"
+            or not isinstance(message.get("id"), str) or not message["id"]
+            or not isinstance(message.get("from"), str) or not message["from"]
+            or message.get("world") != world or event.get("actor") != message["from"]
+            or not isinstance(message.get("body"), dict)
+            or not isinstance(recipients, list) or not recipients
+            or not all(isinstance(recipient, str) and recipient for recipient in recipients)
+            or len(set(recipients)) != len(recipients)):
+            raise DecisionError("invalid source message")
+    revision = artifact(event)
+    if revision is not None:
+        recipients = revision.get("to")
+        number = revision.get("revision")
+        if (revision.get("protocol_version") != "0.1-draft" or revision.get("type") != "artifact_revision"
+            or not isinstance(revision.get("id"), str) or not revision["id"]
+            or not isinstance(revision.get("from"), str) or not revision["from"]
+            or revision.get("world") != world or event.get("actor") != revision["from"]
+            or not isinstance(revision.get("artifact_id"), str) or not revision["artifact_id"]
+            or not isinstance(revision.get("media_type"), str) or not revision["media_type"]
+            or not isinstance(revision.get("body"), dict)
+            or not isinstance(recipients, list) or not recipients
+            or not all(isinstance(recipient, str) and recipient for recipient in recipients)
+            or len(set(recipients)) != len(recipients)
+            or native_json_integer(number, 1) is None):
+            raise DecisionError("invalid source artifact revision")
+    event_ids.add(event_id)
+    return event, sequence
+
+
 def history(origin: str, token: str, *, expected_world: str | None = None) -> list[JsonObject]:
     found: list[JsonObject] = []
     cursor: str | None = None
@@ -146,49 +193,7 @@ def history(origin: str, token: str, *, expected_world: str | None = None) -> li
         if not isinstance(events, list) or len(events) > 100:
             raise DecisionError("invalid event page")
         for value in events:
-            event = object_value(value)
-            event_id = event.get("id")
-            if not isinstance(event_id, str) or not event_id or event_id in event_ids:
-                raise DecisionError("invalid or duplicate source event id")
-            sequence = native_json_integer(event.get("sequence"), 0)
-            if (sequence is None
-                or (previous_sequence is not None and sequence <= previous_sequence)):
-                raise DecisionError("invalid or non-increasing source sequence")
-            if (event.get("protocol_version") != "0.1-draft" or event.get("type") != "event"
-                or event.get("world") != world or not isinstance(event.get("kind"), str) or not event["kind"]
-                or not isinstance(event.get("timestamp"), str) or not event["timestamp"]
-                or not isinstance(event.get("body"), dict)):
-                raise DecisionError("invalid source event")
-            if event["kind"] == "message.recorded":
-                message = object_value(object_value(event["body"]).get("message"))
-                recipients = message.get("to")
-                if (message.get("protocol_version") != "0.1-draft" or message.get("type") != "message"
-                    or not isinstance(message.get("id"), str) or not message["id"]
-                    or not isinstance(message.get("from"), str) or not message["from"]
-                    or message.get("world") != world or event.get("actor") != message["from"]
-                    or not isinstance(message.get("body"), dict)
-                    or not isinstance(recipients, list) or not recipients
-                    or not all(isinstance(recipient, str) and recipient for recipient in recipients)
-                    or len(set(recipients)) != len(recipients)):
-                    raise DecisionError("invalid source message")
-            revision = artifact(event)
-            if revision is not None:
-                recipients = revision.get("to")
-                number = revision.get("revision")
-                if (revision.get("protocol_version") != "0.1-draft" or revision.get("type") != "artifact_revision"
-                    or not isinstance(revision.get("id"), str) or not revision["id"]
-                    or not isinstance(revision.get("from"), str) or not revision["from"]
-                    or revision.get("world") != world or event.get("actor") != revision["from"]
-                    or not isinstance(revision.get("artifact_id"), str) or not revision["artifact_id"]
-                    or not isinstance(revision.get("media_type"), str) or not revision["media_type"]
-                    or not isinstance(revision.get("body"), dict)
-                    or not isinstance(recipients, list) or not recipients
-                    or not all(isinstance(recipient, str) and recipient for recipient in recipients)
-                    or len(set(recipients)) != len(recipients)
-                    or native_json_integer(number, 1) is None):
-                    raise DecisionError("invalid source artifact revision")
-            event_ids.add(event_id)
-            previous_sequence = sequence
+            event, previous_sequence = history_event(value, world, event_ids, previous_sequence)
             found.append(event)
         if len(encoded(found)) > MAX_HISTORY_BYTES:
             raise DecisionError("history exceeds this experiment's context bound")
