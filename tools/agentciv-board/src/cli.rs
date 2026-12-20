@@ -470,6 +470,19 @@ pub fn run_with(
             let _ = out.write_all(usage_text().as_bytes());
             return EXIT_DONE;
         }
+        Some("--version") if arguments.get(1).is_some_and(|s| s == "--json") => {
+            // Ask the linked signer. Cargo can unify its features across the workspace.
+            let build = json!({
+                "client": "agentciv-board",
+                "client_version": env!("CARGO_PKG_VERSION"),
+                "client_revision": crate::client_revision(),
+                "composite_request_signing": crate::signing::can_sign(
+                    agentciv_archive::SealAlgorithm::Ed25519MlDsa65
+                ),
+            });
+            let _ = writeln!(out, "{build}");
+            return EXIT_DONE;
+        }
         Some("--version") => {
             let label = crate::client_revision()
                 .map(|id| format!(" ({id})"))

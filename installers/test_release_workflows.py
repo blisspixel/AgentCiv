@@ -24,6 +24,51 @@ def embedded_python(marker: str) -> str:
 
 
 class PublishedReleaseGuards(unittest.TestCase):
+    def test_standalone_board_is_required_for_new_releases(self) -> None:
+        select = embedded_python('          python - "$RELEASE_VERSION" "$RELEASE_TARGET" <<\'PY\'')
+        check = embedded_python('          python - downloads "$board" <<\'PY\'')
+        for version, target in [
+            ("v0.1.6", "x86_64-unknown-linux-gnu"),
+            ("v0.1.7", "aarch64-unknown-linux-gnu"),
+            ("v0.1.10", "x86_64-pc-windows-msvc"),
+            ("v1.0.0", "aarch64-apple-darwin"),
+        ]:
+            with self.subTest(version=version, target=target), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder, "downloads")
+                root.mkdir()
+                subprocess.run([sys.executable, "-c", select, version, target], cwd=folder, check=True, timeout=10)
+                name = root.joinpath("board-name").read_text()
+                if version == "v0.1.6":
+                    self.assertEqual(name, "legacy")
+                    continue
+                suffix = ".exe" if "windows" in target else ""
+                self.assertEqual(name, f"agentciv-board-{version}-{target}{suffix}")
+                root.joinpath(name).write_bytes(b"fixture")
+                row = hashlib.sha256(b"fixture").hexdigest() + "  " + name + "\n"
+                for rows, valid in [
+                    (row, True), ("", False), (row * 2, False),
+                    (row.replace(target, "other"), False), (row.replace("  ", " "), False),
+                    ("0" * 64 + row[64:], False), (row.replace("board", "reader"), False),
+                ]:
+                    root.joinpath("SHA256SUMS").write_text(rows)
+                    check_result = subprocess.run(
+                        [sys.executable, "-c", check, str(root), name],
+                        capture_output=True, text=True, check=False, timeout=10,
+                    )
+                    self.assertEqual(check_result.returncode == 0, valid, check_result.stderr)
+
+    def test_board_smoke_follows_the_exact_build_attestation(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        stage = text.split("      - name: Verify the separate Board asset", 1)[1]
+        verify, exercise = stage.split("      - name: Exercise the verified Board offline", 1)
+        self.assertIn('gh attestation verify "downloads/$board"', verify)
+        for flag in ["--signer-workflow", '--source-digest "$release_source"', "--source-ref refs/heads/main", "--deny-self-hosted-runners"]:
+            self.assertIn(flag, verify)
+        smoke = exercise.split("      - name:", 1)[0]
+        self.assertNotIn("GH_TOKEN", smoke)
+        self.assertIn('"$board" commands --json', smoke)
+        self.assertIn("composite_request_signing == true", smoke)
+
     def test_versions_before_any_download(self) -> None:
         guard = embedded_python("          python - <<'PY'")
         cases = [

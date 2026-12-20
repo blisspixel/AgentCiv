@@ -130,6 +130,51 @@ jobs:
               checked.append({'installed': installed, 'asset': asset, 'sha256': digest})
           Path(output).write_text(json.dumps({'version': version, 'target': target, 'checked': checked}, indent=2) + '\n')
           PY
+      - name: Verify the separate Board asset before running it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - "$RELEASE_VERSION" "$RELEASE_TARGET" <<'PY'
+          import sys
+          from pathlib import Path
+          version, target = sys.argv[1:]
+          name = 'legacy'
+          if tuple(map(int, version[1:].split('.'))) >= (0, 1, 7):
+              suffix = '.exe' if 'windows' in target else ''
+              name = f'agentciv-board-{version}-{target}{suffix}'
+          Path('downloads/board-name').write_text(name)
+          PY
+          board=$(cat downloads/board-name)
+          if [ "$board" = legacy ]; then exit 0; fi
+          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --dir downloads --pattern "$board"
+          python - downloads "$board" <<'PY'
+          import hashlib, re, sys
+          from pathlib import Path
+          root, name = Path(sys.argv[1]), sys.argv[2]
+          actual = hashlib.sha256((root / name).read_bytes()).hexdigest()
+          rows = (root / 'SHA256SUMS').read_text().splitlines()
+          hashes = [m[1] for row in rows if (m := re.fullmatch(r'([0-9a-f]{64})  ' + re.escape(name), row))]
+          if hashes != [actual]:
+              raise SystemExit('missing, duplicate or incorrect Board checksum')
+          PY
+          release_source=$(tr -d '\r\n' < downloads/SOURCE_COMMIT)
+          gh attestation verify "downloads/$board" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest "$release_source" --source-ref refs/heads/main --deny-self-hosted-runners --format json > evidence/board-provenance.json
+      - name: Exercise the verified Board offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=$(cat downloads/board-name)
+          if [ "$name" = legacy ]; then exit 0; fi
+          board="downloads/$name"
+          chmod +x "$board"
+          test "$("$board" --version)" = "agentciv-board ${RELEASE_VERSION#v}"
+          "$board" --help > evidence/board-help.txt
+          "$board" --version --json > evidence/board-build.json
+          jq -e '.composite_request_signing == true' evidence/board-build.json
+          "$board" commands --json > evidence/board-commands.json
+          jq -e '.command == "commands" and any(.commands[]; .name == "digest")' evidence/board-commands.json
       - name: Install exact public assets and preserve an unowned file on removal
         if: runner.os != 'Windows'
         shell: bash

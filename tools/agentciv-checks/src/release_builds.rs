@@ -1,6 +1,6 @@
 //! Release build checks for the native release and audit workflows.
 //!
-//! The native `agentciv-archive` and `agentciv-reader` binaries ship with the
+//! The archive, reader and board binaries ship with the
 //! `pq-seal` feature. Each must be built and tested in its own cargo invocation
 //! so cargo feature unification does not enable `pq-seal` on the copy of the
 //! archive library linked into the host or the conformance runner, and each
@@ -18,10 +18,11 @@ const AUDIT_WORKFLOW: &str = ".github/workflows/native-audit.yml";
 const FEATURE: &str = "pq-seal";
 /// Each package that ships with `pq-seal`, and the text its built binary must be
 /// checked to print. The archive pretty-prints `inspect-seal`; the reader prints
-/// its peer view compactly.
-const SHIPPED: [(&str, &str); 2] = [
+/// its peer view compactly. Board reports the linked request signer.
+const SHIPPED: [(&str, &str); 3] = [
     ("agentciv-archive", "\"pq_seal_feature_enabled\": true"),
     ("agentciv-reader", "\"pq_seal_feature_enabled\":true"),
+    ("agentciv-board", "\"composite_request_signing\":true"),
 ];
 const STALE_NOTES: &str = "Enable immutable releases";
 const RECORD_PATH: &str = "docs/NATIVE_RELEASE_V";
@@ -243,7 +244,7 @@ fn check_shipped_builds(name: &str, text: &str) -> Vec<String> {
         }
         if !shipped_here && command.requests_features() {
             issues.push(format!(
-                "{name}:{}: only the separate agentciv-archive and agentciv-reader invocations may request cargo features",
+                "{name}:{}: only the separate agentciv-archive, agentciv-reader and agentciv-board invocations may request cargo features",
                 command.line
             ));
         }
@@ -311,6 +312,9 @@ mod tests {
           cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-host
           grep -q '\"pq_seal_feature_enabled\": true' seal.json
           grep -q '\"pq_seal_feature_enabled\":true' peers.json
+          cargo test --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          grep -q '\"composite_request_signing\":true' board-build.json
 ";
     const GOOD_NOTES: &str = "printf 'Release record: docs/NATIVE_RELEASE_V%s.md' \"$record\"\n";
 
@@ -339,6 +343,31 @@ mod tests {
     fn separate_feature_build_and_record_notes_pass() {
         let release = format!("{GOOD_BUILD}{GOOD_NOTES}");
         assert_eq!(issues_for(&release, GOOD_BUILD), Vec::<String>::new());
+    }
+
+    #[test]
+    fn missing_board_checks_fail_both_workflows() {
+        for (line, reason) in [
+            ("cargo test", "missing a cargo test"),
+            ("cargo build", "missing a native-release cargo build"),
+            ("grep", "must assert"),
+        ] {
+            let broken = GOOD_BUILD
+                .lines()
+                .filter(|x| !(x.trim_start().starts_with(line) && x.contains("board")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let issues = issues_for(&format!("{broken}\n{GOOD_NOTES}"), &broken);
+            assert_eq!(issues.len(), 2, "{issues:?}");
+            for workflow in ["release.yml", "native-audit.yml"] {
+                assert!(
+                    issues.iter().any(|i| i.contains(workflow)
+                        && i.contains("agentciv-board")
+                        && i.contains(reason)),
+                    "{issues:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -375,13 +404,16 @@ mod tests {
 
     #[test]
     fn reader_left_at_default_features_is_reported() {
-        // The v0.1.5 shape: the archive alone with pq-seal, the reader without it.
+        // Isolate a reader regression with both other feature builds intact.
         let v015 = "\
           cargo test --locked --target \"$TARGET\" -p agentciv-archive --features pq-seal
           cargo test --locked --target \"$TARGET\" -p agentciv-reader
           cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-archive --features pq-seal
           cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-reader -p agentciv-host
           grep -q '\"pq_seal_feature_enabled\": true' seal.json
+          cargo test --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          grep -q '\"composite_request_signing\":true' board-build.json
 ";
         let issues = issues_for(&format!("{GOOD_BUILD}{GOOD_NOTES}"), v015);
         assert!(
@@ -423,6 +455,9 @@ mod tests {
           cargo build --profile native-release --locked -p agentciv-conformance --all-features
           \"pq_seal_feature_enabled\": true
           \"pq_seal_feature_enabled\":true
+          cargo test --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          cargo build --profile native-release --locked --target \"$TARGET\" -p agentciv-board --features pq-seal
+          grep -q '\"composite_request_signing\":true' board-build.json
 ";
         let issues = issues_for(&format!("{GOOD_BUILD}{GOOD_NOTES}"), unified);
         assert!(

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Exact stable version, matching all four Cargo packages (vX.Y.Z)'
+        description: 'Exact stable version, matching all five native Cargo packages (vX.Y.Z)'
         required: true
         type: string
       create_draft:
@@ -108,7 +108,7 @@ jobs:
                       raise SystemExit('toolchain notice differs from the inventory: ' + notice['filename'])
           PY
           cargo metadata --locked --no-deps --format-version 1 > packages.json
-          for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
+          for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance agentciv-board; do
             actual=$(jq -r --arg name "$tool" '.packages[] | select(.name == $name) | .version' packages.json)
             test "$actual" = "${RELEASE_VERSION#v}"
           done
@@ -147,6 +147,9 @@ jobs:
       - name: Install the recorded Rust toolchain
         shell: bash
         run: bash .github/scripts/install-rust-toolchain.sh
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
       - name: Build and test native utilities
         shell: bash
         env:
@@ -155,18 +158,20 @@ jobs:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           set -euo pipefail
-          # The archive and the reader ship with pq-seal. Build and test each in
+          # Archive, Reader and Board ship with pq-seal. Build and test each in
           # its own cargo invocation so feature unification leaves the host's and
           # the conformance runner's copies of the archive library at their
           # default features.
           cargo test --locked --target "$TARGET" -p agentciv-archive --features pq-seal
           cargo test --locked --target "$TARGET" -p agentciv-reader --features pq-seal
+          cargo test --locked --target "$TARGET" -p agentciv-board --features pq-seal
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-archive --features pq-seal
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-reader --features pq-seal
+          cargo build --profile native-release --locked --target "$TARGET" -p agentciv-board --features pq-seal
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-host
           cargo build --profile native-release --locked --target "$TARGET" -p agentciv-conformance
           mkdir dist
-          for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
+          for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance agentciv-board; do
             binary="target/$TARGET/native-release/$tool$SUFFIX"
             test "$("$binary" --version)" = "$tool ${RELEASE_VERSION#v}"
             "$binary" --help
@@ -180,6 +185,10 @@ jobs:
           printf '%s\n' '{"seeds":[{"origin":"http://127.0.0.1:20000","world":"civ:room-0"}],"evaluate_at":"2026-12-02T00:00:00Z"}' > peer-config.json
           "target/$TARGET/native-release/agentciv-reader$SUFFIX" peers peer-config.json conformance/fixtures/valid/peer-view.json > peers.json
           grep -q '"pq_seal_feature_enabled":true' peers.json
+          "target/$TARGET/native-release/agentciv-board$SUFFIX" --version --json > board-build.json
+          grep -q '"composite_request_signing":true' board-build.json
+          "target/$TARGET/native-release/agentciv-board$SUFFIX" commands --json > board-commands.json
+          jq -e '.command == "commands" and any(.commands[]; .name == "digest")' board-commands.json
           cd dist
           # Hash executable bytes in binary mode on Windows too, while keeping
           # the strict two-space checksum manifest consumed by both installers.
@@ -203,7 +212,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $nativeHost) { throw 'native toolchain host unavailable' }
           $inspector = Join-Path $sysroot "lib/rustlib/$nativeHost/bin/llvm-readobj.exe"
           if (-not (Test-Path -LiteralPath $inspector)) { throw 'pinned LLVM import inspector unavailable' }
-          foreach ($tool in 'agentciv-archive','agentciv-reader','agentciv-host','agentciv-conformance') {
+          foreach ($tool in 'agentciv-archive','agentciv-reader','agentciv-host','agentciv-conformance','agentciv-board') {
             $imports = & $inspector --coff-imports "target/$env:TARGET/native-release/$tool.exe"
             if ($LASTEXITCODE -ne 0 -or ($imports -join "`n") -match '(?i)\b(?:vcruntime|msvcp)[a-z0-9_]*\.dll\b') {
               throw 'release binary requires a separately installed MSVC runtime'
@@ -288,6 +297,7 @@ jobs:
           fi
           record="docs/NATIVE_RELEASE_V$(printf '%s' "${RELEASE_VERSION#v}" | tr . _).md"
           printf '%s\n' 'Native utilities; draft contracts. GNU Linux assets built on Ubuntu 24.04; macOS assets tested on macOS 26. Windows targets tested on the listed native release runners.' \
+            'Board is a separate download. See docs/BOARD_CLIENT.md for verification and installation.' \
             'Inspect installer scripts and provenance before use. No OS code-signing claim.' \
             'Release manifest seals (SHA256SUMS.<key id>.seal.json) are not made by this workflow. When present, the owner added them offline before publication; a release without them is not sealed.' \
             "Seal format, key set and verification: https://github.com/$GH_REPO/blob/main/docs/RELEASE_SIGNING.md" \
