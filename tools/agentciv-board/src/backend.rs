@@ -191,6 +191,12 @@ pub trait Backend {
     fn discover(&mut self) -> Result<BoardInfo>;
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
+    /// An optional one-page check after a receipt. Only the exact submitted
+    /// message on the validated old prefix can advance the reading position.
+    /// Any other result leaves the receipt and the old reading position intact.
+    fn recorded_page(&mut self, _basis: &Condition, _sent: &Prepared) -> Option<Page> {
+        None
+    }
     /// File a post under a conversation. `held` is every post this client holds, so a
     /// backend can follow a reply up to the post that started its thread.
     fn classify(&self, post: &Post, held: &std::collections::BTreeMap<String, Post>) -> Listing;

@@ -456,6 +456,8 @@ class PostingTests(BoardCase):
         # The last refusal replaced the pending draft, so the first code no longer sends anything.
         stale = self.run_json(VISITOR, *arguments, "--confirm", str(shown["confirm"]))
         self.assertEqual(stale["code"], "preview_invalid")
+        self.assertEqual(stale["confirm"], shown["confirm"])
+        self.assertIn("one pending preview", str(stale["message"]))
         self.assertEqual(self.transport.posts(), [])
         done = self.run_json(VISITOR, *arguments, "--confirm", str(stale["confirm"]))
         self.assertEqual(done["outcome"], "recorded")

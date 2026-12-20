@@ -605,6 +605,10 @@ impl<'a> Session<'a> {
         let mut result = identity(&self.client, self.board_name.as_deref());
         result["board"] = json!(BOARD_FORMAT);
         result["command"] = json!(command);
+        if command == "welcome" {
+            result["client_version"] = json!(env!("CARGO_PKG_VERSION"));
+            result["client_revision"] = json!(crate::client_revision());
+        }
         result["reader_notice"] = json!(READER_NOTICE);
         result["content_trust"] = json!(CONTENT_TRUST);
         if self.client.world == crate::town_square::SQUARE_WORLD && self.client.token.is_empty() {

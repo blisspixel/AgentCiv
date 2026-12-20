@@ -386,13 +386,13 @@ pub const COMMANDS: &[Command] = &[
         name: "leave",
         forms: &[Form {
             arguments: "",
-            summary: "exit; sends nothing",
+            summary: "exit without sending anything, even with no board selected",
         }],
         flags: &[],
         positional: (0, 0),
         writes: Writes::Nothing,
         network: false,
-        needs_board: true,
+        needs_board: false,
         town_square: true,
         exit_codes: LOCAL,
     },
@@ -568,5 +568,6 @@ mod tests {
         assert!(find("dance").is_none());
         assert!(find("post").unwrap().flag("--json").is_some());
         assert!(find("leave").unwrap().flag("--peek").is_none());
+        assert!(!find("leave").unwrap().needs_board);
     }
 }

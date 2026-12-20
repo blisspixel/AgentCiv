@@ -538,14 +538,12 @@ impl<'a> HttpCommons<'a> {
             && receipt["status"] == "recorded")
             .then(|| (event_id.to_owned(), sequence))
     }
-}
 
-impl Backend for HttpCommons<'_> {
-    fn discover(&mut self) -> Result<BoardInfo> {
-        self.discovered().map(|found| found.info)
-    }
-
-    fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome> {
+    fn checked_page(
+        &mut self,
+        at: &Cursor,
+        receipt: Option<(&Condition, &Prepared)>,
+    ) -> Result<PageOutcome> {
         let found = self.discovered()?;
         let invalid_page = || {
             refuse(
@@ -588,6 +586,27 @@ impl Backend for HttpCommons<'_> {
         }
         let page = decode(&raw).ok_or_else(invalid_page)?;
         let events = page["events"].as_array().ok_or_else(invalid_page)?;
+        if let Some((basis, sent)) = receipt {
+            let [event] = events.as_slice() else {
+                return Err(invalid_page());
+            };
+            let message = parse_unique(&sent.request_utf8).map_err(|_| invalid_page())?;
+            if page["type"] != "event_page"
+                || page["protocol_version"] != PROTOCOL_VERSION
+                || page["prefix_validation"] != "prefix-view/0.1-experimental"
+                || page["validated_prefix_sha256"] != basis.sha256
+                || page["prefix_sha256"] == basis.sha256
+                || page["next_cursor"] == basis.cursor
+                || page["has_more"] != false
+                || event["type"] != "event"
+                || event["protocol_version"] != PROTOCOL_VERSION
+                || event["kind"] != MESSAGE_KIND
+                || event["actor"] != self.client.principal
+                || event["body"]["message"] != message
+            {
+                return Err(invalid_page());
+            }
+        }
         if self.read_only_visit {
             if events.len() > crate::visit::MAX_EVENTS {
                 return Err(refuse(
@@ -627,6 +646,27 @@ impl Backend for HttpCommons<'_> {
             has_more: page["has_more"] == true,
             prefix_sha256: digest.filter(|_| at.validate).map(str::to_owned),
         }))
+    }
+}
+
+impl Backend for HttpCommons<'_> {
+    fn discover(&mut self) -> Result<BoardInfo> {
+        self.discovered().map(|found| found.info)
+    }
+
+    fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome> {
+        self.checked_page(at, None)
+    }
+
+    fn recorded_page(&mut self, basis: &Condition, sent: &Prepared) -> Option<Page> {
+        let cursor = Cursor {
+            after: Some(basis.cursor.clone()),
+            validate: true,
+        };
+        match self.checked_page(&cursor, Some((basis, sent))).ok()? {
+            PageOutcome::Page(page) => Some(page),
+            PageOutcome::Retired { .. } => None,
+        }
     }
 
     fn classify(&self, post: &Post, _held: &std::collections::BTreeMap<String, Post>) -> Listing {

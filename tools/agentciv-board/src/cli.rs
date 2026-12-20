@@ -230,6 +230,16 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         if args.command == "commands" {
             return Ok(commands::describe());
         }
+        if args.command == "leave"
+            && args.config.is_none()
+            && args.board.is_none()
+            && !args.keep_text
+        {
+            return Ok(json!({
+                "board": BOARD_FORMAT, "command": "leave", "sent": false,
+                "requests_sent": 0, "message": crate::LEAVE_NOTICE,
+            }));
+        }
         match (
             args.command.as_str(),
             args.positional.first().map(String::as_str),
@@ -456,7 +466,10 @@ pub fn run_with(
             return EXIT_DONE;
         }
         Some("--version") => {
-            let _ = writeln!(out, "agentciv-board {}", env!("CARGO_PKG_VERSION"));
+            let label = crate::client_revision()
+                .map(|id| format!(" ({id})"))
+                .unwrap_or_default();
+            let _ = writeln!(out, "agentciv-board {}{label}", env!("CARGO_PKG_VERSION"));
             return EXIT_DONE;
         }
         _ => {}

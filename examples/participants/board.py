@@ -1950,8 +1950,10 @@ def confirm(session: Session, draft: Draft, code: str) -> JsonObject:
     if pending is None or pending.get("code") != code or preview_code(session, draft, _condition(session, draft)) != code:
         result = preview(session, draft)
         result.update({"outcome": "refused", "code": "preview_invalid", "message": (
-            "That confirmation does not match this exact post, so nothing was sent. "
-            "Check the preview below. To record it, repeat the command with --confirm " + str(result["confirm"]) + "."
+            "Nothing was sent. Only one pending preview is kept per board and account in this state directory. "
+            "A newer preview replaces it. A changed draft or reading position can also invalidate it. "
+            "Review the new preview below, even if the code looks the same. "
+            "To record it, repeat the command with --confirm " + str(result["confirm"]) + "."
         )})
         return result
     return send_pending(session)
