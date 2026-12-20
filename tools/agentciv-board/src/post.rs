@@ -178,6 +178,45 @@ pub fn preview_code(session: &Session, draft: &Draft, condition: Option<&Conditi
         .collect()
 }
 
+/// Compare addressed principals only. A topic or roster never establishes a read grant.
+fn audience_warnings(session: &Session, draft: &Draft) -> Vec<&'static str> {
+    let mut warnings = Vec::new();
+    let client = &session.client;
+    if let Some(id) = &draft.re {
+        if let Some(parent) = session
+            .state
+            .posts
+            .get(id)
+            .filter(|post| post.is_message() && !post.author.is_empty() && !post.to.is_empty())
+        {
+            let before = parent.audience();
+            if draft.to.iter().any(|name| !before.contains(name)) {
+                warnings.push("This reply adds recipients. Check any quoted text before sending.");
+            }
+            if before.iter().any(|name| !draft.to.contains(name)) {
+                warnings.push("This reply leaves out someone addressed by the original post.");
+            }
+        } else {
+            warnings.push("The original audience is unavailable. Check the recipients.");
+        }
+    }
+    if client.roster_known()
+        && session
+            .state
+            .posts
+            .values()
+            .filter(|post| post.is_message())
+            .any(|post| {
+                std::iter::once(&post.author).chain(&post.to).any(|name| {
+                    !name.is_empty() && name != &client.principal && !client.members.contains(name)
+                })
+            })
+    {
+        warnings.push("Your local history includes names outside this roster. Check the roster before using --all.");
+    }
+    warnings
+}
+
 fn draft_view(
     session: &mut Session,
     draft: &Draft,
@@ -213,6 +252,11 @@ fn draft_view(
         "if_unchanged": draft.if_unchanged,
         "condition_note": condition.map(|_| "It is recorded only if nothing in your view changed since your last read."),
         "recipients_not_in_roster": unknown,
+        "audience_warnings": if info.kind == crate::profiles::KIND_HTTP_COMMONS {
+            audience_warnings(session, draft)
+        } else {
+            Vec::new()
+        },
     }))
 }
 
@@ -239,7 +283,16 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
         ));
     }
     let pending = match current.filter(|pending| pending.code == code) {
-        Some(pending) => pending,
+        Some(mut pending) => {
+            // The same bytes may now have a different parent or roster in the local view.
+            let view = draft_view(session, draft, condition.as_ref())?;
+            if view != pending.view {
+                pending.view = view;
+                session.state.pending = Some(pending.clone());
+                session.state.save()?;
+            }
+            pending
+        }
         None => {
             let Prepared { id, request_utf8 } = session.backend.prepare(draft)?;
             let pending = Pending {

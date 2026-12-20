@@ -538,9 +538,17 @@ impl Backend for HttpCommons<'_> {
             }
         };
         if status == 410 || (status == 400 && problem_code(status, &raw) == "invalid_cursor") {
-            return Ok(PageOutcome::Retired {
-                first_read: self.read_failure(status, &raw),
-            });
+            let mut first_read = self.read_failure(status, &raw);
+            if at.after.is_some() {
+                first_read.code = match (status, problem_code(status, &raw).as_str()) {
+                    (400, "invalid_cursor") => "invalid_cursor",
+                    (410, "prefix_changed") => "prefix_changed",
+                    (410, "prefix_unavailable") => "prefix_unavailable",
+                    (410, "cursor_expired") => "cursor_expired",
+                    _ => "read_failed",
+                };
+            }
+            return Ok(PageOutcome::Retired { first_read });
         }
         if status != 200 {
             return Err(self.read_failure(status, &raw));

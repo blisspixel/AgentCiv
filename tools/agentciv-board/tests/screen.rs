@@ -802,6 +802,24 @@ fn the_preview_shows_board_audience_identity_retention_and_bytes_then_needs_the_
 }
 
 #[test]
+fn a_reply_warning_appears_in_the_preview_before_confirmation() {
+    let mut app = app();
+    press(&mut app, &[Key::Enter, Key::Enter, Key::Char('c')]);
+    press(&mut app, &chars("Hello"));
+    press(&mut app, &[Key::Ctrl('s')]);
+    let warned =
+        json!({"draft": {"text":"Hello", "audience_warnings":["This reply adds recipients."]}});
+    step(
+        &mut app,
+        Event::Previewed {
+            board: "home".to_owned(),
+            result: Ok(warned),
+        },
+    );
+    assert!(render(&app, 80, 24).contains("! This reply adds recipients."));
+}
+
+#[test]
 fn themes_preview_apply_per_board_and_refuse_unreadable_ones() {
     let mut app = app();
     let mut unreadable = app.themes[2].clone();

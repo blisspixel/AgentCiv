@@ -803,6 +803,7 @@ class ReturnTests(BoardCase):
         code, text = self.text(VISITOR, "new", "--peek")
         self.assertEqual(code, 0)
         self.assertIn("read again from the start", text)
+        self.assertIn("Some history may be missing", flat(text))
         self.assertIn("written while hidden", text)
         self.assertNotIn("(code:", text)
         again = self.run_json(VISITOR, "new")
@@ -813,11 +814,16 @@ class ReturnTests(BoardCase):
         self.restart("sender_only")
         narrowed = self.run_json(VISITOR, "rooms")
         self.assertTrue(narrowed["resynced"])
+        self.assertEqual(narrowed["resync_reason"], "cursor_expired")
+        self.assertTrue(narrowed["history_gap_possible"])
+        self.assertEqual((narrowed["dropped_count"], narrowed["changed_count"]), (1, 0))
+        self.assertNotIn("written while hidden", json.dumps(narrowed))
         self.assertEqual(narrowed["rooms"], [{"name": "harbor", "topic": "harbor", "posts": 1, "unread": 0}])
         self.assertNotIn("written while hidden", json.dumps(self.stored_state(VISITOR)["posts"]))
         self.restart("addressed")
         back = self.run_json(VISITOR, "new")
         self.assertEqual((back["count"], back["arrived"], back["resynced"]), (0, 0, True))
+        self.assertEqual((back["history_gap_possible"], back["dropped_count"]), (True, 0))
 
     def test_saved_state_for_another_world_is_not_merged(self) -> None:
         self.run_json(VISITOR, "new")
@@ -838,6 +844,9 @@ class ReturnTests(BoardCase):
                 json.dumps({**state, "world": WORLD, "visit": []}), json.dumps({**state, "world": WORLD, "visit": {"other": 1}}),
                 json.dumps({**state, "world": WORLD, "visit": {"generation": -1}}),
                 json.dumps({**state, "world": WORLD, "visit": {"digest_cursor": 7}}),
+                json.dumps({**state, "world": WORLD, "resync_pending": True, "resync_reason": "unexpected"}),
+                json.dumps({**state, "world": WORLD, "resync_pending": True, "resync_changed": ["missing"]}),
+                json.dumps({**state, "world": WORLD, "resync_pending": False, "resync_reason": "prefix_changed"}),
                 json.dumps({**state, "world": WORLD, "pacing": []}),
                 json.dumps({**state, "world": WORLD, "pacing": {"other": {"not_before": 1, "status": 429, "retry_after_seconds": None}}}),
                 json.dumps({**state, "world": WORLD, "pacing": {"read": {"not_before": "soon", "status": 429, "retry_after_seconds": None}}}),
@@ -994,6 +1003,7 @@ class ScriptedCase(unittest.TestCase):
         self.host.generation = 1
         del self.events[0]
         self.events.insert(0, event(0, WRITER, "older, newly visible"))
+        self.events[1] = event(2, WRITER, "adjusted")
         saves = 0
         real = board.State.save
 
@@ -1008,21 +1018,78 @@ class ScriptedCase(unittest.TestCase):
             self.session().sync()
         saved = self.on_disk()
         self.assertEqual((saved["cursor"], saved["resync_pending"]), ("1-2", True))
+        self.assertEqual(saved["resync_changed"], ["event:2"])
+        self.assertNotIn("post 2", json.dumps(saved))
         self.assertIn("event:1", saved["posts"])
         self.host.calls.clear()
         result = board.cmd_new(self.session())
         self.assertEqual(self.host.calls[1], "/events")
         self.assertEqual((result["count"], result["arrived"], result["resynced"]), (1, 0, True))
         self.assertEqual(texts(result), ["older, newly visible"])
+        self.assertEqual(result["resync_reason"], "cursor_expired")
+        self.assertTrue(result["history_gap_possible"])
+        self.assertEqual((result["changed_count"], result["changed_event_ids"]), (1, ["event:2"]))
+        self.assertEqual((result["dropped_count"], result["dropped_event_ids"]), (1, ["event:1"]))
+        notice = flat(board.render(result))
+        self.assertIn("Some history may be missing", notice)
+        self.assertIn("Local copies dropped", notice)
+        self.assertNotIn("post 2", notice)
         saved = self.on_disk()
         self.assertFalse(saved["resync_pending"])
+        self.assertNotIn("resync_changed", saved)
+        self.assertNotIn("resync_reason", saved)
         self.assertNotIn("event:1", saved["posts"])
         self.assertIn("event:1", saved["seen"])
         # A cursor the host does not know at all is handled the same way.
         state = self.on_disk()
         state["cursor"] = "unknown"
         board.State.path_for(self.directory / "state", self.client).write_text(json.dumps(state), encoding="ascii")
-        self.assertEqual(board.cmd_new(self.session())["resynced"], True)
+        restarted = board.cmd_new(self.session())
+        self.assertEqual(restarted["resynced"], True)
+        self.assertEqual(restarted["resync_reason"], "invalid_cursor")
+        self.assertEqual((restarted["changed_count"], restarted["dropped_count"]), (0, 0))
+        self.assertTrue(restarted["history_gap_possible"])
+
+    def test_rebuild_lists_are_bounded_and_parent_without_content_is_distinct(self) -> None:
+        self.events[:] = [event(i, WRITER, "old wording") for i in range(1, 46)]
+        board.cmd_new(self.session(), peek=True)
+        self.host.generation += 1
+        self.events[:] = [event(i, WRITER, "updated") for i in range(1, 23)]
+        self.events[0]["body"] = {}
+        body = self.events[1]["body"]
+        assert isinstance(body, dict)
+        body["message"]["body"]["re"] = "event:1"
+        result = board.cmd_new(self.session(), peek=True)
+        self.assertEqual((result["changed_count"], result["dropped_count"]), (22, 23))
+        for field in ("changed_event_ids", "dropped_event_ids"):
+            ids = result[field]
+            assert isinstance(ids, list)
+            self.assertEqual(len(ids), 20)
+            self.assertEqual(ids, sorted(ids))
+        posts = items(items(result["groups"])[0]["posts"])
+        self.assertEqual(posts[0]["parent"], {"event_id": "event:1", "visible": True,
+                                             "author": WRITER, "note": "parent content unavailable"})
+        self.assertNotIn("old wording", json.dumps(result))
+
+    def test_reply_preview_compares_the_current_view_without_changing_the_request(self) -> None:
+        self.events[0] = event(1, WRITER, "direct", [WRITER, VISITOR])
+        self.events[1] = event(2, "agent:former", "prior", [VISITOR])
+        session = self.session()
+        draft = board.build_draft(session, text="reply", everyone=True, re="event:1")
+        first = board.preview(session, draft)
+        self.assertIn("original audience is unavailable", flat(board.render(first)))
+        session.sync()
+        second = board.preview(self.session(), draft)
+        self.assertEqual(first["message_id"], second["message_id"])
+        self.assertEqual(first["confirm"], second["confirm"])
+        self.assertFalse(second["sent"])
+        shown = flat(board.render(second))
+        self.assertIn("adds recipients", shown)
+        self.assertIn("names outside this roster", shown)
+        self.assertNotIn("agent:former", shown)
+        private = board.build_draft(session, text="private", to=[WRITER], re="event:3")
+        self.assertIn("leaves out someone", flat(board.render(board.preview(self.session(), private))))
+        self.assertFalse(any("/submit" in call for call in self.host.calls))
 
     def test_prefix_reading_falls_back_and_bounds_are_enforced(self) -> None:
         self.host.capabilities = ["events.read", "messages.submit", board.PREFIX_READ]
@@ -1033,7 +1100,9 @@ class ScriptedCase(unittest.TestCase):
         self.host.prefix_limit = 4
         self.host.generation = 1
         self.host.calls.clear()
-        self.assertEqual(board.cmd_new(self.session())["resynced"], True)
+        rebuilt = board.cmd_new(self.session())
+        self.assertEqual(rebuilt["resynced"], True)
+        self.assertEqual(rebuilt["resync_reason"], "prefix_unavailable")
         self.assertEqual(self.on_disk()["cursor_mode"], "base")
         self.assertEqual(self.host.calls[-1], "/events?after=1-4")
         draft = board.build_draft(self.session(), text="x", everyone=True, if_unchanged=True)

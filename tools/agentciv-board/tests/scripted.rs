@@ -62,6 +62,53 @@ fn discovery_refusals_come_before_any_credential() {
 }
 
 #[test]
+fn a_repeat_preview_checks_the_current_audience_and_keeps_the_same_request() {
+    let s = Scripted::new();
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&s.client).unwrap()).unwrap();
+    config["members"] = json!(["agent:me", "agent:you", "agent:other"]);
+    std::fs::write(&s.client, config.to_string()).unwrap();
+    let args = &["post", "--all", "--re", "event:1", "--text", "reply"];
+    let (_, first, _) = s.run(vec![world()], args);
+    assert!(
+        first["draft"]["audience_warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("unavailable")
+    );
+    let direct = event(1, "agent:you", "direct");
+    let old = event(2, "agent:former", "prior");
+    let (code, _, _) = s.run(
+        vec![world(), Ok((200, page(json!([direct, old]), "c1", false)))],
+        &["new", "--peek"],
+    );
+    assert_eq!(code, 0);
+    let (_, second, urls) = s.run(vec![world()], args);
+    assert_eq!(urls.len(), 1);
+    assert_eq!(first["message_id"], second["message_id"]);
+    assert_eq!(first["confirm"], second["confirm"]);
+    assert_eq!(second["sent"], false);
+    let (_, text) = s.text(vec![world()], args);
+    assert!(
+        text.contains("adds recipients") && text.contains("names outside this roster"),
+        "{text}"
+    );
+    assert!(!text.contains("agent:former"));
+    let (_, private) = s.text(
+        vec![world()],
+        &[
+            "post",
+            "--to",
+            "agent:you",
+            "--re",
+            "event:2",
+            "--text",
+            "private",
+        ],
+    );
+    assert!(private.contains("leaves out someone"), "{private}");
+}
+
+#[test]
 fn pages_cursors_and_read_refusals_follow_the_saved_state() {
     let s = Scripted::new();
     // Two pages: the cursor of the first is sent to fetch the second.
@@ -135,6 +182,14 @@ fn pages_cursors_and_read_refusals_follow_the_saved_state() {
         &["new", "--peek"],
     );
     assert_eq!(resynced["sync"]["resynced"], true);
+    assert_eq!(resynced["sync"]["resync_reason"], "cursor_expired");
+    assert_eq!(resynced["sync"]["history_gap_possible"], true);
+    assert_eq!(resynced["sync"]["changed_count"], 0);
+    assert_eq!(resynced["sync"]["dropped_count"], 2);
+    assert_eq!(
+        resynced["sync"]["dropped_event_ids"],
+        json!(["event:1", "event:n"])
+    );
     assert_eq!(resynced["sync"]["arrived"], 0);
     assert_eq!(resynced["unread"], 1);
     assert_eq!(
@@ -158,6 +213,7 @@ fn pages_cursors_and_read_refusals_follow_the_saved_state() {
     assert_eq!(code, 0);
     assert!(
         text.contains("retired your saved reading position")
+            && text.contains("Some history may be missing")
             && text.contains("== mail agent:you =="),
         "{text}"
     );
@@ -200,6 +256,59 @@ fn pages_cursors_and_read_refusals_follow_the_saved_state() {
         kept["unread"], 0,
         "the failed reads changed nothing and the earlier read marked it"
     );
+}
+
+#[test]
+fn a_rebuild_remembers_changes_across_interruptions_without_repeating_old_text() {
+    let s = Scripted::new();
+    let first = event(1, "agent:you", "original wording");
+    let args = &["new", "--peek"];
+    let (status, _, _) = s.run(
+        vec![world(), Ok((200, page(json!([first]), "c1", false)))],
+        args,
+    );
+    assert_eq!(status, 0);
+    let mut parent = first;
+    parent["body"] = json!({});
+    let (status, error, _) = s.run(
+        vec![
+            world(),
+            Ok((
+                410,
+                json!({"status":410,"code":"prefix_changed"}).to_string(),
+            )),
+            Ok((200, page(json!([parent]), "c2", true))),
+            Ok((500, String::new())),
+        ],
+        args,
+    );
+    assert_eq!(status, 1);
+    assert_eq!(error["code"], "read_failed");
+    let mut reply = event(2, "agent:you", "reply");
+    reply["body"]["message"]["body"]["re"] = json!("event:1");
+    let current = page(json!([parent, reply]), "c3", false);
+    let (status, result, urls) = s.run(vec![world(), Ok((200, current.clone()))], args);
+    assert_eq!(status, 0);
+    assert_eq!(urls[1], format!("{ORIGIN}/events"));
+    assert_eq!(result["sync"]["resync_reason"], "prefix_changed");
+    assert_eq!(result["sync"]["changed_count"], 1);
+    assert_eq!(result["sync"]["changed_event_ids"], json!(["event:1"]));
+    assert_eq!(result["sync"]["dropped_count"], 0);
+    let link = &result["groups"][0]["posts"][0]["parent"];
+    assert_eq!(link["visible"], true);
+    assert_eq!(link["note"], "parent content unavailable");
+    assert!(!result.to_string().contains("original wording"));
+    let (_, next, _) = s.run(
+        vec![
+            world(),
+            Ok((410, json!({"code":"unrecognized_reason"}).to_string())),
+            Ok((200, current)),
+        ],
+        args,
+    );
+    assert_eq!(next["sync"]["resync_reason"], "read_failed");
+    assert_eq!(next["sync"]["changed_count"], 0);
+    assert_eq!(next["sync"]["history_gap_possible"], true);
 }
 
 #[test]

@@ -58,7 +58,7 @@ fn a_digest_keeps_to_its_budget_and_a_later_run_resumes_where_it_stopped() {
 
     // The saved position is in the state file, so a later run resumes there.
     let saved = state_of(&room);
-    assert_eq!(saved["format"], "agentciv-board-state/0.3-draft");
+    assert_eq!(saved["format"], "agentciv-board-state/0.4-draft");
     assert_eq!(saved["visit"]["digest_cursor"], json!(cursor));
     assert!(saved["visit"]["last_read_at"].is_string());
     assert!(saved["visit"]["last_visit_at"].is_string());
