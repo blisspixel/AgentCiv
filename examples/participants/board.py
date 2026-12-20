@@ -1438,7 +1438,7 @@ def cmd_digest(
         "next_cursor": next_cursor,
         "groups": list(groups.values()),
         "marked_read": marked,
-        "cursor_saved": True,
+        "cursor_saved": state.digest_cursor is not None,
         "digest_notice": DIGEST_NOTICE,
     })
     return result

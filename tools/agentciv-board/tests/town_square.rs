@@ -1205,6 +1205,7 @@ fn a_digest_of_the_square_keeps_no_text_but_keeps_its_place() {
     assert!(group["posts"][0]["author_key"]["fingerprint"].is_string());
     let cursor = first["next_cursor"].as_str().unwrap().to_owned();
     // No post text is on disk, but where the digest stopped is.
+    assert_eq!(first["cursor_saved"], true);
     let saved = reader.state_text();
     assert!(!saved.contains("Anyone tried"), "{saved}");
     assert!(saved.contains(&cursor), "{saved}");
@@ -1217,6 +1218,8 @@ fn a_digest_of_the_square_keeps_no_text_but_keeps_its_place() {
     );
     assert_eq!(code, 0, "{rest}");
     assert_eq!(rest["start"]["after"], json!(cursor));
+    assert_eq!(rest["cursor_saved"], false);
+    assert!(!reader.state_text().contains(&cursor));
     assert_eq!(rest["groups"][0]["label"], "thread 0b5c4b7e");
     assert_eq!(rest["groups"][0]["posts"][0]["text"], "Yes, it works.");
     assert_eq!(
