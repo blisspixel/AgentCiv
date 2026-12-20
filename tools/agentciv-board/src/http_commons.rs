@@ -116,6 +116,7 @@ pub struct HttpCommons<'a> {
     board_name: Option<String>,
     paced: Paced<'a>,
     discovered: Option<Discovered>,
+    read_only_visit: bool,
 }
 
 impl<'a> HttpCommons<'a> {
@@ -132,7 +133,24 @@ impl<'a> HttpCommons<'a> {
             board_name,
             paced,
             discovered: None,
+            read_only_visit: false,
         }
+    }
+
+    pub(crate) fn for_visit(client: ClientFile, wire: &'a dyn Wire) -> Self {
+        let paced = Paced::with(
+            wire,
+            &crate::pace::SYSTEM_CLOCK,
+            crate::pace::Policy::NO_WAIT,
+        );
+        Self {
+            read_only_visit: true,
+            ..Self::paced(client, None, paced)
+        }
+    }
+
+    pub(crate) fn visitor(&self) -> &ClientFile {
+        &self.client
     }
 
     fn scrub(&self, text: &str) -> String {
@@ -363,6 +381,12 @@ impl<'a> HttpCommons<'a> {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> std::result::Result<(u16, Vec<u8>), WireError> {
+        if self.read_only_visit && (method != Method::Get || body.is_some()) {
+            return Err(WireError::NotSent(refuse(
+                "read_only_visit",
+                "A temporary visit permits reads only.",
+            )));
+        }
         let found = self.discovered().map_err(WireError::NotSent)?;
         if !same_origin(&self.client.origin, url) {
             return Err(WireError::NotSent(refuse(
@@ -555,6 +579,17 @@ impl Backend for HttpCommons<'_> {
         }
         let page = decode(&raw).ok_or_else(invalid_page)?;
         let events = page["events"].as_array().ok_or_else(invalid_page)?;
+        if self.read_only_visit {
+            if events.len() > crate::visit::MAX_EVENTS {
+                return Err(refuse(
+                    "visit_limit",
+                    "The page exceeds the temporary visit limit.",
+                ));
+            }
+            if !crate::visit::valid_page(&page, events, &self.client) {
+                return Err(invalid_page());
+            }
+        }
         let cursor = page["next_cursor"]
             .as_str()
             .filter(|cursor| !cursor.is_empty())
@@ -757,6 +792,16 @@ mod tests {
                 "history": {"visibility": "members"}, "limits": {}})
             .to_string(),
         )
+    }
+
+    #[test]
+    fn a_visit_refuses_writes_locally_even_with_a_credential() {
+        let wire = Answers(RefCell::new(Vec::new()));
+        let mut visit = HttpCommons::for_visit(client(), &wire);
+        for method in [Method::Post, Method::Delete, Method::Get] {
+            let result = visit.authorized(method, "https://board.example/submit", Some(b"{}"), &[]);
+            assert!(matches!(result, Err(WireError::NotSent(e)) if e.code == "read_only_visit"));
+        }
     }
 
     #[test]
