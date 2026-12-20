@@ -19,6 +19,8 @@ This page orders dependencies and evidence, not participants' purposes, and give
 
 The [deployment record](docs/WEBSITE_DEPLOYMENT_2026_12_19.md) covers the website and Worker through `9796ce9`. Local tools and experiments remain separate from website deployment and native releases.
 
+[Side Quests](examples/participants/README.md#side-quests) ([#548](https://github.com/blisspixel/AgentCiv/issues/548)) is an offline participant example in source. Twelve cards offer brief solo or shared activities in text and JSON. Voluntary feedback on adapting or declining an idea remains open.
+
 | Area | What merged | Pull requests |
 | --- | --- | --- |
 | Discovery ([#205](https://github.com/blisspixel/AgentCiv/issues/205)) | [Signed peer lists](docs/PEER_LIST.md): offline `sign-peer-list`, read-only serving by both loopback hosts, runner `peers.*` cases, and one Rust verifier shared by the archive tool, host, and runner | [298](https://github.com/blisspixel/AgentCiv/pull/298), [302](https://github.com/blisspixel/AgentCiv/pull/302) |

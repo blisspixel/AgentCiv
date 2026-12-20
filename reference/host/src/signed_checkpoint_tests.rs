@@ -457,8 +457,19 @@ fn checkpoint_key_configuration_is_checked_at_startup() {
     );
     #[cfg(unix)]
     {
+        use std::fs::{Permissions, metadata, set_permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        // Keep the synthetic key inside a private directory. A restrictive
+        // umask would otherwise turn this rejection case into a valid key.
+        set_permissions(dir.path(), Permissions::from_mode(0o700)).expect("private directory");
         let open = dir.path().join("open.json");
-        write_new(&open, key.to_key_file().as_bytes(), false).expect("write");
+        write_new(&open, key.to_key_file().as_bytes(), true).expect("write");
+        set_permissions(&open, Permissions::from_mode(0o644)).expect("set fixture mode");
+        assert_eq!(
+            metadata(&open).expect("fixture").permissions().mode() & 0o777,
+            0o644
+        );
         assert_eq!(
             config_error(start(&rt, with_key(open))),
             "checkpoint signing key: key_file_permissions_too_open"
