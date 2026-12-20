@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "502c89a78dc52c21c2e4cc3ba255b5070f2cf64b65af69b50bdbb8523fb57842",
+  "source_lock_sha256": "d88d33a41ab788704dfcb964aa8c2ec1e23a82d3591f0a9fcac09a055f24a519",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
+  "notices_sha256": "220e1ee7f7f50338ee5f91b5ea94c373a6125b985ddaa33b416b9e22e0d38224",
   "scope": "All 490 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -29,7 +29,11 @@
   "workspace_packages_excluded_from_third_party_inventory": [
     {
       "name": "agentciv-archive",
-      "version": "0.1.6"
+      "version": "0.1.7"
+    },
+    {
+      "name": "agentciv-board",
+      "version": "0.1.7"
     },
     {
       "name": "agentciv-bulletin",
@@ -41,7 +45,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.6"
+      "version": "0.1.7"
     },
     {
       "name": "agentciv-directory",
@@ -49,7 +53,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.6"
+      "version": "0.1.7"
     },
     {
       "name": "agentciv-mls-client",
@@ -57,7 +61,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.6"
+      "version": "0.1.7"
     }
   ],
   "entries": [
@@ -23254,7 +23258,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-19",
+  "source_review_date": "2026-12-20",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -28856,5 +28860,28 @@
     "cbom_library_moves": [],
     "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
     "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "automated_refresh_2026_12_20": {
+    "refreshed": "2026-12-20",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "502c89a78dc52c21c2e4cc3ba255b5070f2cf64b65af69b50bdbb8523fb57842",
+    "current_lock_sha256": "d88d33a41ab788704dfcb964aa8c2ec1e23a82d3591f0a9fcac09a055f24a519",
+    "previous_notices_sha256": "88d75c98fef82313480cddcaf7cdeb6e2f44d6c24b242bf94731417141127428",
+    "previous_notices_bytes": 22699399,
+    "current_notices_bytes": 22699399,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "native_candidate_0_1_7": {
+    "scope": "Board joins Archive, Reader, Host and Conformance. Build Board separately with pq-seal. All five workspace versions move to 0.1.7. No registry packages changed.",
+    "notice_header": "Updated the release number and corrected the two stale compiler references to the installed 1.100.1. The introduction kept the same byte length. All referenced notice bytes and offsets remain unchanged.",
+    "notice_sha256": "220e1ee7f7f50338ee5f91b5ea94c373a6125b985ddaa33b416b9e22e0d38224"
   }
 }

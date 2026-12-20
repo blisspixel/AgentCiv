@@ -63,6 +63,9 @@ class Repo:
         self.notices += doc + b"\n"
         self.inventory: dict[str, Any] = {
             "status": "reviewed_complete",
+            "workspace_packages_excluded_from_third_party_inventory": [
+                {"name": "agentciv-local", "version": "0.1.0"},
+            ],
             "scope": "All 2 exact-lock registry packages; Rust 1.0.0 toolchain notices.",
             "source_lock_sha256": "",
             "toolchain_file_sha256": "",
@@ -160,6 +163,23 @@ class Refresh(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_local_tool_list_repaired_even_when_the_lock_hash_matches(self) -> None:
+        _, refreshed = self.repo.run()
+        for relative, data in refreshed.items():
+            (self.repo.root / relative).write_bytes(data)
+        self.assertFalse(self.repo.run()[1])
+        path = self.repo.root / rn.INVENTORY
+        old = json.loads(path.read_bytes())
+        key = "workspace_packages_excluded_from_third_party_inventory"
+        old[key] = [{"name": "retired", "version": "0.0.1"}]
+        path.write_text(json.dumps(old), encoding="utf-8")
+        _, repaired = self.repo.run()
+        fixed = json.loads(repaired[rn.INVENTORY])
+        self.assertEqual(fixed[key], [{"name": "agentciv-local", "version": "0.1.0"}])
+        self.assertEqual(fixed["entries"], old["entries"])
+        self.assertEqual(repaired[rn.NOTICES], (self.repo.root / rn.NOTICES).read_bytes())
+        check_slices(fixed, repaired[rn.NOTICES])
 
     def test_new_and_removed_packages_append_only(self) -> None:
         source = b"// Copyright 2026 New Authors\n// SPDX-License-Identifier: MIT\nfn a() {}\n/* Copyright again\n */\n/* plain */\n"

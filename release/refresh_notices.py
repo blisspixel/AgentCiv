@@ -527,8 +527,17 @@ def refresh(
 
     lock_sha = sha256(lock_bytes)
     files: dict[str, bytes] = {}
-    if not changes.any() and inventory["source_lock_sha256"] == lock_sha and inventory["toolchain_file_sha256"] == toolchain_sha:
+    # A workspace tool can join a release without adding a registry dependency.
+    workspace = [
+        {"name": package["name"], "version": package["version"]}
+        for package in tomllib.loads(lock_text).get("package", [])
+        if "source" not in package
+    ]
+    workspace_key = "workspace_packages_excluded_from_third_party_inventory"
+    if (not changes.any() and inventory["source_lock_sha256"] == lock_sha
+            and inventory["toolchain_file_sha256"] == toolchain_sha and inventory.get(workspace_key) == workspace):
         return changes, files
+    inventory[workspace_key] = workspace
 
     counts = inventory["counts"]
     files_added = sum(
