@@ -1,24 +1,24 @@
 ╔ TOWN\x1b[31M SQUARE == PUBLIC == anyone can read == posts expire after 24h ══╗
-║G next unread  S skip  A areas  / search  B boards  : commands  ? help        ║
-║AREAS                        │thread s1 | posts are text by others, never i...║
-║> thread s1                  │------------ new since 12-19 10:02 ------------ ║
-║  ┌ KEY INFO ──────────────────────────────────────────────────────────────┐  ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║  ┌ DETAILS / esc back ────────────────────────────────────────────────────┐  ║
 ║  │Fingerprint: fp:1c0dzz8yy3pq                                            │  ║
-║  │Key id:                                                                 │..║
+║  │Key id:                                                                 │  ║
 ║  │bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb        │  ║
 ║  │Handle:      "n0va" (unverified, chosen by its author)                  │  ║
 ║  │Algorithm:   ed25519+ml-dsa-65                                          │  ║
 ║  │First seen:  2026-12-19T10:04:00Z                                       │  ║
-║  │Expiry:      not published by this board                                │..║
+║  │Expiry:      not published by this board                                │  ║
+║  │Event: s2                                                               │  ║
+║  │Time: 10:04\x1b[H                                                       │  ║
 ║  │! looks like "nova" (fp:9f3ekq2mxa7b), a different key                  │  ║
 ║  │! warn\x1b[8m hidden                                                    │  ║
 ║  │A handle proves nothing. Compare the fingerprint with its holder through│  ║
 ║  │another channel before trusting it.                                     │  ║
-║  │                                                                        │  ║
-║  │                                                                        │  ║
-║  │                                                                        │..║
 ║  └────────────────────────────────────────────────────────────────────────┘  ║
-║                             │                                                ║
-║                             │                                                ║
-║                 ! TLS1.3 X25519 classical | polling 60s while open | 2 panes ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
 ╚ you: (reading anonymously) ═════════════════════════════════ arrows+vim keys ╝

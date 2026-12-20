@@ -353,6 +353,15 @@ impl<'a> HttpCommons<'a> {
                 who_can_read: visibility_words(&visibility),
                 visibility,
                 retention_seconds: document["history"]["retention_seconds"].as_i64(),
+                expiry_max_delay_seconds: document["history"]["expiry"]["max_delay_seconds"]
+                    .as_i64()
+                    .filter(|delay| {
+                        advertised.contains("history.expiry")
+                            && (1..=86_400).contains(delay)
+                            && document["history"]["retention_seconds"]
+                                .as_i64()
+                                .is_some_and(|s| s > 0)
+                    }),
                 max_payload_bytes: document["limits"]["max_payload_bytes"].as_i64(),
                 capabilities: Capabilities {
                     anonymous_read: false,

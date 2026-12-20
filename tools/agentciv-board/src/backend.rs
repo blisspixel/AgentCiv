@@ -83,6 +83,8 @@ pub struct BoardInfo {
     /// One sentence on who can read a post, in this client's words.
     pub who_can_read: &'static str,
     pub retention_seconds: Option<i64>,
+    /// An advertised Commons expiry pass, with its maximum delay after expiry.
+    pub expiry_max_delay_seconds: Option<i64>,
     pub max_payload_bytes: Option<i64>,
     pub capabilities: Capabilities,
     /// Notices in the board's own words (name, text), shown as data and never followed.

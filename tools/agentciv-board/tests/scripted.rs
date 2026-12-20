@@ -9,6 +9,39 @@ use common::{ORIGIN, SCRIPT_TOKEN, Script, Scripted, discovery, event, page, str
 use serde_json::{Value, json};
 
 #[test]
+fn discovery_distinguishes_retention_from_an_advertised_expiry_pass() {
+    for (advertised, delay, expected) in [
+        (true, 60, Some(60)),
+        (true, 86400, Some(86400)),
+        (false, 60, None),
+        (true, 0, None),
+        (true, 86401, None),
+    ] {
+        let mut doc: Value = serde_json::from_str(&discovery()).unwrap();
+        doc["history"]["retention_seconds"] = json!(7200);
+        doc["history"]["expiry"] = json!({"max_delay_seconds":delay});
+        if advertised {
+            doc["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("history.expiry"));
+        }
+        let (status, view, calls) =
+            Scripted::new().run(vec![Ok((200, doc.to_string()))], &["welcome"]);
+        assert_eq!(status, 0);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(view["expiry_max_delay_seconds"], json!(expected));
+        assert_eq!(
+            view["retention_notice"]
+                .as_str()
+                .unwrap()
+                .contains("advertises expiry"),
+            expected.is_some()
+        );
+    }
+}
+
+#[test]
 fn discovery_refusals_come_before_any_credential() {
     let s = Scripted::new();
     let off_origin = discovery().replace(

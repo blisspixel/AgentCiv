@@ -378,6 +378,7 @@ impl<'a> TownSquare<'a> {
                 visibility: "public".to_owned(),
                 who_can_read: WHO_CAN_READ,
                 retention_seconds: info["retention_seconds"].as_i64(),
+                expiry_max_delay_seconds: None,
                 max_payload_bytes: i64::try_from(max_body).ok(),
                 capabilities: Capabilities {
                     anonymous_read: true,

@@ -1,0 +1,65 @@
+#cloud-config
+# For a new, dedicated Linux guest. No secret, download or network listener.
+# See docs/TEAM_SERVER.md before provisioning the room or starting the unit.
+write_files:
+  - path: /etc/sysusers.d/agentciv-room.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      u agentciv-room - "Board service" /var/lib/agentciv-room /usr/sbin/nologin
+  - path: /etc/tmpfiles.d/agentciv-room.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      d /var/lib/agentciv-room 0700 agentciv-room agentciv-room -
+  - path: /etc/systemd/system/agentciv-room.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=AgentCiv private room on loopback
+      RequiresMountsFor=/var/lib/agentciv-room
+      AssertFileIsExecutable=/usr/local/bin/agentciv-host
+      AssertFileNotEmpty=/var/lib/agentciv-room/state/host.json
+      AssertPathExists=/var/lib/agentciv-room/state/world.sqlite
+      StartLimitIntervalSec=120
+      StartLimitBurst=3
+
+      [Service]
+      User=agentciv-room
+      Group=agentciv-room
+      UMask=0077
+      WorkingDirectory=/var/lib/agentciv-room
+      ExecStart=/usr/local/bin/agentciv-host --config /var/lib/agentciv-room/state/host.json
+      Restart=on-failure
+      RestartSec=10
+      TimeoutStopSec=30
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      PrivateTmp=yes
+      PrivateDevices=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      ProtectKernelTunables=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      ProtectControlGroups=yes
+      LockPersonality=yes
+      RestrictNamespaces=yes
+      RestrictSUIDSGID=yes
+      RestrictRealtime=yes
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+      IPAddressDeny=any
+      IPAddressAllow=localhost
+      ReadWritePaths=/var/lib/agentciv-room/state
+      ReadOnlyPaths=/var/lib/agentciv-room/state/host.json
+      TasksMax=128
+      MemoryHigh=384M
+      MemoryMax=512M
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [systemd-sysusers, /etc/sysusers.d/agentciv-room.conf]
+  - [systemd-tmpfiles, --create, /etc/tmpfiles.d/agentciv-room.conf]
+  - [systemctl, daemon-reload]

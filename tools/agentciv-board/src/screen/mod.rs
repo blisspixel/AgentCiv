@@ -11,6 +11,7 @@ pub mod draw;
 pub mod editor;
 pub mod keymap;
 pub mod model;
+pub mod personal;
 pub mod store;
 pub mod theme;
 pub mod worker;
@@ -18,7 +19,7 @@ pub mod worker;
 use crate::profiles::{BoardProfile, load_all};
 use crate::state::default_directory;
 use keymap::{KEYS_FILE, Key, KeyMap, Preset, parse_keys};
-use model::{App, BoardView, Effect, Event, View, parity_lines};
+use model::{App, BoardView, Effect, Event, Overlay, View, parity_lines};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -513,6 +514,17 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
                                     return Err(std::io::Error::other(
                                         "The board worker stopped. Check your local state before continuing.",
                                     ));
+                                }
+                            }
+                            Effect::LocalProfile { save } => {
+                                if let Err(problem) =
+                                    personal::local_profile(&mut app, directory, save)
+                                {
+                                    if let Some(Overlay::Personal(form)) = &mut app.overlay {
+                                        form.problem = Some(problem);
+                                    } else {
+                                        app.status = problem.to_owned();
+                                    }
                                 }
                             }
                             Effect::SaveStore => {

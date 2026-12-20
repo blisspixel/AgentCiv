@@ -4,6 +4,9 @@
 
 mod common;
 
+#[path = "screen/reading.rs"]
+mod reading;
+
 use agentciv_board::screen::draw::{draw, text_of};
 use agentciv_board::screen::keymap::{Key, KeyMap, Preset};
 use agentciv_board::screen::model::{

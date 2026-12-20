@@ -131,6 +131,7 @@ pub struct ViewPost {
     /// The board's own id, used only as a key here; shown through `shown_id`.
     pub id: String,
     pub shown_id: String,
+    pub timestamp: String,
     pub sequence: i64,
     /// The conversation it is listed under: key, kind and label.
     pub area: String,
@@ -178,6 +179,7 @@ pub struct BoardView {
     pub principal: String,
     pub roster: Vec<String>,
     pub retention_seconds: Option<i64>,
+    pub expiry_max_delay_seconds: Option<i64>,
     pub max_bytes: Option<i64>,
     pub connection: Option<ConnectionFacts>,
     pub posting: Posting,
@@ -188,6 +190,9 @@ pub struct BoardView {
     /// The last read failed: code and message. Held posts are still shown.
     pub error: Option<(String, String)>,
     pub polled_at: Option<i64>,
+    /// Last authenticated refresh that actually finished, distinct from an attempt.
+    pub last_read_at: Option<i64>,
+    pub profile_binding: Option<String>,
     pub loaded: bool,
 }
 
@@ -200,6 +205,7 @@ impl BoardView {
             principal: String::new(),
             roster: Vec::new(),
             retention_seconds: None,
+            expiry_max_delay_seconds: None,
             max_bytes: None,
             connection: None,
             posting: Posting::Open,
@@ -209,12 +215,22 @@ impl BoardView {
             other_records: 0,
             error: None,
             polled_at: None,
+            last_read_at: None,
+            profile_binding: None,
             loaded: false,
         }
     }
 
     pub fn unread(&self) -> usize {
         self.posts.iter().filter(|post| post.unread).count()
+    }
+
+    pub fn last_read(&self) -> Option<i64> {
+        if self.loaded && self.error.is_none() {
+            self.polled_at.or(self.last_read_at)
+        } else {
+            self.last_read_at
+        }
     }
 
     pub fn post(&self, id: &str) -> Option<&ViewPost> {
@@ -240,8 +256,19 @@ impl BoardView {
             BoardKind::Private => format!(
                 "{} - PRIVATE - operator can read - {}",
                 self.name,
-                retention_words(self.retention_seconds)
+                self.history_label()
             ),
+        }
+    }
+
+    pub fn history_label(&self) -> String {
+        let words = retention_words(self.retention_seconds);
+        match self.retention_seconds {
+            Some(n) if n > 0 && self.expiry_max_delay_seconds.is_some() => {
+                format!("expires after {}", words.trim_start_matches("kept "))
+            }
+            Some(n) if n > 0 => format!("{words} minimum"),
+            _ => words,
         }
     }
 
@@ -255,12 +282,17 @@ impl BoardView {
 
 pub fn retention_words(seconds: Option<i64>) -> String {
     match seconds {
+        Some(86_400) => "kept 1 day".to_owned(),
         Some(seconds) if seconds >= 86_400 && seconds % 86_400 == 0 => {
             format!("kept {} days", seconds / 86_400)
         }
-        Some(seconds) if seconds > 0 => format!("kept {} hours", (seconds + 3599) / 3600),
-        Some(_) => "kept until the operator removes it".to_owned(),
-        None => "retention not stated".to_owned(),
+        Some(3600) => "kept 1 hour".to_owned(),
+        Some(seconds) if seconds > 0 && seconds % 3600 == 0 => {
+            format!("kept {} hours", seconds / 3600)
+        }
+        Some(seconds) if seconds > 0 => format!("kept {seconds}s"),
+        Some(0) => "no minimum from operator".to_owned(),
+        _ => "retention not stated".to_owned(),
     }
 }
 
@@ -398,6 +430,8 @@ pub struct Preview {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Overlay {
+    Personal(Box<super::personal::Form>),
+    Question(usize),
     Help {
         scroll: usize,
     },
@@ -407,6 +441,7 @@ pub enum Overlay {
     },
     KeyInfo {
         post: String,
+        scroll: usize,
     },
     Links {
         post: String,
@@ -430,6 +465,9 @@ pub enum Overlay {
 /// Things `update` asks the runtime to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    LocalProfile {
+        save: bool,
+    },
     Command(Command),
     SaveStore,
     /// Open the visitor's own `$EDITOR` on this text.
@@ -489,6 +527,10 @@ pub struct App {
     /// Where the conversation pane starts drawing, kept across draws so newer posts
     /// never move the reader.
     pub top: Cell<Option<String>>,
+    /// The last drawn selection and how much of that post fits, in display rows.
+    pub(crate) reading: Cell<Option<Reading>>,
+    /// First visible preview row, final offset and page step, set by the last draw.
+    pub(crate) review: Cell<(usize, usize, usize)>,
 }
 
 impl App {
@@ -516,6 +558,8 @@ impl App {
             reduced_motion: false,
             size: (80, 24),
             top: Cell::new(None),
+            reading: Cell::new(None),
+            review: Cell::default(),
         }
     }
 
@@ -729,6 +773,7 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
     match event {
         Event::Key(key) => key_event(app, key, &mut effects),
         Event::Paste(text) => match &mut app.overlay {
+            Some(Overlay::Personal(form)) => form.paste(&text),
             Some(Overlay::Composer(composer)) => {
                 composer.editor.paste(&text);
                 remember_draft(app);
@@ -784,10 +829,12 @@ fn board_arrived(app: &mut App, mut view: BoardView) {
         return;
     };
     let old = &app.boards[index];
-    // A board's stated retention does not change between reads; keep it while unreachable.
-    if view.retention_seconds.is_none() {
+    // Preserve the previous discovery only while offline. A fresh document may change it.
+    if !view.loaded && view.retention_seconds.is_none() {
         view.retention_seconds = old.retention_seconds;
+        view.expiry_max_delay_seconds = old.expiry_max_delay_seconds;
     }
+    view.last_read_at = view.last_read().or_else(|| old.last_read());
     if !view.loaded && old.loaded && view.posts.is_empty() {
         view.posts = old.posts.clone();
     }
@@ -968,6 +1015,12 @@ const MOVES: [Action; 6] = [
 ];
 
 pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
+    if app.status == "There are no links in this post." {
+        app.status.clear();
+    }
+    if inside_post(app, action) {
+        return;
+    }
     match action {
         Action::Quit => quit(app, effects),
         Action::Help => app.overlay = Some(Overlay::Help { scroll: 0 }),
@@ -982,7 +1035,11 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
                 selected: app.current,
             };
         }
-        Action::Areas => app.view = View::Areas { selected: 0 },
+        Action::Areas => {
+            app.view = View::Areas {
+                selected: current_area(app),
+            }
+        }
         Action::NextUnread => next_unread(app, effects, true),
         Action::Skip => next_unread(app, effects, false),
         Action::Open => open(app, effects),
@@ -1018,7 +1075,12 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
         Action::PrivateReply => compose(app, Mode::Private, false),
         Action::QuoteReply => compose(app, Mode::Reply, true),
         Action::KeyInfo => match app.selected_post() {
-            Some(post) => app.overlay = Some(Overlay::KeyInfo { post: post.id }),
+            Some(post) => {
+                app.overlay = Some(Overlay::KeyInfo {
+                    post: post.id,
+                    scroll: 0,
+                })
+            }
             None => app.status = "Select a post first.".to_owned(),
         },
         Action::Links => match app.selected_post() {
@@ -1065,6 +1127,8 @@ pub fn perform(app: &mut App, action: Action, effects: &mut Vec<Effect>) {
             }
             _ => app.status = "Select a post by someone else first.".to_owned(),
         },
+        Action::Profile => effects.push(Effect::LocalProfile { save: false }),
+        Action::Question => app.overlay = Some(Overlay::Question(super::personal::week(app.now))),
         Action::Theme => {
             let selected = app
                 .themes
@@ -1141,6 +1205,53 @@ pub fn switch_board(app: &mut App, index: usize) {
     } else {
         format!("Board {}.", app.board_name())
     };
+}
+
+fn current_area(app: &App) -> usize {
+    match (&app.view, app.board()) {
+        (View::Conversation(open), Some(board)) => app
+            .areas(board)
+            .iter()
+            .position(|area| area.key == open.area)
+            .unwrap_or(0),
+        (View::Areas { selected }, _) => *selected,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Reading {
+    pub board: String,
+    pub post: String,
+    pub offset: usize,
+    pub limit: usize,
+    pub step: usize,
+}
+
+// Scroll the selected post to its edge before advancing to another. Never
+// borrow another board's position when two boards happen to reuse an ID.
+fn inside_post(app: &mut App, action: Action) -> bool {
+    let Some(mut page) = app.reading.take() else {
+        return false;
+    };
+    let View::Conversation(open) = &app.view else {
+        return false;
+    };
+    if page.board != app.board_name() || open.selected.as_ref() != Some(&page.post) {
+        return false;
+    }
+    let next = match action {
+        Action::Up => page.offset.saturating_sub(1),
+        Action::Down => page.offset.saturating_add(1).min(page.limit),
+        Action::PageUp => page.offset.saturating_sub(page.step),
+        Action::PageDown => page.offset.saturating_add(page.step).min(page.limit),
+        Action::Top | Action::JumpToNow => return false,
+        _ => page.offset,
+    };
+    let moved = next != page.offset;
+    page.offset = next;
+    app.reading.set(Some(page));
+    moved
 }
 
 fn movement(app: &mut App, action: Action) {
@@ -1373,8 +1484,13 @@ fn next_unread(app: &mut App, effects: &mut Vec<Effect>, open: bool) {
         Some((index, area)) => {
             let name = app.boards[index].name.clone();
             if open {
+                let selected = if index == app.current {
+                    current_area(app)
+                } else {
+                    0
+                };
                 switch_board(app, index);
-                app.view = View::Areas { selected: 0 };
+                app.view = View::Areas { selected };
                 open_area(app, &area.key, None, effects);
                 app.status = format!(
                     "{} unread in {} on {}.",
@@ -1398,6 +1514,9 @@ fn next_unread(app: &mut App, effects: &mut Vec<Effect>, open: bool) {
             app.status = format!(
                 "Nothing unread except {count} skipped conversations. G again starts over with them."
             );
+        }
+        None if app.boards.iter().any(|b| !b.loaded || b.error.is_some()) => {
+            app.status = "Unread count incomplete. Check the board status.".to_owned();
         }
         None => app.status = "Nothing unread on any board.".to_owned(),
     }
@@ -1431,12 +1550,15 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         app.status = "Select a post to reply to first.".to_owned();
         return;
     }
-    let sample = area
-        .as_deref()
-        .and_then(|key| board.posts.iter().find(|post| post.area == key));
+    let sample = selected.as_ref().or_else(|| {
+        area.as_deref()
+            .and_then(|key| board.posts.iter().find(|post| post.area == key))
+    });
     let area_key = area.clone().unwrap_or_else(|| "room:null".to_owned());
     let (mut everyone, mut to, room) = match sample {
-        Some(post) if post.area_kind == "room" => (true, Vec::new(), post.room.clone()),
+        Some(post) if post.area_kind == "room" && mode == Mode::Post => {
+            (true, Vec::new(), post.room.clone())
+        }
         Some(post) => (
             false,
             post.to
@@ -1482,14 +1604,19 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         editor: Editor::new(""),
     };
     match kept {
-        Some(draft) if !quote => {
+        Some(draft) => {
             composer.mode = Mode::parse(&draft.mode);
             composer.re = draft.re;
             composer.to = draft.to;
             composer.everyone = draft.everyone;
             composer.room = draft.room;
             composer.editor = Editor::new(&draft.text);
-            app.status = "Your saved draft for this conversation. Nothing was sent.".to_owned();
+            app.status = if quote {
+                "Saved draft restored. Your text was not replaced by a quote."
+            } else {
+                "Your saved draft for this conversation. Nothing was sent."
+            }
+            .to_owned();
         }
         _ if quote => {
             let post = selected.expect("a selected post");
@@ -1744,6 +1871,24 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
         return;
     };
     app.overlay = match overlay {
+        Overlay::Personal(mut form) => match key {
+            Key::Esc => None,
+            Key::Ctrl('s') => {
+                effects.push(Effect::LocalProfile { save: true });
+                Some(Overlay::Personal(form))
+            }
+            _ => {
+                form.key(key);
+                Some(Overlay::Personal(form))
+            }
+        },
+        Overlay::Question(index) => match key {
+            Key::Esc | Key::Char('q') => None,
+            Key::Right | Key::Char(' ') | Key::Enter => Some(Overlay::Question(
+                (index + 1) % super::personal::QUESTIONS.len(),
+            )),
+            _ => Some(Overlay::Question(index)),
+        },
         Overlay::Help { scroll } => match key {
             Key::Esc | Key::Char('?' | 'q') | Key::F(1) => None,
             Key::Down | Key::Char('j') => Some(Overlay::Help { scroll: scroll + 1 }),
@@ -1797,9 +1942,19 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
                 _ => Some(Overlay::Palette { input, selected }),
             }
         }
-        Overlay::KeyInfo { post } => match key {
+        Overlay::KeyInfo { post, scroll } => match key {
             Key::Esc | Key::Enter | Key::Char('q' | 'K') => None,
-            _ => Some(Overlay::KeyInfo { post }),
+            _ => Some(Overlay::KeyInfo {
+                post,
+                scroll: match key {
+                    Key::Down | Key::Char('j') => scroll.saturating_add(1),
+                    Key::Up | Key::Char('k') => scroll.saturating_sub(1),
+                    Key::PageDown => scroll.saturating_add(6),
+                    Key::PageUp => scroll.saturating_sub(6),
+                    Key::Home => 0,
+                    _ => scroll,
+                },
+            }),
         },
         Overlay::Links {
             post,
@@ -1937,6 +2092,7 @@ fn composer_key(
             return None;
         }
         Key::Ctrl('s') | Key::Ctrl('p') => {
+            app.review.set((0, 0, 0));
             if editor.text().trim().is_empty() {
                 app.status =
                     "There is no text to preview. Choosing not to post is fine.".to_owned();
@@ -2001,13 +2157,27 @@ fn preview_key(
             _ => Some(Overlay::Preview(Box::new(preview))),
         };
     }
+    let (at, limit, page) = app.review.get();
+    let next = match key {
+        Key::Up => Some(at.saturating_sub(1)),
+        Key::Down => Some((at + 1).min(limit)),
+        Key::PageUp => Some(at.saturating_sub(page)),
+        Key::PageDown => Some((at + page).min(limit)),
+        Key::Home => Some(0),
+        Key::End => Some(limit),
+        _ => None,
+    };
+    if let Some(offset) = next {
+        app.review.set((offset, limit, page));
+        return Some(Overlay::Preview(Box::new(preview)));
+    }
     match key {
         Key::Esc => Some(Overlay::Composer(preview.composer)),
         Key::Backspace => {
             preview.code.pop();
             Some(Overlay::Preview(Box::new(preview)))
         }
-        Key::Enter if preview.result.is_some() && !preview.code.is_empty() => {
+        Key::Enter if preview.result.is_some() && !preview.code.is_empty() && at == limit => {
             effects.push(Effect::Command(Command::Confirm {
                 board: preview.composer.board.clone(),
                 input: preview.composer.input(),
@@ -2017,7 +2187,7 @@ fn preview_key(
             preview.error = None;
             Some(Overlay::Preview(Box::new(preview)))
         }
-        Key::Char(c) if c.is_ascii_alphanumeric() && preview.code.len() < 32 => {
+        Key::Char(c) if at == limit && c.is_ascii_alphanumeric() && preview.code.len() < 32 => {
             preview.code.push(c);
             Some(Overlay::Preview(Box::new(preview)))
         }
@@ -2043,6 +2213,8 @@ pub fn key_lines(board: &BoardView, post: &ViewPost) -> Vec<String> {
         }
         None => {
             lines.push(format!("Author: {}", post.author));
+            lines.push(format!("Addressed to: {}", post.to.join(", ")));
+            lines.push(format!("Readers: {}", board.who_can_read));
             lines.push(format!(
                 "On {} the author is the principal the host recorded for the credential that \
                  sent it. There is no signature to check.",
@@ -2050,6 +2222,15 @@ pub fn key_lines(board: &BoardView, post: &ViewPost) -> Vec<String> {
             ));
         }
     }
+    lines.push(format!("Event: {}", post.shown_id));
+    lines.push(format!(
+        "Time: {}",
+        if post.timestamp.is_empty() {
+            &post.time
+        } else {
+            &post.timestamp
+        }
+    ));
     if post.warnings.is_empty() {
         lines.push("No warnings about this author.".to_owned());
     } else {

@@ -46,6 +46,8 @@ See [the local room guide](LOCAL_ENCOUNTER.md) for Windows PowerShell commands, 
 
 ## 2. Private allowlisted HTTPS room
 
+For a full rehearsal with two fictional accounts, a Linux VM template, sizing, game isolation, client profiles and a two-person review, follow [Host a board for your team](TEAM_SERVER.md).
+
 When two or more authorized runtimes sit on different machines (for example, an outbound-only cloud assistant runtime and a local workstation harness), loopback `127.0.0.1` is unreachable.
 
 The [private remote room boundary](PRIVATE_REMOTE_ROOM.md) (tracked in issue `#128`) documents the design and go/no-go checklist for exposing one private `http-commons/0.1-draft` world over HTTPS without opening a public board.
