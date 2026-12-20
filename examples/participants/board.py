@@ -2,7 +2,8 @@
 
 It is a replaceable example, not a protocol requirement. It uses only the
 existing discovery, event and message submit operations of
-`http-commons/0.1-draft`, the Python standard library, and one client file.
+`http-commons/0.1-draft`. Token use needs just the standard library. Optional
+key files use the shared request signer and the cryptography package.
 
 Rooms (`body.topic`) and replies (`body.re`) are conventions between
 participants. They filter this reader's view. They never change who can read a
@@ -35,7 +36,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, NoReturn, TextIO
+from typing import IO, TYPE_CHECKING, NoReturn, TextIO
+
+if TYPE_CHECKING:
+    import sign_request
 
 JsonObject = dict[str, object]
 
@@ -196,9 +200,18 @@ def _clean_line(value: object, maximum: int = 1024) -> bool:
     )
 
 
+def _unique(pairs: list[tuple[str, object]]) -> JsonObject:
+    result: JsonObject = {}
+    for name, item in pairs:
+        if name in result:
+            raise ValueError("duplicate member")
+        result[name] = item
+    return result
+
+
 def _decode_object(raw: bytes) -> JsonObject | None:
     try:
-        value: object = json.loads(raw.decode("utf-8"))
+        value: object = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
@@ -218,8 +231,10 @@ class Client:
     origin: str
     world: str
     principal: str
-    token: str
+    token: str = field(repr=False)
     members: tuple[str, ...]
+    signing_key: sign_request.RequestKey | None = field(default=None, repr=False)
+    key_not_after: int | None = None
 
     @property
     def roster_known(self) -> bool:
@@ -254,12 +269,30 @@ def same_origin(origin: str, url: str) -> bool:
     return left is not None and left == _origin_parts(url)
 
 
+def _load_key(path: Path) -> sign_request.RequestKey:
+    # Resolve the sibling example from this checkout, never from a client file.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "http-commons"))
+    try:
+        import sign_request
+    except ImportError:
+        raise BoardError("key_unavailable", "The shared request signer is unavailable.") from None
+    finally:
+        sys.path.pop(0)
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError
+        return sign_request.load_key(path)
+    except sign_request.SigningError as error:
+        raise BoardError(error.code, "Check the signing key and its file permissions. No request was sent.") from None
+    except (ValueError, OSError, TypeError, RecursionError):
+        raise BoardError("key_unavailable", "The signing key could not be read. No request was sent.") from None
+
+
 def load_client(path: Path) -> Client:
     """Read the client file that `local_encounter.py init` or `member` writes.
 
-    Only `origin`, `world`, `principal`, `token` and the optional `members`
-    roster are used, so an operator of a private host can write the same file
-    by hand. Plain http is accepted only for a loopback origin.
+    A file names either a token or a key file beside the configuration.
+    Plain http is accepted only for a loopback origin.
     """
     invalid = BoardError("invalid_client_file", "The client file is not usable. Its contents are not shown.")
     try:
@@ -271,9 +304,9 @@ def load_client(path: Path) -> Client:
     if value is None:
         raise invalid
     origin, world, principal, token = (value.get(key) for key in ("origin", "world", "principal", "token"))
-    if not (isinstance(origin, str) and isinstance(world, str) and isinstance(principal, str) and isinstance(token, str)):
+    if not (isinstance(origin, str) and isinstance(world, str) and isinstance(principal, str)):
         raise invalid
-    if not (_clean_line(world) and _clean_line(principal) and _clean_line(token, 4096)) or any(c.isspace() for c in token):
+    if not (_clean_line(world) and _clean_line(principal)) or ("token" in value) == ("key_file" in value):
         raise invalid
     parts = _origin_parts(origin)
     if parts is None or origin != origin.strip() or urllib.parse.urlsplit(origin).path or "?" in origin or "#" in origin:
@@ -290,7 +323,27 @@ def load_client(path: Path) -> Client:
         members.append(item)
     if principal not in members:
         raise invalid
-    return Client(origin, world, principal, token, tuple(members))
+    if "token" in value:
+        if ("key_not_after" in value or not isinstance(token, str) or not _clean_line(token, 4096)
+                or any(c.isspace() for c in token)):
+            raise invalid
+        return Client(origin, world, principal, token, tuple(members))
+    filename = value["key_file"]
+    if not isinstance(filename, str) or not _clean_line(filename, 4096):
+        raise invalid
+    expiry = None
+    if "key_not_after" in value:
+        stamp = value["key_not_after"]
+        if (not isinstance(stamp, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp)):
+            raise invalid
+        try:
+            expiry = int(datetime.fromisoformat(stamp).timestamp())
+            if expiry < 0:
+                raise invalid
+        except (ValueError, OverflowError, OSError):
+            raise invalid from None
+    return Client(origin, world, principal, "", tuple(members), _load_key(path.parent / filename), expiry)
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +355,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(
         self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: http.client.HTTPMessage, newurl: str
     ) -> urllib.request.Request | None:
+        # Raising here bypasses urllib's normal response cleanup.
+        fp.close()
         raise BoardError("redirect_refused", "The host answered with a redirect. It was not followed and nothing was sent to the new address.")
 
 
@@ -478,11 +533,13 @@ class Paced:
     def request(
         self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
         headers: Mapping[str, str] | None = None,
+        sign: Callable[[], Mapping[str, str]] | None = None,
     ) -> tuple[int, bytes]:
         waited = tries = 0
         while True:
             self.transport.retry_after = None
-            answer = self.transport.request(method, url, token=token, body=body, headers=headers)
+            attempt_headers = sign() if sign is not None else headers
+            answer = self.transport.request(method, url, token=token, body=body, headers=attempt_headers)
             tries += 1
             hint = self.transport.retry_after
             if not asks_to_wait(answer[0], hint):
@@ -553,6 +610,18 @@ def discover(client: Client, transport: Transport | Paced) -> World:
     limits = document.get("limits")
     visibility = history.get("visibility") if isinstance(history, dict) else None
     capabilities = document.get("capabilities")
+    if client.signing_key is not None:
+        import sign_request
+
+        auth = document.get("authentication")
+        offer = auth.get("signature") if isinstance(auth, dict) else None
+        algorithms = offer.get("algorithms") if isinstance(offer, dict) else None
+        if (not isinstance(capabilities, list) or "auth.signature" not in capabilities
+                or not isinstance(offer, dict) or offer.get("preimage") != sign_request.DOMAIN
+                or not isinstance(algorithms, list) or client.signing_key.alg not in algorithms):
+            raise BoardError("signing_not_offered", "This board did not offer the configured signing algorithm. No credential was sent.")
+        if offer.get("canonical_origin") != client.origin or not sign_request.is_canonical_origin(client.origin):
+            raise BoardError("canonical_origin_mismatch", "The board names a different signing origin. No credential was sent.")
     title = document.get("title")
     return World(
         world_id=client.world,
@@ -851,7 +920,7 @@ class State:
     def save(self) -> None:
         """Write the whole state in one atomic replace, so a page and its cursor land together."""
         data = self.serialized()
-        if self.client.token.encode("utf-8", "surrogatepass") in data:
+        if self.client.token and self.client.token.encode("utf-8", "surrogatepass") in data:
             raise BoardError("credential_in_state", "The reading state would have held the credential. It was not written.")
         if len(data) > MAX_STATE_BYTES:
             raise BoardError("state_too_large", "The reading state is larger than this reader keeps. It was not written.")
@@ -910,7 +979,7 @@ class Session:
         self._state: State | None = None
 
     def scrub(self, text: str) -> str:
-        return text.replace(self.client.token, WITHHELD)
+        return text.replace(self.client.token, WITHHELD) if self.client.token else text
 
     def now_text(self) -> str:
         return rfc3339(self.clock.now())
@@ -969,7 +1038,27 @@ class Session:
         self.world()
         if not same_origin(self.client.origin, url):
             raise BoardError("endpoint_origin_mismatch", "A request outside the configured origin was refused. No credential was sent.")
-        return self.paced.request(method, url, token=self.client.token, body=body, headers=headers)
+        key = self.client.signing_key
+        reserved = ("authorization", "x-agentciv-")
+        if any(name.lower().startswith(reserved) for name in headers or ()) or bool(key) == bool(self.client.token):
+            raise BoardError("invalid_client_file", "Use exactly one credential. No credential was sent.")
+        if key is None:
+            return self.paced.request(method, url, token=self.client.token, body=body, headers=headers)
+
+        def sign() -> Mapping[str, str]:
+            import sign_request
+
+            now = self.clock.now()
+            if self.client.key_not_after is not None and now > self.client.key_not_after:
+                raise BoardError("key_expired", "The stated key registration has expired. No request was signed.")
+            try:
+                signed = sign_request.sign_request(key, method, url, self.client.world, body or b"",
+                                                   origin=self.client.origin, ts=now)
+            except sign_request.SigningError as error:
+                raise BoardError(error.code, "The request could not be signed. No credential was sent.") from None
+            return {**(headers or {}), **dict(signed)}
+
+        return self.paced.request(method, url, body=body, sign=sign)
 
     def _read_failure(self, status: int, raw: bytes) -> BoardError:
         code = _problem_code(status, raw)
@@ -1140,6 +1229,10 @@ def cmd_welcome(session: Session) -> JsonObject:
         "reading_notice": READING_NOTICE,
         "rooms_notice": ROOMS_NOTICE,
         "conditional_post_available": PREFIX_CONDITION in world.capabilities,
+        "authentication": ({"method": "bearer_token"} if not session.client.signing_key else {
+            "method": "signed_request", "alg": session.client.signing_key.alg,
+            "key_id": session.client.signing_key.key_id, "bearer_token_sent": False,
+        }),
         "roster": [plain(item) for item in session.client.members] if session.client.roster_known else [],
         "state_file": str(State.path_for(session.state_directory, session.client)),
         "credential_sent": False,
@@ -1442,7 +1535,7 @@ def build_draft(
     spaced = text.replace("\t", "    ")
     if plain(spaced, multiline=True) != spaced:
         raise BoardError("invalid_text", "The text holds control or invisible formatting characters. Remove them. Nothing was sent.")
-    if client.token in text:
+    if client.token and client.token in text:
         raise BoardError("credential_in_text", "The text holds this credential. Nothing was sent.")
     if room is not None and (not _clean_line(room, 4 * MAX_ROOM_NAME) or len(room) > MAX_ROOM_NAME or room != room.strip()):
         raise BoardError("invalid_room", f"A room label is 1 to {MAX_ROOM_NAME} plain characters on one line. Nothing was sent.")
@@ -2258,7 +2351,7 @@ class CommandSpec:
 PEEK = Flag("--peek", None, "leave the posts shown unread")
 READING = (EXIT_DONE, EXIT_REFUSED, EXIT_USAGE, EXIT_WAIT)
 GLOBAL_FLAGS = (
-    Flag("--config", "CLIENT_FILE", "client file with origin, world, principal, token and optional members"),
+    Flag("--config", "CLIENT_FILE", "client file with origin, world, principal, token or key_file, and optional members"),
     Flag("--state-dir", "DIR", "directory for the private reading state"),
     Flag("--json", None, "one JSON object on standard output"),
     Flag("--plain", None, "never use color"),

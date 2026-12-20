@@ -5689,6 +5689,40 @@ class HistoryExpiryTests(HostDirectoryCase):
                 host.load_config(path)
             self.assertEqual((host.expiry_interval(0), host.expiry_interval(8), host.expiry_interval(86_400)), (1, 8, 3_600))
 
+    def test_close_waits_for_a_running_expiry_pass(self) -> None:
+        with self.storage() as temporary:
+            server = self.start(Path(temporary), True, retention_seconds=1)
+            entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+            closing, closed = threading.Event(), threading.Event()
+            original = server.store.expire
+
+            def paused(now: int | None = None) -> int:
+                entered.set()
+                if not release.wait(REQUEST_TIMEOUT_SECONDS):
+                    raise AssertionError("expiry pass never released")
+                result = original(now)
+                finished.set()
+                return result
+
+            def close() -> None:
+                closing.set()
+                server.server_close()
+                closed.set()
+
+            server.store.expire = paused  # type: ignore[method-assign]
+            self.assertTrue(entered.wait(REQUEST_TIMEOUT_SECONDS))
+            server.shutdown()
+            closer = threading.Thread(target=close)
+            closer.start()
+            try:
+                self.assertTrue(closing.wait(REQUEST_TIMEOUT_SECONDS))
+                self.assertFalse(closed.wait(0.2), "closed while expiry still owns the store")
+            finally:
+                release.set()
+                closer.join(REQUEST_TIMEOUT_SECONDS)
+                self.assertTrue(finished.wait(REQUEST_TIMEOUT_SECONDS))
+            self.assertTrue(closed.is_set())
+
     def test_a_failed_periodic_pass_is_retried(self) -> None:
         with self.storage() as temporary:
             server = self.start(Path(temporary), True, retention_seconds=1)
