@@ -140,6 +140,11 @@ fn parse(arguments: &[String]) -> Result<Args> {
         return Err(usage("Use --config or --board, not both"));
     }
     if args.positional.len() > most {
+        if args.command == "mail" {
+            return Err(usage(
+                "Use mail --with PRINCIPAL to open a conversation. Repeat --with for each other participant",
+            ));
+        }
         return Err(usage("There are more arguments than this command takes"));
     }
     if args.positional.len() < least {
