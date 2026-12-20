@@ -1330,7 +1330,11 @@ fn draw_overlay(
                 frame,
                 styles,
                 rect,
-                "COMPOSE (nothing is sent without the preview code)",
+                if composer.editor.resumed {
+                    "COMPOSE from saved draft (preview code required)"
+                } else {
+                    "COMPOSE (nothing is sent without the preview code)"
+                },
                 lines,
                 set,
             );

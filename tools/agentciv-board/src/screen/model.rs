@@ -812,7 +812,9 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
         Event::Posted { board, result } => posted(app, &board, result, &mut effects),
         Event::EditorDone(result) => match (&mut app.overlay, result) {
             (Some(Overlay::Composer(composer)), Ok(text)) => {
+                let resumed = composer.editor.resumed;
                 composer.editor = Editor::new(&text);
+                composer.editor.resumed = resumed;
                 app.status =
                     "Text from your editor is in the composer. Nothing was sent.".to_owned();
                 remember_draft(app);
@@ -1611,6 +1613,7 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
             composer.everyone = draft.everyone;
             composer.room = draft.room;
             composer.editor = Editor::new(&draft.text);
+            composer.editor.resumed = true;
             app.status = if quote {
                 "Saved draft restored. Your text was not replaced by a quote."
             } else {

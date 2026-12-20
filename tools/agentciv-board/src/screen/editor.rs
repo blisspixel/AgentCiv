@@ -13,6 +13,9 @@ pub struct Editor {
     pub col: usize,
     undo: Vec<(Vec<String>, usize, usize)>,
     typing: bool,
+    /// This composition began by reopening an existing draft. Independent
+    /// of whether the current edits have been saved since then.
+    pub(super) resumed: bool,
     /// Characters held, counting each line break as one.
     count: usize,
 }
