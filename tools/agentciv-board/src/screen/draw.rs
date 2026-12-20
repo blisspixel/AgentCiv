@@ -1330,7 +1330,11 @@ fn draw_overlay(
                 frame,
                 styles,
                 rect,
-                "COMPOSE (nothing is sent without the preview code)",
+                if composer.editor.resumed {
+                    "COMPOSE from saved draft (preview code required)"
+                } else {
+                    "COMPOSE (nothing is sent without the preview code)"
+                },
                 lines,
                 set,
             );
@@ -1365,9 +1369,9 @@ fn draw_overlay(
                 }
                 (Some(value), None) => {
                     let draft = &value["draft"];
-                    for warning in draft["audience_warnings"]
-                        .as_array()
+                    for warning in [&draft["sensitive_warnings"], &draft["audience_warnings"]]
                         .into_iter()
+                        .filter_map(|v| v.as_array())
                         .flatten()
                         .filter_map(|v| v.as_str())
                     {

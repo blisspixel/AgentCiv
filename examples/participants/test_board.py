@@ -387,6 +387,45 @@ class WelcomeAndLeaveTests(BoardCase):
 
 
 class PostingTests(BoardCase):
+    def test_local_warnings_never_echo_a_match_or_reuse_an_unreviewed_draft(self) -> None:
+        args = ["post", "--to", WRITER, "--room", "password=imaginary", "--text",
+                "> -----BEGIN PRIVATE KEY-----\napi_token = fictional\nBearer fictional\nhttps://room.internal/"]
+        shown = self.run_json(VISITOR, *args)
+        draft = shown["draft"]
+        assert isinstance(draft, dict)
+        warnings = draft["sensitive_warnings"]
+        assert isinstance(warnings, list)
+        self.assertEqual(len(warnings), 4)
+        self.assertNotIn("fictional", str(warnings))
+        _, text = self.text(VISITOR, *args)
+        for category in ("private key", "token", "password", "private board address"):
+            self.assertIn("Possible " + category, text)
+        state = self.stored_state(VISITOR)
+        pending = state["pending"]
+        assert isinstance(pending, dict) and isinstance(pending["view"], dict)
+        del pending["view"]["sensitive_warnings"]
+        self.state_file(VISITOR).write_text(json.dumps(state), encoding="ascii")
+        confirm = [*args, "--confirm", str(shown["confirm"])]
+        blocked = self.run_json(VISITOR, *confirm)
+        self.assertEqual(blocked["code"], "review_required")
+        self.assertNotIn("fictional", str(blocked))
+        self.assertEqual(self.transport.posts(), [])
+        fresh = self.run_json(VISITOR, *args)
+        self.assertEqual(fresh["message_id"], shown["message_id"])
+        self.assertEqual(fresh["draft"], draft)
+        self.assertEqual(self.run_json(VISITOR, *confirm)["outcome"], "recorded")
+        self.assertEqual(len(self.transport.posts()), 1)
+
+    def test_check_cues_without_contacting_a_destination(self) -> None:
+        for value in ("localhost:8080", "board.example", "http://room.local/", "[fd00::1]:443",
+                      "http://[::ffff:127.0.0.1]/", "10.0.0.1", "100.64.0.1", "https://[::1]"):
+            self.assertTrue(board._sensitive_warnings("https://board.example", [value]), value)
+        for value in ("We discussed password resets and the token budget.", "See https://outside.example/test",
+                      "https://board.example.other.test", "192.0.2.2", "https://[2001:db8::2]/", "https://["):
+            self.assertEqual(board._sensitive_warnings("https://board.example", [value]), [])
+        for value in ('{"passwd":"demo"}', "PRIVATE_KEY_B64 = demo", "sk-fictional-example", "X_AUTH_TOKEN = test"):
+            self.assertEqual(len(board._sensitive_warnings("https://board.example", [value])), 1)
+
     def test_preview_needs_confirmation_and_any_change_invalidates_it(self) -> None:
         arguments = ["post", "--all", "--room", "harbor", "--text", "exactly this"]
         shown = self.run_json(VISITOR, *arguments)
@@ -613,6 +652,9 @@ class PostingTests(BoardCase):
             (["post", "--text", "x", "--to", "bad\x1bname"], "invalid_recipients"),
             (["post", "--text", "bell\x07", "--all"], "invalid_text"),
             (["post", "--text", f"my {TOKENS[VISITOR]}", "--all"], "credential_in_text"),
+            (["post", "--text", "x", "--to", TOKENS[VISITOR]], "credential_in_text"),
+            (["post", "--text", "x", "--all", "--room", TOKENS[VISITOR]], "credential_in_text"),
+            (["post", "--text", "x", "--all", "--re", TOKENS[VISITOR]], "credential_in_text"),
             (["post", "--text", "x", "--all", "--room", " padded"], "invalid_room"),
             (["post", "--text", "x", "--all", "--room", "r" * 65], "invalid_room"),
             (["post", "--text", "x", "--all", "--re", "event\n1"], "invalid_parent"),

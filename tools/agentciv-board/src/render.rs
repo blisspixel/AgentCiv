@@ -528,9 +528,9 @@ fn draft_lines(lines: &mut Vec<String>, view: &Value) {
     if !unknown.is_empty() {
         para(lines, &format!("not in your roster: {unknown}"));
     }
-    for warning in view["audience_warnings"]
-        .as_array()
+    for warning in [&view["sensitive_warnings"], &view["audience_warnings"]]
         .into_iter()
+        .filter_map(Value::as_array)
         .flatten()
         .filter_map(Value::as_str)
     {

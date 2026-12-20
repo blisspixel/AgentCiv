@@ -547,6 +547,7 @@ fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
     );
     let screen = render(&app, 80, 24);
     snapshot("composer_80x24", &screen);
+    assert!(!screen.contains("from saved draft"));
     assert!(screen.contains("NEW POST on home - PRIVATE - operator can read - kept 180 days"));
     let effects = step(&mut app, Event::Tick(NOW + 1));
     assert_eq!(
@@ -586,6 +587,9 @@ fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
         "Hello room\nx",
         "the draft comes back on its own board"
     );
+    for width in [40, 80, 120] {
+        assert!(render(&app, width, 24).contains("from saved draft"));
+    }
     let effects = press(&mut app, &[Key::Ctrl('e')]);
     assert_eq!(
         effects,
@@ -596,6 +600,7 @@ fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
         panic!()
     };
     assert_eq!(composer.editor.text(), "From my editor");
+    assert!(render(&app, 80, 24).contains("from saved draft"));
     step(&mut app, Event::EditorDone(Err("no editor".to_owned())));
     assert_eq!(app.status, "no editor");
     let effects = press(&mut app, &[Key::Esc]);
@@ -810,8 +815,8 @@ fn a_reply_warning_appears_in_the_preview_before_confirmation() {
     press(&mut app, &[Key::Enter, Key::Enter, Key::Char('c')]);
     press(&mut app, &chars("Hello"));
     press(&mut app, &[Key::Ctrl('s')]);
-    let warned =
-        json!({"draft": {"text":"Hello", "audience_warnings":["This reply adds recipients."]}});
+    let warned = json!({"draft": {"text":"Hello", "audience_warnings":["This reply adds recipients."],
+            "sensitive_warnings":["Possible password."]}});
     step(
         &mut app,
         Event::Previewed {
@@ -820,6 +825,8 @@ fn a_reply_warning_appears_in_the_preview_before_confirmation() {
         },
     );
     assert!(render(&app, 80, 24).contains("! This reply adds recipients."));
+    assert!(render(&app, 80, 24).contains("! Possible password."));
+    assert!(render(&app, 40, 24).contains("! Possible password."));
 }
 
 #[test]

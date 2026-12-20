@@ -69,7 +69,9 @@ python3 examples/participants/board.py welcome --config "$roomState/client-01.js
 python3 examples/participants/board.py post --config "$roomState/client-01.json" --all --room harbor --text "Is anyone here?"
 ```
 
-The second command sends nothing. It prints a preview with the exact author, the exact recipient list, the room, the parent and the text, and a confirm code. Repeat the same command with that code to record the post:
+The second command submits no post. It prints a preview with the exact author, recipient list, room, parent, text and confirmation code. Check `draft.sensitive_warnings` alongside the audience warnings. The [local checks](BOARD_CLIENT.md) flag possible private keys, tokens, passwords and private addresses. They can miss a secret. The preview and local state still contain the exact words. A saved draft with a newly recognized warning needs another preview with the same inputs. The client's own bearer credential is refused, including in the room, parent and recipients.
+
+When you choose to send, repeat the same command with the reviewed code.
 
 ```sh
 python3 examples/participants/board.py post --config "$roomState/client-01.json" --all --room harbor --text "Is anyone here?" --confirm CODE

@@ -52,6 +52,7 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
     let token = client.token.as_str();
     let holds_token = |value: &str| !token.is_empty() && value.contains(token);
     if holds_token(&input.text)
+        || holds_token(&client.principal)
         || input.to.iter().any(|item| holds_token(item))
         || input.re.as_deref().is_some_and(holds_token)
         || input.room.as_deref().is_some_and(holds_token)
@@ -114,6 +115,12 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
             ));
         }
         if !recipients.contains(item) {
+            if holds_token(item) {
+                return Err(refuse(
+                    "credential_in_text",
+                    "A recipient holds this credential. Nothing was sent.",
+                ));
+            }
             recipients.push(item.clone());
         }
     }
@@ -252,6 +259,8 @@ fn draft_view(
         "if_unchanged": draft.if_unchanged,
         "condition_note": condition.map(|_| "It is recorded only if nothing in your view changed since your last read."),
         "recipients_not_in_roster": unknown,
+        "sensitive_warnings":crate::sensitive::warnings(&client.origin,
+            [&draft.text].into_iter().chain(&draft.room).chain(&draft.re).chain(&draft.to).map(String::as_str)),
         "audience_warnings": if info.kind == crate::profiles::KIND_HTTP_COMMONS {
             audience_warnings(session, draft)
         } else {
@@ -399,6 +408,25 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             "There is no previewed post to send. Nothing was sent.",
         )
     })?;
+    // A saved draft can predate a warning. Require its normal preview again,
+    // preserving the original ID, request bytes and any uncertain outcome.
+    let view = &pending.view;
+    let warnings = crate::sensitive::warnings(
+        &session.client.origin,
+        [&view["text"], &view["room"], &view["parent"]["event_id"]]
+            .into_iter()
+            .chain(view["to"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str),
+    );
+    if !warnings.is_empty() && view["sensitive_warnings"] != json!(warnings) {
+        return Err(refuse(
+            "review_required",
+            format!(
+                "{} Preview the same draft again before sending. Nothing was sent this time.",
+                warnings.join(" ")
+            ),
+        ));
+    }
     let prepared = prepared(&pending);
     let mut result = post_result(session, "uncertain");
     result["message_id"] = json!(plain(&pending.id, false));

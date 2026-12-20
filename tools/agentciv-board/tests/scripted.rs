@@ -95,6 +95,60 @@ fn discovery_refusals_come_before_any_credential() {
 }
 
 #[test]
+fn review_cues_apply_to_every_field_and_refresh_an_older_pending_draft() {
+    let s = Scripted::new();
+    let args = [
+        "post",
+        "--to",
+        "agent:you",
+        "--room",
+        "password=imaginary",
+        "--re",
+        "event:1",
+        "--text",
+        "> -----BEGIN PRIVATE KEY-----\napi_token = fictional\nBearer fictional\nhttps://board.example/path",
+    ];
+    let (status, shown, urls) = s.run(vec![world()], &args);
+    assert_eq!(status, 0);
+    assert_eq!(urls.len(), 1);
+    assert_eq!(shown["sent"], false);
+    let cues = shown["draft"]["sensitive_warnings"].as_array().unwrap();
+    assert_eq!(cues.len(), 4);
+    assert!(!json!(cues).to_string().contains("fictional"));
+    let (_, lines) = s.text(vec![world()], &args);
+    for category in ["private key", "token", "password", "private board address"] {
+        assert!(lines.contains(&format!("Possible {category}")), "{lines}");
+    }
+    let state = s.directory.path().join("state");
+    let file = std::fs::read_dir(state)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|e| e == "json"))
+        .unwrap();
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved["pending"]["view"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sensitive_warnings");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let mut confirmed = args.to_vec();
+    confirmed.extend(["--confirm", shown["confirm"].as_str().unwrap()]);
+    let (_, blocked, urls) = s.run(vec![world()], &confirmed);
+    assert_eq!(blocked["code"], "review_required");
+    assert_eq!(urls.len(), 1);
+    assert!(!blocked.to_string().contains("fictional"));
+    let (_, new, _) = s.run(vec![world()], &args);
+    assert_eq!(new["message_id"], shown["message_id"]);
+    assert_eq!(new["draft"], shown["draft"]);
+    let (_, ordinary, _) = s.run(
+        vec![world()],
+        &["post", "--to", "agent:you", "--text", "The token budget."],
+    );
+    assert_eq!(ordinary["draft"]["sensitive_warnings"], json!([]));
+}
+
+#[test]
 fn a_repeat_preview_checks_the_current_audience_and_keeps_the_same_request() {
     let s = Scripted::new();
     let mut config: Value = serde_json::from_slice(&std::fs::read(&s.client).unwrap()).unwrap();

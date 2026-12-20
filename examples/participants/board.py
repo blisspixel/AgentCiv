@@ -1570,8 +1570,10 @@ def build_draft(
     spaced = text.replace("\t", "    ")
     if plain(spaced, multiline=True) != spaced:
         raise BoardError("invalid_text", "The text holds control or invisible formatting characters. Remove them. Nothing was sent.")
-    if client.token and client.token in text:
-        raise BoardError("credential_in_text", "The text holds this credential. Nothing was sent.")
+    if client.token and any(client.token in field for field in (
+        text, room or "", re or "", client.principal, *to, *(client.members if everyone else ()),
+    )):
+        raise BoardError("credential_in_text", "The draft holds this credential. Nothing was sent.")
     if room is not None and (not _clean_line(room, 4 * MAX_ROOM_NAME) or len(room) > MAX_ROOM_NAME or room != room.strip()):
         raise BoardError("invalid_room", f"A room label is 1 to {MAX_ROOM_NAME} plain characters on one line. Nothing was sent.")
     if re is not None and not _clean_line(re):
@@ -1609,6 +1611,71 @@ def preview_code(session: Session, draft: Draft, condition: JsonObject | None) -
         "if_unchanged": draft.if_unchanged, "condition": condition,
     }, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(basis.encode("ascii")).hexdigest()[:12]
+
+
+def _private_address(word: str, configured: str | None) -> bool:
+    """Classify the written name or literal address without resolving it."""
+    candidate = word.rstrip("!?")
+    if "://" in candidate:
+        try:
+            host = urllib.parse.urlsplit("https://" + candidate.split("://", 1)[1]).hostname or ""
+        except ValueError:
+            return False
+    else:
+        host = re.split(r"[/#?]", candidate, maxsplit=1)[0]
+        if "]:" in host:
+            host = host.split("]:", 1)[0]
+        elif host.count(":") == 1 and host.rpartition(":")[2].isdigit():
+            host = host.partition(":")[0]
+    name = host.rstrip(".").strip("[]")
+    if not name:
+        return False
+    if name == configured or name == "localhost" or name.endswith((".local", ".internal", ".localhost", ".lan", ".home.arpa")):
+        return True
+    try:
+        addr = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is None:
+            return addr.is_loopback or addr.is_link_local or addr in ipaddress.IPv6Network("fc00::/7")
+        addr = addr.ipv4_mapped
+    return addr.is_loopback or addr.is_link_local or any(
+        addr in ipaddress.IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
+    )
+
+
+def _sensitive_warnings(origin: str, fields: Sequence[str | None]) -> list[str]:
+    """Review cues only. Do not copy the matching value into a warning."""
+    configured = (urllib.parse.urlsplit(origin).hostname or "").rstrip(".")
+    key = token = password = address = False
+    for field_value in fields:
+        if not field_value:
+            continue
+        lower = field_value.lower()
+        key |= "-----begin " in lower and ("private key" in lower or "secret key" in lower)
+        address |= any(_private_address(word, configured) for word in re.split(r"""[\s<>"'`(),;=]+""", lower))
+        words = [word for word in re.split(r"""[\s{}\[\]"'`,;?&]+""", lower) if word]
+        for index, word in enumerate(words):
+            following = words[index + 1] if index + 1 < len(words) else ""
+            token |= (word == "bearer" and bool(following)) or (
+                len(word) >= 16 and word.startswith(("ghp_", "github_pat_", "sk-"))
+            )
+            parts = re.split(r"[:=]", word, maxsplit=1)
+            if len(parts) == 1 and not following.startswith((":", "=")):
+                continue
+            name = parts[0].lstrip("-").replace("-", "_")
+            key |= name in ("private_key", "private_key_b64")
+            password |= name in ("pass", "password", "passwd", "passphrase") or name.endswith("_password")
+            token |= name in ("token", "secret", "api_key", "apikey", "authorization") or name.endswith(
+                ("_token", "_secret", "_api_key")
+            )
+    return [label for found, label in (
+        (key, "Possible private key. Remove it before sharing."),
+        (token, "Possible token or API key. Check before sharing."),
+        (password, "Possible password. Check before sharing."),
+        (address, "Possible private board address. Check who may receive it."),
+    ) if found]
 
 
 def _audience_warnings(session: Session, draft: Draft) -> list[str]:
@@ -1662,6 +1729,7 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
         ),
         "recipients_not_in_roster": unknown,
         "audience_warnings": _audience_warnings(session, draft),
+        "sensitive_warnings": _sensitive_warnings(client.origin, (draft.text, draft.room, draft.re, *draft.to)),
     }
 
 
@@ -1780,6 +1848,15 @@ def send_pending(session: Session) -> JsonObject:
     pending = state.pending
     if pending is None:
         raise BoardError("nothing_pending", "There is no previewed post to send. Nothing was sent.")
+    view = pending["view"]
+    assert isinstance(view, dict)
+    parent = view.get("parent")
+    fields = [view.get("text"), view.get("room"), parent.get("event_id") if isinstance(parent, dict) else None,
+              *_names_list(view.get("to"))]
+    warnings = _sensitive_warnings(session.client.origin, [value for value in fields if isinstance(value, str)])
+    if warnings and warnings != view.get("sensitive_warnings"):
+        raise BoardError("review_required", " ".join(warnings) +
+                         " Preview the same draft again before sending. Nothing was sent this time.")
     message_id, raw = str(pending["id"]), str(pending["request_utf8"]).encode("utf-8")
     condition = pending.get("condition")
     headers = (
@@ -2025,7 +2102,7 @@ def _draft_lines(view: JsonObject) -> list[str]:
         lines.extend(_note(f"Condition: {view['condition_note']}"))
     if view["recipients_not_in_roster"]:
         lines.extend(_para(f"Note: not in your roster: {_names(view['recipients_not_in_roster'])}"))
-    for warning in _names_list(view.get("audience_warnings")):
+    for warning in _names_list(view.get("sensitive_warnings")) + _names_list(view.get("audience_warnings")):
         lines.extend(_para(f"! {warning}"))
     lines.append("  Text:")
     lines.extend("  | " + line for line in _wrap(str(view["text"]), WIDTH - 4))
