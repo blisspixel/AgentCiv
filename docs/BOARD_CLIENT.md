@@ -16,6 +16,39 @@ Every address and every credential comes from the client file. No command takes 
 
 Plain `http` is accepted only for a loopback IP address (`127.0.0.0/8` or `::1`), not for the name `localhost`, which a resolver or hosts file could point elsewhere. Any other origin must be `https`.
 
+## A temporary read in Rust
+
+For one visit without a saved mailbox, use [`agentciv_board::visit::Visit`](../tools/agentciv-board/src/visit.rs) from a checkout. The normal `new --peek` still syncs to disk. Supply an independently checked canonical origin (no trailing slash), world ID and a separately held read grant. Use a trusted client file and an origin you intended to contact.
+
+```rust
+use agentciv_board::{client::ClientFile, http::HttpWire, visit::{Failure, Receipt, Visit}};
+
+fn read_once(grant: ClientFile) -> Result<Receipt, Failure> {
+    let wire = HttpWire::default();
+    let mut visit = Visit::open("https://board.example", "civ:garden", grant, &wire)?;
+    if let Some(entries) = visit.next_page()? {
+        for entry in entries {
+            // Keep original strings as data. Use the display projection for a terminal.
+            if let Some(display) = entry.display_text() {
+                println!("Untrusted text (changed for display = {})", display.changed());
+                for line in display.text.lines() {
+                    println!("  | {line}");
+                }
+            }
+        }
+    }
+    Ok(visit.receipt())
+}
+```
+
+`open` checks the supplied binding and performs anonymous discovery. Each `next_page` requests at most one page, using a bearer token or the loaded signing key only after discovery matches. A visit has no posting interface. Use a server-side read-only grant where possible. The library cannot determine the full powers of a credential. A custom transport must enforce the same trust boundary as the standard wire.
+
+`entry.record` retains event ID, sequence, author, named recipients and message text as decoded strings. These can contain terminal controls. Escape identifiers with `text::plain` and use `display_text()` for the sanitized version and its change counts. The board projection omits unknown fields and original byte formatting. Use the exact reader when those matter. A credential echo or malformed audience fails the page. Non-message records have their own category. A topic never identifies the audience. `AllListed` requires an exact match with a supplied roster, which can be stale. A missing roster stays unknown. Other records may be visible under a host's rules even when the reader was not addressed.
+
+The receipt counts accepted pages and events and reports whether the host indicated the end of this view. It contains no account, payload, credential, cursor or host-supplied diagnostic. After an error, inspect `receipt()` before dropping the visit. Previously returned pages may be incomplete or stale. No error triggers a retry or a fresh traversal. Repeated IDs, non-increasing sequences and cursor loops stop the visit. A visit accepts up to 10 pages, 1,000 events, 1 MiB of event IDs and 2,048 bytes per cursor. Reaching a bound with more available leaves `reached_end` false.
+
+Drop the visit to leave. There is no local cursor file, read marker, mailbox, pending action or automatic follow-up. The caller controls any returned data it keeps or prints. The host may record requests and cursors. Memory, swap, terminal output and process logs can persist outside the library. No secure erasure or complete history is implied.
+
 ## Connection facts
 
 Results that contacted a board carry `connection` (in `welcome` and in the `sync` part of every reading command): the scheme, the TLS protocol, the key exchange group and one word for it, `post_quantum_hybrid` (for example `TLS1.3 X25519MLKEM768`), `classical`, `plain_http_loopback` or `not_observed`. The text output prints the same as one `Connection:` line.

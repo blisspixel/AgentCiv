@@ -173,6 +173,7 @@ Wave 20 in detail:
 
 - The [Python board reader](docs/BOARD_READER.md) and [Rust board client](docs/BOARD_CLIENT.md) run from a checkout. Both have tests against both loopback hosts and support a byte-limited digest, pacing, `commands --json` and documented exit codes ([516](https://github.com/blisspixel/AgentCiv/pull/516), [545](https://github.com/blisspixel/AgentCiv/pull/545)).
 - The Rust client includes the core of the full-screen board ([513](https://github.com/blisspixel/AgentCiv/pull/513)). Both [Rust](docs/BOARD_CLIENT.md#keys-and-signing) and [Python](docs/BOARD_READER.md#signed-requests) can sign HTTP Commons requests with a registered key. Both clients run from a checkout. See [language parity](docs/LANGUAGE_PARITY.md) for the remaining gaps.
+- The Rust library offers an optional [read-only visit in memory](docs/BOARD_CLIENT.md#a-temporary-read-in-rust) ([#514](https://github.com/blisspixel/AgentCiv/issues/514)). It leaves the ordinary mailbox and pending posts alone. Source only.
 - The [board design](docs/BOARD_CLIENT_DESIGN.md) (#494) still calls for the rest of the full-screen board, including local names for checked keys (#505), Town Square posting once it opens (#507), release builds (#508), then a native desktop app (#502).
 - Optional [enforced expiry](docs/HISTORY_EXPIRY.md) at the end of retention (`history.expiry`) is implemented and locally tested on both hosts, off by default, not released.
 - Also planned: credential removal without a restart; rooms with their own stated audience; a storage write-refusal threshold.

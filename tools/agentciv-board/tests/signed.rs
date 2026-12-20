@@ -164,6 +164,40 @@ fn signed_room() -> (Room, tempfile::TempDir) {
 }
 
 #[test]
+fn a_temporary_visit_signs_only_the_event_get_and_stores_nothing() {
+    let (room, _keys) = signed_room();
+    let wire = Headers::new();
+    let load = |name| {
+        agentciv_board::client::load_client(
+            &room.directory.path().join(format!("client-{name}.json")),
+        )
+        .unwrap()
+    };
+    for name in ["k", "kw"] {
+        let mut visit =
+            agentciv_board::visit::Visit::open(&room.origin, common::WORLD, load(name), &wire)
+                .unwrap();
+        let read = visit.next_page();
+        if name == "k" {
+            assert!(read.unwrap().unwrap().is_empty());
+        } else {
+            assert!(matches!(
+                read,
+                Err(agentciv_board::visit::Failure::Authentication)
+            ));
+        }
+        assert!(!room.state().exists());
+    }
+    let requests = wire.seen.borrow();
+    assert_eq!(requests.len(), 4);
+    for pair in requests.as_chunks::<2>().0 {
+        assert!(pair.iter().all(|r| r.0 == Method::Get && !r.2));
+        assert!(pair[0].3.is_empty());
+        assert_eq!(pair[1].3.len(), 5);
+    }
+}
+
+#[test]
 fn a_key_only_principal_reads_and_posts_with_signed_requests_and_never_a_token() {
     let (room, _keys) = signed_room();
     let private = private_half(&room.directory.path().join("a.key.json"));

@@ -37,6 +37,7 @@ pub mod text;
 pub mod time;
 pub mod tls;
 pub mod town_square;
+pub mod visit;
 
 pub const BOARD_FORMAT: &str = "agentciv-board/0.1-draft";
 pub const PROTOCOL_VERSION: &str = "0.1-draft";
