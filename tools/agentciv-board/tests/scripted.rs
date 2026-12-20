@@ -612,6 +612,15 @@ fn usage_errors_help_version_and_leave_need_no_network() {
     );
     let (code, out, _) = call(&["--version"]);
     assert!(code == 0 && out.starts_with("agentciv-board "));
+    if let Some(id) = agentciv_board::client_revision() {
+        assert!(out.contains(&format!("({id})")));
+    }
+    let (code, out, _) = call(&["leave", "--json"]);
+    let left: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(left["sent"], false);
+    assert_eq!(left["requests_sent"], 0);
+    assert!(left.get("principal").is_none());
     for arguments in [
         vec![],
         vec!["dance"],

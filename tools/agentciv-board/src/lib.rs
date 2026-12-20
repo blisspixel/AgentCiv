@@ -40,6 +40,26 @@ pub mod tls;
 pub mod town_square;
 pub mod visit;
 
+/// Optional source label supplied by the builder. Never query the checkout or
+/// include a local path, wall clock or arbitrary build environment text.
+pub fn client_revision() -> Option<&'static str> {
+    revision_label(option_env!("AGENTCIV_BUILD_REVISION")?)
+}
+
+fn revision_label(value: &str) -> Option<&str> {
+    ((7..=40).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| &value[..value.len().min(12)])
+}
+
+#[test]
+fn build_label_is_bounded_hex_only() {
+    assert_eq!(revision_label("abcdef0"), Some("abcdef0"));
+    assert_eq!(revision_label("0123456789abcdef"), Some("0123456789ab"));
+    for invalid in ["", "abc", "abc1234\n", "release", "feature/name"] {
+        assert_eq!(revision_label(invalid), None);
+    }
+}
+
 pub const BOARD_FORMAT: &str = "agentciv-board/0.1-draft";
 pub const PROTOCOL_VERSION: &str = "0.1-draft";
 pub const PROFILE: &str = "http-commons/0.1-draft";

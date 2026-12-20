@@ -133,6 +133,17 @@ pub fn build_draft(session: &Session, input: &DraftInput) -> Result<Draft> {
     })
 }
 
+fn saved_basis(session: &Session) -> Option<Condition> {
+    let state = &session.state;
+    if state.cursor_mode != "prefix" || state.resync_pending {
+        return None;
+    }
+    Some(Condition {
+        sha256: state.prefix_sha256.clone()?,
+        cursor: state.cursor.clone()?,
+    })
+}
+
 fn condition(session: &mut Session, draft: &Draft) -> Result<Option<Condition>> {
     if !draft.if_unchanged {
         return Ok(None);
@@ -145,19 +156,68 @@ fn condition(session: &mut Session, draft: &Draft) -> Result<Option<Condition>> 
             ),
         ));
     }
-    let state = &session.state;
-    match (&state.cursor, &state.prefix_sha256) {
-        (Some(cursor), Some(sha256)) if state.cursor_mode == "prefix" && !state.resync_pending => {
-            Ok(Some(Condition {
-                sha256: sha256.clone(),
-                cursor: cursor.clone(),
-            }))
-        }
-        _ => Err(refuse(
+    saved_basis(session).map(Some).ok_or_else(|| {
+        refuse(
             "no_reading_basis",
             "Read the board first (for example with new), so there is something to compare against. Nothing was sent.",
-        )),
+        )
+    })
+}
+
+// A sequence alone cannot supply an opaque cursor or vouch for earlier events.
+// Do not run a normal sync here: it can also consume a changed or rebuilt view.
+fn follow_receipt(session: &mut Session, sent: &Prepared, event_id: &str, sequence: i64) -> bool {
+    let Some(basis) = saved_basis(session) else {
+        return false;
+    };
+    let posts = &session.state.posts;
+    if posts.contains_key(event_id)
+        || posts.len() >= crate::MAX_LOCAL_POSTS
+        || posts
+            .values()
+            .map(|p| p.sequence)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            != Some(sequence)
+        || session.waiting(crate::pace::READ).is_some()
+        || session.backend.pacing().hold.is_some()
+    {
+        return false;
     }
+    let Some(page) = session.backend.recorded_page(&basis, sent) else {
+        return false;
+    };
+    let [post] = page.posts.as_slice() else {
+        return false;
+    };
+    if page.has_more
+        || !page.removed.is_empty()
+        || page.prefix_sha256.is_none()
+        || post.event_id != event_id
+        || post.sequence != sequence
+        || post.message_id.as_deref() != Some(&sent.id)
+        || post.author != session.client.principal
+        || !post.is_message()
+        || !session.backend.matches(sent, post)
+    {
+        return false;
+    }
+    session
+        .state
+        .posts
+        .insert(event_id.to_owned(), post.clone());
+    session.state.cursor = Some(page.next);
+    session.state.prefix_sha256 = page.prefix_sha256;
+    if session.state.save().is_err() {
+        // The receipt was saved first. Never turn it into an invitation to
+        // retry just because an optional read could not be cached.
+        session.state.posts.remove(event_id);
+        session.state.cursor = Some(basis.cursor);
+        session.state.prefix_sha256 = Some(basis.sha256);
+        return false;
+    }
+    true
 }
 
 /// A short code that names one exact post for one client. The basis is built in a fixed
@@ -470,6 +530,8 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
             session.state.pending = None;
             session.state.seen.insert(event_id.clone());
             session.state.save()?;
+            let advanced = follow_receipt(session, &prepared, &event_id, sequence);
+            result["basis_advanced"] = json!(advanced);
             result["outcome"] = json!("recorded");
             result["event_id"] = json!(plain(&event_id, false));
             result["sequence"] = json!(sequence);
@@ -550,8 +612,9 @@ pub fn confirm(session: &mut Session, draft: &Draft, code: &str) -> Result<Value
     result["outcome"] = json!("refused");
     result["code"] = json!("preview_invalid");
     result["message"] = json!(format!(
-        "That confirmation does not match this exact post, so nothing was sent. Check the preview \
-         below. To record it, repeat the command with --confirm {fresh}."
+        "Nothing was sent. Only one pending preview is kept per board and account in this state directory. \
+         A newer preview replaces it. A changed draft or reading position can also invalidate it. \
+         Review the new preview below, even if the code looks the same. To record it, repeat the command with --confirm {fresh}."
     ));
     Ok(result)
 }

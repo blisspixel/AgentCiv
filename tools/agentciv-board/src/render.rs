@@ -877,6 +877,14 @@ pub fn render(result: &Value) -> String {
                 &format!("Outcome: {}", text(&result["outcome"])),
             );
             para(&mut lines, text(&result["message"]));
+            if let Some(advanced) = result["basis_advanced"].as_bool() {
+                let note = if advanced {
+                    "Reading position updated through this post only."
+                } else {
+                    "Reading position unchanged. Use new --peek before another conditional post."
+                };
+                para(&mut lines, note);
+            }
             if let Some(event_id) = result["event_id"].as_str() {
                 para(
                     &mut lines,

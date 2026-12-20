@@ -7,6 +7,141 @@ use common::{LostAnswers, NAMES, Room, Spy, texts, token, unwrapped};
 use serde_json::json;
 
 #[test]
+fn a_replaced_preview_explains_why_the_same_code_did_not_send() {
+    let room = Room::start("addressed");
+    let welcome = room.json("a", &["welcome"]);
+    assert_eq!(welcome["client_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        welcome["client_revision"],
+        json!(agentciv_board::client_revision())
+    );
+    let first = ["post", "--all", "--text", "One"];
+    let original = room.json("a", &first);
+    room.json("a", &["post", "--all", "--text", "Two"]);
+    let mut confirm = first.to_vec();
+    confirm.extend(["--confirm", original["confirm"].as_str().unwrap()]);
+    let refused = room.json("a", &confirm);
+    assert_eq!(refused["code"], "preview_invalid");
+    assert_eq!(refused["sent"], false);
+    assert_eq!(refused["confirm"], original["confirm"]);
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .contains("one pending preview")
+    );
+    assert!(texts(&room.json("b", &["new"])).is_empty());
+}
+
+#[test]
+fn a_failed_or_ambiguous_follow_up_does_not_lose_a_receipt_or_move_the_basis() {
+    use agentciv_board::http::{Method, Wire, WireError};
+    use serde_json::Value;
+    use std::cell::Cell;
+
+    struct ChangedPage {
+        case: &'static str,
+        checks: Cell<usize>,
+        sends: Cell<usize>,
+    }
+    impl Wire for ChangedPage {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&[u8]>,
+            headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            let (status, bytes) = HttpWire::default().request(method, url, token, body, headers)?;
+            if body.is_some() {
+                self.sends.set(self.sends.get() + 1);
+            }
+            if !url.contains("prefix=validate") {
+                return Ok((status, bytes));
+            }
+            self.checks.set(self.checks.get() + 1);
+            let mut page: Value = serde_json::from_slice(&bytes).unwrap();
+            match self.case {
+                "timeout" => return Err(WireError::Uncertain),
+                "retired" => return Ok((410, br#"{"code":"prefix_changed"}"#.to_vec())),
+                "more" => page["has_more"] = json!(true),
+                "extra" => page["events"] = json!([page["events"][0], page["events"][0]]),
+                "prefix" => page["validated_prefix_sha256"] = json!("a".repeat(64)),
+                "different" => {
+                    page["events"][0]["body"]["message"]["body"]["text"] = json!("changed")
+                }
+                "id" => page["events"][0]["id"] = json!("other-event"),
+                _ => unreachable!(),
+            }
+            Ok((status, page.to_string().into_bytes()))
+        }
+    }
+    for case in [
+        "timeout",
+        "retired",
+        "more",
+        "extra",
+        "prefix",
+        "different",
+        "id",
+    ] {
+        let room = Room::start("addressed");
+        room.json("a", &["new"]);
+        let wire = ChangedPage {
+            case,
+            checks: Cell::new(0),
+            sends: Cell::new(0),
+        };
+        let preview = room.json("a", &["post", "--all", "--text", "Hello"]);
+        let (status, done) = room.json_with(
+            &wire,
+            "a",
+            &[
+                "post",
+                "--all",
+                "--text",
+                "Hello",
+                "--confirm",
+                preview["confirm"].as_str().unwrap(),
+            ],
+        );
+        assert_eq!(
+            (status, done["outcome"].as_str()),
+            (0, Some("recorded")),
+            "{case}"
+        );
+        assert_eq!(done["basis_advanced"], false);
+        assert_eq!((wire.sends.get(), wire.checks.get()), (1, 1));
+        assert_eq!(
+            room.json("a", &["post", "--retry"])["code"],
+            "nothing_to_retry"
+        );
+        let next = room.say("a", &["--all", "--text", "Next", "--if-unchanged"]);
+        assert_eq!(next["outcome"], "not_recorded");
+        assert_eq!(texts(&room.json("b", &["new"])), ["Hello"]);
+    }
+}
+
+#[test]
+fn a_receipt_advances_only_over_its_own_verified_post() {
+    for room in [Room::start("addressed"), Room::start_python("addressed")] {
+        room.json("a", &["new", "--peek"]);
+        let first = room.say("a", &["--to", "agent:b", "--text", "First"]);
+        assert_eq!(first["basis_advanced"], true, "{first}");
+        let conditional = ["--all", "--text", "Second", "--if-unchanged"];
+        let second = room.say("a", &conditional);
+        assert_eq!(second["outcome"], "recorded", "{second}");
+        assert_eq!(second["basis_advanced"], true);
+        room.say("b", &["--all", "--text", "Another perspective"]);
+        let next = room.say("a", &["--all", "--text", "Third"]);
+        assert_eq!(next["basis_advanced"], false);
+        assert_eq!(room.say("a", &conditional)["outcome"], "not_recorded");
+        assert_eq!(texts(&room.json("a", &["new"])), ["Another perspective"]);
+    }
+}
+
+#[test]
 fn welcome_fetches_only_discovery_and_a_wrong_world_is_refused_before_any_credential() {
     let room = Room::start("addressed");
     let spy = Spy::new();
