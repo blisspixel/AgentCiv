@@ -11,6 +11,7 @@ an injected clock, so nothing really sleeps.
 from __future__ import annotations
 
 import functools
+import http.client
 import importlib.util
 import io
 import json
@@ -1189,6 +1190,16 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual(self.run_board("new")[1]["code"], "discovery_invalid")
         self.assertTrue(self.fake.seen)
         self.assert_no_credential_left()
+
+    def test_a_refused_redirect_closes_its_response(self) -> None:
+        response = io.BytesIO(b"redirect response")
+        request = urllib.request.Request("http://127.0.0.1:8787/events")
+        with self.assertRaises(board.BoardError) as refused:
+            board._NoRedirect().redirect_request(
+                request, response, 307, "Temporary Redirect", http.client.HTTPMessage(), self.other.origin
+            )
+        self.assertEqual(refused.exception.code, "redirect_refused")
+        self.assertTrue(response.closed)
 
     def test_a_redirect_is_never_followed_with_credentials(self) -> None:
         self.fake.describe()
