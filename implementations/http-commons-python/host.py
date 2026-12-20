@@ -5004,6 +5004,7 @@ class CommonsServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         self._slots = threading.BoundedSemaphore(self.connection_slots)
         self._stopping = threading.Event()
+        self._expiry_thread: threading.Thread | None = None
         super().__init__(config.listen, Handler)
         self.config = config
         self.store = store
@@ -5054,7 +5055,9 @@ class CommonsServer(ThreadingHTTPServer):
             raise
         if config.enforce_expiry:
             # The startup pass already ran in `sync_startup`; later passes wait a full interval.
-            threading.Thread(target=self._expire_periodically, name="agentciv-python-expiry", daemon=True).start()
+            worker = threading.Thread(target=self._expire_periodically, name="agentciv-python-expiry", daemon=True)
+            worker.start()
+            self._expiry_thread = worker
 
     def _expire_periodically(self) -> None:
         interval = expiry_interval(self.config.retention_seconds)
@@ -5086,6 +5089,14 @@ class CommonsServer(ThreadingHTTPServer):
     def shutdown(self) -> None:
         self._stopping.set()
         super().shutdown()
+
+    def server_close(self) -> None:
+        # The request thread pool does not own the periodic worker. A pass already
+        # in progress must release SQLite before the caller can retire the store.
+        self._stopping.set()
+        super().server_close()
+        if self._expiry_thread is not None:
+            self._expiry_thread.join()
 
     def handle_error(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         """A caller that left or stalled before its answer is ordinary; anything else is a defect
