@@ -615,6 +615,19 @@ fn usage_errors_help_version_and_leave_need_no_network() {
     if let Some(id) = agentciv_board::client_revision() {
         assert!(out.contains(&format!("({id})")));
     }
+    let (code, out, err) = call(&["--version", "--json"]);
+    assert_eq!(code, 0);
+    assert!(err.is_empty());
+    let build: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        build,
+        serde_json::json!({
+            "client": "agentciv-board",
+            "client_version": env!("CARGO_PKG_VERSION"),
+            "client_revision": agentciv_board::client_revision(),
+            "composite_request_signing": agentciv_archive::PQ_SEAL_ENABLED,
+        })
+    );
     let (code, out, _) = call(&["leave", "--json"]);
     let left: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(code, 0);
