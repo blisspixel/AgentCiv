@@ -740,6 +740,37 @@ fn a_state_file_for_another_identity_is_refused() {
 }
 
 #[test]
+fn a_positional_mail_address_gets_a_hint_without_an_account() {
+    for flags in [
+        vec![],
+        vec!["--json"],
+        vec!["--with", "agent:first", "--json"],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_agentciv-board"))
+            .args(["mail", "agent:example"])
+            .args(&flags)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let raw = String::from_utf8(output.stdout).unwrap();
+        assert!(!raw.contains("agent:example"));
+        let diagnostic = String::from_utf8(output.stderr).unwrap();
+        assert!(!diagnostic.contains("agent:example"));
+        let message = if flags.contains(&"--json") {
+            assert!(diagnostic.is_empty());
+            let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(value["code"], "usage");
+            value["message"].as_str().unwrap().to_owned()
+        } else {
+            assert!(raw.is_empty());
+            diagnostic
+        };
+        assert!(message.contains("Use mail --with PRINCIPAL"));
+        assert!(message.contains("Nothing was sent"));
+    }
+}
+
+#[test]
 fn the_binary_prints_its_version() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_agentciv-board"))
         .arg("--version")

@@ -2674,7 +2674,11 @@ def main(
     source = stdin if stdin is not None else sys.stdin
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
-        args = build_parser().parse_args(arguments)
+        args, extra = build_parser().parse_known_args(arguments)
+        if extra:
+            if args.command == "mail" and all(not part.startswith("-") for part in extra):
+                raise UsageError("Use mail --with PRINCIPAL to open a conversation. Repeat --with for each other participant")
+            raise UsageError("unexpected arguments")
     except UsageError as problem:
         usage = failure(arguments[0] if arguments else "menu", BoardError(
             "usage", f"The command line was not usable: {plain(str(problem))}. Nothing was sent. See --help."))

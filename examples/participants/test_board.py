@@ -1897,6 +1897,19 @@ class CommandTableTests(unittest.TestCase):
         for result, status in cases:
             self.assertEqual(board.exit_status(result), status, result)
 
+    def test_a_positional_mail_address_gets_a_hint_without_an_account(self) -> None:
+        for flags in ([], ["--json"], ["--with", "agent:first", "--json"]):
+            code, raw = self.run_board("mail", "agent:example", *flags)
+            self.assertEqual(code, board.EXIT_USAGE)
+            self.assertNotIn("agent:example", raw)
+            if "--json" in flags:
+                self.assertEqual(json.loads(raw)["code"], "usage")
+            self.assertIn("Use mail --with PRINCIPAL", raw)
+            self.assertIn("Nothing was sent", raw)
+        code, raw = self.run_board("mail", "--unknown", "--json")
+        self.assertEqual(code, board.EXIT_USAGE)
+        self.assertNotIn("Use mail --with PRINCIPAL", raw)
+
     def test_an_unusable_command_line_is_a_usage_error_and_sends_nothing(self) -> None:
         code, raw = self.run_board("dance", "--json")
         value = json.loads(raw)
