@@ -280,20 +280,25 @@ impl<'w> Boards<'w> {
                 .collect(),
             Command::Quit => Vec::new(),
             Command::Mark { board, ids, read } => {
-                if let Some(session) = self
+                let Some(session) = self
                     .index(&board)
                     .and_then(|index| self.entries[index].session.as_mut())
-                {
-                    for id in ids {
-                        if read {
-                            session.state.read.insert(id);
-                        } else {
-                            session.state.read.remove(&id);
-                        }
+                else {
+                    return vec![Event::MarkSaved(false)];
+                };
+                let before = session.state.read.clone();
+                for id in ids {
+                    if read {
+                        session.state.read.insert(id);
+                    } else {
+                        session.state.read.remove(&id);
                     }
-                    let _ = session.state.save();
                 }
-                Vec::new()
+                let saved = session.state.save().is_ok();
+                if !saved {
+                    session.state.read = before;
+                }
+                vec![Event::MarkSaved(saved)]
             }
             Command::Preview { board, input } => {
                 let result = self.posting(&board, now, Sends::Reads, |session| {
@@ -588,7 +593,9 @@ pub fn serve(
     clock: &dyn Fn() -> i64,
 ) {
     loop {
-        for view in boards.poll(clock()) {
+        // An unavailable later board must not hold back an earlier result.
+        for index in 0..boards.entries.len() {
+            let view = boards.poll_one(index, clock());
             if events.send(Event::Board(Box::new(view))).is_err() {
                 return;
             }

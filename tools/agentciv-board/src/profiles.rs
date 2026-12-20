@@ -261,6 +261,20 @@ pub fn load_all(directory: &Path) -> Result<Vec<BoardProfile>> {
     }
 }
 
+/// Pick an explicitly configured profile. Never synthesize a public fallback,
+/// even if a missing profile was named like the built-in square.
+pub(crate) fn configured(directory: &Path, name: &str) -> Result<BoardProfile> {
+    let missing = || {
+        refuse(
+            "board_not_found",
+            "The requested board must be listed in boards.json. Nothing was sent.",
+        )
+    };
+    let file = parse_file(&read_profiles(directory)?.ok_or_else(missing)?)?;
+    let entry = file.boards.get(name).ok_or_else(missing)?;
+    Ok(profile_of(name, entry, directory))
+}
+
 /// Read `boards.json` from the state directory and pick one board by name.
 pub fn load_board(directory: &Path, name: &str) -> Result<BoardProfile> {
     match read_profiles(directory)? {

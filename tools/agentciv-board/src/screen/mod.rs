@@ -22,12 +22,13 @@ use model::{App, BoardView, Effect, Event, View, parity_lines};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--board NAME] [--theme NAME]\n\
+pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--board NAME | --only-board NAME] [--theme NAME]\n\
        [--color auto|truecolor|256|16|none] [--layout 1|2|3] [--poll SECONDS]\n\
        [--require-pq-tls] [--reduced-motion] [--screen-reader]\n\
 \n\
-  With no command and a terminal, agentciv-board opens the full screen. It reads every\n\
-  board in boards.json and the built-in Town Square, polling only while it is open.\n\
+  By default the screen reads every board in boards.json and the built-in Town Square.\n\
+  --board chooses the starting view. --only-board opens and polls just one listed board.\n\
+  Polling stops when the screen closes.\n\
   --screen-reader prints the line command for every screen action instead.\n\
   Without a terminal it prints this help and exits with status 2. It never prompts.\n";
 
@@ -39,6 +40,7 @@ pub const DEFAULT_POLL_SECONDS: u64 = 60;
 pub struct Options {
     pub state_directory: Option<PathBuf>,
     pub board: Option<String>,
+    pub only_board: Option<String>,
     pub theme: Option<String>,
     pub color: Option<String>,
     pub layout: Option<u8>,
@@ -70,6 +72,9 @@ pub fn parse_options(arguments: &[String]) -> Result<Options, String> {
         match argument.as_str() {
             "--state-dir" => options.state_directory = Some(PathBuf::from(value("--state-dir")?)),
             "--board" => options.board = Some(value("--board")?),
+            "--only-board" if options.only_board.is_none() => {
+                options.only_board = Some(value("--only-board")?);
+            }
             "--theme" => options.theme = Some(value("--theme")?),
             "--color" => {
                 let given = value("--color")?;
@@ -104,19 +109,33 @@ pub fn parse_options(arguments: &[String]) -> Result<Options, String> {
             _ => return Err("That option is not known for the screen".to_owned()),
         }
     }
+    if options.only_board.is_some() && options.board.is_some() {
+        return Err("Choose either --board or --only-board".to_owned());
+    }
+    if arguments.iter().any(|arg| arg == "--only-board") && options.only_board.is_none() {
+        return Err("--only-board needs a board name".to_owned());
+    }
     Ok(options)
 }
 
 /// Build the screen's starting state from the state directory: boards, keys, themes and
-/// the local screen file. Every problem is reported in the status line, never fatal.
+/// the local screen file. An invalid single-board selection leaves no board to open.
 pub fn prepare(
     options: &Options,
     directory: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> (App, Vec<BoardProfile>) {
     let mut notices = Vec::new();
-    let profiles = match load_all(directory) {
+    let selected = match &options.only_board {
+        Some(name) => crate::profiles::configured(directory, name).map(|board| vec![board]),
+        None => load_all(directory),
+    };
+    let profiles = match selected {
         Ok(profiles) => profiles,
+        Err(error) if options.only_board.is_some() => {
+            notices.push(error.message);
+            Vec::new()
+        }
         Err(error) => {
             notices.push(format!(
                 "{} Showing the built-in square only.",
@@ -158,12 +177,13 @@ pub fn prepare(
             )),
         }
     }
-    if let Some(name) = &options.board {
+    if let Some(name) = options.only_board.as_ref().or(options.board.as_ref()) {
         match app.boards.iter().position(|board| &board.name == name) {
             Some(index) => {
                 app.current = index;
                 app.view = View::Areas { selected: 0 };
             }
+            None if options.only_board.is_some() => {}
             None => notices.push(format!(
                 "No board named {} is in boards.json.",
                 crate::text::shorten(&crate::text::plain(name, false), 32)
@@ -353,9 +373,50 @@ pub fn launch_with(
             0
         }
         Err(error) => {
-            let _ = writeln!(err, "The screen could not run: {error}. Nothing was sent.");
+            let _ = writeln!(err, "Screen error: {error}");
             1
         }
+    }
+}
+
+/// Only pending local markers hold up exit. A blocked wire must not trap
+/// the visitor, and a timeout must not be mistaken for a successful save.
+#[derive(Default)]
+struct MarkerSaves {
+    pending: usize,
+    failed: bool,
+}
+
+impl MarkerSaves {
+    fn observe(&mut self, event: &Event) {
+        if let Event::MarkSaved(saved) = event {
+            self.pending -= 1;
+            self.failed |= !saved;
+        }
+    }
+
+    fn finish(
+        mut self,
+        inbox: &std::sync::mpsc::Receiver<Event>,
+        limit: std::time::Duration,
+    ) -> std::io::Result<()> {
+        let started = std::time::Instant::now();
+        while self.pending > 0 {
+            let left = limit.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            match inbox.recv_timeout(left) {
+                Ok(event) => self.observe(&event),
+                Err(_) => break,
+            }
+        }
+        if self.failed || self.pending > 0 {
+            return Err(std::io::Error::other(
+                "Could not confirm all local read markers. Check your place on return.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -368,6 +429,12 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
     use std::time::Duration;
 
     let (mut app, profiles) = prepare(options, directory, &|name| std::env::var(name).ok());
+    if profiles.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            app.status,
+        ));
+    }
     let (events, inbox) = mpsc::channel::<Event>();
     let (commands, orders) = mpsc::channel::<worker::Command>();
     let paused = Arc::new(AtomicBool::new(false));
@@ -417,6 +484,7 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
 
     let mut terminal = ratatui::try_init()?;
     execute!(std::io::stdout(), EnableBracketedPaste)?;
+    let mut saves = MarkerSaves::default();
     let outcome = (|| -> std::io::Result<()> {
         app.now = crate::time::now();
         loop {
@@ -426,6 +494,10 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
             };
             let mut pending = vec![first];
             pending.extend(inbox.try_iter().take(64));
+            // A quit key can be earlier in this batch than a completed save.
+            for event in &pending {
+                saves.observe(event);
+            }
             for event in pending {
                 let mut effects = model::step(&mut app, event);
                 while !effects.is_empty() {
@@ -434,7 +506,14 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
                         match effect {
                             Effect::Quit => return Ok(()),
                             Effect::Command(command) => {
-                                let _ = commands.send(command);
+                                if matches!(command, worker::Command::Mark { .. }) {
+                                    saves.pending += 1;
+                                }
+                                if commands.send(command).is_err() {
+                                    return Err(std::io::Error::other(
+                                        "The board worker stopped. Check your local state before continuing.",
+                                    ));
+                                }
                             }
                             Effect::SaveStore => {
                                 if let Err(why) = app.store.save() {
@@ -478,9 +557,11 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
         }
     })();
     let _ = commands.send(worker::Command::Quit);
+    paused.store(true, Ordering::SeqCst);
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
-    outcome
+    let saved = saves.finish(&inbox, Duration::from_secs(3));
+    outcome.and(saved)
 }
 
 #[cfg(test)]
@@ -529,6 +610,81 @@ mod tests {
         ] {
             assert!(parse_options(&strings(&bad)).unwrap_err().contains(why));
         }
+    }
+
+    #[test]
+    fn only_board_requires_one_explicit_profile_even_for_square() {
+        for args in [
+            vec!["--only-board"],
+            vec!["--only-board", "one", "--only-board", "two"],
+            vec!["--board", "one", "--only-board", "one"],
+            vec!["--only-board", "one", "--board", "two"],
+            vec!["--theme", "--only-board"],
+        ] {
+            assert!(parse_options(&strings(&args)).is_err());
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let file = root.join("boards.json");
+        let options = |name| parse_options(&strings(&["--only-board", name])).unwrap();
+        for content in [
+            None,
+            Some("{"),
+            Some(r#"{"format":"agentciv-board-profiles/0.1-draft","boards":{}}"#),
+        ] {
+            if let Some(text) = content {
+                std::fs::write(&file, text).unwrap();
+            }
+            for name in ["studio", "square"] {
+                let (app, profiles) = prepare(&options(name), root, &|_| None);
+                assert!(app.boards.is_empty() && profiles.is_empty());
+                assert!(
+                    run_terminal(&options(name), root)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Nothing was sent")
+                );
+            }
+        }
+        std::fs::write(
+            &file,
+            r#"{"format":"agentciv-board-profiles/0.1-draft","boards":{
+            "studio":{"kind":"http-commons","client_file":"first.json"},
+            "club":{"kind":"http-commons","client_file":"second.json"}
+        }}"#,
+        )
+        .unwrap();
+        let (app, profiles) = prepare(&options("studio"), root, &|_| None);
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "studio");
+        assert_eq!(app.boards.len(), 1);
+        assert_eq!(app.board_name(), "studio");
+        assert!(matches!(app.view, View::Areas { .. }));
+    }
+
+    #[test]
+    fn leaving_confirms_local_saves_or_reports_uncertainty() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let pending = || MarkerSaves {
+            pending: 1,
+            failed: false,
+        };
+        let (send, receive) = mpsc::channel();
+        MarkerSaves::default()
+            .finish(&receive, Duration::ZERO)
+            .unwrap();
+        assert!(pending().finish(&receive, Duration::ZERO).is_err());
+        // Unrelated events cannot confirm a save. Only a worker result can.
+        send.send(Event::Tick(42)).unwrap();
+        send.send(Event::MarkSaved(true)).unwrap();
+        pending().finish(&receive, Duration::from_secs(1)).unwrap();
+        let mut batch = pending();
+        batch.observe(&Event::MarkSaved(false));
+        assert!(batch.finish(&receive, Duration::ZERO).is_err());
+        drop(send);
+        assert!(pending().finish(&receive, Duration::from_secs(1)).is_err());
     }
 
     #[test]
