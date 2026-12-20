@@ -284,7 +284,8 @@ impl<'a> Session<'a> {
         }
         let mut from_start = self.state.cursor.is_none();
         let mut resynced = self.state.resync_pending;
-        let mut reason: Option<&'static str> = None;
+        let commons = info.kind == crate::profiles::KIND_HTTP_COMMONS;
+        let mut reason = self.state.resync_reason.clone();
         let mut visited = BTreeSet::new();
         let mut arrived = 0;
         let expiring = info.capabilities.per_post_expiry;
@@ -307,7 +308,10 @@ impl<'a> Session<'a> {
                         self.state.cursor_mode = "base".to_owned();
                         continue;
                     }
-                    reason = Some(first_read.code);
+                    reason = Some(first_read.code.to_owned());
+                    if commons {
+                        self.state.resync_reason.clone_from(&reason);
+                    }
                     // Positions from before a re-read are never trusted to skip a post.
                     self.state.visit.generation += 1;
                     self.state.visit.digest_cursor = None;
@@ -349,6 +353,16 @@ impl<'a> Session<'a> {
                 {
                     arrived += 1;
                 }
+                if commons
+                    && resynced
+                    && self
+                        .state
+                        .posts
+                        .get(&post.event_id)
+                        .is_some_and(|old| old != &post)
+                {
+                    self.state.resync_changed.insert(post.event_id.clone());
+                }
                 self.state.posts.insert(post.event_id.clone(), post);
             }
             // A removal drops the local copy. The id stays seen, so it never counts as new.
@@ -363,7 +377,17 @@ impl<'a> Session<'a> {
                 ));
             }
             let done = !page.has_more;
+            let mut dropped = Vec::new();
             if done && from_start {
+                if commons && resynced {
+                    dropped = self
+                        .state
+                        .posts
+                        .keys()
+                        .filter(|id| !visited.contains(*id))
+                        .map(|id| plain(id, false))
+                        .collect();
+                }
                 self.state
                     .posts
                     .retain(|event_id, _| visited.contains(event_id));
@@ -379,8 +403,15 @@ impl<'a> Session<'a> {
             }
             self.state.cursor = Some(page.next);
             self.state.prefix_sha256 = page.prefix_sha256.filter(|_| prefix_mode);
+            let mut changed = Vec::new();
             if done {
                 self.state.visit.last_visit_at = Some(seen_at.clone());
+                self.state.resync_reason = None;
+                changed = std::mem::take(&mut self.state.resync_changed)
+                    .into_iter()
+                    .filter(|id| visited.contains(id))
+                    .map(|id| plain(&id, false))
+                    .collect();
             }
             self.state.save()?;
             if done {
@@ -388,6 +419,15 @@ impl<'a> Session<'a> {
                     "connection": connection(&info)});
                 if let Some(reason) = reason {
                     result["resync_reason"] = json!(reason);
+                }
+                if commons && resynced {
+                    result["history_gap_possible"] = json!(true);
+                    result["changed_count"] = json!(changed.len());
+                    result["dropped_count"] = json!(dropped.len());
+                    changed.truncate(20);
+                    dropped.truncate(20);
+                    result["changed_event_ids"] = json!(changed);
+                    result["dropped_event_ids"] = json!(dropped);
                 }
                 return Ok(result);
             }
@@ -419,7 +459,11 @@ impl<'a> Session<'a> {
             "event_id": plain(event_id, false),
             "visible": found.is_some(),
             "author": found.map(|post| plain(&post.author, false)),
-            "note": if found.is_some() { "parent is in your view" } else { "parent not visible to you" },
+            "note": match found {
+                None => "parent not visible to you",
+                Some(post) if post.text.is_none() => "parent content unavailable",
+                Some(_) => "parent is in your view",
+            },
         })
     }
 

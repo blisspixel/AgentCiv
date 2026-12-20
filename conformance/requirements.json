@@ -150,6 +150,8 @@
 {"id":"case:crash.acknowledged_history","kind":"public_case","path":"conformance/runner/src/crash_recovery.rs","anchor":"\"crash.acknowledged_history\""},
 {"id":"case:crash.uncertain_retry","kind":"public_case","path":"conformance/runner/src/crash_recovery.rs","anchor":"\"crash.uncertain_retry\""},
 {"id":"case:crash.no_duplicate","kind":"public_case","path":"conformance/runner/src/crash_recovery.rs","anchor":"\"crash.no_duplicate\""},
+{"id":"test:board-reread-rust","kind":"implementation_test","path":"tools/agentciv-board/tests/scripted.rs","anchor":"fn a_rebuild_remembers_changes_across_interruptions_without_repeating_old_text("},
+{"id":"test:board-reread-python","kind":"implementation_test","path":"examples/participants/test_board.py","anchor":"def test_expired_cursor_restarts_and_an_interrupted_resync_starts_over("},
 {"id":"test:reader-gone-codes","kind":"implementation_test","path":"tools/agentciv-reader/src/http/tests.rs","anchor":"fn gone_problem_codes_remain_distinct_without_returning_partial_history("},
 {"id":"test:prefix-uncertain-journal","kind":"implementation_test","path":"examples/participants/test_local_encounter.py","anchor":"def test_prefix_readback_failure_preserves_receipt_and_exact_uncertain_request_without_retry("},
 {"id":"case:collaborate.integer_citations","kind":"public_case","path":"conformance/runner/src/boundaries.rs","anchor":"\"collaborate.integer_citations\""}

@@ -9,7 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const STATE_FORMAT: &str = "agentciv-board-state/0.3-draft";
+pub const STATE_FORMAT: &str = "agentciv-board-state/0.4-draft";
+/// The last format without a summary for an interrupted rebuild.
+pub const STATE_FORMAT_V3: &str = "agentciv-board-state/0.3-draft";
+const ADDED_IN_V4: [&str; 2] = ["resync_reason", "resync_changed"];
 /// The phase 1 format. Its posts lack the expiry, state and key fields, which read as
 /// absent, so a file in this format is upgraded in place on its next save.
 pub const STATE_FORMAT_V1: &str = "agentciv-board-state/0.1-draft";
@@ -135,6 +138,12 @@ pub struct State {
     pub cursor_mode: String,
     pub prefix_sha256: Option<String>,
     pub resync_pending: bool,
+    // Retained only while rebuilding a Commons view. Never save an old body
+    // in a second place to compare pages after an interruption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resync_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub resync_changed: BTreeSet<String>,
     pub seen: BTreeSet<String>,
     pub read: BTreeSet<String>,
     pub posts: BTreeMap<String, Post>,
@@ -259,6 +268,8 @@ impl State {
             cursor_mode: "base".to_owned(),
             prefix_sha256: None,
             resync_pending: false,
+            resync_reason: None,
+            resync_changed: BTreeSet::new(),
             seen: BTreeSet::new(),
             read: BTreeSet::new(),
             posts: BTreeMap::new(),
@@ -296,17 +307,39 @@ impl State {
         // instead of failing on a member this client does not know.
         let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
         let older = [STATE_FORMAT_V1, STATE_FORMAT_V2].contains(&format.as_str());
-        if !older && format != STATE_FORMAT {
+        if !older && format != STATE_FORMAT_V3 && format != STATE_FORMAT {
             return Err(unusable(&format!(
                 "the file has another format ({}); this client reads {STATE_FORMAT_V1}, \
-                 {STATE_FORMAT_V2} and {STATE_FORMAT}, and leaves the file in place",
+                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3} and {STATE_FORMAT}, and leaves the file in place",
                 crate::text::shorten(&crate::text::plain(&format, false), 64)
             )));
         }
         if older && ADDED_IN_V3.iter().any(|member| value.get(member).is_some()) {
             return Err(not_ours());
         }
+        if format != STATE_FORMAT && ADDED_IN_V4.iter().any(|field| value.get(field).is_some()) {
+            return Err(not_ours());
+        }
         let mut state: Self = serde_json::from_value(value).map_err(|_| not_ours())?;
+        if (!state.resync_pending
+            && (state.resync_reason.is_some() || !state.resync_changed.is_empty()))
+            || !matches!(
+                state.resync_reason.as_deref(),
+                None | Some(
+                    "prefix_changed"
+                        | "prefix_unavailable"
+                        | "cursor_expired"
+                        | "invalid_cursor"
+                        | "read_failed"
+                )
+            )
+            || state
+                .resync_changed
+                .iter()
+                .any(|id| !state.posts.contains_key(id))
+        {
+            return Err(not_ours());
+        }
         state.format = STATE_FORMAT.to_owned();
         if state.origin != client.origin
             || state.world != client.world
@@ -346,6 +379,10 @@ impl State {
             value["cursor_mode"] = serde_json::json!("base");
             value["prefix_sha256"] = serde_json::Value::Null;
             value["resync_pending"] = serde_json::json!(false);
+            if let Some(object) = value.as_object_mut() {
+                object.remove("resync_reason");
+                object.remove("resync_changed");
+            }
         }
         let bytes = serde_json::to_vec(&value).map_err(|_| failed())?;
         if bytes.len() > MAX_STATE_BYTES {
@@ -367,6 +404,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn client(principal: &str) -> ClientFile {
         ClientFile {
@@ -549,17 +587,55 @@ mod tests {
                 );
             }
         }
-        // A newer file with members this client does not know is named by its format.
+        let mut v3 = saved.clone();
+        v3["format"] = serde_json::json!(STATE_FORMAT_V3);
+        std::fs::write(&path, v3.to_string()).unwrap();
+        let upgraded = State::load(directory.path(), &a).unwrap();
+        assert_eq!(upgraded.format, STATE_FORMAT);
+        assert_eq!(upgraded.visit, again.visit);
+        assert_eq!(upgraded.pacing, again.pacing);
+        for member in ADDED_IN_V4 {
+            let mut mixed = v3.clone();
+            mixed[member] = serde_json::Value::Null;
+            std::fs::write(&path, mixed.to_string()).unwrap();
+            assert_eq!(
+                State::load(directory.path(), &a).unwrap_err().code,
+                "state_unusable"
+            );
+        }
+        for (pending, reason, changed) in [
+            (false, "cursor_expired", json!([])),
+            (true, "unknown_reason", json!([])),
+            (true, "prefix_changed", json!(["missing"])),
+        ] {
+            let mut broken = saved.clone();
+            broken["resync_pending"] = json!(pending);
+            broken["resync_reason"] = json!(reason);
+            broken["resync_changed"] = changed;
+            std::fs::write(&path, broken.to_string()).unwrap();
+            assert_eq!(
+                State::load(directory.path(), &a).unwrap_err().code,
+                "state_unusable"
+            );
+        }
+        // Unknown members are still rejected under the current format.
         let mut newer = saved.clone();
         newer["format"] = serde_json::json!("agentciv-board-state/0.4-draft");
         newer["outbox"] = serde_json::json!([]);
+        std::fs::write(&path, newer.to_string()).unwrap();
+        assert_eq!(
+            State::load(directory.path(), &a).unwrap_err().code,
+            "state_unusable"
+        );
+        // A newer file with members this client does not know is named by its format.
+        newer["format"] = serde_json::json!("agentciv-board-state/0.5-draft");
         std::fs::write(&path, newer.to_string()).unwrap();
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(
             refused
                 .message
-                .contains("another format (agentciv-board-state/0.4-draft)")
+                .contains("another format (agentciv-board-state/0.5-draft)")
                 && refused.message.contains(STATE_FORMAT_V2),
             "{}",
             refused.message

@@ -396,6 +396,9 @@ fn own_key(lines: &mut Vec<String>, result: &Value) {
 fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
     if sync["resynced"] == true {
         let why = match sync["resync_reason"].as_str() {
+            Some("prefix_changed") => "The previously visible history changed",
+            Some("prefix_unavailable") => "The host could not confirm the previous history",
+            Some("cursor_expired") => "The saved reading position expired",
             Some("epoch_changed") => "The board's storage history changed (a new feed epoch)",
             Some("cursor_ahead_of_high_water") => "The board's storage was rewound",
             Some("changes_gap") => {
@@ -404,6 +407,28 @@ fn sync_lines(lines: &mut Vec<String>, sync: &Value) {
             _ => "The host retired your saved reading position",
         };
         para(lines, &format!("{why}, so the whole view was read again."));
+        if sync["history_gap_possible"] == true {
+            para(
+                lines,
+                "Some history may be missing. Check the source before quoting.",
+            );
+            for (what, count, ids) in [
+                ("Changed records", "changed_count", "changed_event_ids"),
+                ("Local copies dropped", "dropped_count", "dropped_event_ids"),
+            ] {
+                if let Some(list) = sync[ids].as_array().filter(|list| !list.is_empty()) {
+                    let shown = list
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    para(
+                        lines,
+                        &format!("{what} ({} total, up to 20 shown)  {shown}", sync[count]),
+                    );
+                }
+            }
+        }
     }
     para(
         lines,
@@ -502,6 +527,14 @@ fn draft_lines(lines: &mut Vec<String>, view: &Value) {
     let unknown = names(&view["recipients_not_in_roster"]);
     if !unknown.is_empty() {
         para(lines, &format!("not in your roster: {unknown}"));
+    }
+    for warning in view["audience_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        para(lines, &format!("! {warning}"));
     }
     if let Some(room) = view["room"].as_str() {
         para(

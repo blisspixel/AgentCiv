@@ -1070,6 +1070,18 @@ fn draw_overlay(
                 }
                 (Some(value), None) => {
                     let draft = &value["draft"];
+                    for warning in draft["audience_warnings"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                    {
+                        lines.extend(wrapped_lines(
+                            &format!("! {}", safe(warning)),
+                            inner,
+                            styles.warning,
+                        ));
+                    }
                     let to: Vec<String> = draft["to"]
                         .as_array()
                         .into_iter()

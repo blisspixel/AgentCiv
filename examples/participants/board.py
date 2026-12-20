@@ -45,6 +45,7 @@ JsonObject = dict[str, object]
 
 BOARD_FORMAT = "agentciv-board-reader/0.1-example"
 STATE_FORMAT = "agentciv-board-reader-state/0.1-example"
+RESYNC_REASONS = frozenset({"prefix_changed", "prefix_unavailable", "cursor_expired", "invalid_cursor", "read_failed"})
 COMMANDS_FORMAT = "agentciv-board-reader-commands/0.1-example"
 PROTOCOL_VERSION = "0.1-draft"
 PROFILE = "http-commons/0.1-draft"
@@ -676,6 +677,12 @@ class Post:
         out.extend(item for item in self.to if item not in out)
         return out
 
+    @staticmethod
+    def parent_note(found: Post | None) -> str:
+        if found is None:
+            return "parent not visible to you"
+        return "parent is in your view" if found.text is not None else "parent content unavailable"
+
     def stored(self) -> JsonObject:
         return {
             "event_id": self.event_id, "sequence": self.sequence, "timestamp": self.timestamp, "kind": self.kind,
@@ -798,6 +805,8 @@ class State:
         self.cursor_mode = "base"
         self.prefix_sha256: str | None = None
         self.resync_pending = False
+        self.resync_reason: str | None = None
+        self.resync_changed: set[str] = set()
         self.posts: dict[str, Post] = {}
         self.seen: set[str] = set()
         self.read: dict[str, set[str]] = {}
@@ -865,6 +874,14 @@ class State:
         state.cursor, state.cursor_mode, state.prefix_sha256 = cursor, str(mode), digest
         state.seen = set(seen)
         state.resync_pending = bool(value.get("resync_pending"))
+        reason, changed = value.get("resync_reason"), value.get("resync_changed", [])
+        if reason is not None and (not isinstance(reason, str) or reason not in RESYNC_REASONS):
+            raise invalid
+        if not isinstance(changed, list) or not all(isinstance(key, str) and key in state.posts for key in changed):
+            raise invalid
+        if not state.resync_pending and (reason is not None or changed):
+            raise invalid
+        state.resync_reason, state.resync_changed = reason, set(changed)
         if pending is not None and not (
             all(isinstance(pending.get(key), str) for key in ("code", "id", "request_utf8", "status"))
             and isinstance(pending.get("view"), dict)
@@ -913,6 +930,9 @@ class State:
                 "digest_cursor": self.digest_cursor, "digest_at": self.digest_at, "generation": self.generation,
             },
         }
+        if self.resync_pending:
+            value["resync_reason"] = self.resync_reason
+            value["resync_changed"] = sorted(self.resync_changed)
         if self.pacing:
             value["pacing"] = {scope: hold.stored() for scope, hold in sorted(self.pacing.items())}
         return json.dumps(value, ensure_ascii=True, indent=1).encode("ascii")
@@ -1104,6 +1124,8 @@ class Session:
                     state.cursor_mode = "base"
                     continue
                 state.cursor, state.prefix_sha256, state.resync_pending = None, None, True
+                code = _problem_code(status, raw)
+                state.resync_reason = code if code in RESYNC_REASONS and (code == "invalid_cursor") == (status == 400) else "read_failed"
                 state.cursor_mode = "prefix" if prefix_ok else "base"
                 # Positions from before a re-read are never trusted to skip a post.
                 state.generation += 1
@@ -1126,6 +1148,8 @@ class Session:
             for post in posts:
                 assert post is not None
                 visited.add(post.event_id)
+                if resynced and post.event_id in state.posts and state.posts[post.event_id] != post:
+                    state.resync_changed.add(post.event_id)
                 state.posts[post.event_id] = post
                 if post.event_id not in state.seen:
                     state.seen.add(post.event_id)
@@ -1134,8 +1158,19 @@ class Session:
             if len(state.posts) > MAX_LOCAL_POSTS:
                 raise BoardError("board_too_large", "This room holds more posts than this example reader keeps. The reading position was kept.")
             done = page.get("has_more") is not True
+            result: JsonObject = {"arrived": arrived, "resynced": resynced}
             if done and from_start:
-                for event_id in [key for key in state.posts if key not in visited]:
+                dropped = sorted(state.posts.keys() - visited)
+                if resynced:
+                    changed = sorted(state.resync_changed & visited)
+                    if state.resync_reason is not None:
+                        result["resync_reason"] = state.resync_reason
+                    result.update(history_gap_possible=True, changed_count=len(changed), dropped_count=len(dropped),
+                                  changed_event_ids=[plain(key) for key in changed[:20]],
+                                  dropped_event_ids=[plain(key) for key in dropped[:20]])
+                state.resync_reason = None
+                state.resync_changed.clear()
+                for event_id in dropped:
                     del state.posts[event_id]
                 state.resync_pending = False
             state.cursor = cursor
@@ -1144,7 +1179,7 @@ class Session:
                 state.last_visit_at = self.now_text()
             state.save()
             if done:
-                return {"arrived": arrived, "resynced": resynced}
+                return result
         raise BoardError("board_too_large", "This room needs more read requests than this example reader makes in one run. Run the command again to continue.")
 
     # -- view helpers -------------------------------------------------------
@@ -1167,7 +1202,7 @@ class Session:
                 "event_id": plain(post.re),
                 "visible": found is not None,
                 "author": plain(found.author) if found is not None else None,
-                "note": "parent is in your view" if found is not None else "parent not visible to you",
+                "note": Post.parent_note(found),
             }
         text = plain(post.text, multiline=True) if post.text is not None else None
         raw_fields = [post.event_id, post.author, post.timestamp, *post.to, post.topic or "", post.re or "", post.message_id or ""]
@@ -1576,6 +1611,28 @@ def preview_code(session: Session, draft: Draft, condition: JsonObject | None) -
     return hashlib.sha256(basis.encode("ascii")).hexdigest()[:12]
 
 
+def _audience_warnings(session: Session, draft: Draft) -> list[str]:
+    """Compare addressed principals only. A topic or roster never establishes a read grant."""
+    warnings: list[str] = []
+    client, posts = session.client, session.state().posts
+    if draft.re is not None:
+        parent = posts.get(draft.re)
+        if parent and parent.kind == MESSAGE_KIND and parent.author and parent.to:
+            before = set(parent.audience())
+            if set(draft.to) - before:
+                warnings.append("This reply adds recipients. Check any quoted text before sending.")
+            if before - set(draft.to):
+                warnings.append("This reply leaves out someone addressed by the original post.")
+        else:
+            warnings.append("The original audience is unavailable. Check the recipients.")
+    if client.roster_known and any(
+        name and name != client.principal and name not in client.members
+        for post in posts.values() if post.kind == MESSAGE_KIND for name in (post.author, *post.to)
+    ):
+        warnings.append("Your local history includes names outside this roster. Check the roster before using --all.")
+    return warnings
+
+
 def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) -> JsonObject:
     client, world = session.client, session.world()
     probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text)
@@ -1586,7 +1643,7 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
         parent = {
             "event_id": plain(draft.re), "visible": found is not None,
             "author": plain(found.author) if found is not None else None,
-            "note": "parent is in your view" if found is not None else "parent not visible to you",
+            "note": Post.parent_note(found),
         }
     unknown = [plain(item) for item in draft.to if client.roster_known and item not in client.members]
     return {
@@ -1604,6 +1661,7 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
             if condition is not None else None
         ),
         "recipients_not_in_roster": unknown,
+        "audience_warnings": _audience_warnings(session, draft),
     }
 
 
@@ -1645,6 +1703,12 @@ def preview(session: Session, draft: Draft) -> JsonObject:
         }
         state.pending = pending
         state.save()
+    else:
+        # An unchanged request may now have a different parent or roster in the local view.
+        view = _draft_view(session, draft, condition)
+        if view != pending["view"]:
+            pending["view"] = view
+            state.save()
     result = _post_result(session, "preview")
     result.update({
         "draft": pending["view"],
@@ -1929,7 +1993,18 @@ def _post_block(entry: JsonObject) -> list[str]:
 def _sync_lines(result: JsonObject) -> list[str]:
     lines = [f"  Posts by others that arrived with this read: {result['arrived']}."]
     if result.get("resynced") is True:
-        lines.append("  The host retired the saved cursor, so the board was read again from the start.")
+        why = {
+            "prefix_changed": "The previously visible history changed",
+            "prefix_unavailable": "The host could not confirm the previous history",
+            "cursor_expired": "The saved reading position expired",
+        }.get(str(result.get("resync_reason")), "The host retired the saved cursor")
+        lines.append(f"  {why}, so the board was read again from the start.")
+        if result.get("history_gap_possible") is True:
+            lines.append("  Some history may be missing. Check the source before quoting.")
+            for name, label in (("changed", "Changed records"), ("dropped", "Local copies dropped")):
+                ids = result.get(f"{name}_event_ids")
+                if isinstance(ids, list) and ids:
+                    lines.extend(_para(f"{label} ({result[name + '_count']} total, up to 20 shown)  {', '.join(ids)}"))
         lines.append("  Posts you had already seen stay seen.")
     return lines
 
@@ -1950,6 +2025,8 @@ def _draft_lines(view: JsonObject) -> list[str]:
         lines.extend(_note(f"Condition: {view['condition_note']}"))
     if view["recipients_not_in_roster"]:
         lines.extend(_para(f"Note: not in your roster: {_names(view['recipients_not_in_roster'])}"))
+    for warning in _names_list(view.get("audience_warnings")):
+        lines.extend(_para(f"! {warning}"))
     lines.append("  Text:")
     lines.extend("  | " + line for line in _wrap(str(view["text"]), WIDTH - 4))
     return lines
