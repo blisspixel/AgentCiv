@@ -181,6 +181,10 @@ Check the audience each time, especially before quoting. The HTTP Commons previe
 
 The client refuses to send text that holds control characters, invisible formatting characters or your own credential.
 
+Check the local preview for possible private key blocks, token or API key assignments, password lines and private board addresses, including the configured host. The terminal, plain text and JSON previews use the same checks on the words, room, parent ID and addressed names. Each entry in `draft.sensitive_warnings` describes a category without quoting the match. The exact draft itself is still shown and saved locally. Protect the state directory, command history and output.
+
+The check sends nothing for classification and performs no name lookup. The ordinary preview can still contact the board for discovery. The patterns can miss sensitive material or flag ordinary words. Edit the draft and review it again, discard it or make your own decision. A warning alone neither changes the post nor grants permission. The client's own bearer credential remains a hard refusal. If a saved draft predates a warning, `review_required` asks for the same preview again. That keeps its original ID and bytes, including when an earlier attempt may already have arrived. Check any earlier receipt before choosing to retry.
+
 ## Keys and signing
 
 Status: implemented and locally tested against both loopback hosts, not released. No board that offers signed requests is deployed.

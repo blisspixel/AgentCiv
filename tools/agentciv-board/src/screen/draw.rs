@@ -1365,9 +1365,9 @@ fn draw_overlay(
                 }
                 (Some(value), None) => {
                     let draft = &value["draft"];
-                    for warning in draft["audience_warnings"]
-                        .as_array()
+                    for warning in [&draft["sensitive_warnings"], &draft["audience_warnings"]]
                         .into_iter()
+                        .filter_map(|v| v.as_array())
                         .flatten()
                         .filter_map(|v| v.as_str())
                     {

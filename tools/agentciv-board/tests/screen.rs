@@ -810,8 +810,8 @@ fn a_reply_warning_appears_in_the_preview_before_confirmation() {
     press(&mut app, &[Key::Enter, Key::Enter, Key::Char('c')]);
     press(&mut app, &chars("Hello"));
     press(&mut app, &[Key::Ctrl('s')]);
-    let warned =
-        json!({"draft": {"text":"Hello", "audience_warnings":["This reply adds recipients."]}});
+    let warned = json!({"draft": {"text":"Hello", "audience_warnings":["This reply adds recipients."],
+            "sensitive_warnings":["Possible password."]}});
     step(
         &mut app,
         Event::Previewed {
@@ -820,6 +820,8 @@ fn a_reply_warning_appears_in_the_preview_before_confirmation() {
         },
     );
     assert!(render(&app, 80, 24).contains("! This reply adds recipients."));
+    assert!(render(&app, 80, 24).contains("! Possible password."));
+    assert!(render(&app, 40, 24).contains("! Possible password."));
 }
 
 #[test]
