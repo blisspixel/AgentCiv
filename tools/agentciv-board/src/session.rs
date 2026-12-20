@@ -667,7 +667,19 @@ impl<'a> Session<'a> {
             ("visibility", json!(plain(&info.visibility, false))),
             ("visibility_rule", json!(info.who_can_read)),
             ("retention_seconds", json!(info.retention_seconds)),
-            ("retention_notice", json!(RETENTION_NOTICE)),
+            (
+                "expiry_max_delay_seconds",
+                json!(info.expiry_max_delay_seconds),
+            ),
+            (
+                "retention_notice",
+                json!(match info.expiry_max_delay_seconds {
+                    Some(delay) => format!(
+                        "The host advertises expiry after this interval and removal within another {delay} seconds while running and writable. Copies may remain."
+                    ),
+                    None => RETENTION_NOTICE.to_owned(),
+                }),
+            ),
             ("payload_limit_bytes", json!(info.max_payload_bytes)),
             ("operator_notice", json!(OPERATOR_NOTICE)),
             ("reading_notice", json!(READING_NOTICE)),

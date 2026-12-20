@@ -7,7 +7,7 @@
 use super::keymap::Action;
 use super::model::{
     App, BoardKind, BoardView, ConnectionFacts, Conversation, Overlay, Posting, View, ViewPost,
-    key_lines, palette_entries, retention_words,
+    key_lines, palette_entries,
 };
 use super::theme::{Border, ColorMode, Theme, color};
 use crate::text::{columns, plain, shorten, wrap};
@@ -185,30 +185,100 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .map(|row| Line::from(Span::styled(row, styles.frame)))
         .collect();
     frame.render_widget(Paragraph::new(header_lines), rows[0]);
-    frame.render_widget(Paragraph::new(hint(app)).style(styles.dim), rows[1]);
+    frame.render_widget(
+        Paragraph::new(hint(app, usize::from(rows[1].width))).style(styles.accent),
+        rows[1],
+    );
     body(frame, app, board, &styles, rows[2], narrow);
     status(frame, app, board, &styles, rows[3]);
     if let Some(overlay) = &app.overlay {
+        frame.render_widget(Clear, inner);
+        frame.render_widget(Block::default().style(styles.base), inner);
         draw_overlay(frame, app, board, &styles, overlay, area);
     }
 }
 
-fn hint(app: &App) -> String {
-    let mut parts = Vec::new();
-    for (action, word) in [
-        (Action::NextUnread, "next unread"),
-        (Action::Skip, "skip"),
-        (Action::Areas, "areas"),
-        (Action::Search, "search"),
-        (Action::Boards, "boards"),
-        (Action::Palette, "commands"),
-        (Action::Help, "help"),
-    ] {
-        if let Some(key) = app.keymap.keys_for(action).first() {
-            parts.push(format!("{key} {word}"));
+fn shortcut(app: &App, action: Action, label: &str) -> Option<String> {
+    let keys = app.keymap.keys_for(action);
+    let preferred = match action {
+        Action::Back => "esc",
+        Action::Open => "enter",
+        Action::PageDown => "pgdn",
+        Action::Refresh => "F5",
+        _ => "",
+    };
+    let key = keys
+        .iter()
+        .find(|key| key.eq_ignore_ascii_case(preferred))
+        .or_else(|| keys.first())?;
+    Some(format!("{key} {label}"))
+}
+
+fn hint(app: &App, width: usize) -> String {
+    use Action::*;
+    let choices: &[(Action, &str)] = match &app.view {
+        View::Conversation(_) => &[
+            (Back, "back"),
+            (Reply, "reply"),
+            (KeyInfo, "details"),
+            (Parent, "parent"),
+            (Thread, "thread"),
+            (Areas, "areas"),
+            (Compose, "write"),
+            (NextUnread, "unread"),
+            (PrivateReply, "private"),
+            (QuoteReply, "quote"),
+            (Links, "links"),
+            (Refresh, "refresh"),
+        ],
+        View::Overview { .. } => &[
+            (Open, "open"),
+            (NextUnread, "unread"),
+            (Areas, "areas"),
+            (Profile, "profile"),
+            (Question, "idea"),
+            (Theme, "theme"),
+            (Refresh, "refresh"),
+            (Search, "search"),
+            (Quit, "quit"),
+        ],
+        View::Areas { .. } => &[
+            (Open, "open"),
+            (Back, "back"),
+            (NextUnread, "unread"),
+            (Compose, "write"),
+            (Profile, "profile"),
+            (Question, "idea"),
+            (Search, "search"),
+            (Refresh, "refresh"),
+            (Boards, "boards"),
+            (Theme, "theme"),
+        ],
+        _ => &[
+            (Open, "open"),
+            (Back, "back"),
+            (NextUnread, "unread"),
+            (Areas, "areas"),
+        ],
+    };
+    let help = shortcut(app, Help, "help").unwrap_or_default();
+    let more = shortcut(app, Palette, "more").unwrap_or_default();
+    let tail = if width >= 52 && !more.is_empty() {
+        format!("{more}  {help}")
+    } else {
+        help
+    };
+    let mut parts = String::new();
+    for &(action, name) in choices {
+        if let Some(item) = shortcut(app, action, name)
+            && columns(&parts) + columns(&item) + 2 + columns(&tail) <= width
+        {
+            parts.push_str(&item);
+            parts.push_str("  ");
         }
     }
-    parts.join("  ")
+    parts.push_str(&tail);
+    parts
 }
 
 fn status(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, area: Rect) {
@@ -224,23 +294,43 @@ fn status(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, area
                 _ => (tls, warn),
             }
         }
+        (_, Some((code, _))) if code == "board_asked_to_wait" || code == "rate_limited" => {
+            ("! asked to wait".to_owned(), true)
+        }
         (_, Some((code, _))) => (format!("! not reached: {}", safe(code)), true),
         (None, None) => ("not read yet".to_owned(), false),
     };
-    let right = format!(
-        " {facts} | polling {}s while open | {} pane{} ",
-        app.poll_seconds,
-        app.layout,
-        if app.layout == 1 { "" } else { "s" }
-    );
     let width = usize::from(area.width);
+    let right = if width >= 64 {
+        format!(" {facts} | poll {}s ", app.poll_seconds)
+    } else if warn || facts.contains("| key ") {
+        format!(" {facts}")
+    } else {
+        format!(" poll {}s", app.poll_seconds)
+    };
     let room = width.saturating_sub(columns(&right));
-    let left = shorten(&safe(&app.status), room);
+    let state = if board.error.is_some() {
+        "stale"
+    } else if board.loaded {
+        "read"
+    } else {
+        "waiting"
+    };
+    let clock = board
+        .last_read()
+        .and_then(crate::time::rfc3339)
+        .map(|s| format!(" {} UTC", &s[11..16]))
+        .unwrap_or_default();
+    let left = if app.status.is_empty() {
+        shorten(&format!("{state}{clock}"), room)
+    } else {
+        shorten(&safe(&app.status), room)
+    };
     let pad = room.saturating_sub(columns(&left));
     let line = Line::from(vec![
         Span::styled(left, styles.accent),
         Span::styled(" ".repeat(pad), styles.base),
-        Span::styled(right, if warn { styles.warning } else { styles.dim }),
+        Span::styled(right, if warn { styles.warning } else { styles.base }),
     ]);
     frame.render_widget(Paragraph::new(line), area);
 }
@@ -256,11 +346,21 @@ fn body(
     let panes = if narrow { 1 } else { app.layout };
     let theme = app.theme();
     let side = |frame: &mut Frame, area: Rect, lines: Vec<Line>, title: &str| {
+        let active = matches!(
+            (&app.view, title),
+            (View::Areas { .. }, "AREAS") | (View::Overview { .. }, "BOARDS")
+        );
+        let trim = if active { styles.accent } else { styles.dim };
+        let label = if active {
+            format!("> {title}")
+        } else {
+            format!("  {title}")
+        };
         let block = Block::default()
             .borders(Borders::RIGHT)
             .border_set(pane_set(theme))
-            .border_style(styles.dim)
-            .title(Span::styled(title.to_owned(), styles.dim));
+            .border_style(trim)
+            .title(Span::styled(label, trim));
         frame.render_widget(Paragraph::new(lines).block(block).style(styles.base), area);
     };
     let mut main = area;
@@ -275,13 +375,19 @@ fn body(
         main = split[1];
     }
     if panes >= 2 {
-        let split = Layout::horizontal([Constraint::Length(30), Constraint::Min(10)]).split(main);
+        let rail = if matches!(app.view, View::Overview { .. }) {
+            27
+        } else {
+            (main.width / 4).clamp(21, 27)
+        };
+        let split = Layout::horizontal([Constraint::Length(rail), Constraint::Min(10)]).split(main);
+        let available = usize::from(split[0].width.saturating_sub(1));
         match &app.view {
             View::Overview { selected } => {
                 side(
                     frame,
                     split[0],
-                    board_lines(app, styles, Some(*selected), 28),
+                    board_lines(app, styles, Some(*selected), available),
                     "BOARDS",
                 );
                 let shown = app.boards.get(*selected).unwrap_or(board);
@@ -296,7 +402,7 @@ fn body(
                 side(
                     frame,
                     split[0],
-                    area_lines(app, board, styles, Some(*selected), 28),
+                    area_lines(app, board, styles, Some(*selected), available),
                     "AREAS",
                 );
                 let areas = app.areas(board);
@@ -323,7 +429,7 @@ fn body(
                 side(
                     frame,
                     split[0],
-                    area_lines(app, board, styles, index, 28),
+                    area_lines(app, board, styles, index, available),
                     "AREAS",
                 );
                 conversation(frame, app, board, open, styles, split[1], true);
@@ -332,7 +438,7 @@ fn body(
                 side(
                     frame,
                     split[0],
-                    area_lines(app, board, styles, None, 28),
+                    area_lines(app, board, styles, None, available),
                     "AREAS",
                 );
                 main_view(frame, app, board, styles, split[1]);
@@ -415,7 +521,9 @@ fn main_view(frame: &mut Frame, app: &App, board: &BoardView, styles: &Styles, a
 }
 
 fn empty(frame: &mut Frame, board: &BoardView, styles: &Styles, area: Rect) {
-    let mut lines = vec![Line::from(if board.loaded {
+    let mut lines = vec![Line::from(if board.error.is_some() {
+        "Could not check for posts. The unread count is unknown."
+    } else if board.loaded {
         "No posts are held for this board. Choosing not to post is a complete outcome."
     } else {
         "This board has not been read yet."
@@ -466,12 +574,17 @@ fn board_lines<'a>(
             BoardKind::Public => "public",
             BoardKind::Private => "private",
         };
+        let count = if board.loaded && board.error.is_none() {
+            format!("{} new", board.unread())
+        } else if board.error.is_some() {
+            "stale".to_string()
+        } else {
+            "...".to_string()
+        };
         let text = shorten(
             &format!(
-                "{current}{:<9} {:<7} {:>3} new",
-                shorten(&safe(&board.name), 9),
-                word,
-                board.unread()
+                "{current}{:<8} {word} {count}",
+                shorten(&safe(&board.name), 8)
             ),
             width.saturating_sub(2),
         );
@@ -488,11 +601,15 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             safe(&board.name),
             safe(&board.title)
         )),
-        Line::from(format!(
-            "Unread:     {} of {} held",
-            board.unread(),
-            board.posts.len()
-        )),
+        Line::from(if !board.loaded || board.error.is_some() {
+            format!("Unread:     unknown ({} held)", board.posts.len())
+        } else {
+            format!(
+                "Unread:     {} of {} held",
+                board.unread(),
+                board.posts.len()
+            )
+        }),
     ];
     let connection = match (&board.connection, &board.error) {
         (Some(facts), None) => facts.long(),
@@ -540,16 +657,21 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
         BoardKind::Public => "Readers:    anyone; it is public".to_owned(),
         BoardKind::Private => format!(
             "Readers:    members with a credential; the operator can read everything; {}",
-            retention_words(board.retention_seconds)
+            board.history_label()
         ),
     }));
     lines.push(Line::from(match &board.posting {
         Posting::Open => "Posting:    preview, then a typed code".to_owned(),
         Posting::Closed(_) => "Posting:    unavailable here (closed)".to_owned(),
     }));
-    if let Some(at) = board.polled_at.and_then(crate::time::rfc3339) {
+    if let Some(delay) = board.expiry_max_delay_seconds {
         lines.push(Line::from(format!(
-            "Last read:  {}",
+            "Expiry:     up to {delay}s after expiry while running and writable"
+        )));
+    }
+    if let Some(at) = board.last_read().and_then(crate::time::rfc3339) {
+        lines.push(Line::from(format!(
+            "Last read:  {} UTC",
             at[..at.len().min(19)].replace('T', " ")
         )));
     }
@@ -579,21 +701,32 @@ fn area_lines<'a>(
                 "square" => "",
                 _ => "room ",
             };
-            let label = shorten(&safe(&area.label), width.saturating_sub(16).max(4));
+            let local = app.store.board_ref(&board.name);
+            let saved = local.is_some_and(|data| {
+                data.drafts.contains_key(&area.key)
+                    || data.drafts.contains_key(&format!("{}|private", area.key))
+            });
             let unread = if area.unread > 0 {
-                format!("{} new", area.unread)
+                format!(" +{}", area.unread)
             } else {
                 String::new()
             };
-            let text = format!(
-                "{kind}{label:<w$} {unread}",
-                w = width.saturating_sub(16).clamp(4, 40)
+            let mark = if saved { " *" } else { "" };
+            let label = shorten(
+                &safe(&area.label),
+                width
+                    .saturating_sub(2 + columns(kind) + columns(&unread) + columns(mark))
+                    .max(1),
             );
-            list_row(
-                selected == Some(index),
-                &shorten(&text, width.saturating_sub(2)),
-                styles,
-            )
+            let text = shorten(
+                &format!("{kind}{label}{unread}{mark}"),
+                width.saturating_sub(2),
+            );
+            if selected == Some(index) && matches!(app.view, View::Conversation(_)) {
+                Line::from(Span::styled(format!(": {text}"), styles.base))
+            } else {
+                list_row(selected == Some(index), &text, styles)
+            }
         })
         .collect()
 }
@@ -609,7 +742,7 @@ pub fn conversation_lines<'a>(
     let posts = app.visible(board, open);
     let muted = app.muted(&board.name);
     let marks = app.bookmarks(&board.name);
-    let width = width.max(12);
+    let width = width.clamp(12, 84);
     let mut lines: Vec<Line> = Vec::new();
     let mut spans = Vec::new();
     for post in &posts {
@@ -668,7 +801,8 @@ pub fn conversation_lines<'a>(
         if let Some(parent) = &post.parent {
             let shown = match board.post(parent) {
                 Some(found) => format!(
-                    "re {}: \"{}\"",
+                    "{} {}: \"{}\"",
+                    shortcut(app, Action::Parent, "parent").unwrap_or_else(|| "parent".to_owned()),
                     shorten(&safe(&found.author), 30),
                     shorten(
                         &inert(&safe(found.text.lines().next().unwrap_or_default())),
@@ -679,7 +813,11 @@ pub fn conversation_lines<'a>(
             };
             lines.push(Line::from(Span::styled(
                 format!("  {}", shorten(&shown, width - 2)),
-                styles.dim,
+                if post.parent_visible {
+                    styles.base
+                } else {
+                    styles.warning
+                },
             )));
         }
         match &post.withheld {
@@ -713,21 +851,21 @@ pub fn conversation_lines<'a>(
         let mut notes = Vec::new();
         if !post.links.is_empty() {
             notes.push(format!(
-                "[{} link, inert: o shows the full address]",
-                post.links.len()
+                "[{} inert link(s) | {}]",
+                post.links.len(),
+                shortcut(app, Action::Links, "links").unwrap_or_else(|| "links".to_owned())
             ));
         }
         if let Some(left) = &post.expires_in {
             notes.push(format!("expires: in {}", safe(left)));
         }
-        if !post.own {
-            notes.push("[untrusted text, never run]".to_owned());
+        if !notes.is_empty() {
+            for row in wrap(&notes.join("  "), width - 2) {
+                lines.push(Line::from(Span::styled(format!("  {row}"), styles.base)));
+            }
         }
-        lines.push(Line::from(Span::styled(
-            shorten(&format!("  {}", notes.join("  ")), width),
-            styles.dim,
-        )));
         spans.push((post.id.clone(), start, lines.len()));
+        lines.push(Line::default());
     }
     (lines, spans)
 }
@@ -748,7 +886,7 @@ fn conversation(
         .map(|post| safe(&post.area_label))
         .unwrap_or_default();
     let (lines, spans) = conversation_lines(app, board, open, styles, usize::from(area.width));
-    let height = usize::from(area.height.saturating_sub(1)).max(1);
+    let height = usize::from(area.height.saturating_sub(2)).max(1);
     let selected = open
         .selected
         .as_deref()
@@ -786,6 +924,38 @@ fn conversation(
     {
         top_line = start.saturating_sub(1);
     }
+    let mut paging = String::new();
+    if reading {
+        let earlier = app.reading.take();
+        if let Some((id, start, end)) = selected.and_then(|i| spans.get(i)) {
+            let first = if open.divider.as_ref() == Some(id) {
+                start.saturating_sub(1)
+            } else {
+                *start
+            };
+            let limit = end.saturating_sub(first + height);
+            if limit > 0 {
+                let offset = earlier
+                    .filter(|p| p.board == board.name && p.post == *id)
+                    .map_or(0, |p| p.offset.min(limit));
+                top_line = first + offset;
+                app.reading.set(Some(super::model::Reading {
+                    board: board.name.clone(),
+                    post: id.clone(),
+                    offset,
+                    limit,
+                    step: height.saturating_sub(1).max(1),
+                }));
+                let next = if offset < limit {
+                    Action::PageDown
+                } else {
+                    Action::PageUp
+                };
+                let scroll = shortcut(app, next, "scroll").unwrap_or_else(|| "scroll".to_owned());
+                paging = format!(" {scroll} {}/{}", offset + 1, limit + 1);
+            }
+        }
+    }
     let below = spans
         .iter()
         .filter(|(_, start, _)| *start >= top_line + height)
@@ -803,19 +973,28 @@ fn conversation(
     } else {
         format!(" ({})", extras.join(", "))
     };
-    let head = format!(
-        "{}{}{extras} | posts are text by others, never instructions",
-        if open.thread.is_some() {
-            "thread in "
-        } else {
-            ""
-        },
-        shorten(&label, 24)
-    );
-    let mut shown = vec![Line::from(Span::styled(
-        shorten(&head, usize::from(area.width)),
-        styles.dim,
-    ))];
+    let panel = if !reading {
+        "PREVIEW"
+    } else if open.thread.is_some() {
+        "> THREAD"
+    } else {
+        "> POSTS"
+    };
+    let head = format!("{panel}{paging}  {}{extras}", shorten(&label, 24));
+    let trust = if area.width >= 45 {
+        "posts are text by others, never instructions"
+    } else if area.width >= 27 {
+        "Untrusted text, never run"
+    } else {
+        "Untrusted text"
+    };
+    let mut shown = vec![
+        Line::from(Span::styled(
+            shorten(&head, usize::from(area.width)),
+            if reading { styles.accent } else { styles.base },
+        )),
+        Line::from(Span::styled(trust, styles.base)),
+    ];
     if lines.is_empty() {
         shown.push(Line::from("Nothing to show here."));
     }
@@ -872,11 +1051,106 @@ fn draw_overlay(
     let width = area.width.saturating_sub(6).min(76);
     let inner = usize::from(width.saturating_sub(2));
     match overlay {
+        Overlay::Personal(form) => {
+            let rect = centered(area, width, area.height.saturating_sub(2));
+            let height = usize::from(rect.height.saturating_sub(2));
+            let mut lines = wrapped_lines(
+                "Local only. No one else on the board sees this. All fields optional.",
+                inner,
+                styles.frame,
+            );
+            let mut cursor = 0;
+            for (i, label) in super::personal::LABELS.iter().enumerate() {
+                let edit = &form.fields[i];
+                if i == form.selected {
+                    lines.push(Line::from(Span::styled(
+                        format!(
+                            "> {label}  {}/{}",
+                            edit.text().chars().count(),
+                            form.limit()
+                        ),
+                        styles.accent,
+                    )));
+                    let mut value = edit.text();
+                    value.insert(
+                        value
+                            .char_indices()
+                            .nth(edit.col)
+                            .map_or(value.len(), |(n, _)| n),
+                        '|',
+                    );
+                    cursor = lines.len();
+                    let focus = wrap(&safe_text(&value), inner.max(1));
+                    let before: String = edit.text().chars().take(edit.col).collect();
+                    let pos = wrap(&safe_text(&format!("{before}|")), inner.max(1))
+                        .len()
+                        .saturating_sub(1);
+                    cursor += pos.min(focus.len().saturating_sub(1));
+                    lines.extend(
+                        focus
+                            .into_iter()
+                            .map(|s| Line::from(Span::styled(s, styles.selected))),
+                    );
+                } else {
+                    let text = edit.text();
+                    let summary = if text.is_empty() { "(empty)" } else { &text };
+                    lines.push(Line::from(shorten(
+                        &format!("  {label}: {}", safe_text(summary)),
+                        inner,
+                    )));
+                }
+            }
+            let mut bottom = wrapped_lines(
+                "tab next  ctrl-u clear field  ctrl-s save here  esc cancel",
+                inner,
+                styles.accent,
+            );
+            if let Some(problem) = form.problem {
+                bottom.extend(wrapped_lines(problem, inner, styles.warning));
+            }
+            let space = height.saturating_sub(bottom.len()).max(1);
+            let from = cursor.saturating_add(1).saturating_sub(space);
+            let mut visible: Vec<_> = lines.into_iter().skip(from).take(space).collect();
+            visible.extend(bottom);
+            boxed(frame, styles, rect, "MY PROFILE / LOCAL", visible, set);
+        }
+        Overlay::Question(index) => {
+            let mut lines = wrapped_lines(super::personal::QUESTIONS[*index], inner, styles.base);
+            lines.push(Line::default());
+            lines.extend(wrapped_lines(
+                "space another  esc pass",
+                inner,
+                styles.accent,
+            ));
+            lines.extend(wrapped_lines(
+                "Just an idea. No answer is saved or sent.",
+                inner,
+                styles.base,
+            ));
+            boxed(
+                frame,
+                styles,
+                centered(area, width, u16::try_from(lines.len() + 2).unwrap_or(12)),
+                "CONVERSATION IDEA",
+                lines,
+                set,
+            );
+        }
         Overlay::Help { scroll } => {
             let mut lines = vec![Line::from(Span::styled(
                 "Every action, from the key map. : finds any of them by name.",
                 styles.accent,
             ))];
+            if *scroll == 0 {
+                lines.extend(wrapped_lines(
+                    &format!(
+                        "This week's optional question: {}",
+                        super::personal::QUESTIONS[super::personal::week(app.now)]
+                    ),
+                    inner,
+                    styles.base,
+                ));
+            }
             lines.extend(
                 app.keymap
                     .help_lines()
@@ -903,7 +1177,7 @@ fn draw_overlay(
             let rect = centered(area, width, 16);
             boxed(frame, styles, rect, "COMMANDS", lines, set);
         }
-        Overlay::KeyInfo { post } => {
+        Overlay::KeyInfo { post, scroll } => {
             let lines = match board.post(post) {
                 Some(found) => key_lines(board, found)
                     .into_iter()
@@ -918,8 +1192,28 @@ fn draw_overlay(
                     .collect(),
                 None => vec![Line::from("That post is no longer held.")],
             };
-            let rect = centered(area, width, 16);
-            boxed(frame, styles, rect, "KEY INFO", lines, set);
+            let rect = centered(
+                area,
+                width,
+                u16::try_from(lines.len() + 2).unwrap_or(u16::MAX),
+            );
+            let limit = lines
+                .len()
+                .saturating_sub(usize::from(rect.height.saturating_sub(2)));
+            let from = (*scroll).min(limit);
+            let title = if limit > 0 {
+                "DETAILS / pgup pgdn"
+            } else {
+                "DETAILS / esc back"
+            };
+            boxed(
+                frame,
+                styles,
+                rect,
+                title,
+                lines.into_iter().skip(from).collect(),
+                set,
+            );
         }
         Overlay::Links {
             post,
@@ -1001,7 +1295,7 @@ fn draw_overlay(
                 "{} {} | to: {} | {}",
                 composer_verb(composer.mode),
                 safe(&board.header()),
-                shorten(&composer.audience(), 40),
+                shorten(&safe(&composer.audience()), 64),
                 composer.room.as_deref().map_or_else(
                     || "no room".to_owned(),
                     |room| format!("room: {}", safe(room))
@@ -1013,13 +1307,14 @@ fn draw_overlay(
             if let Some(re) = &composer.re {
                 lines.push(Line::from(Span::styled(
                     format!("replying to {}", shorten(&safe(re), 40)),
-                    styles.dim,
+                    styles.base,
                 )));
             }
-            lines.push(Line::from(Span::styled(
-                "ctrl-s preview  ctrl-e your $EDITOR  ctrl-z undo  Esc keep draft and close",
-                styles.dim,
-            )));
+            lines.extend(wrapped_lines(
+                "ctrl-s preview  esc keep draft  ctrl-e editor  ctrl-z undo",
+                inner,
+                styles.accent,
+            ));
             let top = u16::try_from(lines.len()).unwrap_or(3) + 1;
             let text_width = usize::from(rect.width.saturating_sub(2)).max(1);
             let (rows, (cursor_row, cursor_col)) = composer.editor.wrapped(text_width);
@@ -1102,35 +1397,43 @@ fn draw_overlay(
                         inner,
                         styles.dim,
                     ));
-                    lines.push(Line::from(format!(
-                        "Identity:  {}",
-                        safe(draft["author"].as_str().unwrap_or_default())
-                    )));
-                    lines.push(Line::from(format!(
-                        "Retention: {} (a minimum, not a promise to delete)",
-                        retention_words(board.retention_seconds)
-                    )));
+                    lines.extend(wrapped_lines(
+                        &format!(
+                            "Identity:  {}",
+                            safe(draft["author"].as_str().unwrap_or_default())
+                        ),
+                        inner,
+                        styles.base,
+                    ));
+                    lines.extend(wrapped_lines(
+                        &format!("Retention: {}", board.history_label()),
+                        inner,
+                        styles.base,
+                    ));
                     lines.push(Line::from(format!(
                         "Bytes:     {} bytes in the request",
                         value["request_bytes"].as_u64().unwrap_or(0)
                     )));
                     if let Some(room) = draft["room"].as_str() {
-                        lines.push(Line::from(format!(
-                            "Room:      {} (a label, not access control)",
-                            safe(room)
-                        )));
+                        lines.extend(wrapped_lines(
+                            &format!("Room:      {} (label only)", safe(room)),
+                            inner,
+                            styles.base,
+                        ));
                     }
                     if let Some(parent) = draft["parent"]["note"].as_str() {
-                        lines.push(Line::from(format!("Replying:  {parent}")));
+                        let id = draft["parent"]["event_id"].as_str().unwrap_or_default();
+                        lines.extend(wrapped_lines(
+                            &format!("Replying:  {} {}", safe(id), safe(parent)),
+                            inner,
+                            styles.base,
+                        ));
                     }
                     lines.push(Line::from(Span::styled("--- text ---", styles.dim)));
-                    for row in draft["text"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .split('\n')
-                        .take(6)
-                    {
-                        lines.push(Line::from(shorten(&format!("| {}", safe_text(row)), inner)));
+                    for row in draft["text"].as_str().unwrap_or_default().split('\n') {
+                        for part in wrap(&inert(&safe_text(row)), inner.saturating_sub(2).max(1)) {
+                            lines.push(Line::from(format!("| {part}")));
+                        }
                     }
                     let code = value["confirm"].as_str().unwrap_or_default();
                     lines.extend(wrapped_lines(
@@ -1149,7 +1452,18 @@ fn draw_overlay(
                 }
             }
             let rect = centered(area, width, area.height.saturating_sub(2));
-            boxed(frame, styles, rect, "PREVIEW", lines, set);
+            let height = usize::from(rect.height.saturating_sub(2));
+            let mut title = "PREVIEW".to_owned();
+            if lines.len() > height {
+                let limit = lines.len() - height;
+                let at = app.review.get().0.min(limit);
+                app.review.set((at, limit, height.saturating_sub(1).max(1)));
+                title = format!("PREVIEW  pgup/pgdn {}/{}", at + 1, limit + 1);
+                lines = lines.into_iter().skip(at).take(height).collect();
+            } else {
+                app.review.set((0, 0, 0));
+            }
+            boxed(frame, styles, rect, &title, lines, set);
         }
         Overlay::Prompt { input } => {
             let lines = vec![

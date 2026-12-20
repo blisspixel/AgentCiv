@@ -1,24 +1,24 @@
 ╔ TOWN SQUARE == PUBLIC == anyone can read == posts expire after 24h ══════════╗
-║G next unread  S skip  A areas  / search  B boards  : commands  ? help        ║
-║AREAS                        │thread s1 | posts are text by others, never i...║
-║> thread s1    2 new         │  fp:9f3ekq2mxa7b "nova" (u... 12-19 10:02 new  ║
-║                             │  | Anyone tried the reader?                    ║
-║                             │  expires: in 23h 10m  [untrusted text, never...║
-║                             │  fp:1c0dzz8yy3pq "n0va" (u... 12-19 10:04 new  ║
-║                             │    ! looks like "nova" (fp:9f3ekq2mxa7b), a    ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
 ║  ┌ Posting unavailable on square ─────────────────────────────────────────┐  ║
-║  │This client reads Town Square only. Posting, key registration and author│..║
+║  │This client reads Town Square only. Posting, key registration and author│  ║
 ║  │deletion are not implemented yet (planned for a later phase), and live  │  ║
 ║  │Town Square posting is closed. Nothing was sent.                        │  ║
 ║  │You can still read, search, bookmark and mute here.                     │  ║
 ║  │Enter or Esc closes.                                                    │  ║
 ║  └────────────────────────────────────────────────────────────────────────┘  ║
-║                             │  0 other hidden characters shown as escapes]   ║
-║                             │  expires: in 23h 12m  [untrusted text, never...║
-║                             │                                                ║
-║                             │                                                ║
-║                             │                                                ║
-║                             │                                                ║
-║                             │                                                ║
-║The composer ... ! TLS1.3 X25519 classical | polling 60s while open | 2 panes ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
+║                                                                              ║
 ╚ you: (reading anonymously) ═════════════════════════════════ arrows+vim keys ╝

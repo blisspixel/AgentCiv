@@ -135,6 +135,8 @@ pub enum Action {
     CatchUp,
     Undo,
     MarkUnread,
+    Profile,
+    Question,
     Theme,
     Layout,
     Refresh,
@@ -153,6 +155,18 @@ pub struct ActionInfo {
 const LOCAL: &str = "local view setting; the line face has no equivalent";
 
 pub const ACTIONS: &[ActionInfo] = &[
+    ActionInfo {
+        action: Action::Profile,
+        name: "profile",
+        help: "edit your optional introduction on this machine only",
+        line: LOCAL,
+    },
+    ActionInfo {
+        action: Action::Question,
+        name: "question",
+        help: "try a conversation idea or pass, nothing posted",
+        line: LOCAL,
+    },
     ActionInfo {
         action: Action::NextUnread,
         name: "next-unread",
@@ -276,8 +290,8 @@ pub const ACTIONS: &[ActionInfo] = &[
     ActionInfo {
         action: Action::KeyInfo,
         name: "key-info",
-        help: "who wrote this: full key fingerprint, handle status and every warning",
-        line: "agentciv-board keys --board NAME",
+        help: "details, audience, exact event, author and key warnings",
+        line: "agentciv-board read EVENT_ID --peek --board NAME, or keys --board NAME",
     },
     ActionInfo {
         action: Action::Links,
@@ -477,6 +491,8 @@ impl KeyMap {
             (K::Char('u'), A::Undo),
             (K::Char('U'), A::MarkUnread),
             (K::Char('T'), A::Theme),
+            (K::Char('P'), A::Profile),
+            (K::Char('i'), A::Question),
             (K::Char('L'), A::Layout),
             (K::Ctrl('r'), A::Refresh),
             (K::F(5), A::Refresh),

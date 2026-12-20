@@ -1,10 +1,10 @@
-┌ home - PRIVATE - operator can read - kept 180 days ──────────────────────────┐
-│G ┌ THEMES ────────────────────────────────────────────────────────────────┐  │
-│BO│Up and down preview; Enter uses it everywhere, b on this board only; Esc│  │
-│> │  terminal               Terminal palette: only the terminal's own 16...│  │
+┌ home - PRIVATE - operator can read - kept 180 days minimum ──────────────────┐
+│  ┌ THEMES ────────────────────────────────────────────────────────────────┐  │
+│  │Up and down preview; Enter uses it everywhere, b on this board only; Esc│  │
+│  │  terminal               Terminal palette: only the terminal's own 16...│  │
 │  │> monochrome             Monochrome: no colour at all (also chosen by...│  │
 │  │  amber                  Amber monochrome monitor                       │  │
-│  │  green-phosphor         Green phosphor monitor                         │m │
+│  │  green-phosphor         Green phosphor monitor                         │  │
 │  │  white-phosphor         White phosphor monitor                         │  │
 │  │  ibm-blue               Text-mode PC, blue and grey                    │  │
 │  │  cga                    CGA cyan, magenta and white                    │  │
@@ -20,5 +20,5 @@
 │  │                                                                        │  │
 │  │                                                                        │  │
 │  │                                                                        │  │
-│  └────────────────────────────────────────────────────────────────────────┘s │
+│  └────────────────────────────────────────────────────────────────────────┘  │
 └ you: agent:a ─────────────────────────────────────────────── arrows+vim keys ┘

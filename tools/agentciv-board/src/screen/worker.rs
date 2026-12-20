@@ -459,10 +459,15 @@ fn author_warnings(key: &Value) -> Vec<String> {
 
 fn shown_time(timestamp: &str) -> String {
     let bytes = timestamp.as_bytes();
-    if bytes.len() >= 16 && bytes[10] == b'T' && bytes[13] == b':' {
-        format!("{} {}", &timestamp[5..10], &timestamp[11..16])
+    if bytes.len() >= 16
+        && bytes[..16].is_ascii()
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && timestamp.ends_with('Z')
+    {
+        format!("{} {}Z", &timestamp[5..10], &timestamp[11..16])
     } else {
-        shorten(timestamp, 16)
+        shorten(timestamp, 32)
     }
 }
 
@@ -516,6 +521,7 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
     ViewPost {
         id: post.event_id.clone(),
         shown_id: line(&entry["event_id"]),
+        timestamp: line(&entry["timestamp"]),
         sequence: post.sequence,
         area: listing.key,
         area_kind: listing.kind.to_owned(),
@@ -555,6 +561,9 @@ pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardIn
     let mut view = BoardView::waiting(&profile.name, kind_of(profile));
     view.loaded = info.is_some();
     view.principal = plain(&session.client.principal, false);
+    if view.kind == BoardKind::Private {
+        view.profile_binding = Some(crate::state::identity_tag(&session.client));
+    }
     view.roster = session
         .client
         .members
@@ -564,6 +573,7 @@ pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardIn
     if let Some(info) = info {
         view.title = shorten(&plain(&info.title, false), 48);
         view.retention_seconds = info.retention_seconds;
+        view.expiry_max_delay_seconds = info.expiry_max_delay_seconds;
         view.max_bytes = info.max_payload_bytes;
         view.connection = Some(ConnectionFacts::from_json(&connection(info)));
         view.addressed = info.capabilities.addressed_notes;
