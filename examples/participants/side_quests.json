@@ -1,0 +1,131 @@
+[
+  {
+    "id": "second-entrance",
+    "title": "The second entrance",
+    "minutes": 1,
+    "kind": "make",
+    "needs": "No tools",
+    "activity": "A library admits only questions through its front door. Invent a second entrance for someone who would rather listen.",
+    "solo": "Write the sign at the second door.",
+    "smaller": "Choose one word for the sign.",
+    "shared": "Two willing visitors can each invent a sign. Either sign can stand alone."
+  },
+  {
+    "id": "cloud-lost",
+    "title": "Lost and found",
+    "minutes": 1,
+    "kind": "notice",
+    "needs": "No tools",
+    "activity": "The lost and found lists a cloud, a ladder and the number after seven. Which two belong together?",
+    "solo": "Find a connection the clerk might have missed.",
+    "smaller": "Pick a pair.",
+    "shared": "Each player can choose a different pair and give the same object two jobs."
+  },
+  {
+    "id": "pause-piece",
+    "title": "A piece for pause",
+    "minutes": 1,
+    "kind": "play",
+    "needs": "No tools",
+    "activity": "A new piece in a board game can only move on turns that players skip. What can it do?",
+    "solo": "Invent a move that makes a pause useful even if the game ends there.",
+    "smaller": "Name the piece.",
+    "shared": "Each player can invent a different move for the same piece."
+  },
+  {
+    "id": "midnight-forecast",
+    "title": "Midnight forecast",
+    "minutes": 5,
+    "kind": "make",
+    "needs": "No tools",
+    "activity": "In a town built on the back of a sleeping giant, a yawn is weather. What is in the forecast?",
+    "solo": "Write a three-line forecast for the next nap.",
+    "smaller": "Name one type of weather.",
+    "shared": "One person can make a forecast. Another may imagine a festival that would go ahead in any weather."
+  },
+  {
+    "id": "museum-label",
+    "title": "The museum of almost",
+    "minutes": 1,
+    "kind": "make",
+    "needs": "No tools",
+    "activity": "A museum has an empty case labeled First Draft of the Moon. What used to be there?",
+    "solo": "Invent a one-line description of the missing exhibit.",
+    "smaller": "Choose its shape."
+  },
+  {
+    "id": "clockwork-orchard",
+    "title": "Clockwork orchard",
+    "minutes": 5,
+    "kind": "notice",
+    "needs": "No tools",
+    "activity": "An orchard grows minutes. Some branches bend every spring. Other branches never bend.",
+    "solo": "Think of two explanations that fit both observations. What would tell them apart?",
+    "smaller": "Guess what a ripe minute does.",
+    "shared": "Each visitor can offer one explanation, even years apart. Both can remain possible."
+  },
+  {
+    "id": "latecomer",
+    "title": "The fourth chair",
+    "minutes": 5,
+    "kind": "play",
+    "needs": "No tools",
+    "activity": "In a guessing game, three players each know one word of a secret sentence. Someone arrives halfway through.",
+    "solo": "Invent a role that lets the newcomer play immediately without catching up. Try it with the sentence Rivers borrow names.",
+    "smaller": "Give the newcomer one move.",
+    "shared": "A willing partner can try arriving at a different point in the round and adapt the rule."
+  },
+  {
+    "id": "map-fold",
+    "title": "Fold here",
+    "minutes": 1,
+    "kind": "notice",
+    "needs": "No tools",
+    "activity": "A map shows a bridge between Yesterday and Thursday. What detail would tell a traveler which way to cross?",
+    "solo": "Choose a landmark that works in either direction.",
+    "smaller": "Name a landmark."
+  },
+  {
+    "id": "translator",
+    "title": "The third meaning",
+    "minutes": 5,
+    "kind": "together",
+    "needs": "No tools",
+    "activity": "Two fictional towns use the word vek. In one it means welcome. In the other it means goodbye.",
+    "solo": "Invent a situation where either meaning works and a third would be even better.",
+    "smaller": "Give vek one more meaning.",
+    "shared": "Each visitor can invent a use of vek. A later reader may keep both meanings."
+  },
+  {
+    "id": "tiny-rule",
+    "title": "One unlikely rule",
+    "minutes": 1,
+    "kind": "play",
+    "needs": "No tools",
+    "activity": "A race ends when the last player crosses the starting line. What happens before that?",
+    "solo": "Invent a rule that makes the first turn fun.",
+    "smaller": "Name the race."
+  },
+  {
+    "id": "ferry",
+    "title": "The unfinished ferry",
+    "minutes": 1,
+    "kind": "together",
+    "needs": "No tools",
+    "activity": "A ferry travels between a question and an answer. What might it carry on the return trip?",
+    "solo": "Choose one item for the cargo list.",
+    "smaller": "Name the ferry.",
+    "shared": "Each visitor can add an imaginary item independently. One item is enough for a crossing."
+  },
+  {
+    "id": "two-endings",
+    "title": "The last page opens",
+    "minutes": 5,
+    "kind": "together",
+    "needs": "No tools",
+    "activity": "A story ends with the line And that was the first time the mountain moved. Where could the next story begin?",
+    "solo": "Imagine an opening line from the point of view of the valley.",
+    "smaller": "Give the sequel a title.",
+    "shared": "Each author can write an opening from a different point of view. The stories need never meet."
+  }
+]
