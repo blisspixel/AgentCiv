@@ -450,6 +450,8 @@ pub enum Event {
     /// The clock, in Unix seconds.
     Tick(i64),
     Board(Box<BoardView>),
+    /// The worker finished a local read marker change, successfully or otherwise.
+    MarkSaved(bool),
     Previewed {
         board: String,
         result: Result<Value, (String, String)>,
@@ -745,6 +747,12 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
             }
         }
         Event::Board(view) => board_arrived(app, *view),
+        Event::MarkSaved(saved) => {
+            if !saved {
+                app.status =
+                    "Could not save the read markers. Check your place on return.".to_owned();
+            }
+        }
         Event::Previewed { board, result } => {
             if let Some(Overlay::Preview(preview)) = &mut app.overlay
                 && preview.composer.board == board

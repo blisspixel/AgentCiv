@@ -1380,6 +1380,116 @@ fn small_paths_through_the_update_function() {
     assert!(effects.is_empty() && app.now == NOW + 5);
 }
 
+#[test]
+fn the_worker_publishes_each_view_before_starting_the_next_poll() {
+    use agentciv_board::http::{Method, Wire, WireError};
+    use std::sync::mpsc;
+    struct TwoBoards<'a>(&'a mpsc::Receiver<Event>);
+    impl Wire for TwoBoards<'_> {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            _body: Option<&[u8]>,
+            _headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            assert_eq!(method, Method::Get);
+            assert!(token.is_none());
+            if url == "http://127.0.0.1:9102/v1/info" {
+                let Event::Board(view) = self.0.try_recv().expect("first result already visible")
+                else {
+                    panic!("missing first view")
+                };
+                assert_eq!(view.name, "first");
+            }
+            Ok((503, Vec::new()))
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let profiles = agentciv_board::profiles::parse_all(
+        r#"{"format":"agentciv-board-profiles/0.1-draft","boards":{
+            "first":{"kind":"town-square","origin":"http://127.0.0.1:9101"},
+            "square":{"kind":"town-square","origin":"http://127.0.0.1:9102"}
+        }}"#,
+        root.path(),
+    )
+    .unwrap();
+    let (send, receive) = mpsc::channel();
+    let wire = TwoBoards(&receive);
+    let (commands, orders) = mpsc::channel();
+    commands.send(Command::Quit).unwrap();
+    serve(
+        Boards::open(profiles, root.path(), &wire, NOW),
+        &orders,
+        &send,
+        std::time::Duration::from_secs(60),
+        &|| NOW,
+    );
+    let Event::Board(last) = receive.try_recv().unwrap() else {
+        panic!("missing second view")
+    };
+    assert_eq!(last.name, "square");
+    assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn a_single_board_visit_confirms_marks_and_surfaces_failed_saves() {
+    use agentciv_board::screen::{parse_options, prepare};
+    let room = Room::start("members");
+    room.say(
+        "b",
+        &["--text", "A seed catalogue", "--all", "--room", "garden"],
+    );
+    let state = room.state();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format": "agentciv-board-profiles/0.1-draft", "boards": {
+            "seeds": {"kind": "http-commons",
+                "client_file": room.directory.path().join("client-a.json")},
+            "unused": {"kind": "http-commons", "client_file": "absent.json"},
+            "square": {"kind": "town-square", "origin": "http://127.0.0.1:1/"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let options = parse_options(&strings(&["--only-board", "seeds"])).unwrap();
+    let (mut app, profiles) = prepare(&options, &state, &|_| None);
+    let wire = common::Spy::new();
+    let mut boards = Boards::open(profiles.clone(), &state, &wire, NOW);
+    assert_eq!(boards.names(), [("seeds".to_owned(), BoardKind::Private)]);
+    let view = boards.poll(NOW).pop().unwrap();
+    assert_eq!(view.unread(), 1);
+    let id = view.posts[0].id.clone();
+    let mark = |read| Command::Mark {
+        board: "seeds".into(),
+        ids: vec![id.clone()],
+        read,
+    };
+    assert_eq!(boards.handle(mark(true), NOW), [Event::MarkSaved(true)]);
+    drop(boards);
+    let mut reopened = Boards::open(profiles, &state, &wire, NOW);
+    assert_eq!(reopened.poll(NOW)[0].unread(), 0);
+    let requests = wire.seen.borrow();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|(url, _)| url.starts_with(&format!("{}/", room.origin)))
+    );
+    drop(requests);
+
+    // A file where the state directory used to be fails even under elevated test users.
+    std::fs::rename(&state, state.with_file_name("saved-state")).unwrap();
+    std::fs::write(&state, b"not a directory").unwrap();
+    let failed = reopened.handle(mark(false), NOW);
+    assert_eq!(failed, [Event::MarkSaved(false)]);
+    step(&mut app, failed.into_iter().next().unwrap());
+    assert!(app.status.contains("Could not save"));
+    assert_eq!(reopened.poll(NOW)[0].unread(), 0);
+}
+
 /// The board thread against the reference host: reading, marking, and the line face's
 /// own preview and confirm steps, driven through the screen's update function.
 #[test]
