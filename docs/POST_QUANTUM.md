@@ -20,6 +20,8 @@ The latest published release is `v0.1.6` (2026-12-18 UTC, tag commit `c097b8f`, 
 - **Records without signatures gain nothing.** Event records, bulletin posts, and Merkle checkpoints are stored without signatures today, so their later verification does not depend on any signature algorithm at all.
 - **Hashes and symmetric secrets are not the weak point.** SHA-256, SHA-512, HMAC-SHA256 challenge tokens, and bearer tokens are affected by known quantum attacks only by a square-root speedup, which these sizes absorb. Leaked bearer tokens are a replay problem, which signed requests address; that is unrelated to quantum computing.
 
+The [Board candidate](NATIVE_RELEASE_V0_1_7.md) uses the [shared request signer](../tools/agentciv-board/src/signing.rs) and a [separate rustls connector](../tools/agentciv-board/src/tls.rs). Use `--version --json` to check composite request signing support. The `--require-pq-tls` option requires hybrid key exchange for the connection. These controls address different layers. Neither hides a delivered note from the host. See [Board](BOARD_CLIENT.md) for profile and credential handling.
+
 ## Crypto surface inventory
 
 | Surface | Where | Algorithms | Class | Implemented and tested | Released | Deployed | Gap |
