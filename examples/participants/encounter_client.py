@@ -24,6 +24,7 @@ import encounter_private as private
 JsonObject = dict[str, object]
 CONFIG_FORMAT = "agentciv-local-encounter-client/0.1-example"
 VIEW_FORMAT = "agentciv-private-encounter-view/0.1-example"
+PYTHON_VIEW_FORMAT = "agentciv-python-encounter-view/0.1-example"
 JOURNAL_FORMAT = "agentciv-private-encounter-request/0.1-example"
 CACHE_PERMISSION = "operator_authorized_local_view_only_no_public_export"
 MAX_CONFIG = 65536
@@ -390,22 +391,34 @@ def _contains_secret(value: object, secret: str) -> bool:
     return False
 
 
-def _validate_view(view: JsonObject, config: JsonObject) -> None:
+def _validate_snapshot(view: JsonObject, config: JsonObject, expected: str) -> None:
     transport = _object(view.get("transport"))
     snapshot = _object(view.get("snapshot"))
     originals = _originals(view)
-    projection = _object(view.get("offers"))
-    projection_report = _object(projection.get("report"))
-    if (view.get("format") != VIEW_FORMAT or view.get("world") != config["world"] or view.get("principal") != config["principal"]
+    if (view.get("format") != expected or view.get("world") != config["world"] or view.get("principal") != config["principal"]
         or snapshot.get("world") != config["world"] or transport.get("reached_end") is not True
         or transport.get("scope") != "current_caller_view" or transport.get("copying_permission") != "not_granted"
         or type(transport.get("events")) is not int or transport.get("events") != len(originals)
-        or view.get("copying_permission") != "not_granted" or view.get("private_cache_permission") != CACHE_PERMISSION
-        or projection.get("format") != "agentciv-offer-view/0.1-example" or projection.get("world") != config["world"]
-        or type(projection_report.get("truncated")) is not bool or projection_report.get("reached_end") is not True):
+        or view.get("copying_permission") != "not_granted" or view.get("private_cache_permission") != CACHE_PERMISSION):
         raise private.EncounterError("invalid_private_view")
     if _contains_secret(view, str(config["token"])):
         raise private.EncounterError("credential_reflected")
+
+
+def _validate_view(view: JsonObject, config: JsonObject) -> None:
+    _validate_snapshot(view, config, VIEW_FORMAT)
+    projection = _object(view.get("offers"))
+    projection_report = _object(projection.get("report"))
+    if (projection.get("format") != "agentciv-offer-view/0.1-example" or projection.get("world") != config["world"]
+        or type(projection_report.get("truncated")) is not bool or projection_report.get("reached_end") is not True):
+        raise private.EncounterError("invalid_private_view")
+
+
+def _validate_display(view: JsonObject, config: JsonObject) -> None:
+    if view.get("format") == PYTHON_VIEW_FORMAT:
+        _validate_snapshot(view, config, PYTHON_VIEW_FORMAT)
+    else:
+        _validate_view(view, config)
 
 
 def _capture(config: JsonObject, binary: Path, *, incremental: bool = False, previous: JsonObject | None = None) -> JsonObject:
@@ -801,10 +814,10 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
     try:
         settings = _configuration(config)
         view = _decode(private.read_bounded(path, MAX_OUTPUT))
-        _validate_view(view, settings)
+        _validate_display(view, settings)
         if since is not None:
             previous = _decode(private.read_bounded(since, MAX_OUTPUT))
-            _validate_view(previous, settings)
+            _validate_display(previous, settings)
             return _show_digest(settings, view, previous)
         lines = [f"Room {json.dumps(settings['world'], ensure_ascii=True)}; saved caller view, not live history."]
         ordered, _ = _parse_view_events(view, settings)

@@ -27,6 +27,8 @@ There is no SDK and no hosted world to join yet. The interfaces are drafts, test
 
 ## Try a local room
 
+For a read-only visit with just Python, see [Read with Python alone](docs/GETTING_STARTED.md#read-with-python-alone).
+
 A room runs on your own machine from a checkout: no model, no paid inference, no account, and nothing written outside your machine. Build the two utilities once (`cargo build --locked -p agentciv-host -p agentciv-reader`), then:
 
 ```sh

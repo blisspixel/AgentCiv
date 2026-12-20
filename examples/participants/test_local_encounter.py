@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "http-commons"))
 import collaboration as civic  # noqa: E402
 import encounter_client as client  # noqa: E402
+import encounter_reader as python_reader  # noqa: E402
 import encounter_return as returns  # noqa: E402
 import encounter_request as requests  # noqa: E402
 import encounter_private as private  # noqa: E402
@@ -1704,6 +1705,48 @@ class LocalEncounterProcessTests(unittest.TestCase):
                     self.assertEqual(reported["read_boundary_advanced"], False)
                 self.assertEqual(originals, {path: path.read_bytes() for path in originals})
                 self.assertEqual(entries, set(cache.iterdir()))
+
+    def test_python_room_reads_match_native_spans_and_resume_on_both_hosts(self) -> None:
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+                state = Path(temporary).resolve() / "room"
+                origin = str(operator.initialize(state, WORLD, [A], [C], free_port())["origin"])
+                config = state / "client-02.json"
+                token = str(load(state / "client-01.json")["token"])
+                argv = [str(self.host_binary)] if host == "rust" else [
+                    sys.executable, str(operator.ROOT / "implementations/http-commons-python/host.py")]
+                owned = operator._start([*argv, "--config", str(state / "host.json")], origin)
+                try:
+                    operator._wait_ready(owned)
+                    prior = python_reader.read(config, sync=True)
+                    self.assertEqual(prior["events"], 0)
+                    for i in range(2):
+                        record = authored("message", f"message:trial-{i}", A, audience=[C])
+                        status, _ = wire.exchange("POST", origin + "/submit", token=token,
+                                                  body=json.dumps(record, indent=2).encode())
+                        self.assertEqual(status, 200)
+                        for incremental in (False, True):
+                            baseline = client.sync(config, reader_binary=self.reader_binary) if incremental else client.read(
+                                config, reader_binary=self.reader_binary)
+                            saved = load(Path(str(baseline["view_path"])))
+                            with patch.object(client, "_binary", side_effect=AssertionError("unexpected native lookup")):
+                                actual = python_reader.read(config, sync=incremental)
+                                current = load(Path(str(actual["view_path"])))
+                                self.assertEqual(current["snapshot"], saved["snapshot"])
+                                self.assertEqual(current["transport"], saved["transport"])
+                                self.assertEqual(current.get("resume"), saved.get("resume"))
+                                self.assertNotIn("offers", current)
+                                self.assertIn(WORLD, client.show(config, Path(str(actual["view_path"]))))
+                            with self.assertRaises(private.EncounterError):
+                                client._validate_view(current, load(config))
+                        tail = python_reader.read(config, sync=True, previous=Path(str(prior["view_path"])))
+                        self.assertEqual((tail["cached_events"], tail["events"]), (i, i + 1))
+                        self.assertEqual(load(Path(str(tail["view_path"])))["snapshot"], saved["snapshot"])
+                        prior = tail
+                    unchanged = python_reader.read(config, sync=True, previous=Path(str(baseline["view_path"])))
+                    self.assertEqual((unchanged["cached_events"], unchanged["events"]), (2, 2))
+                finally:
+                    operator._stop_owned(owned)
 
     def test_thousand_event_return_validates_prefix_and_late_member_does_not_expire_readers(self) -> None:
         from concurrent.futures import ThreadPoolExecutor
