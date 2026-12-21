@@ -184,11 +184,25 @@ fn perform(
 ) -> Result<Update> {
     if matches!(action, Action::Read) {
         s.sync().map_err(|e| e.code)?;
-        return Ok(Update::Board(Box::new(describe(
-            &id.profile,
-            s,
-            Some(info),
-        ))));
+        let mut view = describe(&id.profile, s, Some(info));
+        if !s.state.ephemeral {
+            for post in &mut view.posts {
+                // Even the same room title can appear under different sets of readers.
+                let mut readers = post.to.clone();
+                if let Some(author) = &post.principal {
+                    readers.push(author.clone());
+                }
+                readers.sort();
+                readers.dedup();
+                post.area = serde_json::json!([readers, post.room]).to_string();
+                if let Some(topic) = &post.room
+                    && post.area_kind != "room"
+                {
+                    post.area_label = format!("{} / {}", post.area_label, topic);
+                }
+            }
+        }
+        return Ok(Update::Board(Box::new(view)));
     }
     if !writable {
         return Err("Reading only on this board.");
@@ -225,6 +239,15 @@ fn perform(
         {
             return Err(CHANGED);
         }
+    }
+    if input.everyone
+        || (input.re.is_none()
+            && (!input.to.contains(&s.client.principal)
+                || input.to.iter().any(|reader| {
+                    reader != &s.client.principal && !s.client.members.contains(reader)
+                })))
+    {
+        return Err(CHANGED);
     }
     let draft = post::build_draft(s, &input).map_err(|e| e.code)?;
     if let Some(previous) = review {

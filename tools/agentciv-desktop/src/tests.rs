@@ -322,3 +322,38 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     assert!(matches!(result, Update::Board(_)));
     server.join().unwrap();
 }
+
+#[test]
+fn new_note_defaults_to_self_and_accepts_only_explicit_known_readers() {
+    let (root, mut app, id) = fixture();
+    let wire = Room::default();
+    let terms = board::run(root.path(), &id, None, Action::Check, &wire);
+    app.finish(terms);
+    let t = app.visit.terms.clone();
+    let run = |a| board::run(root.path(), &id, t.as_ref(), a, &wire);
+    app.finish(run(Action::Read));
+    let mut editor = Editor::new_note(&id.account);
+    editor.draft.text = "To remember".into();
+    assert_eq!(editor.draft.to, vec!["agent:a"]);
+    let mut input = editor.draft.clone();
+    app.visit.editor = Some(editor);
+    frame(&mut app, 710.);
+    for name in ["agent:a", "agent:b", "agent:c"] {
+        if !input.to.contains(&name.to_owned()) {
+            input.to.push(name.into());
+        }
+        let Update::Review(review) = run(Action::Preview(input.clone())).unwrap() else {
+            panic!()
+        };
+        assert_eq!(review.view["to"], json!(input.to));
+    }
+    input.everyone = true;
+    assert!(run(Action::Preview(input.clone())).is_err());
+    input.everyone = false;
+    input.to.push("agent:stranger".into());
+    assert!(run(Action::Preview(input)).is_err());
+    assert_eq!(wire.posts.get(), 0);
+    app.visit.editor = None;
+    app.finish(Err("No access"));
+    assert!(app.visit.board.is_none() && app.visit.id.is_none());
+}

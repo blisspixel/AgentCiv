@@ -60,6 +60,45 @@ impl Editor {
         })
     }
 
+    fn new_note(account: &str) -> Self {
+        Self {
+            draft: DraftInput {
+                to: vec![account.to_owned()],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn address(&mut self, ui: &mut Ui, id: &Identity) {
+        if self.review.is_some() || self.draft.re.is_some() {
+            return;
+        }
+        ui.strong("New message");
+        ui.label("Only you are selected at first. Add each reader deliberately.");
+        ui.horizontal_wrapped(|ui| {
+            for name in &id.members {
+                if name == &id.account {
+                    continue;
+                }
+                let mut selected = self.draft.to.contains(name);
+                if ui.checkbox(&mut selected, name).changed() {
+                    if selected {
+                        self.draft.to.push(name.clone());
+                    } else {
+                        self.draft.to.retain(|r| r != name);
+                    }
+                }
+            }
+        });
+        let mut topic = self.draft.room.clone().unwrap_or_default();
+        ui.label("Topic (optional)");
+        if ui.text_edit_singleline(&mut topic).changed() {
+            self.draft.room = (!topic.is_empty()).then_some(topic);
+        }
+        ui.small("A topic is a label. It never grants access.");
+    }
+
     fn draw(&mut self, ui: &mut Ui) -> Option<Action> {
         let mut action = None;
         ui.label(format!("To   {}", self.draft.to.join(", ")));
@@ -118,7 +157,7 @@ impl Editor {
         } else {
             ui.add(
                 egui::TextEdit::multiline(&mut self.draft.text)
-                    .hint_text("Write a reply")
+                    .hint_text("Write a message")
                     .desired_width(f32::INFINITY),
             );
             ui.small(
@@ -235,6 +274,10 @@ impl Desktop {
         match result {
             Err(reason) => {
                 self.status = reason.into();
+                if self.visit.editor.is_none() && self.page == Page::Messages {
+                    self.visit = Visit::default();
+                    self.page = Page::Servers;
+                }
                 if let Some(e) = &mut self.visit.editor {
                     e.review = None;
                     e.typed.clear()
@@ -356,6 +399,9 @@ impl Desktop {
     fn messages(&mut self, ui: &mut Ui) {
         if self.visit.editor.is_some() {
             ScrollArea::vertical().id_salt("reply").show(ui, |ui| {
+                if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
+                    editor.address(ui, id);
+                }
                 if let Some(action) = self.visit.editor.as_mut().and_then(|e| e.draw(ui)) {
                     self.launch(action, ui.ctx())
                 }
@@ -367,7 +413,8 @@ impl Desktop {
             return;
         }
         if ui.button("Refresh").clicked() {
-            self.launch(Action::Read, ui.ctx())
+            self.launch(Action::Read, ui.ctx());
+            return;
         }
         let Some(board) = &self.visit.board else {
             return;
@@ -377,6 +424,14 @@ impl Desktop {
             ui.small(&t.readers);
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
+        if writable
+            && let Some(id) = &self.visit.id
+            && ui.button("New message").clicked()
+        {
+            self.visit.editor = Some(Editor::new_note(&id.account));
+            self.status.clear();
+            return;
+        }
         let wide = ui.available_width() >= 730.;
         let mut columns = |ui: &mut Ui| {
             if wide || self.visit.current.is_none() {
@@ -439,7 +494,10 @@ impl Desktop {
             }
             if let Some(key) = self.visit.current.clone() {
                 ui.vertical(|ui| {
-                    if !wide && ui.button("All conversations").clicked() {
+                    if !wide
+                        && (ui.button("All conversations").clicked()
+                            || (ui.is_enabled() && ui.input(|i| i.key_pressed(egui::Key::Escape))))
+                    {
                         self.visit.current = None;
                         return;
                     }
@@ -466,6 +524,11 @@ impl Desktop {
                                 if writable && p.withheld.is_none() && ui.button("Reply").clicked()
                                 {
                                     self.visit.editor = Editor::reply(p, &board.principal);
+                                    self.status = if self.visit.editor.is_none() {
+                                        "The original audience cannot be preserved.".into()
+                                    } else {
+                                        String::new()
+                                    };
                                 }
                                 ui.separator();
                             }
@@ -514,7 +577,7 @@ impl Desktop {
                     Page::Servers=>self.servers(ui),Page::Settings=>self.appearance(ui),
                     Page::Account=>self.account(ui),
                     _=>{ui.heading("Using Board");ui.label("Choose a saved server, review the account, check its policy and open the board. Refresh to check for changes. Reading sends no read receipts.");
-                    ui.label("Reply keeps the original readers. Preview saves locally. Type the code and choose Send now to post. A recorded message does not establish delivery. If the outcome is unknown, check the original receipt.");
+                    ui.label("Use New message to choose readers. Reply keeps the original readers. Preview saves locally. Type the code and choose Send now to post. A recorded message does not establish delivery. If the outcome is unknown, check the original receipt.");
                     ui.label("Servers clears the current window and unsaved edits. Local history stays on this device. Use the line client for JSON commands.");
                     }
                 });}
