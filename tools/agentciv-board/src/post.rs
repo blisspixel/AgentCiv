@@ -21,7 +21,8 @@ pub struct Draft {
 }
 
 /// What the visitor typed, before validation.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DraftInput {
     pub text: String,
     pub to: Vec<String>,
@@ -223,7 +224,17 @@ fn follow_receipt(session: &mut Session, sent: &Prepared, event_id: &str, sequen
 /// A short code that names one exact post for one client. The basis is built in a fixed
 /// member order, so it does not depend on how a JSON library orders object keys.
 pub fn preview_code(session: &Session, draft: &Draft, condition: Option<&Condition>) -> String {
-    code_for_terms(session, draft, condition, session.backend.terms_revision())
+    code_for_terms(
+        session,
+        draft,
+        condition,
+        session.backend.terms_revision(),
+        session
+            .state
+            .pending
+            .as_ref()
+            .map_or("", Pending::review_id),
+    )
 }
 
 fn code_for_terms(
@@ -231,6 +242,7 @@ fn code_for_terms(
     draft: &Draft,
     condition: Option<&Condition>,
     terms: Option<&str>,
+    id: &str,
 ) -> String {
     let field = |value: &Value| value.to_string();
     let mut basis = [
@@ -247,6 +259,10 @@ fn code_for_terms(
         )),
     ]
     .join("\n");
+    if !id.is_empty() {
+        basis.push_str("\nreview\n");
+        basis.push_str(id);
+    }
     if let Some(revision) = terms {
         basis.push_str("\nsubmit.terms.condition\n");
         basis.push_str(revision);
@@ -349,15 +365,24 @@ fn post_result(session: &Session, outcome: &str) -> Value {
     result
 }
 
-/// Show the exact post and keep it as the one pending draft. Nothing is sent.
+/// Show the exact post and keep it as the one active preview.
 pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
+    review(session, draft, false)
+}
+
+/// A resumed draft always requires a fresh preview and confirmation code.
+pub fn review_again(session: &mut Session, draft: &Draft) -> Result<Value> {
+    review(session, draft, true)
+}
+
+fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
     session.info()?;
     let condition = condition(session, draft)?;
-    let code = preview_code(session, draft, condition.as_ref());
+    let mut code = preview_code(session, draft, condition.as_ref());
     let current = session.state.pending.clone();
     if current
         .as_ref()
-        .is_some_and(|pending| pending.status == "uncertain" && pending.code != code)
+        .is_some_and(|pending| pending.status == "uncertain" && (fresh || pending.code != code))
     {
         return Err(refuse(
             "earlier_post_uncertain",
@@ -366,7 +391,7 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
         ));
     }
     // A changed revision requires new approval, never a new message id.
-    let pending = match current.filter(|p| {
+    let pending = match current.filter(|_| !fresh).filter(|p| {
         p.code == code
             || p.code
                 == code_for_terms(
@@ -374,6 +399,7 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
                     draft,
                     condition.as_ref(),
                     p.view["terms_revision"].as_str(),
+                    p.review_id(),
                 )
     }) {
         Some(mut pending) => {
@@ -389,7 +415,20 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
         }
         None => {
             let Prepared { id, request_utf8 } = session.backend.prepare(draft)?;
+            let renewed = fresh
+                || session
+                    .state
+                    .drafts
+                    .contains_key(&crate::drafts::key(&draft.to, draft.room.as_deref()));
+            code = code_for_terms(
+                session,
+                draft,
+                condition.as_ref(),
+                session.backend.terms_revision(),
+                if renewed { &id } else { "" },
+            );
             let pending = Pending {
+                renewed,
                 code: code.clone(),
                 id,
                 request_utf8,
@@ -397,6 +436,7 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
                 view: draft_view(session, draft, condition.as_ref())?,
                 condition,
             };
+            crate::drafts::select(session, draft)?;
             session.state.pending = Some(pending.clone());
             session.state.save()?;
             pending
@@ -674,7 +714,7 @@ pub fn confirm(session: &mut Session, draft: &Draft, code: &str) -> Result<Value
     result["code"] = json!("preview_invalid");
     result["message"] = json!(format!(
         "Nothing was sent. Only one pending preview is kept per board and account in this state directory. \
-         A newer preview replaces it. A changed draft or reading position can also invalidate it. \
+         A newer preview replaces the code. Other conversations keep their drafts. A changed draft or reading position can also invalidate it. \
          Review the new preview below, even if the code looks the same. To record it, repeat the command with --confirm {fresh}."
     ));
     Ok(result)

@@ -173,6 +173,30 @@ pub const COMMANDS: &[Command] = &[
         exit_codes: READING,
     },
     Command {
+        name: "drafts",
+        forms: &[
+            Form {
+                arguments: "",
+                summary: "list local drafts by readers and topic",
+            },
+            Form {
+                arguments: "resume ID",
+                summary: "preview the saved words and exact audience again",
+            },
+            Form {
+                arguments: "discard ID",
+                summary: "drop one unsent draft locally",
+            },
+        ],
+        flags: &[],
+        positional: (0, 2),
+        writes: Writes::LocalState,
+        network: true,
+        needs_board: true,
+        town_square: false,
+        exit_codes: READING,
+    },
+    Command {
         name: "history",
         forms: &[
             Form {
@@ -576,7 +600,11 @@ mod tests {
         assert!(
             help.contains("exit status: 0 done, 1 refused, 2 usage, 3 outcome unknown, 4 wait")
         );
-        assert!(help.contains("On Town Square, history, rooms, room, mail and post are refused"));
+        assert!(
+            help.contains(
+                "On Town Square, drafts, history, rooms, room, mail and post are refused"
+            )
+        );
         assert_eq!(join_words(&[]), "");
         assert_eq!(join_words(&["a"]), "a");
         assert_eq!(Writes::Nothing.word(), "nothing");

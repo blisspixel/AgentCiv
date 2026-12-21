@@ -389,12 +389,8 @@ impl Composer {
     pub fn input(&self) -> DraftInput {
         DraftInput {
             text: self.editor.text(),
-            to: if self.everyone {
-                Vec::new()
-            } else {
-                self.to.clone()
-            },
-            everyone: self.everyone,
+            to: self.to.clone(),
+            everyone: self.everyone && self.to.is_empty(),
             room: self.room.clone(),
             re: self.re.clone(),
             if_unchanged: false,
@@ -407,7 +403,7 @@ impl Composer {
             mode: self.mode.name().to_owned(),
             re: self.re.clone(),
             to: self.to.clone(),
-            everyone: self.everyone,
+            everyone: self.everyone && self.to.is_empty(),
             room: self.room.clone(),
         }
     }
@@ -439,6 +435,10 @@ pub struct Preview {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Overlay {
+    Drafts {
+        text: String,
+        scroll: usize,
+    },
     History {
         board: String,
         text: String,
@@ -1589,7 +1589,6 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         area.as_deref()
             .and_then(|key| board.posts.iter().find(|post| post.area == key))
     });
-    let area_key = area.clone().unwrap_or_else(|| "room:null".to_owned());
     let (mut everyone, mut to, room) = match sample {
         Some(post) if post.area_kind == "room" && mode == Mode::Post => {
             (true, Vec::new(), post.room.clone())
@@ -1616,15 +1615,15 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         everyone = false;
         to = vec![author];
     }
-    let key = if mode == Mode::Private {
-        format!("{area_key}|private")
-    } else {
-        area_key.clone()
-    };
+    if everyone {
+        to = board.roster.clone();
+    }
+    let key = draft_key(&board, &to, room.as_deref());
     let kept = app
         .store
         .board_ref(&board.name)
         .and_then(|local| local.drafts.get(&key))
+        .filter(|d| belongs(&board, &key, d))
         .cloned();
     let mut composer = Composer {
         board: board.name.clone(),
@@ -1640,13 +1639,7 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
     };
     match kept {
         Some(draft) => {
-            composer.mode = Mode::parse(&draft.mode);
-            composer.re = draft.re;
-            composer.to = draft.to;
-            composer.everyone = draft.everyone;
-            composer.room = draft.room;
-            composer.editor = Editor::new(&draft.text);
-            composer.editor.resumed = true;
+            composer = resume(&board, key_for_draft(&board, &draft), draft);
             app.status = if quote {
                 "Saved draft restored. Your text was not replaced by a quote."
             } else {
@@ -1668,6 +1661,95 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
         _ => {}
     }
     app.overlay = Some(Overlay::Composer(composer));
+}
+
+pub(super) fn draft_key(board: &BoardView, to: &[String], room: Option<&str>) -> String {
+    let mut readers = to.to_vec();
+    readers.push(board.principal.clone());
+    format!(
+        "{}:{}",
+        board.profile_binding.as_deref().unwrap_or(&board.principal),
+        crate::drafts::key(&readers, room)
+    )
+}
+
+fn key_for_draft(board: &BoardView, d: &SavedDraft) -> String {
+    draft_key(board, &d.to, d.room.as_deref())
+}
+
+fn belongs(board: &BoardView, key: &str, d: &SavedDraft) -> bool {
+    !d.everyone && key == key_for_draft(board, d)
+}
+
+fn resume(board: &BoardView, area: String, d: SavedDraft) -> Composer {
+    let mut editor = Editor::new(&d.text);
+    editor.resumed = true;
+    Composer {
+        board: board.name.clone(),
+        area,
+        mode: Mode::parse(&d.mode),
+        re: d.re,
+        to: d.to,
+        everyone: false,
+        room: d.room,
+        editor,
+    }
+}
+
+fn drafts(app: &mut App, which: &str) {
+    let Some(board) = app
+        .board()
+        .filter(|b| b.kind == BoardKind::Private && b.loaded && !b.principal.is_empty())
+    else {
+        app.status = "Open the saved board first.".into();
+        return;
+    };
+    let mut lines = vec![];
+    for (key, d) in app
+        .store
+        .board_ref(&board.name)
+        .into_iter()
+        .flat_map(|local| &local.drafts)
+    {
+        if !belongs(board, key, d) {
+            continue;
+        }
+        let number = lines.len() + 1;
+        if which == number.to_string() {
+            if board.posting != Posting::Open {
+                app.status = "Posting unavailable.".into();
+                return;
+            }
+            app.overlay = Some(Overlay::Composer(resume(board, key.clone(), d.clone())));
+            app.status = "Local draft. Check the readers and preview again.".into();
+            return;
+        }
+        let text = crate::text::shorten(&plain(&d.text.replace(['\n', '\t'], " "), false), 60);
+        let mut readers = d.to.clone();
+        readers.push(board.principal.clone());
+        readers.sort();
+        readers.dedup();
+        lines.push(format!(
+            "{number}   {}   {}   | {text}",
+            plain(&readers.join(", "), false),
+            plain(d.room.as_deref().unwrap_or("(no topic)"), false)
+        ));
+    }
+    if lines.is_empty() {
+        app.status = "No saved screen drafts for this account.".into();
+        return;
+    }
+    if !which.is_empty() {
+        app.status = "Use :drafts to list saved screen drafts.".into();
+        return;
+    }
+    app.overlay = Some(Overlay::Drafts {
+        text: format!(
+            ":drafts NUMBER to edit and preview again.\n{}",
+            lines.join("\n")
+        ),
+        scroll: 0,
+    });
 }
 
 fn mute(app: &mut App, effects: &mut Vec<Effect>) {
@@ -1809,6 +1891,7 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
     let name = words.next().unwrap_or_default();
     let rest = words.next().unwrap_or_default().trim();
     match name {
+        "drafts" => drafts(app, rest),
         "history" => {
             let Some(board) = app.board().map(|b| b.name.clone()) else {
                 return;
@@ -1979,26 +2062,23 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
             )),
             _ => Some(Overlay::Question(index)),
         },
-        Overlay::History {
-            board,
-            text,
-            scroll,
-        } => {
+        mut sheet @ (Overlay::History { .. } | Overlay::Drafts { .. }) => {
+            let (Overlay::History { scroll, .. } | Overlay::Drafts { scroll, .. }) = &mut sheet
+            else {
+                unreachable!()
+            };
             let next = match key {
                 Key::Down | Key::Char('j') => scroll.saturating_add(1),
                 Key::Up | Key::Char('k') => scroll.saturating_sub(1),
                 Key::PageDown => scroll.saturating_add(10),
                 Key::PageUp => scroll.saturating_sub(10),
-                _ => scroll,
+                _ => *scroll,
             };
             if matches!(key, Key::Esc | Key::Char('q')) {
                 None
             } else {
-                Some(Overlay::History {
-                    board,
-                    text,
-                    scroll: next,
-                })
+                *scroll = next;
+                Some(sheet)
             }
         }
         Overlay::Help { scroll } => match key {

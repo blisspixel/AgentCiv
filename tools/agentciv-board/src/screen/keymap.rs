@@ -399,6 +399,10 @@ pub const ACTIONS: &[ActionInfo] = &[
 
 /// Palette commands that take a word after them.
 pub const ARGUMENT_COMMANDS: &[(&str, &str)] = &[
+    (
+        "drafts",
+        "drafts [NUMBER] lists local screen drafts or resumes one",
+    ),
     ("theme", "theme NAME: use this theme on every board"),
     (
         "board-theme",

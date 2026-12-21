@@ -5,11 +5,14 @@ use crate::client::ClientFile;
 use crate::{BoardError, MESSAGE_KIND, refuse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const STATE_FORMAT: &str = "agentciv-board-state/0.4-draft";
+/// Write this version only when there are additional unsent conversations.
+const WITH_DRAFTS: &str = "agentciv-board-state/0.5-draft";
 /// The last format without a summary for an interrupted rebuild.
 pub const STATE_FORMAT_V3: &str = "agentciv-board-state/0.3-draft";
 const ADDED_IN_V4: [&str; 2] = ["resync_reason", "resync_changed"];
@@ -99,6 +102,9 @@ pub struct Condition {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Pending {
+    /// Explicitly resumed words require approval bound to a newly prepared id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renewed: bool,
     pub code: String,
     pub id: String,
     pub request_utf8: String,
@@ -106,6 +112,12 @@ pub struct Pending {
     pub status: String,
     pub condition: Option<Condition>,
     pub view: serde_json::Value,
+}
+
+impl Pending {
+    pub(crate) fn review_id(&self) -> &str {
+        if self.renewed { &self.id } else { "" }
+    }
 }
 
 /// Where this identity's reading stands, for a later session or another program using
@@ -148,6 +160,9 @@ pub struct State {
     pub read: BTreeSet<String>,
     pub posts: BTreeMap<String, Post>,
     pub pending: Option<Pending>,
+    /// Parked words and readers only. Only pending can carry a send attempt.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drafts: BTreeMap<String, crate::post::DraftInput>,
     /// Author keys seen on a board with signed authorship, by key id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, KeySeen>,
@@ -159,6 +174,8 @@ pub struct State {
     pub pacing: BTreeMap<String, crate::pace::Hold>,
     #[serde(skip)]
     pub path: PathBuf,
+    #[serde(skip)]
+    observed: Cell<Option<[u8; 32]>>,
     /// When set, no post and no reading position is written to disk: only ids already
     /// seen and read, and the key record. Town Square uses this unless the visitor asks
     /// to keep text.
@@ -284,10 +301,12 @@ impl State {
             read: BTreeSet::new(),
             posts: BTreeMap::new(),
             pending: None,
+            drafts: BTreeMap::new(),
             keys: BTreeMap::new(),
             visit: Visit::default(),
             pacing: BTreeMap::new(),
             path,
+            observed: Cell::new(None),
             ephemeral: false,
         }
     }
@@ -317,17 +336,22 @@ impl State {
         // instead of failing on a member this client does not know.
         let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
         let older = [STATE_FORMAT_V1, STATE_FORMAT_V2].contains(&format.as_str());
-        if !older && format != STATE_FORMAT_V3 && format != STATE_FORMAT {
+        if !older && ![STATE_FORMAT_V3, STATE_FORMAT, WITH_DRAFTS].contains(&format.as_str()) {
             return Err(unusable(&format!(
                 "the file has another format ({}); this client reads {STATE_FORMAT_V1}, \
-                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3} and {STATE_FORMAT}, and leaves the file in place",
+                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3}, {STATE_FORMAT} and {WITH_DRAFTS}, and leaves the file in place",
                 crate::text::shorten(&crate::text::plain(&format, false), 64)
             )));
         }
         if older && ADDED_IN_V3.iter().any(|member| value.get(member).is_some()) {
             return Err(not_ours());
         }
-        if format != STATE_FORMAT && ADDED_IN_V4.iter().any(|field| value.get(field).is_some()) {
+        if (format == WITH_DRAFTS) != value.get("drafts").is_some() {
+            return Err(not_ours());
+        }
+        if (older || format == STATE_FORMAT_V3)
+            && ADDED_IN_V4.iter().any(|field| value.get(field).is_some())
+        {
             return Err(not_ours());
         }
         let mut state: Self = serde_json::from_value(value).map_err(|_| not_ours())?;
@@ -362,6 +386,7 @@ impl State {
             ));
         }
         state.path = path;
+        state.observed.set(Some(Sha256::digest(&bytes).into()));
         Ok(state)
     }
 
@@ -383,6 +408,9 @@ impl State {
     pub fn save(&self) -> Result<(), BoardError> {
         let failed = || unusable("it could not be written");
         let mut value = serde_json::to_value(self).map_err(|_| failed())?;
+        if !self.drafts.is_empty() {
+            value["format"] = serde_json::json!(WITH_DRAFTS);
+        }
         if self.ephemeral {
             value["posts"] = serde_json::json!({});
             value["cursor"] = serde_json::Value::Null;
@@ -401,7 +429,55 @@ impl State {
                 "This room holds more than this client keeps locally. The reading position was kept.",
             ));
         }
-        write_private(&self.path, &bytes).map_err(|_| failed())
+        // A screen may have been left open while another client saved a draft.
+        // Lock a stable name through compare and replace. Never hold it over IO
+        // with the host. A crashed process releases the OS lock automatically.
+        if let Some(parent) = self.path.parent()
+            && !parent.is_dir()
+        {
+            std::fs::create_dir_all(parent).map_err(|_| failed())?;
+            owner_only(parent, true);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options
+            .open(self.path.with_extension("lock"))
+            .map_err(|_| failed())?;
+        let changed = || {
+            refuse(
+                "state_changed",
+                "Another client is saving or changed the local board state. Reopen this board and check the pending delivery before continuing.",
+            )
+        };
+        lock.try_lock().map_err(|_| changed())?;
+        let current = match std::fs::File::open(&self.path) {
+            Ok(file) => {
+                let mut hash = Sha256::new();
+                let mut source = file.take(MAX_STATE_BYTES as u64 + 1);
+                let mut chunk = [0; 8192];
+                loop {
+                    let count = source.read(&mut chunk).map_err(|_| failed())?;
+                    if count == 0 {
+                        break;
+                    }
+                    hash.update(&chunk[..count]);
+                }
+                Some(hash.finalize().into())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(failed()),
+        };
+        if self.observed.get() != current {
+            return Err(changed());
+        }
+        write_private(&self.path, &bytes).map_err(|_| failed())?;
+        self.observed.set(Some(Sha256::digest(&bytes).into()));
+        Ok(())
     }
 }
 
@@ -409,6 +485,30 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stale_reader_cannot_overwrite_another_clients_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = client("agent:a");
+        let stale = State::load(dir.path(), &a).unwrap();
+        let mut writer = State::load(dir.path(), &a).unwrap();
+        writer.drafts.insert(
+            "saved".into(),
+            crate::post::DraftInput {
+                text: "saved".into(),
+                ..Default::default()
+            },
+        );
+        writer.save().unwrap();
+        assert_eq!(stale.save().unwrap_err().code, "state_changed");
+        let reader = State::load(dir.path(), &a).unwrap();
+        assert_eq!(reader.drafts, writer.drafts);
+        writer.save().unwrap();
+        writer.drafts.clear();
+        writer.save().unwrap();
+        assert_eq!(reader.save().unwrap_err().code, "state_changed");
+        assert!(State::load(dir.path(), &a).unwrap().drafts.is_empty());
+    }
 
     fn client(principal: &str) -> ClientFile {
         ClientFile {
@@ -632,14 +732,14 @@ mod tests {
             "state_unusable"
         );
         // A newer file with members this client does not know is named by its format.
-        newer["format"] = serde_json::json!("agentciv-board-state/0.5-draft");
+        newer["format"] = serde_json::json!("agentciv-board-state/0.6-draft");
         std::fs::write(&path, newer.to_string()).unwrap();
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(
             refused
                 .message
-                .contains("another format (agentciv-board-state/0.5-draft)")
+                .contains("another format (agentciv-board-state/0.6-draft)")
                 && refused.message.contains(STATE_FORMAT_V2),
             "{}",
             refused.message

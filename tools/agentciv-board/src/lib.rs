@@ -23,6 +23,7 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod confusables;
+pub mod drafts;
 pub mod history;
 pub mod http;
 pub mod http_commons;
