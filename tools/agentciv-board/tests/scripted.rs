@@ -1101,3 +1101,24 @@ fn read_takes_an_event_id_as_displayed_when_it_names_one_post() {
     );
     assert_eq!(missing["code"], "not_in_view");
 }
+
+#[test]
+fn activities_require_the_capability_and_never_fetch_a_destination() {
+    let mut doc: Value = serde_json::from_str(&discovery()).unwrap();
+    doc["activities"] =
+        json!([{"id":"garden","name":"Garden","description":"Local","launch":"tunnel"}]);
+    let s = Scripted::new();
+    for enabled in [false, true] {
+        if enabled {
+            doc["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("activities.catalog"));
+        }
+        let (exit, view, calls) = s.run(vec![Ok((200, doc.to_string()))], &["welcome"]);
+        assert_eq!(exit, 0);
+        assert_eq!(view["activities"].is_array(), enabled);
+        assert_eq!(view["activity_binding"].is_string(), enabled);
+        assert_eq!(calls.len(), 1);
+    }
+}

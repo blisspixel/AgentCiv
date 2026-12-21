@@ -187,6 +187,7 @@ async fn fixed_actual_child_runs_once_and_history_denial_never_spawns() {
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
         enforce_expiry: false,
+        activities: vec![],
     })
     .await
     .unwrap();
@@ -244,6 +245,7 @@ async fn wrong_discovered_world_fails_child_without_silent_retry() {
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
         enforce_expiry: false,
+        activities: vec![],
     })
     .await
     .unwrap();

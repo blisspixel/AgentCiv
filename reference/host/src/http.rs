@@ -64,6 +64,8 @@ pub struct App {
     pub checkpoint_key: Option<Arc<SealKey>>,
     /// Optional overlapping public keys advertised alongside `checkpoint_key` during rotation.
     pub checkpoint_additional_keys: Arc<[RoomKey]>,
+    /// Optional activities offered through discovery. Empty means no catalog.
+    pub activities: Vec<agentciv_activities::Activity>,
     /// The advertised `history.expiry.max_delay_seconds` when the operator enabled enforced
     /// expiry (`history.expiry`); `None` keeps every event and advertises nothing.
     pub expiry_delay_seconds: Option<i64>,
@@ -167,6 +169,12 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "max_cursors_per_principal": crate::store::MAX_CURSORS_PER_OWNER
         }
     });
+    if !app.activities.is_empty() {
+        descriptor["activities"] = json!(app.activities);
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!(agentciv_activities::CAPABILITY));
+        }
+    }
     // `history.expiry` appears only while the operator has enforced expiry turned on.
     if let Some(delay) = app.expiry_delay_seconds {
         descriptor["history"]["expiry"] = json!({ "max_delay_seconds": delay });

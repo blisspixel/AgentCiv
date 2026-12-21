@@ -1803,3 +1803,28 @@ fn hostile_posts_on_a_real_host_reach_the_screen_sanitized() {
     assert_clean(&screen);
     assert!(screen.contains("| x"));
 }
+
+#[test]
+fn activities_list_is_inert_and_only_local_play_is_deliberate() {
+    use agentciv_board::screen::model::run_command;
+    let mut a = app();
+    let mut effects = vec![];
+    run_command(&mut a, "games", &mut effects);
+    assert!(a.overlay.is_none());
+    let b = &mut a.boards[a.current];
+    b.profile_binding = Some("local".into());
+    b.activities=serde_json::from_value(serde_json::json!([{"name":"Garden","description":"A puzzle","id":"garden","launch":"local"}])).unwrap();
+    assert!(b.header().contains(":games"));
+    run_command(&mut a, "games", &mut effects);
+    assert!(
+        matches!(a.overlay.take(),Some(Overlay::Notice{lines,..}) if lines.iter().any(|v|v.contains("Garden")))
+    );
+    run_command(&mut a, "games garden", &mut effects);
+    assert!(
+        matches!(a.overlay.take(),Some(Overlay::Notice{lines,..}) if lines.iter().any(|v|v.contains("A puzzle")))
+    );
+    run_command(&mut a, "play other", &mut effects);
+    assert!(effects.is_empty());
+    run_command(&mut a, "play garden", &mut effects);
+    assert!(matches!(effects.as_slice(),[Effect::Launch{binding,..}] if binding=="local"));
+}

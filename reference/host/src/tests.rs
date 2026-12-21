@@ -47,6 +47,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
         enforce_expiry: false,
+        activities: vec![],
     }
 }
 
@@ -2374,4 +2375,35 @@ async fn early_refusals_arrive_after_a_large_body_within_the_limit() {
     })
     .await
     .expect("refusals");
+}
+
+#[test]
+fn activities_are_optional_bounded_and_only_advertise_data() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for enabled in [false, true] {
+        let dir = tempdir().unwrap();
+        let mut settings = config(dir.path(), Visibility::Addressed);
+        let item =
+            json!({"id":"garden","name":"Garden","description":"Shared puzzle","launch":"local"});
+        if enabled {
+            settings.activities = serde_json::from_value(json!([item])).unwrap();
+            let mut bad = settings.clone();
+            bad.activities[0].id = "../untrusted".into();
+            assert!(checked_config(bad).is_err());
+        }
+        let server = rt.block_on(start_test_host(settings)).unwrap();
+        let doc = body_json(client().get(&server.discovery).send().unwrap());
+        assert_eq!(
+            doc["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("activities.catalog")),
+            enabled
+        );
+        if enabled {
+            assert_eq!(doc["activities"], json!([item]))
+        } else {
+            assert!(doc.get("activities").is_none())
+        }
+    }
 }

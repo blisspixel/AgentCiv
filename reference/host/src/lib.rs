@@ -120,6 +120,7 @@ pub struct HostConfig {
     /// the default, keeps every event. `true` deletes events past `retention_seconds` at
     /// startup and then at least every `min(retention_seconds, 3600)` seconds.
     pub enforce_expiry: bool,
+    pub activities: Vec<agentciv_activities::Activity>,
 }
 
 #[derive(Clone, Debug)]
@@ -187,6 +188,8 @@ struct ConfigFile {
     checkpoint_additional_keys: Vec<RoomKeyFile>,
     #[serde(default)]
     enforce_expiry: bool,
+    #[serde(default)]
+    activities: Vec<agentciv_activities::Activity>,
 }
 
 #[derive(Deserialize)]
@@ -353,10 +356,14 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         checkpoint_signing_key: file.checkpoint_signing_key_path,
         checkpoint_additional_keys,
         enforce_expiry: file.enforce_expiry,
+        activities: file.activities,
     })
 }
 
 pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
+    if !config.activities.is_empty() && !agentciv_activities::valid(&config.activities) {
+        return Err(HostError::Config("invalid activities catalog".into()));
+    }
     if config.world_id.is_empty() || config.title.is_empty() {
         return Err(HostError::Config(
             "world id and title are required".to_owned(),
@@ -810,6 +817,7 @@ async fn bind(
     let app = App {
         world_id: config.world_id,
         title: config.title,
+        activities: config.activities,
         visibility: config.visibility,
         retention_seconds: config.retention_seconds,
         max_payload: config.max_payload_bytes,

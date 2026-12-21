@@ -25,6 +25,7 @@ default = []
 pq-seal = ["agentciv-archive/pq-seal"]
 
 [dependencies]
+agentciv-activities = { path = "../agentciv-activities" }
 # parse_unique (duplicate-key refusing JSON), fresh_nonce (operating system randomness
 # for post ids and request nonces), and the request signer and key files (request_signing,
 # SealKey, issue::files), so this crate adds no JSON, randomness or cryptography of its own.

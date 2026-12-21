@@ -1048,6 +1048,41 @@ mod tests {
     }
 
     #[test]
+    fn activities_are_a_bounded_advertised_list_of_inert_labels() {
+        use serde_json::json;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let path = root.join("schemas/world.schema.json");
+        let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+        let schema = read_json(&path).unwrap();
+        let mut world = read_json(&root.join("conformance/fixtures/valid/world.json")).unwrap();
+        let valid = |v: &serde_json::Value| validate_with_registry(&schema, v, &registry).is_ok();
+        let entry = json!({"id":"garden","launch":"tool","name":"Garden","description":"Enter."});
+        world["activities"] = json!([entry]);
+        assert!(!valid(&world));
+        world["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("activities.catalog"));
+        assert!(valid(&world));
+        for (field, value) in [
+            ("name", "\u{2066}"),
+            ("description", "\n"),
+            ("name", "  "),
+            ("id", "A"),
+            ("launch", "url"),
+            ("argv", "run"),
+        ] {
+            let mut bad = world.clone();
+            bad["activities"][0][field] = json!(value);
+            assert!(!valid(&bad), "{field}");
+        }
+        world["activities"] = json!([]);
+        assert!(!valid(&world));
+        world.as_object_mut().unwrap().remove("activities");
+        assert!(!valid(&world));
+    }
+
+    #[test]
     fn reviewed_terms_require_both_capability_and_revision() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for (kind, field) in [

@@ -540,6 +540,11 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
                                     Err(why) => why,
                                 };
                             }
+                            Effect::Launch { binding, activity } => {
+                                app.status =
+                                    crate::activities::launch(directory, &binding, &activity)
+                                        .into();
+                            }
                             Effect::ExternalEditor(text) => {
                                 paused.store(true, Ordering::SeqCst);
                                 for _ in 0..40 {

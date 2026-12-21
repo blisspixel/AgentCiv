@@ -364,6 +364,11 @@ impl<'a> HttpCommons<'a> {
             submit_url: endpoint("submit")?,
             terms_revision,
             info: BoardInfo {
+                activities: crate::activities::catalog(
+                    advertised.contains(crate::activities::CAPABILITY),
+                    &document["activities"],
+                    &self.client.token,
+                ),
                 kind: crate::profiles::KIND_HTTP_COMMONS,
                 board_notices: Vec::new(),
                 connection: Connection {

@@ -1,0 +1,11 @@
+[package]
+name = "agentciv-activities"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Optional Board activity descriptors shared by the host and clients"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

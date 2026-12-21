@@ -74,6 +74,7 @@ pub struct Credential {
 /// What discovery found. Fetching it never sends a credential.
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
+    pub activities: Vec<crate::activities::Activity>,
     /// `http-commons` or `town-square`.
     pub kind: &'static str,
     pub title: String,
