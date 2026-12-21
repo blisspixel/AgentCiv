@@ -284,6 +284,28 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     replace_private(path, bytes)
 }
 
+// Closing just one descriptor may leave the lock held across a concurrent
+// process launch. Release it explicitly, including on a stale writer's return.
+struct SaveLock(std::fs::File);
+
+impl SaveLock {
+    fn acquire(file: std::fs::File) -> Result<Self, BoardError> {
+        file.try_lock().map_err(|_| {
+            refuse(
+                "state_busy",
+                "The local board state could not be locked. Check the latest delivery before continuing.",
+            )
+        })?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for SaveLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl State {
     fn fresh(path: PathBuf, client: &ClientFile) -> Self {
         Self {
@@ -448,13 +470,7 @@ impl State {
         let lock = options
             .open(self.path.with_extension("lock"))
             .map_err(|_| failed())?;
-        let changed = || {
-            refuse(
-                "state_changed",
-                "Another client is saving or changed the local board state. Reopen this board and check the pending delivery before continuing.",
-            )
-        };
-        lock.try_lock().map_err(|_| changed())?;
+        let _guard = SaveLock::acquire(lock)?;
         let current = match std::fs::File::open(&self.path) {
             Ok(file) => {
                 let mut hash = Sha256::new();
@@ -473,7 +489,10 @@ impl State {
             Err(_) => return Err(failed()),
         };
         if self.observed.get() != current {
-            return Err(changed());
+            return Err(refuse(
+                "state_changed",
+                "Another client changed the local board state. Reopen this board and check the pending delivery before continuing.",
+            ));
         }
         write_private(&self.path, &bytes).map_err(|_| failed())?;
         self.observed.set(Some(Sha256::digest(&bytes).into()));
@@ -485,6 +504,21 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_duplicate_descriptor_does_not_extend_the_save_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = State::load(directory.path(), &client("agent:a")).unwrap();
+        let path = state.path.with_extension("lock");
+        let first = std::fs::File::create(&path).unwrap();
+        let guard = SaveLock::acquire(first).unwrap();
+        let duplicate = guard.0.try_clone().unwrap();
+        assert_eq!(state.save().unwrap_err().code, "state_busy");
+        assert!(!state.path.exists());
+        drop(guard);
+        state.save().unwrap();
+        drop(duplicate);
+    }
 
     #[test]
     fn stale_reader_cannot_overwrite_another_clients_draft() {
