@@ -1122,3 +1122,50 @@ fn activities_require_the_capability_and_never_fetch_a_destination() {
         assert_eq!(calls.len(), 1);
     }
 }
+
+#[test]
+fn history_rejects_mixed_worlds_wrong_audiences_and_repeated_positions() {
+    let s = Scripted::new();
+    let mut doc: Value = serde_json::from_str(&discovery()).unwrap();
+    doc["history"]["visibility"] = json!("addressed");
+    let (_, v, calls) = s.run(vec![Ok((200, doc.to_string()))], &["history"]);
+    assert_eq!(v["code"], "history_unavailable");
+    assert_eq!(calls.len(), 1);
+    doc["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("events.history"));
+    let sample = json!({"protocol_version":"0.1-draft","type":"event","world":"civ:script","id":"event:4","sequence":4,
+        "kind":"message.recorded","timestamp":"2024-02-29T12:00:00Z","actor":"agent:you",
+        "body":{"message":{"protocol_version":"0.1-draft","type":"message","world":"civ:script","id":"message:4","from":"agent:you","to":["agent:me"],"body":{"text":"bounded"}}}});
+    let mut answer = json!({"protocol_version":"0.1-draft","type":"history_page","world":"civ:script","direction":"newest",
+        "from_day":null,"through_day":null,"events":[sample],"earlier":"c4","later":null});
+    let run = |arg: &str, status: u16, data: &Value| {
+        let (_, value, urls) = s.run(
+            vec![Ok((200, doc.to_string())), Ok((status, data.to_string()))],
+            &["history", arg],
+        );
+        assert_eq!(urls.len(), 2);
+        value
+    };
+    assert_eq!(run("newest", 200, &answer)["earlier"], true);
+    answer["direction"] = json!("earlier");
+    assert_eq!(run("earlier", 200, &answer)["code"], "invalid_history");
+    answer["earlier"] = json!("c3");
+    for (path, bad) in [
+        ("/events/0/world", json!("civ:elsewhere")),
+        ("/events/0/body/message/to", json!(["agent:stranger"])),
+        ("/events/0/timestamp", json!("2024-02-30T12:00:00Z")),
+        ("/events", json!([sample, sample])),
+        ("/earlier", json!("unexpected\nline")),
+        ("/through_day", json!("2026-12-01")),
+    ] {
+        let mut corrupt = answer.clone();
+        *corrupt.pointer_mut(path).unwrap() = bad;
+        let failed = run("earlier", 200, &corrupt);
+        assert_eq!(failed["code"], "invalid_history", "{failed}");
+        assert!(failed.get("posts").is_none());
+    }
+    assert_eq!(run("earlier", 410, &json!({}))["code"], "history_expired");
+    assert_eq!(run("earlier", 200, &answer)["earlier"], true);
+}

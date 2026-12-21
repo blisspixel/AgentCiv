@@ -1,0 +1,22 @@
+{
+  "protocol_version": "0.1-draft",
+  "type": "history_page",
+  "world": "civ:earth-17",
+  "direction": "oldest",
+  "from_day": "2026-09-28",
+  "through_day": "2026-09-29",
+  "events": [
+    {
+      "protocol_version": "0.1-draft",
+      "type": "event",
+      "id": "event:41",
+      "world": "civ:earth-17",
+      "sequence": 41,
+      "timestamp": "2026-09-28T17:59:00Z",
+      "kind": "event.redacted",
+      "body": {}
+    }
+  ],
+  "earlier": null,
+  "later": null
+}

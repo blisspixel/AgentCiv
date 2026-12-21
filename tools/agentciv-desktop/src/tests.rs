@@ -8,6 +8,7 @@ use std::cell::Cell;
 
 #[derive(Default)]
 struct Room {
+    history: bool,
     posts: Cell<u32>,
     reads: Cell<u32>,
     lost: Cell<bool>,
@@ -35,6 +36,27 @@ impl Wire for Room {
             page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
         "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
         "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+            if self.history {
+                page["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("events.history"));
+            }
+        } else if self.history && url.contains("/events") {
+            assert_eq!(token, Some("synthetic-credential"));
+            assert_eq!(method, Method::Get);
+            self.reads.set(self.reads.get() + 1);
+            let older = url.contains("browse=earlier");
+            let (dir, seq, early, late) = if older {
+                assert!(url.contains("after=page2"));
+                ("earlier", 1, None, Some("page1"))
+            } else {
+                assert!(url.contains("browse=newest"));
+                ("newest", 2, Some("page2"), None)
+            };
+            page = json!({"protocol_version":"0.1-draft","type":"history_page","world":"civ:test","direction":dir,"earlier":early,"later":late,"from_day":null,"through_day":null,
+                "events":[{"protocol_version":"0.1-draft","type":"event","id":format!("event:{seq}"),"world":"civ:test","sequence":seq,"timestamp":"2026-12-19T00:00:00Z","kind":"message.recorded","actor":"agent:b",
+                "body":{"message":{"type":"message","protocol_version":"0.1-draft","world":"civ:test","id":format!("message:{seq}"),"from":"agent:b","to":["agent:a","agent:b"],"body":{"text":"Morning"}}}}]});
         } else if url.contains("/events") {
             assert_eq!(token, Some("synthetic-credential"));
             assert_eq!(method, Method::Get);
@@ -372,4 +394,51 @@ fn activities_view_has_no_automatic_launch() {
     frame(&mut app, 460.);
     frame(&mut app, 1100.);
     assert!(app.pending.is_none() && app.status.is_empty());
+}
+
+#[test]
+fn history_keeps_search_selection_and_checks_reader_before_reply() {
+    let (d, mut app, id) = fixture();
+    let wire = Room {
+        history: true,
+        ..Default::default()
+    };
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(d.path(), &id, Some(&terms), action, &wire);
+    app.finish(run(Action::Read));
+    let first = app.visit.board.as_ref().unwrap();
+    assert_eq!(first.posts[0].id, "event:2");
+    let key = first.posts[0].area.clone();
+    app.visit.current = Some(key.clone());
+    app.visit.find = "Morning".into();
+    app.visit.filter = 2;
+    frame(&mut app, 1060.);
+    for direction in ["earlier", "resume"] {
+        app.finish(run(Action::History(Request::first(direction, "", ""))));
+        frame(&mut app, 460.);
+        assert_eq!(app.visit.current.as_ref(), Some(&key));
+        assert_eq!(app.visit.filter, 2);
+        assert_eq!(app.visit.find, "Morning");
+        let b = app.visit.board.as_ref().unwrap();
+        assert_eq!(b.posts[0].id, "event:1");
+        assert!(
+            b.history
+                .as_ref()
+                .unwrap()
+                .notice
+                .contains("Later events unchecked")
+        );
+    }
+    let mut draft = Editor::reply(&app.visit.board.as_ref().unwrap().posts[0], &id.account)
+        .unwrap()
+        .draft;
+    draft.text = "Reply".into();
+    assert!(matches!(
+        run(Action::Preview(draft.clone())),
+        Ok(Update::Review(_))
+    ));
+    draft.to.push("agent:c".into());
+    assert!(run(Action::Preview(draft)).is_err());
+    assert_eq!(wire.posts.get(), 0);
 }

@@ -364,6 +364,7 @@ impl<'a> HttpCommons<'a> {
             submit_url: endpoint("submit")?,
             terms_revision,
             info: BoardInfo {
+                history: advertised.contains("events.history"),
                 activities: crate::activities::catalog(
                     advertised.contains(crate::activities::CAPABILITY),
                     &document["activities"],
@@ -692,6 +693,100 @@ impl Backend for HttpCommons<'_> {
 
     fn discover(&mut self) -> Result<BoardInfo> {
         self.discovered().map(|found| found.info)
+    }
+
+    fn history(&mut self, req: &crate::history::Request) -> Result<crate::history::Window> {
+        use crate::history::{Window, bad_page, unsupported, valid_token};
+        let found = self.discovered()?;
+        if !found.info.history {
+            return Err(unsupported());
+        }
+        if !req.valid() {
+            return Err(bad_page());
+        }
+        let mut url = checked_url(&found.events_url).ok_or_else(bad_page)?;
+        url.query_pairs_mut().append_pair("browse", &req.direction);
+        for (name, opt) in [
+            ("after", &req.after),
+            ("from_day", &req.from),
+            ("through_day", &req.through),
+        ] {
+            if let Some(v) = opt {
+                url.query_pairs_mut().append_pair(name, v);
+            }
+        }
+        let (status, raw) = match self.authorized(Method::Get, url.as_str(), None, &[]) {
+            Ok(answer) => answer,
+            Err(WireError::NotSent(e)) => return Err(e),
+            Err(WireError::Uncertain) => {
+                return Err(refuse(
+                    "host_unreachable",
+                    "History request failed. Previous position kept.",
+                ));
+            }
+        };
+        if status == 410 || status == 400 {
+            return Err(refuse(
+                "history_expired",
+                "Saved position unavailable. Choose Newest, Oldest or a date again.",
+            ));
+        }
+        if status != 200 {
+            return Err(self.read_failure(status, &raw));
+        }
+        let page = decode(&raw).ok_or_else(bad_page)?;
+        let events = page["events"].as_array().ok_or_else(bad_page)?;
+        if page["protocol_version"] != PROTOCOL_VERSION
+            || page["world"] != self.client.world
+            || page["type"] != "history_page"
+            || page["direction"] != req.direction
+            || page.get("from_day").is_none()
+            || page.get("through_day").is_none()
+            || page["from_day"] != serde_json::json!(req.from)
+            || page["through_day"] != serde_json::json!(req.through)
+            || events.len() > 32
+            || events.iter().any(|e| e["world"] != self.client.world)
+            || !crate::visit::valid_events(events, &self.client)
+        {
+            return Err(bad_page());
+        }
+        let read_token = |name: &str| match page.get(name) {
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(s))
+                if !events.is_empty()
+                    && valid_token(s)
+                    && (self.client.token.is_empty() || !s.contains(&self.client.token))
+                    && req.after.as_ref() != Some(s) =>
+            {
+                Ok(Some(s.clone()))
+            }
+            _ => Err(bad_page()),
+        };
+        let earlier = read_token("earlier")?;
+        let later = read_token("later")?;
+        let posts = events
+            .iter()
+            .map(|e| self.post_from_event(e))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(bad_page)?;
+        if !req.check(&posts)
+            || (posts.len() > 1 && earlier.is_some() && earlier == later)
+            || (found.info.visibility == "addressed"
+                && posts.iter().any(|p| {
+                    p.is_message()
+                        && p.author != self.client.principal
+                        && !p.to.contains(&self.client.principal)
+                }))
+        {
+            return Err(bad_page());
+        }
+        Ok(Window {
+            posts,
+            earlier,
+            later,
+            notice: String::new(),
+            reverse: matches!(req.direction.as_str(), "newest" | "earlier"),
+        })
     }
 
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome> {

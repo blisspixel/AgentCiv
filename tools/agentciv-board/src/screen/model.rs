@@ -172,6 +172,7 @@ pub enum Posting {
 /// One board as the screen shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardView {
+    pub history: Option<crate::history::Position>,
     pub activities: Vec<crate::activities::Activity>,
     pub name: String,
     pub kind: BoardKind,
@@ -200,6 +201,7 @@ pub struct BoardView {
 impl BoardView {
     pub fn waiting(name: &str, kind: BoardKind) -> Self {
         Self {
+            history: None,
             activities: vec![],
             name: name.to_owned(),
             kind,
@@ -437,6 +439,11 @@ pub struct Preview {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Overlay {
+    History {
+        board: String,
+        text: String,
+        scroll: usize,
+    },
     Personal(Box<super::personal::Form>),
     Question(usize),
     Help {
@@ -493,6 +500,10 @@ pub enum Effect {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    History {
+        board: String,
+        text: String,
+    },
     Key(Key),
     Paste(String),
     Resize(u16, u16),
@@ -803,6 +814,17 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
             }
         }
         Event::Board(view) => board_arrived(app, *view),
+        Event::History { board, text } => {
+            if app.board().is_some_and(|b| b.name == board)
+                && matches!(&app.overlay,Some(Overlay::History{board:name,..}) if name==&board)
+            {
+                app.overlay = Some(Overlay::History {
+                    board,
+                    text,
+                    scroll: 0,
+                });
+            }
+        }
         Event::MarkSaved(saved) => {
             if !saved {
                 app.status =
@@ -1787,6 +1809,22 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
     let name = words.next().unwrap_or_default();
     let rest = words.next().unwrap_or_default().trim();
     match name {
+        "history" => {
+            let Some(board) = app.board().map(|b| b.name.clone()) else {
+                return;
+            };
+            let args: Vec<_> = rest.split_whitespace().map(str::to_owned).collect();
+            if args.len() > 3 {
+                app.status = "Use :history newest, oldest, earlier, later or resume.".into();
+                return;
+            }
+            app.overlay = Some(Overlay::History {
+                board: board.clone(),
+                text: "Loading history...".into(),
+                scroll: 0,
+            });
+            effects.push(Effect::Command(Command::History { board, args }));
+        }
         "games" | "play" => {
             let Some(board) = app
                 .board()
@@ -1941,6 +1979,28 @@ fn overlay_key(app: &mut App, key: Key, effects: &mut Vec<Effect>) {
             )),
             _ => Some(Overlay::Question(index)),
         },
+        Overlay::History {
+            board,
+            text,
+            scroll,
+        } => {
+            let next = match key {
+                Key::Down | Key::Char('j') => scroll.saturating_add(1),
+                Key::Up | Key::Char('k') => scroll.saturating_sub(1),
+                Key::PageDown => scroll.saturating_add(10),
+                Key::PageUp => scroll.saturating_sub(10),
+                _ => scroll,
+            };
+            if matches!(key, Key::Esc | Key::Char('q')) {
+                None
+            } else {
+                Some(Overlay::History {
+                    board,
+                    text,
+                    scroll: next,
+                })
+            }
+        }
         Overlay::Help { scroll } => match key {
             Key::Esc | Key::Char('?' | 'q') | Key::F(1) => None,
             Key::Down | Key::Char('j') => Some(Overlay::Help { scroll: scroll + 1 }),

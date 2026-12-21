@@ -1136,6 +1136,14 @@ fn draw_overlay(
                 set,
             );
         }
+        Overlay::History { text, scroll, .. } => {
+            let rect = centered(area, width, area.height.saturating_sub(2));
+            let height = usize::from(rect.height.saturating_sub(2));
+            let mut lines = wrapped_lines(text, inner, styles.base);
+            let start = (*scroll).min(lines.len().saturating_sub(height));
+            lines.drain(..start);
+            boxed(frame, styles, rect, "HISTORY (Esc closes)", lines, set);
+        }
         Overlay::Help { scroll } => {
             let mut lines = vec![Line::from(Span::styled(
                 "Every action, from the key map. : finds any of them by name.",

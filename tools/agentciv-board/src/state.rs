@@ -257,6 +257,16 @@ fn replace_using(path: &Path, bytes: &[u8], suffix: &str) -> std::io::Result<()>
     written
 }
 
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.is_dir()
+    {
+        std::fs::create_dir_all(parent)?;
+        owner_only(parent, true);
+    }
+    replace_private(path, bytes)
+}
+
 impl State {
     fn fresh(path: PathBuf, client: &ClientFile) -> Self {
         Self {
@@ -391,13 +401,7 @@ impl State {
                 "This room holds more than this client keeps locally. The reading position was kept.",
             ));
         }
-        if let Some(parent) = self.path.parent()
-            && !parent.is_dir()
-        {
-            std::fs::create_dir_all(parent).map_err(|_| failed())?;
-            owner_only(parent, true);
-        }
-        replace_private(&self.path, &bytes).map_err(|_| failed())
+        write_private(&self.path, &bytes).map_err(|_| failed())
     }
 }
 
