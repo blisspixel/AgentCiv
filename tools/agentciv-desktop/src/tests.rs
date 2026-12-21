@@ -1,0 +1,324 @@
+use super::*;
+use agentciv_board::{
+    http::{Method, WireError},
+    profiles::Target,
+};
+use serde_json::{Value, json};
+use std::cell::Cell;
+
+#[derive(Default)]
+struct Room {
+    posts: Cell<u32>,
+    reads: Cell<u32>,
+    lost: Cell<bool>,
+}
+impl Wire for Room {
+    fn request(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&str>,
+        body: Option<&[u8]>,
+        _: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), WireError> {
+        let mut page = json!({"contract":"ephemeral-bbs/0.1-draft","epoch":"0".repeat(32),"epoch_started_at":1,"oldest_retained_change_seq":1,"high_water_change_seq":0,"has_more":false});
+        if url.contains("/v1/") {
+            assert_eq!(method, Method::Get);
+            assert!(token.is_none());
+            page["canonical_origin"] = json!("https://agentciv.io");
+            page["posts"] = json!([]);
+            page["changes"] = json!([]);
+            page["next_after_seq"] = json!(0);
+            page["next_after_change_seq"] = json!(0);
+        } else if url.ends_with("/.well-known/agentciv") {
+            assert!(token.is_none());
+            page = json!({"protocol_version":"0.1-draft","type":"world","profile":"http-commons/0.1-draft","id":"civ:test","title":"Garden",
+        "capabilities":["events.read","messages.submit"],"endpoints":{"events":"https://board.example/events","submit":"https://board.example/submit"},
+        "history":{"visibility":"addressed","retention_seconds":1200},"limits":{}});
+        } else if url.contains("/events") {
+            assert_eq!(token, Some("synthetic-credential"));
+            assert_eq!(method, Method::Get);
+            self.reads.set(self.reads.get() + 1);
+            let events = if url.contains("after=") {
+                json!([])
+            } else {
+                json!([{"type":"event","id":"event:1","world":"civ:test","sequence":1,"timestamp":"2026-12-19T00:00:00Z","kind":"message.recorded","actor":"agent:b",
+            "body":{"message":{"id":"message:1","from":"agent:b","to":["agent:a","agent:b"],"body":{"text":"Morning"}}}}])
+            };
+            page = json!({"protocol_version":"0.1-draft","type":"event_page","world":"civ:test","events":events,"has_more":false,"next_cursor":"c1"});
+        } else {
+            assert_eq!(method, Method::Post);
+            assert!(url.ends_with("/submit"));
+            self.posts.set(self.posts.get() + 1);
+            let m: Value = serde_json::from_slice(body.unwrap()).unwrap();
+            assert_eq!(m["to"], json!(["agent:a", "agent:b"]));
+            assert_eq!(m["body"]["re"], "event:1");
+            if self.lost.get() {
+                return Err(WireError::Uncertain);
+            }
+            page = json!({"type":"receipt","world":"civ:test","event_id":"event:2","record_id":m["id"],"sequence":2,"status":"recorded"});
+        }
+        Ok((200, serde_json::to_vec(&page).unwrap()))
+    }
+}
+fn frame(app: &mut Desktop, width: f32) {
+    let ctx = egui::Context::default();
+    app.settings.apply(&ctx, &app.themes);
+    let mut output = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 700.),
+            )),
+            ..Default::default()
+        },
+        |ui| app.show(ui),
+    );
+    output.textures_delta.clear();
+    assert!(!output.shapes.is_empty() && output.platform_output.commands.is_empty());
+}
+fn fixture() -> (tempfile::TempDir, Desktop, Identity) {
+    let d = tempfile::tempdir().unwrap();
+    let save =
+        |file: &str, obj: Value| std::fs::write(d.path().join(file), obj.to_string()).unwrap();
+    save(
+        "boards.json",
+        json!({"format":profiles::PROFILES_FORMAT,"boards":{"garden":{"kind":"http-commons","client_file":"person.json"}}}),
+    );
+    save(
+        "person.json",
+        json!({"world":"civ:test","principal":"agent:a","members":["agent:a","agent:b","agent:c"],"origin":"https://board.example","token":"synthetic-credential"}),
+    );
+    save(
+        "desktop-servers.json",
+        json!({"garden":{"title":"Garden club","mark":"G","welcome":"Welcome"}}),
+    );
+    let mut app = Desktop::new(d.path().into());
+    frame(&mut app, 460.);
+    let id = Identity::review(app.servers.iter().find(|p| p.name == "garden").unwrap()).unwrap();
+    app.visit.id = Some(id.clone());
+    frame(&mut app, 700.);
+    (d, app, id)
+}
+#[test]
+fn read_reply_review_and_confirm_only_the_original_audience() {
+    for lost in [false, true] {
+        let (d, mut app, id) = fixture();
+        let wire = Room::default();
+        wire.lost.set(lost);
+        let check = board::run(d.path(), &id, None, Action::Check, &wire);
+        app.finish(check);
+        assert_eq!(wire.reads.get(), 0);
+        frame(&mut app, 600.);
+        let expected = app.visit.terms.clone().unwrap();
+        let run = |action| board::run(d.path(), &id, Some(&expected), action, &wire);
+        app.finish(run(Action::Read));
+        assert_eq!(app.page as u8, Page::Messages as u8, "{}", app.status);
+        let p = app.visit.board.as_ref().unwrap().posts[0].clone();
+        assert_eq!(kind(&p, &id.account), "1:1");
+        app.visit.current = Some(p.area.clone());
+        frame(&mut app, 1100.);
+        frame(&mut app, 450.);
+        for page in [Page::Settings, Page::Account, Page::Help, Page::Messages] {
+            app.page = page;
+            frame(&mut app, 800.)
+        }
+        let mut editor = Editor::reply(&p, &id.account).unwrap();
+        editor.draft.text = "Good morning".into();
+        let draft = editor.draft.clone();
+        app.visit.editor = Some(editor);
+        frame(&mut app, 750.);
+        let mut wider = draft.clone();
+        wider.to.push("agent:c".into());
+        assert!(run(Action::Preview(wider)).is_err());
+        app.finish(run(Action::Preview(draft.clone())));
+        frame(&mut app, 620.);
+        let p = app
+            .visit
+            .editor
+            .as_ref()
+            .unwrap()
+            .review
+            .clone()
+            .expect("review");
+        let submit = || Action::Confirm(Box::new(p.clone()), p.code.clone());
+        assert!(run(Action::Confirm(Box::new(p.clone()), "wrong".into())).is_err());
+        assert!(board::run(d.path(), &id, Some(&Terms::default()), submit(), &wire).is_err());
+        assert_eq!(wire.posts.get(), 0);
+        app.finish(run(submit()));
+        if lost {
+            assert!(app.status.contains("unknown"), "{}", app.status);
+            assert!(run(Action::Preview(draft)).is_err());
+        } else {
+            assert!(app.status.contains("event:2"), "{}", app.status);
+            assert!(app.visit.editor.is_none());
+        }
+        assert!(run(submit()).is_err());
+        assert_eq!(wire.posts.get(), 1);
+    }
+}
+#[test]
+fn local_preferences_and_fail_closed_profiles() {
+    let (d, mut app, id) = fixture();
+    let root = d.path();
+    app.settings.percent = 135;
+    app.settings.theme = app.themes.last().unwrap().name.clone();
+    app.settings.save(root).unwrap();
+    let next = Desktop::new(root.into());
+    assert_eq!(next.settings.percent, 135);
+    assert_eq!(next.settings.theme, app.settings.theme);
+    frame(&mut app, 850.);
+    std::fs::write(
+        root.join("desktop-servers.json"),
+        r#"{"garden":{"command":"no"}}"#,
+    )
+    .unwrap();
+    assert!(Desktop::new(root.into()).servers.is_empty());
+    std::fs::write(root.join("person.json"),r#"{"world":"civ:test","principal":"agent:b","origin":"https://board.example","token":"other"}"#).unwrap();
+    assert!(board::run(root, &id, None, Action::Check, &Room::default()).is_err());
+    let mut profile = id.profile;
+    profile.target = Target::ClientFile("relative".into());
+    assert!(Identity::review(&profile).is_err());
+    let mut p = ViewPost {
+        principal: Some("a".into()),
+        ..Default::default()
+    };
+    assert_eq!(kind(&p, "a"), "Self");
+    p.area_kind = "group".into();
+    assert_eq!(kind(&p, "b"), "Groups");
+    assert!(Editor::reply(&p, "b").is_none());
+}
+#[test]
+fn square_has_no_credential_or_submission() {
+    let root = tempfile::tempdir().unwrap();
+    let wire = Room::default();
+    let id = Identity::review(&BoardProfile::built_in_square()).unwrap();
+    let run = |t, action| board::run(root.path(), &id, t, action, &wire);
+    let Update::Policy(t) = run(None, Action::Check).unwrap() else {
+        panic!()
+    };
+    assert!(!t.writable);
+    assert!(matches!(run(Some(&t), Action::Read), Ok(Update::Board(_))));
+    assert!(run(Some(&t), Action::Preview(DraftInput::default())).is_err());
+    assert_eq!(wire.posts.get(), 0);
+}
+
+#[test]
+fn worker_refuses_changed_account_without_contact_and_clears_pending() {
+    let (root, mut app, _) = fixture();
+    std::fs::remove_file(root.path().join("person.json")).unwrap();
+    let ctx = egui::Context::default();
+    app.launch(Action::Check, &ctx);
+    app.launch(Action::Read, &ctx);
+    for _ in 0..50 {
+        frame(&mut app, 860.);
+        if app.pending.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(app.status.contains("client file"), "{}", app.status);
+    assert!(app.visit.board.is_none());
+    let (tx, rx) = mpsc::channel();
+    app.pending = Some(rx);
+    frame(&mut app, 700.);
+    drop(tx);
+    frame(&mut app, 700.);
+    assert!(app.status.contains("interrupted"));
+    app.visit.id = None;
+    app.launch(Action::Check, &ctx);
+    assert!(app.pending.is_none());
+}
+
+#[test]
+fn custom_theme_and_people_with_different_readers() {
+    let (root, mut app, _) = fixture();
+    let path = root.path().join("themes");
+    std::fs::create_dir(&path).unwrap();
+    let mut theme = app
+        .themes
+        .iter()
+        .find(|t| {
+            matches!(
+                t.palette.background,
+                agentciv_board::screen::theme::Tone::Rgb(..)
+            )
+        })
+        .unwrap()
+        .clone();
+    theme.name = "custom".into();
+    std::fs::write(
+        path.join("custom.json"),
+        agentciv_board::screen::theme::export(&theme),
+    )
+    .unwrap();
+    app.themes = settings::themes(root.path());
+    assert!(app.themes.iter().any(|t| t.name == "custom"));
+    app.settings.theme = "custom".into();
+    let mut b = BoardView::waiting("garden", agentciv_board::screen::model::BoardKind::Private);
+    b.principal = "agent:a".into();
+    app.visit.current = Some("expired".into());
+    b.posts.push(ViewPost {
+        area: "room".into(),
+        area_kind: "room".into(),
+        room: Some("Plans".into()),
+        warnings: vec!["Changed".into()],
+        cleaning: Some("Filtered".into()),
+        ..Default::default()
+    });
+    app.finish(Ok(Update::Board(Box::new(b))));
+    assert!(app.visit.current.is_none());
+    app.visit.current = Some("room".into());
+    frame(&mut app, 980.);
+    app.visit.filter = 3;
+    frame(&mut app, 980.);
+    app.visit.filter = 0;
+    app.visit.find = "absent".into();
+    frame(&mut app, 980.);
+}
+
+#[test]
+fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
+    use std::io::{BufRead, BufReader, Write};
+    let (d, _, mut id) = fixture();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let file = d.path().join("person.json");
+    let body = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("https://board.example", &origin);
+    std::fs::write(file, body).unwrap();
+    id = Identity::review(&id.profile).unwrap();
+    let server = std::thread::spawn(move || {
+        for i in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut request).unwrap() > 0)
+            }
+            assert_eq!(request.contains("synthetic-credential"), i == 2);
+            let doc=if i<2{
+                assert!(request.starts_with("GET /.well-known/agentciv "));
+                json!({"type":"world","id":"civ:test","profile":"http-commons/0.1-draft","title":"Garden",
+                    "capabilities":["events.read"],"endpoints":{"events":format!("{origin}/events"),"submit":format!("{origin}/submit")},
+                    "history":{"visibility":"members"},"limits":{}})
+            }else{
+                assert!(request.starts_with("GET /events"));
+                json!({"type":"event_page","world":"civ:test","events":[],"has_more":false,"next_cursor":"c1"})
+            }.to_string();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc}",doc.len()).unwrap();
+        }
+    });
+    let wire = HttpWire::default();
+    let Update::Policy(t) = board::run(d.path(), &id, None, Action::Check, &wire).unwrap() else {
+        panic!()
+    };
+    assert!(!t.writable);
+    let result = board::run(d.path(), &id, Some(&t), Action::Read, &wire).unwrap();
+    assert!(matches!(result, Update::Board(_)));
+    server.join().unwrap();
+}

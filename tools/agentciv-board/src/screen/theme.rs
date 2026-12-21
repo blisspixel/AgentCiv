@@ -147,7 +147,8 @@ pub fn detect(flag: Option<&str>, env: &dyn Fn(&str) -> Option<String>) -> Optio
 }
 
 /// The usual xterm values of the 16 terminal colours, for matching and for contrast.
-const ANSI: [(u8, u8, u8); 16] = [
+/// Reference colours for renderers without a terminal palette.
+pub const ANSI: [(u8, u8, u8); 16] = [
     (0, 0, 0),
     (205, 0, 0),
     (0, 205, 0),

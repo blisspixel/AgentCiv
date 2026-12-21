@@ -1,0 +1,259 @@
+//! No network activity until the visitor chooses a profile and checks its policy.
+//! Each operation reopens the reviewed identity and rechecks discovery.
+use agentciv_board::{
+    backend::{Backend, BoardInfo},
+    client::{ClientFile, load_client},
+    http::Wire,
+    http_commons::HttpCommons,
+    pace::{Paced, Policy, READ, SYSTEM_CLOCK, WRITE},
+    post::{self, DraftInput},
+    profiles::{BoardProfile, Target},
+    screen::{model::BoardView, worker::describe},
+    session::Session,
+    text::{clean_line, plain},
+    time,
+    town_square::{TownSquare, square_client},
+};
+use serde_json::Value;
+use std::path::Path;
+
+pub type Result<T> = std::result::Result<T, &'static str>;
+const CHANGED: &str = "The profile or policy changed. Review the server again.";
+const UNKNOWN: &str = "Result unknown. Check the original receipt before posting again.";
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Identity {
+    pub profile: BoardProfile,
+    pub origin: String,
+    pub world: String,
+    pub account: String,
+    pub credential: &'static str,
+    pub members: Vec<String>,
+}
+
+fn client(profile: &BoardProfile) -> Result<ClientFile> {
+    match &profile.target {
+        Target::Square(origin) => Ok(square_client(origin)),
+        Target::ClientFile(path)
+            if path.is_absolute()
+                && !(cfg!(windows) && path.to_string_lossy().starts_with(r"\\")) =>
+        {
+            load_client(path).map_err(|_| "Can't read the local client file.")
+        }
+        _ => Err("Select a local profile with an absolute path."),
+    }
+}
+impl Identity {
+    pub fn review(profile: &BoardProfile) -> Result<Self> {
+        Self::from(profile, &client(profile)?)
+    }
+    fn from(profile: &BoardProfile, c: &ClientFile) -> Result<Self> {
+        if [&c.origin, &c.world, &c.principal]
+            .into_iter()
+            .chain(&c.members)
+            .any(|v| {
+                (!v.is_empty() && !clean_line(v, 1024))
+                    || (!c.token.is_empty() && v.contains(&c.token))
+            })
+        {
+            return Err("Check the profile fields.");
+        }
+        Ok(Self {
+            profile: profile.clone(),
+            origin: c.origin.clone(),
+            world: c.world.clone(),
+            account: c.principal.clone(),
+            members: c.members.clone(),
+            credential: match profile.target {
+                Target::Square(_) => "Anonymous",
+                _ if c.signing_key.is_some() => "Signing key",
+                _ => "Bearer token",
+            },
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Terms {
+    pub visibility: String,
+    pub readers: String,
+    pub minimum: Option<i64>,
+    pub delay: Option<i64>,
+    pub notices: Vec<String>,
+    pub revision: Option<String>,
+    pub writable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub input: DraftInput,
+    pub id: String,
+    pub code: String,
+    pub view: Value,
+}
+pub enum Action {
+    Check,
+    Read,
+    Preview(DraftInput),
+    Confirm(Box<Preview>, String),
+}
+pub enum Update {
+    Policy(Terms),
+    Board(Box<BoardView>),
+    Review(Preview),
+    Outcome(String),
+}
+
+pub fn run(
+    root: &Path,
+    identity: &Identity,
+    expected: Option<&Terms>,
+    action: Action,
+    wire: &dyn Wire,
+) -> Result<Update> {
+    let c = client(&identity.profile)?;
+    if Identity::from(&identity.profile, &c)? != *identity {
+        return Err(CHANGED);
+    }
+    let now = time::now();
+    let name = Some(identity.profile.name.clone());
+    let public = matches!(identity.profile.target, Target::Square(_));
+    let paced = Paced::with(wire, &SYSTEM_CLOCK, Policy::NO_WAIT);
+    let backend: Box<dyn Backend> = match &identity.profile.target {
+        Target::Square(origin) => Box::new(TownSquare::paced(origin, paced, now)),
+        _ => Box::new(HttpCommons::paced(c.clone(), name.clone(), paced).single_attempt()),
+    };
+    let mut s = Session::open_at(c, name, root, backend, now)
+        .map_err(|_| "Cannot open the local board state.")?;
+    s.state.ephemeral = public;
+    if s.waiting(READ).is_some() {
+        return Err("The server asked this reader to wait. Try later.");
+    }
+    let sending = matches!(action, Action::Confirm(..));
+    let result = (|| {
+        let info = s
+            .info()
+            .map_err(|_| "Policy unavailable. Check the server and connection.")?;
+        let mut terms = policy(&info, s.backend.terms_revision(), public);
+        for line in &mut terms.notices {
+            *line = s.scrub(line);
+        }
+        if matches!(action, Action::Check) {
+            return Ok(Update::Policy(terms));
+        }
+        if expected != Some(&terms) {
+            return Err(CHANGED);
+        }
+        perform(&mut s, identity, &info, terms.writable, action)
+    })();
+    s.settle_pacing().map_err(|_| {
+        if sending {
+            UNKNOWN
+        } else {
+            "Unable to save the local wait interval."
+        }
+    })?;
+    result
+}
+
+fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
+    Terms {
+        readers: info.who_can_read.to_owned(),
+        visibility: plain(&info.visibility, false),
+        minimum: info.retention_seconds,
+        delay: info.expiry_max_delay_seconds,
+        notices: info
+            .board_notices
+            .iter()
+            .map(|(k, v)| format!("{k}  {}", plain(v, true)))
+            .collect(),
+        revision: revision.map(str::to_owned),
+        writable: !public
+            && info.visibility == "addressed"
+            && info.capabilities.writes_open
+            && info.capabilities.addressed_notes,
+    }
+}
+
+fn perform(
+    s: &mut Session,
+    id: &Identity,
+    info: &BoardInfo,
+    writable: bool,
+    action: Action,
+) -> Result<Update> {
+    if matches!(action, Action::Read) {
+        s.sync().map_err(|e| e.code)?;
+        return Ok(Update::Board(Box::new(describe(
+            &id.profile,
+            s,
+            Some(info),
+        ))));
+    }
+    if !writable {
+        return Err("Reading only on this board.");
+    }
+    if s.state
+        .pending
+        .as_ref()
+        .is_some_and(|p| p.status != "draft")
+    {
+        return Err(UNKNOWN);
+    }
+    let (input, review) = match action {
+        Action::Preview(input) => (input, None),
+        Action::Confirm(previous, typed) if !typed.is_empty() && previous.code == typed => {
+            (previous.input.clone(), Some(previous))
+        }
+        _ => return Err("Check the confirmation code."),
+    };
+    if let Some(parent) = &input.re {
+        s.sync().map_err(|e| e.code)?;
+        let post = s.state.posts.get(parent).ok_or(CHANGED)?;
+        let mut audience = post.audience();
+        let mut readers = input.to.clone();
+        audience.sort();
+        audience.dedup();
+        readers.sort();
+        readers.dedup();
+        if !post.is_message()
+            || post.text.is_none()
+            || audience != readers
+            || input.everyone
+            || !readers.contains(&s.client.principal)
+            || post.topic != input.room
+        {
+            return Err(CHANGED);
+        }
+    }
+    let draft = post::build_draft(s, &input).map_err(|e| e.code)?;
+    if let Some(previous) = review {
+        if s.waiting(WRITE).is_some() {
+            return Err("Wait before sending.");
+        }
+        let saved = s.state.pending.as_ref().ok_or(CHANGED)?;
+        if saved.id != previous.id || saved.view != previous.view || saved.code != previous.code {
+            return Err(CHANGED);
+        }
+        let result = post::confirm(s, &draft, &previous.code).map_err(|_| UNKNOWN)?;
+        let status = match result["outcome"].as_str() {
+            Some("recorded") => format!(
+                "Recorded on board as {}.",
+                s.scrub(&plain(
+                    result["event_id"].as_str().unwrap_or("an event"),
+                    false
+                ))
+            ),
+            Some("not_recorded" | "refused") => "Not recorded. Review the draft again.".to_owned(),
+            _ => return Err(UNKNOWN),
+        };
+        return Ok(Update::Outcome(status));
+    }
+    let r = post::preview(s, &draft).map_err(|e| e.code)?;
+    Ok(Update::Review(Preview {
+        input,
+        view: r["draft"].clone(),
+        id: r["message_id"].as_str().ok_or(CHANGED)?.into(),
+        code: r["confirm"].as_str().ok_or(CHANGED)?.into(),
+    }))
+}

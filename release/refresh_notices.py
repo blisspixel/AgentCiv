@@ -182,6 +182,13 @@ def _validate_archive_relative(name: str, version: str, relative: str) -> None:
 
 def archive_members(name: str, version: str, raw: bytes) -> dict[str, bytes]:
     prefix = f"{name}-{version}/"
+    # Generated Windows API bindings. Allow exactly the measured unpacked
+    # bytes for this verified archive only. Keep all member checks in force.
+    byte_limit = MAX_ARCHIVE_UNCOMPRESSED_BYTES
+    if (name, version) == ("windows", "0.62.2") and sha256(raw) == (
+        "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
+    ):
+        byte_limit = 114_212_919
     members: dict[str, bytes] = {}
     total_bytes = 0
     member_count = 0
@@ -206,7 +213,7 @@ def archive_members(name: str, version: str, raw: bytes) -> dict[str, bytes]:
                 if len(data) > MAX_MEMBER_BYTES:
                     raise RefreshError(f"{name} {version}: archive member exceeds size limit: {member.name}")
                 total_bytes += len(data)
-                if total_bytes > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                if total_bytes > byte_limit:
                     raise RefreshError(f"{name} {version}: uncompressed archive exceeds size limit")
                 members[relative] = data
     if "Cargo.toml" not in members:

@@ -17,6 +17,12 @@ all-features = true
 yanked = "deny"
 unmaintained = "all"
 ignore = [
+    # Review by 2027-03-01. Track #563 and https://github.com/z-galaxy/zbus/issues/2043
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained as a standalone crate (informational). Linux screen reader support through accesskit_unix 0.24.2 and AT-SPI still requires the zbus 5 family. Remove when the adapter moves to zbus 6." },
+    # Review by 2027-03-01. Track #563 and https://github.com/z-galaxy/zbus/issues/2043
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained as a standalone crate (informational). Linux screen reader support through accesskit_unix 0.24.2 and AT-SPI still requires the zbus 5 family. Remove when the adapter moves to zbus 6." },
+    # Review by 2027-03-01. Track #563 and https://github.com/z-galaxy/zbus/issues/2043
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained as a standalone crate (informational). Linux screen reader support through accesskit_unix 0.24.2 and AT-SPI still requires the zbus 5 family. Remove when the adapter moves to zbus 6." },
     # Review by 2027-03-01. Tracks #209 (MLS client upgrade).
     { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 2.0.1 is unmaintained (informational, no vulnerability). Build-time proc macro reached only through hax-lib-macros 0.3.7 (via core-models 0.0.7) in the libcrux graph of the mls-client, still a dependency after the openmls 0.10.0-rc.1 upgrade; no maintained replacement is selectable until hax-lib-macros drops it." },
     # Review by 2027-03-01. Revisit on the next worker crate release.

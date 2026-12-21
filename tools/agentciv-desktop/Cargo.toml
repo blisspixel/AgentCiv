@@ -1,0 +1,18 @@
+[package]
+name = "agentciv-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Native window for the Board client"
+
+[dependencies]
+agentciv-board = { path = "../agentciv-board", features = ["pq-seal"] }
+# Native widgets, fonts, accessibility and the OpenGL renderer. No web view.
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
