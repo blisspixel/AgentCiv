@@ -747,12 +747,16 @@ async fn bind(
         None => None,
     };
     // Every operator-file and discovery check has passed, so a refused start records nothing.
-    let store = Store::open(
+    let expiry_delay_seconds = config
+        .enforce_expiry
+        .then(|| store::pass_interval_seconds(config.retention_seconds));
+    let store = Store::open_with_expiry(
         &config.database_path,
         &config.world_id,
         config.visibility,
         config.retention_seconds,
         &grants,
+        expiry_delay_seconds,
     )
     .map_err(|error| match error {
         StoreError::WorldMismatch => {
@@ -800,12 +804,9 @@ async fn bind(
         .room_key_history_recorded()
         .map_err(|_| HostError::Storage)?;
     // Enforced expiry runs its first pass before the listener serves anything.
-    let expiry_delay_seconds = if config.enforce_expiry {
+    if config.enforce_expiry {
         store.expire(clock()).map_err(|_| HostError::Storage)?;
-        Some(store::pass_interval_seconds(config.retention_seconds))
-    } else {
-        None
-    };
+    }
     let app = App {
         world_id: config.world_id,
         title: config.title,

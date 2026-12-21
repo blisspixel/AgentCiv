@@ -670,6 +670,7 @@ impl<'a> Session<'a> {
             ("profile", json!(info.profile)),
             ("visibility", json!(plain(&info.visibility, false))),
             ("visibility_rule", json!(info.who_can_read)),
+            ("terms_revision", json!(self.backend.terms_revision())),
             ("retention_seconds", json!(info.retention_seconds)),
             (
                 "expiry_max_delay_seconds",

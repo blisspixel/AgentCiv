@@ -2028,6 +2028,56 @@ class IntegralCitationTests(unittest.TestCase):
                     b'{"revision":true}', b'{"revision":1e999}', b'{"revision":"1"}', b'{"revision":NaN}']:
             self.assertFalse(host.exact_citation_revision(raw))
 
+    def test_reviewed_terms_reject_new_writes_but_preserve_receipts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = config(Path(directory), visibility="addressed")
+            original = message("message:first", "agent:abc123", recipients=["agent:reader"], text="first")
+            other = message("message:second", "agent:abc123", recipients=["agent:reader"], text="second")
+            token = "writer-token-value"
+            server = host.start_server(cfg)
+            try:
+                document = server.descriptor()
+                self.assertIn("submit.terms.condition", expect_list(document["capabilities"]))
+                old = expect_str(at(document, "history", "terms_revision"))
+                self.assertTrue(host.valid_terms(old))
+                url = f"{server.origin}/submit/terms/"
+                status, _, payload = request("POST", url + "A" * 64, token, original)
+                self.assertEqual((status, json_body(payload)["code"]), (400, "invalid_terms_revision"))
+                status, _, payload = request("POST", url + old, token, original)
+                receipt = json_body(payload)
+                self.assertEqual((status, receipt["accepted_terms_revision"]), (200, old))
+            finally:
+                server.shutdown()
+                server.server_close()
+            self.assertEqual(host.Store(replace(cfg, title="Renamed")).terms_revision, old)
+            changed = replace(cfg, enforce_expiry=True)
+            server = host.start_server(changed)
+            try:
+                revision = server.store.terms_revision
+                self.assertNotEqual(old, revision)
+                url = f"{server.origin}/submit/terms/"
+                for tag in [old, revision]:
+                    status, _, payload = request("POST", url + tag, token, original)
+                    self.assertEqual((status, json_body(payload)), (200, receipt))
+                self.assertEqual(request("POST", url + old, token, original + b" ")[0], 409)
+                status, _, payload = request("POST", url + old, token, other)
+                self.assertEqual((status, json_body(payload)["code"]), (412, "terms_changed"))
+                status, _, payload = request("POST", url + revision, token, other)
+                self.assertEqual((status, json_body(payload)["sequence"]), (200, 2))
+            finally:
+                server.shutdown()
+                server.server_close()
+            for candidate in [
+                replace(changed, retention_seconds=120),
+                changed,
+                replace(changed, visibility="members"),
+                replace(changed, visibility="members", credentials=cfg.credentials[:1]),
+                replace(changed, visibility="members", credentials=cfg.credentials[:1], enforce_expiry=False),
+            ]:
+                current = host.Store(candidate)
+                self.assertNotEqual(current.terms_revision, revision)
+                revision = current.terms_revision
+
     def test_conditional_submit_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

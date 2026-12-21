@@ -159,6 +159,10 @@ class Conflict(Exception):
     pass
 
 
+class TermsChanged(Exception):
+    """The reviewed terms no longer govern a new message."""
+
+
 class UnknownTarget(Exception):
     """The cited revision is missing, or the caller cannot see it."""
 
@@ -2769,6 +2773,10 @@ def _rollback(connection: sqlite3.Connection) -> None:
         connection.execute("ROLLBACK")
 
 
+def valid_terms(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
 def _fingerprint(visibility: str, retention_seconds: int, grants: tuple[Credential, ...]) -> str:
     lines = [visibility, str(retention_seconds)]
     ordered = sorted(grants, key=lambda item: item.principal)
@@ -3158,6 +3166,7 @@ class Store:
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
         self._startup_synced = False
+        self.terms_revision = ""
         if not defer_sync:
             self.sync_startup()
 
@@ -3498,6 +3507,16 @@ class Store:
                     self.config.credentials,
                 )
                 stored = self._meta(connection, "policy_fingerprint")
+                delay = (str(expiry_interval(self.config.retention_seconds))
+                         if self.config.enforce_expiry else "off")
+                terms = self._meta(connection, "terms_revision")
+                # Use a random value, never a public digest of private grants.
+                if (stored != current or self._meta(connection, "terms_expiry") != delay
+                        or terms is None or not valid_terms(terms)):
+                    terms = secrets.token_hex(32)
+                    self._put_meta(connection, "terms_revision", terms)
+                    self._put_meta(connection, "terms_expiry", delay)
+                self.terms_revision = terms
                 revision_text = self._meta(connection, "policy_revision")
                 revision = int(revision_text) if revision_text else 0
                 if stored != current:
@@ -3634,16 +3653,18 @@ class Store:
         body: bytes,
         *,
         condition: PrefixCondition | None = None,
+        expected_terms: str | None = None,
     ) -> JsonObject:
         with self._lock:
             connection = self._connect()
             try:
                 connection.execute("BEGIN IMMEDIATE")
-                receipt = self._submit(connection, principal, body, condition)
+                receipt = self._submit(connection, principal, body, condition, expected_terms)
                 connection.execute("COMMIT")
                 return receipt
             except (
                 Conflict,
+                TermsChanged,
                 InvalidPrefixCondition,
                 CursorExpired,
                 PrefixUnavailable,
@@ -3664,6 +3685,7 @@ class Store:
         principal: str,
         body: bytes,
         condition: PrefixCondition | None = None,
+        expected_terms: str | None = None,
     ) -> JsonObject:
         message = parse_object(body)
         message_id = message.get("id")
@@ -3688,6 +3710,11 @@ class Store:
                 "DELETE FROM retries WHERE principal = ? AND message_id = ?",
                 (principal, message_id),
             )
+        if expected_terms is not None and (
+            expected_terms != self.terms_revision
+            or expected_terms != self._required_meta(connection, "terms_revision")
+        ):
+            raise TermsChanged
         if condition is not None:
             self._check_prefix_condition(connection, principal, condition)
         sequence_row = connection.execute(NEXT_SEQUENCE_SQL).fetchone()
@@ -3719,6 +3746,8 @@ class Store:
             "sequence": sequence,
             "status": "recorded",
         }
+        if expected_terms is not None:
+            receipt["accepted_terms_revision"] = expected_terms
         connection.execute(
             """
             INSERT INTO events (sequence, event_id, actor, event_json, message_json, created_unix)
@@ -5141,6 +5170,7 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaboration.grant_paths",
                 "events.prefix.validate",
                 "submit.prefix.condition",
+                "submit.terms.condition",
                 "events.changes",
                 *(["history.expiry"] if self.config.enforce_expiry else []),
             ],
@@ -5153,6 +5183,7 @@ class CommonsServer(ThreadingHTTPServer):
             "history": {
                 "visibility": self.config.visibility,
                 "retention_seconds": self.config.retention_seconds,
+                "terms_revision": self.store.terms_revision,
                 # `history.expiry` appears only while enforced expiry is on.
                 **({"expiry": {"max_delay_seconds": expiry_interval(self.config.retention_seconds)}}
                    if self.config.enforce_expiry else {}),
@@ -5467,6 +5498,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == "/submit":
             self._submit()
             return
+        if path.path.startswith("/submit/terms/"):
+            self._submit(path.path.removeprefix("/submit/terms/"))
+            return
         if path.path == "/collaborate":
             self._collaborate()
             return
@@ -5602,7 +5636,7 @@ class Handler(BaseHTTPRequestHandler):
             return PrefixCondition(valid=True, sha256=sha, cursor=cursor)
         return PrefixCondition(valid=False)
 
-    def _submit(self) -> None:
+    def _submit(self, expected_terms: str | None = None) -> None:
         server = self._commons()
         credential = self._identify(server)
         if credential is None:
@@ -5648,8 +5682,15 @@ class Handler(BaseHTTPRequestHandler):
             if record.get("from") != credential.principal:
                 self._problem(403, "forbidden", "Message sender does not match the credential")
                 return
+        if expected_terms is not None and not valid_terms(expected_terms):
+            self._problem(400, "invalid_terms_revision", "Invalid terms revision")
+            return
         try:
-            receipt = server.store.submit(credential.principal, body, condition=condition)
+            receipt = server.store.submit(credential.principal, body, condition=condition,
+                                          expected_terms=expected_terms)
+        except TermsChanged:
+            self._problem(412, "terms_changed", "Review the current message terms before submitting")
+            return
         except Conflict:
             self._problem(409, "id_conflict", "Message id was already used for different bytes")
             return

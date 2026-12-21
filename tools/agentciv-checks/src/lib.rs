@@ -1048,6 +1048,44 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_terms_require_both_capability_and_revision() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (kind, field) in [
+            ("world", "terms_revision"),
+            ("receipt", "accepted_terms_revision"),
+        ] {
+            let path = root.join(format!("schemas/{kind}.schema.json"));
+            let registry = schema_registry(std::slice::from_ref(&path)).unwrap();
+            let schema = read_json(&path).unwrap();
+            let mut example =
+                read_json(&root.join(format!("conformance/fixtures/valid/{kind}.json"))).unwrap();
+            let revision = serde_json::json!("a".repeat(64));
+            let valid = |value: &serde_json::Value| {
+                validate_with_registry(&schema, value, &registry).is_ok()
+            };
+            assert!(valid(&example));
+            if kind == "world" {
+                example["history"][field] = revision.clone();
+                assert!(!valid(&example));
+                example["history"].as_object_mut().unwrap().remove(field);
+                example["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!("submit.terms.condition"));
+                assert!(!valid(&example));
+                example["history"][field] = revision;
+                assert!(valid(&example));
+                example["history"][field] = serde_json::json!("A".repeat(64));
+            } else {
+                example[field] = revision;
+                assert!(valid(&example));
+                example[field] = serde_json::json!("short");
+            }
+            assert!(!valid(&example));
+        }
+    }
+
+    #[test]
     fn discovery_peers_descriptor_fixture_is_valid_and_each_field_is_required() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = root.join("schemas/world.schema.json");

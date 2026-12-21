@@ -99,6 +99,7 @@ pub fn router(app: App) -> Router {
         .route(REFERRAL_REVOCATIONS_PATH, get(served_referral_revocations))
         .route(WEBFINGER_PATH, get(webfinger))
         .route("/submit", post(submit))
+        .route("/submit/terms/{revision}", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
         .route("/charter", get(current_charter))
@@ -150,11 +151,13 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "collaboration.grant_paths",
             "events.prefix.validate",
             "submit.prefix.condition",
+            "submit.terms.condition",
             "events.changes"
         ],
         "endpoints": endpoints,
         "history": {
             "visibility": app.visibility.as_str(),
+            "terms_revision": app.store.terms_revision,
             "retention_seconds": app.retention_seconds
         },
         "authentication": authentication,
@@ -606,11 +609,27 @@ async fn submit(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri, body:
             "JSON is required",
         );
     }
+    let terms = uri.path().strip_prefix("/submit/terms/");
+    if terms.is_some_and(|value| !crate::store::valid_terms(value)) {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_terms_revision",
+            "Invalid terms revision",
+        );
+    }
+    let expected = terms.map(str::to_owned);
     let principal = credential.principal.clone();
     let world_id = app.world_id.clone();
     let store = app.store.clone();
     let submitted = tokio::task::spawn_blocking(move || {
-        accept_submission(&store, &principal, &world_id, &bytes, condition.as_ref())
+        accept_submission(
+            &store,
+            &principal,
+            &world_id,
+            &bytes,
+            condition.as_ref(),
+            expected.as_deref(),
+        )
     })
     .await;
     match submitted {
@@ -1051,6 +1070,7 @@ fn accept_submission(
     world_id: &str,
     bytes: &[u8],
     condition: Option<&PrefixCondition>,
+    expected: Option<&str>,
 ) -> Result<Value, SubmitRejection> {
     let record = parse_request(bytes)?;
     if let Some(code) = message_error(&record) {
@@ -1075,7 +1095,12 @@ fn accept_submission(
             "Message sender does not match the credential",
         ));
     }
-    match store.submit_conditional(principal, world_id, bytes, condition) {
+    match store.submit_reviewed(principal, world_id, bytes, condition, expected) {
+        Err(SubmitError::TermsChanged) => Err(reject(
+            StatusCode::PRECONDITION_FAILED,
+            "terms_changed",
+            "Review the current message terms before submitting",
+        )),
         Ok(receipt) => Ok(receipt),
         Err(SubmitError::Conflict) => Err(reject(
             StatusCode::CONFLICT,

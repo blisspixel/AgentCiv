@@ -74,6 +74,7 @@ pub enum PrefixConditionError {
 #[derive(Debug)]
 pub enum SubmitError {
     Conflict,
+    TermsChanged,
     Condition(PrefixConditionError),
     Storage,
 }
@@ -126,6 +127,7 @@ pub enum CheckpointError {
 
 #[derive(Clone)]
 pub struct Store {
+    pub(crate) terms_revision: String,
     conn: Arc<Mutex<Connection>>,
 }
 
@@ -136,12 +138,24 @@ struct Policy {
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn open(
         path: &Path,
         world_id: &str,
         visibility: Visibility,
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
+    ) -> Result<Self, StoreError> {
+        Self::open_with_expiry(path, world_id, visibility, retention_seconds, grants, None)
+    }
+
+    pub fn open_with_expiry(
+        path: &Path,
+        world_id: &str,
+        visibility: Visibility,
+        retention_seconds: i64,
+        grants: &[(String, bool, bool)],
+        expiry_delay: Option<i64>,
     ) -> Result<Self, StoreError> {
         private::prepare_database_path(path).map_err(|_| StoreError::Storage)?;
         let conn = Connection::open(path).map_err(|_| StoreError::Storage)?;
@@ -233,11 +247,13 @@ impl Store {
         if !mode.eq_ignore_ascii_case("wal") || synchronous != 2 {
             return Err(StoreError::Storage);
         }
-        let store = Self {
+        let mut store = Self {
             conn: Arc::new(Mutex::new(conn)),
+            terms_revision: String::new(),
         };
         store.bind_world(world_id)?;
-        store.sync_policy(visibility, retention_seconds, grants)?;
+        store.terms_revision =
+            store.sync_policy(visibility, retention_seconds, grants, expiry_delay)?;
         Ok(store)
     }
 
@@ -277,6 +293,7 @@ impl Store {
         self.submit_conditional(principal, world_id, bytes, None)
     }
 
+    #[cfg(test)]
     pub fn submit_conditional(
         &self,
         principal: &str,
@@ -284,7 +301,19 @@ impl Store {
         bytes: &[u8],
         condition: Option<&PrefixCondition>,
     ) -> Result<Value, SubmitError> {
-        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, None, condition))
+        self.submit_reviewed(principal, world_id, bytes, condition, None)
+    }
+
+    pub fn submit_reviewed(
+        &self,
+        principal: &str,
+        world_id: &str,
+        bytes: &[u8],
+        condition: Option<&PrefixCondition>,
+        expected: Option<&str>,
+    ) -> Result<Value, SubmitError> {
+        let terms = expected.map(|value| (value, self.terms_revision.as_str()));
+        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, None, condition, terms))
     }
 
     /// `can_read` is the credential's read grant. Without it, a principal sees only its own
@@ -321,7 +350,7 @@ impl Store {
         bytes: &[u8],
         now: i64,
     ) -> Result<Value, SubmitError> {
-        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, Some(now), None))
+        self.with_write(|conn| submit_tx(conn, principal, world_id, bytes, Some(now), None, None))
     }
 
     /// Insert a row and roll it back. Used to prove a failed commit is not reported as recorded.
@@ -474,7 +503,8 @@ impl Store {
         visibility: Visibility,
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
-    ) -> Result<(), StoreError> {
+        expiry_delay: Option<i64>,
+    ) -> Result<String, StoreError> {
         let fingerprint = fingerprint(visibility, retention_seconds, grants);
         self.with_write(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE")
@@ -507,6 +537,23 @@ impl Store {
                 } else {
                     revision + 1
                 };
+                // The database is bound to one world. Rotate a random value, never
+                // a public hash of private grants. Event and document edits do not
+                // participate. Changing expiry alone need not invalidate cursors.
+                let delay = expiry_delay.map_or_else(|| "off".to_owned(), |n| n.to_string());
+                let current = meta(conn, "terms_revision")?;
+                let same = stored.as_deref() == Some(fingerprint.as_str())
+                    && meta(conn, "terms_expiry")?.as_deref() == Some(delay.as_str());
+                let terms = match current {
+                    Some(value) if same && valid_terms(&value) => value,
+                    _ => {
+                        let value: String = conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))
+                            .map_err(|_| StoreError::Storage)?;
+                        put_meta(conn, "terms_revision", &value)?;
+                        put_meta(conn, "terms_expiry", &delay)?;
+                        value
+                    }
+                };
                 put_meta(conn, "policy_fingerprint", &fingerprint)?;
                 put_meta(conn, "policy_revision", &revision.to_string())?;
                 put_meta(conn, "visibility", visibility.as_str())?;
@@ -529,11 +576,12 @@ impl Store {
                     conn.execute("UPDATE cursor_owners SET view_revision = ?1, view_fingerprint = ?2 WHERE principal = ?3", params![next, view, principal])
                         .map_err(|_| StoreError::Storage)?;
                 }
-                Ok(())
+                Ok(terms)
             })();
             match outcome {
-                Ok(()) => conn
+                Ok(terms) => conn
                     .execute_batch("COMMIT")
+                    .map(|()| terms)
                     .map_err(|_| StoreError::Storage),
                 Err(error) => {
                     let _ = conn.execute_batch("ROLLBACK");
@@ -601,6 +649,13 @@ impl From<StoreError> for CheckpointError {
     }
 }
 
+pub(crate) fn valid_terms(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn submit_tx(
     conn: &mut Connection,
     principal: &str,
@@ -608,6 +663,7 @@ fn submit_tx(
     bytes: &[u8],
     now_override: Option<i64>,
     condition: Option<&PrefixCondition>,
+    terms: Option<(&str, &str)>,
 ) -> Result<Value, SubmitError> {
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|_| SubmitError::Storage)?;
@@ -637,10 +693,20 @@ fn submit_tx(
             )
             .map_err(|_| SubmitError::Storage)?;
         }
+        // A recorded retry above keeps its original receipt even after a rule
+        // change. Check both this listener and the current database generation.
+        if let Some((expected, served)) = terms
+            && (expected != served || meta(conn, "terms_revision")?.as_deref() != Some(expected))
+        {
+            return Err(SubmitError::TermsChanged);
+        }
         if let Some(condition) = condition {
             check_prefix_condition(conn, principal, condition).map_err(SubmitError::Condition)?;
         }
-        let (receipt, _) = insert_event(conn, principal, world_id, bytes, now)?;
+        let (mut receipt, _) = insert_event(conn, principal, world_id, bytes, now)?;
+        if let Some((accepted, _)) = terms {
+            receipt["accepted_terms_revision"] = json!(accepted);
+        }
         conn.execute(
             "INSERT INTO retries (principal, message_id, request_bytes, receipt_json, created_unix)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -777,7 +843,7 @@ fn collaborate_tx(
         let saved = retry_row(conn, principal, &record_id).map_err(|error| match error {
             SubmitError::Conflict => CollaborateError::Conflict,
             SubmitError::Condition(err) => CollaborateError::Condition(err),
-            SubmitError::Storage => CollaborateError::Storage,
+            SubmitError::Storage | SubmitError::TermsChanged => CollaborateError::Storage,
         })?;
         let retention = policy(conn)?.retention_seconds;
         if let Some(saved) = saved.as_ref()
