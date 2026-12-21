@@ -274,6 +274,30 @@ fn concurrent_checkpoint_rejects_coherent_wrong_numbers_bodies_and_rosters() {
 }
 
 #[test]
+fn grant_changes_rotate_only_the_submission_generation() {
+    let mut saved = checkpoint();
+    saved["world"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("submit.terms.condition"));
+    saved["world"]["submit_terms_revision"] = json!("a".repeat(64));
+    let mut world = saved["world"].clone();
+    for phase in ["verify", "rotate"] {
+        check_world(&saved, &world, &parties(), phase).unwrap();
+    }
+    assert!(check_world(&saved, &world, &parties(), "revoke").is_err());
+    world["submit_terms_revision"] = json!("b".repeat(64));
+    assert!(check_world(&saved, &world, &parties(), "verify").is_err());
+    for phase in ["revoke", "restore", "remove"] {
+        check_world(&saved, &world, &parties(), phase).unwrap();
+    }
+    world["history"]["retention_seconds"] = json!(12_345);
+    assert!(check_world(&saved, &world, &parties(), "remove").is_err());
+    world["submit_terms_revision"] = json!("missing");
+    assert!(submission_generation(&world).is_err());
+}
+
+#[test]
 fn world_comparison_allows_new_endpoints_but_rejects_changed_contract() {
     let saved = checkpoint();
     let mut world = saved["world"].clone();

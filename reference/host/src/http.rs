@@ -155,9 +155,9 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "events.changes"
         ],
         "endpoints": endpoints,
+        "submit_terms_revision": app.store.terms_revision,
         "history": {
             "visibility": app.visibility.as_str(),
-            "terms_revision": app.store.terms_revision,
             "retention_seconds": app.retention_seconds
         },
         "authentication": authentication,

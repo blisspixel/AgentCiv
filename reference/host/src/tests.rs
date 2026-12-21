@@ -1834,7 +1834,7 @@ fn reviewed_terms_survive_restart_and_protect_new_messages_after_a_change() {
                 .unwrap()
                 .contains(&json!("submit.terms.condition"))
         );
-        let terms = descriptor["history"]["terms_revision"]
+        let terms = descriptor["submit_terms_revision"]
             .as_str()
             .unwrap()
             .to_owned();

@@ -28,13 +28,13 @@
       },
       "additionalProperties": {"type": "string", "format": "uri"}
     },
+    "submit_terms_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64},
     "history": {
       "type": "object",
       "required": ["visibility", "retention_seconds"],
       "properties": {
         "visibility": {"enum": ["sender_only", "addressed", "members"]},
         "retention_seconds": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "terms_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64},
         "expiry": {
           "type": "object",
           "description": "Present with the history.expiry capability (docs/HISTORY_EXPIRY.md). The host deletes each event at most max_delay_seconds after its timestamp plus retention_seconds, and never before.",
@@ -255,8 +255,8 @@
   "allOf": [
     {
       "if": {"properties": {"capabilities": {"contains": {"const": "submit.terms.condition"}}}},
-      "then": {"properties": {"history": {"required": ["terms_revision"]}}},
-      "else": {"properties": {"history": {"not": {"required": ["terms_revision"]}}}}
+      "then": {"required": ["submit_terms_revision"]},
+      "else": {"not": {"required": ["submit_terms_revision"]}}
     },
     {
       "if": {

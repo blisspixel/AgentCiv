@@ -5180,10 +5180,10 @@ class CommonsServer(ThreadingHTTPServer):
                 "collaborate": f"{self.origin}/collaborate",
                 "changes": f"{self.origin}/changes",
             },
+            "submit_terms_revision": self.store.terms_revision,
             "history": {
                 "visibility": self.config.visibility,
                 "retention_seconds": self.config.retention_seconds,
-                "terms_revision": self.store.terms_revision,
                 # `history.expiry` appears only while enforced expiry is on.
                 **({"expiry": {"max_delay_seconds": expiry_interval(self.config.retention_seconds)}}
                    if self.config.enforce_expiry else {}),

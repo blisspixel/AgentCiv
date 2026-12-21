@@ -4,7 +4,7 @@ This optional draft extension applies to messages in HTTP Commons. Both loopback
 
 ## Review
 
-A host offering `submit.terms.condition` includes `history.terms_revision` in discovery. These fields occur together. A revision is exactly 64 lowercase hexadecimal characters. Compare it for equality at the same origin and world. It carries no authority, ordering, count or identity. A missing or malformed member of the pair stops a guarded submission before credentials are sent.
+A host offering `submit.terms.condition` includes the top-level `submit_terms_revision` in discovery. These fields occur together. A revision is exactly 64 lowercase hexadecimal characters. Compare it for equality at the same origin and world. It carries no authority, ordering, count or identity. A missing or malformed member of the pair stops a guarded submission before credentials are sent.
 
 The revision covers the served world, effective read visibility, configured principals and their read and write grants, minimum retention, whether expiry is enforced and its advertised maximum delay. Both hosts store a random generation alongside the policy in the world database. They replace it on a change, including a return to an earlier policy. Do not publish a digest that lets strangers guess the roster. An observer may notice that something changed.
 

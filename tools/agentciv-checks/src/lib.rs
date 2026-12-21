@@ -1051,7 +1051,7 @@ mod tests {
     fn reviewed_terms_require_both_capability_and_revision() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for (kind, field) in [
-            ("world", "terms_revision"),
+            ("world", "submit_terms_revision"),
             ("receipt", "accepted_terms_revision"),
         ] {
             let path = root.join(format!("schemas/{kind}.schema.json"));
@@ -1065,17 +1065,17 @@ mod tests {
             };
             assert!(valid(&example));
             if kind == "world" {
-                example["history"][field] = revision.clone();
+                example[field] = revision.clone();
                 assert!(!valid(&example));
-                example["history"].as_object_mut().unwrap().remove(field);
+                example.as_object_mut().unwrap().remove(field);
                 example["capabilities"]
                     .as_array_mut()
                     .unwrap()
                     .push(serde_json::json!("submit.terms.condition"));
                 assert!(!valid(&example));
-                example["history"][field] = revision;
+                example[field] = revision;
                 assert!(valid(&example));
-                example["history"][field] = serde_json::json!("A".repeat(64));
+                example[field] = serde_json::json!("A".repeat(64));
             } else {
                 example[field] = revision;
                 assert!(valid(&example));

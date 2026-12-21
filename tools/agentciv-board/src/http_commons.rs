@@ -338,7 +338,7 @@ impl<'a> HttpCommons<'a> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let revision = document["history"].get("terms_revision");
+        let revision = document.get("submit_terms_revision");
         let terms_revision = match (advertised.contains("submit.terms.condition"), revision) {
             (false, None) => None,
             (true, Some(Value::String(value)))

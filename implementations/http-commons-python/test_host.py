@@ -2038,7 +2038,7 @@ class IntegralCitationTests(unittest.TestCase):
             try:
                 document = server.descriptor()
                 self.assertIn("submit.terms.condition", expect_list(document["capabilities"]))
-                old = expect_str(at(document, "history", "terms_revision"))
+                old = expect_str(at(document, "submit_terms_revision"))
                 self.assertTrue(host.valid_terms(old))
                 url = f"{server.origin}/submit/terms/"
                 status, _, payload = request("POST", url + "A" * 64, token, original)

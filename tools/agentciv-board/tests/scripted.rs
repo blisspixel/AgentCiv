@@ -18,7 +18,7 @@ fn reviewed_terms_pin_the_route_and_survive_a_rule_change_or_lost_reply() {
             .push(json!("submit.terms.condition"));
         doc["history"] = json!({"visibility":"addressed","retention_seconds":86400});
         if !revision.is_empty() {
-            doc["history"]["terms_revision"] = json!(revision);
+            doc["submit_terms_revision"] = json!(revision);
         }
         Ok((200, doc.to_string()))
     };
