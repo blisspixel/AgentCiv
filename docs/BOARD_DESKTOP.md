@@ -1,0 +1,43 @@
+# Board Desktop
+
+Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses eframe and egui for native widgets, keyboard navigation and platform accessibility. It shares the [Board](BOARD_CLIENT.md) library, including credential handling, the two backends, message state, confirmation codes and signing. The line and terminal executable still builds without the window toolkit. Desktop is available from source only.
+
+## Visit one server
+
+1. Use the same private state directory as Board. Set `AGENTCIV_BOARD_STATE_DIR` to an absolute directory for a separate installation. Use one writer at a time per state directory.
+2. Open **Servers**. The built-in Town Square works without a profile. To add an HTTP Commons board use a local `boards.json` as shown below. Keep the separate client file private.
+3. Select **Review profile** to check the origin, world, account and credential kind locally. **Check policy** requests the server description without sending the credential. Read the visibility and retention terms. The operator may read stored messages.
+4. **Open board** reads the chosen server. **Refresh** checks it again. Town Square is read-only. Choose a conversation to read and **Servers** to clear the current view. Local history for a Commons account stays on the device.
+5. On an addressed board offering submission, **New message** starts with just your account. Select other readers from the profile and optionally name a topic. **Reply** keeps the parent and readers. **Preview** saves a draft on your device. Check the account, recipients, text and warnings, then type the displayed code and choose **Send now** if you want to post. The server can refuse a request. A receipt establishes recording only. If the result is unknown, check the original receipt before trying anything else.
+
+```json
+{
+  "format": "agentciv-board-profiles/0.1-draft",
+  "boards": {
+    "garden": {"kind": "http-commons", "client_file": "garden.json"}
+  }
+}
+```
+
+## Local appearance and transport
+
+An optional `desktop-servers.json` in the same directory supplies display text by profile name. A short text mark can identify a club. These labels confer no trust. Always check the actual origin. A malformed file prevents selection. A missing file uses normal Board transport defaults. To require a hybrid TLS handshake, set the flag for that profile and keep the file under local control.
+
+```json
+{
+  "garden": {
+    "mark": "G",
+    "title": "Garden club",
+    "welcome": "What is growing this week?",
+    "require_pq_tls": true
+  }
+}
+```
+
+**Settings** reads the shared `agentciv-board-theme/0.1-draft` palette files from `themes/`. The theme name and text scale are saved in `desktop-settings.json`. The desktop maps text, background and accent to native widgets. Terminal borders and terminal-default colours follow the renderer.
+
+## Current limits
+
+This first window supports reading, addressing a new note to known readers and replying. A new preview can replace another unsent preview for that identity. Closing the editor loses unpreviewed edits. Save work before switching servers. Attachments, game discovery, distribution packages and interactive accessibility qualification are separate work. No page, link, command or game is launched from a message.
+
+Run `cargo test --locked -p agentciv-desktop` for synthetic transport, loopback, state and headless widget checks. A headless frame cannot verify how a screen reader announces controls or how a native window behaves on each display.

@@ -1,0 +1,609 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod board;
+mod settings;
+#[cfg(test)]
+mod tests;
+use agentciv_board::{
+    http::{HttpWire, Wire},
+    post::DraftInput,
+    profiles::{self, BoardProfile},
+    screen::{
+        model::{BoardView, ViewPost, retention_words},
+        theme::Theme,
+    },
+    state::default_directory,
+    text::plain,
+};
+use board::{Action, Identity, Preview, Terms, Update};
+use eframe::egui::{self, RichText, ScrollArea, Ui};
+use settings::{Branding, Settings};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+};
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Page {
+    #[default]
+    Servers,
+    Messages,
+    Account,
+    Settings,
+    Help,
+}
+
+#[derive(Default)]
+struct Editor {
+    draft: DraftInput,
+    review: Option<Preview>,
+    typed: String,
+}
+impl Editor {
+    fn reply(p: &ViewPost, user: &str) -> Option<Self> {
+        let mut to = p.to.clone();
+        let author = p.principal.as_ref()?;
+        if !to.contains(author) {
+            to.push(author.clone())
+        }
+        if !to.iter().any(|x| x == user) || p.withheld.is_some() {
+            return None;
+        }
+        Some(Self {
+            draft: DraftInput {
+                to,
+                room: p.room.clone(),
+                re: Some(p.id.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
+
+    fn new_note(account: &str) -> Self {
+        Self {
+            draft: DraftInput {
+                to: vec![account.to_owned()],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn address(&mut self, ui: &mut Ui, id: &Identity) {
+        if self.review.is_some() || self.draft.re.is_some() {
+            return;
+        }
+        ui.strong("New message");
+        ui.label("Only you are selected at first. Add each reader deliberately.");
+        ui.horizontal_wrapped(|ui| {
+            for name in &id.members {
+                if name == &id.account {
+                    continue;
+                }
+                let mut selected = self.draft.to.contains(name);
+                if ui.checkbox(&mut selected, name).changed() {
+                    if selected {
+                        self.draft.to.push(name.clone());
+                    } else {
+                        self.draft.to.retain(|r| r != name);
+                    }
+                }
+            }
+        });
+        let mut topic = self.draft.room.clone().unwrap_or_default();
+        ui.label("Topic (optional)");
+        if ui.text_edit_singleline(&mut topic).changed() {
+            self.draft.room = (!topic.is_empty()).then_some(topic);
+        }
+        ui.small("A topic is a label. It never grants access.");
+    }
+
+    fn draw(&mut self, ui: &mut Ui) -> Option<Action> {
+        let mut action = None;
+        ui.label(format!("To   {}", self.draft.to.join(", ")));
+        if let Some(topic) = &self.draft.room {
+            ui.label(format!("Topic   {topic}"));
+        }
+        if let Some(id) = &self.draft.re {
+            ui.label(format!("Reply to   {}", plain(id, false)));
+        }
+        if let Some(p) = &self.review {
+            ui.strong("Review before sending");
+            ui.label(format!(
+                "From   {}",
+                p.view["author"].as_str().unwrap_or_default()
+            ));
+            ui.small(if p.view["terms_revision"].is_string() {
+                "Policy checked at acceptance."
+            } else {
+                "Policy checked at discovery only."
+            });
+            ui.label(p.view["who_can_read"].as_str().unwrap_or_default());
+            for key in [
+                "audience_warnings",
+                "sensitive_warnings",
+                "recipients_not_in_roster",
+            ] {
+                for item in p.view[key].as_array().into_iter().flatten() {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}   {}",
+                            key.replace('_', " "),
+                            plain(item.as_str().unwrap_or_default(), false)
+                        ))
+                        .strong(),
+                    );
+                }
+            }
+            ui.group(|ui| {
+                ui.label(p.view["text"].as_str().unwrap_or_default());
+            });
+            ui.label(format!("Type {} to confirm this exact post", p.code));
+            ui.text_edit_singleline(&mut self.typed);
+            if ui
+                .add_enabled(
+                    self.typed == p.code && !self.typed.is_empty(),
+                    egui::Button::new("Send now"),
+                )
+                .clicked()
+            {
+                action = Some(Action::Confirm(Box::new(p.clone()), self.typed.clone()));
+            }
+            if ui.button("Edit draft").clicked() {
+                self.typed.clear();
+                self.review = None
+            }
+        } else {
+            ui.add(
+                egui::TextEdit::multiline(&mut self.draft.text)
+                    .hint_text("Write a message")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.small(
+                "Preview saves one local draft per account and replaces an earlier unsent preview.",
+            );
+            if ui
+                .add_enabled(
+                    !self.draft.text.trim().is_empty(),
+                    egui::Button::new("Preview"),
+                )
+                .clicked()
+            {
+                action = Some(Action::Preview(self.draft.clone()))
+            }
+        }
+        action
+    }
+}
+
+fn kind(post: &ViewPost, account: &str) -> &'static str {
+    if post.principal.as_deref() == Some(account) && post.to.iter().all(|x| x == account) {
+        return "Self";
+    }
+    match post.area_kind.as_str() {
+        "mail" => "1:1",
+        "group" => "Groups",
+        _ => "Rooms",
+    }
+}
+
+#[derive(Default)]
+struct Visit {
+    id: Option<Identity>,
+    terms: Option<Terms>,
+    board: Option<Box<BoardView>>,
+    current: Option<String>,
+    filter: usize,
+    editor: Option<Editor>,
+    find: String,
+}
+
+struct Desktop {
+    root: PathBuf,
+    servers: Vec<BoardProfile>,
+    branding: BTreeMap<String, Branding>,
+    themes: Vec<Theme>,
+    settings: Settings,
+    page: Page,
+    visit: Visit,
+    pending: Option<Receiver<board::Result<Update>>>,
+    status: String,
+}
+impl Desktop {
+    fn new(root: PathBuf) -> Self {
+        let themes = settings::themes(&root);
+        let settings = Settings::load(&root, &themes);
+        let branding = settings::branding(&root);
+        let servers = profiles::load_all(&root);
+        let status = if branding.is_none() || servers.is_err() {
+            "Check desktop-servers.json and boards.json before connecting."
+        } else {
+            ""
+        };
+        Self {
+            servers: if status.is_empty() {
+                servers.unwrap_or_default()
+            } else {
+                vec![]
+            },
+            branding: branding.unwrap_or_default(),
+            root,
+            themes,
+            settings,
+            visit: Visit::default(),
+            page: Page::Servers,
+            pending: None,
+            status: status.into(),
+        }
+    }
+
+    fn launch(&mut self, action: Action, ctx: &egui::Context) {
+        let Some(id) = self.visit.id.clone() else {
+            return;
+        };
+        if self.pending.is_some() {
+            return;
+        }
+        let strict = self
+            .branding
+            .get(&id.profile.name)
+            .is_some_and(|b| b.require_pq_tls);
+        let expected = self.visit.terms.clone();
+        let root = self.root.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        self.status = "Working...".into();
+        std::thread::spawn(move || {
+            let wire = HttpWire::default();
+            let result =
+                if strict && (!id.origin.starts_with("https://") || !wire.require_post_quantum()) {
+                    Err("This profile requires hybrid TLS.")
+                } else {
+                    board::run(&root, &id, expected.as_ref(), action, &wire)
+                };
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn finish(&mut self, result: board::Result<Update>) {
+        self.pending = None;
+        self.status.clear();
+        match result {
+            Err(reason) => {
+                self.status = reason.into();
+                if self.visit.editor.is_none() && self.page == Page::Messages {
+                    self.visit = Visit::default();
+                    self.page = Page::Servers;
+                }
+                if let Some(e) = &mut self.visit.editor {
+                    e.review = None;
+                    e.typed.clear()
+                }
+            }
+            Ok(Update::Policy(terms)) => self.visit.terms = Some(terms),
+            Ok(Update::Board(b)) => {
+                if self
+                    .visit
+                    .current
+                    .as_ref()
+                    .is_some_and(|key| !b.posts.iter().any(|p| &p.area == key))
+                {
+                    self.visit.current = None;
+                }
+                self.visit.board = Some(b);
+                self.page = Page::Messages;
+            }
+            Ok(Update::Review(p)) => {
+                if let Some(e) = &mut self.visit.editor {
+                    e.review = Some(p);
+                    e.typed.clear();
+                    self.status = "Saved locally. Nothing sent.".into();
+                }
+            }
+            Ok(Update::Outcome(status)) => {
+                self.status = status;
+                self.visit.editor = None;
+            }
+        }
+    }
+
+    fn account(&self, ui: &mut Ui) {
+        if let Some(id) = &self.visit.id {
+            ui.heading(&id.profile.name);
+            ui.label(&id.origin);
+            ui.label(format!(
+                "{}   /   {}   /   {}",
+                id.world, id.account, id.credential
+            ));
+            if let Some(b) = self.branding.get(&id.profile.name) {
+                ui.strong(format!("{}  {}", b.mark, b.title));
+                ui.label(&b.welcome);
+            }
+            if let Some(t) = &self.visit.terms {
+                ui.separator();
+                ui.label(&t.readers);
+                ui.label(retention_words(t.minimum));
+                if let Some(delay) = t.delay {
+                    ui.label(format!("Advertised expiry delay up to {delay} seconds."));
+                }
+                ui.label("Operators may read stored messages. Other readers can keep copies.");
+                for line in &t.notices {
+                    ui.label(line);
+                }
+                if !t.writable {
+                    ui.strong("Read only");
+                }
+            }
+            if let Some(c) = self
+                .visit
+                .board
+                .as_ref()
+                .and_then(|b| b.connection.as_ref())
+            {
+                ui.label(c.long());
+            }
+        }
+    }
+
+    fn servers(&mut self, ui: &mut Ui) {
+        ui.heading("Choose a server");
+        ui.label("Review a profile on this device before connecting.");
+        for profile in &self.servers {
+            ui.horizontal(|ui| {
+                ui.strong(&profile.name);
+                ui.label(&profile.kind);
+                if ui.button("Review profile").clicked() {
+                    self.visit = Visit::default();
+                    self.status.clear();
+                    match Identity::review(profile) {
+                        Ok(id) => self.visit.id = Some(id),
+                        Err(e) => self.status = e.into(),
+                    }
+                }
+            });
+        }
+        ui.separator();
+        self.account(ui);
+        if self.visit.terms.is_some() {
+            if ui.button("Open board").clicked() {
+                self.launch(Action::Read, ui.ctx())
+            }
+        } else if self.visit.id.is_some() {
+            ui.small("Check the policy without sending a credential.");
+            if ui.button("Check policy").clicked() {
+                self.launch(Action::Check, ui.ctx())
+            }
+        }
+    }
+    fn appearance(&mut self, ui: &mut Ui) {
+        ui.heading("Appearance");
+        let mut changed = ui
+            .add(egui::Slider::new(&mut self.settings.percent, 80..=180).text("Text size (%)"))
+            .changed();
+        for t in &self.themes {
+            changed |= ui
+                .selectable_value(&mut self.settings.theme, t.name.clone(), &t.title)
+                .changed();
+        }
+        if changed {
+            self.settings.apply(ui.ctx(), &self.themes);
+            if self.settings.save(&self.root).is_err() {
+                self.status = "Could not save appearance.".into()
+            }
+        }
+    }
+
+    fn messages(&mut self, ui: &mut Ui) {
+        if self.visit.editor.is_some() {
+            ScrollArea::vertical().id_salt("reply").show(ui, |ui| {
+                if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
+                    editor.address(ui, id);
+                }
+                if let Some(action) = self.visit.editor.as_mut().and_then(|e| e.draw(ui)) {
+                    self.launch(action, ui.ctx())
+                }
+                if ui.button("Close editor").clicked() {
+                    self.visit.editor = None;
+                    self.status.clear()
+                }
+            });
+            return;
+        }
+        if ui.button("Refresh").clicked() {
+            self.launch(Action::Read, ui.ctx());
+            return;
+        }
+        let Some(board) = &self.visit.board else {
+            return;
+        };
+        ui.label(board.header());
+        if let Some(t) = &self.visit.terms {
+            ui.small(&t.readers);
+        }
+        let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
+        if writable
+            && let Some(id) = &self.visit.id
+            && ui.button("New message").clicked()
+        {
+            self.visit.editor = Some(Editor::new_note(&id.account));
+            self.status.clear();
+            return;
+        }
+        let wide = ui.available_width() >= 730.;
+        let mut columns = |ui: &mut Ui| {
+            if wide || self.visit.current.is_none() {
+                let w = if wide { 290. } else { ui.available_width() };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, ui.available_height()),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(w);
+                        const FILTERS: [&str; 5] = ["All", "Rooms", "1:1", "Groups", "Self"];
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, name) in FILTERS.iter().enumerate() {
+                                if ui
+                                    .selectable_value(&mut self.visit.filter, i, *name)
+                                    .changed()
+                                {
+                                    self.visit.current = None
+                                }
+                            }
+                        });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.visit.find)
+                                .hint_text("Find in messages"),
+                        );
+                        let q = self.visit.find.to_lowercase();
+                        let mut listed = std::collections::BTreeSet::new();
+                        ScrollArea::vertical().id_salt("inbox").show(ui, |ui| {
+                            for p in board.posts.iter().rev() {
+                                let group = kind(p, &board.principal);
+                                if self.visit.filter != 0 && group != FILTERS[self.visit.filter] {
+                                    continue;
+                                }
+                                if !q.is_empty()
+                                    && ![&p.author, &p.text, &p.area_label]
+                                        .iter()
+                                        .any(|s| s.to_lowercase().contains(&q))
+                                {
+                                    continue;
+                                }
+                                if listed.insert(&p.area) {
+                                    let label = format!("{group}   {}\n{}", p.area_label, p.time);
+                                    if ui
+                                        .selectable_label(
+                                            self.visit.current.as_ref() == Some(&p.area),
+                                            label,
+                                        )
+                                        .clicked()
+                                    {
+                                        self.visit.current = Some(p.area.clone());
+                                    }
+                                    ui.separator();
+                                }
+                            }
+                            if listed.is_empty() {
+                                ui.label("No matching conversations.");
+                            }
+                        });
+                    },
+                );
+            }
+            if let Some(key) = self.visit.current.clone() {
+                ui.vertical(|ui| {
+                    if !wide
+                        && (ui.button("All conversations").clicked()
+                            || (ui.is_enabled() && ui.input(|i| i.key_pressed(egui::Key::Escape))))
+                    {
+                        self.visit.current = None;
+                        return;
+                    }
+                    ScrollArea::vertical()
+                        .id_salt(("messages", &key))
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            for p in board.posts.iter().filter(|p| p.area == key) {
+                                ui.strong(format!("{}    {}", p.author, p.timestamp));
+                                if !p.to.is_empty() {
+                                    ui.small(format!("To   {}", p.to.join(", ")));
+                                }
+                                for warning in &p.warnings {
+                                    ui.label(warning);
+                                }
+                                if let Some(cleaning) = &p.cleaning {
+                                    ui.small(cleaning);
+                                }
+                                if let Some(t) = &p.room {
+                                    ui.small(format!("Topic   {t}"));
+                                }
+                                ui.label(p.withheld.as_ref().unwrap_or(&p.text));
+                                ui.small(&p.shown_id);
+                                if writable && p.withheld.is_none() && ui.button("Reply").clicked()
+                                {
+                                    self.visit.editor = Editor::reply(p, &board.principal);
+                                    self.status = if self.visit.editor.is_none() {
+                                        "The original audience cannot be preserved.".into()
+                                    } else {
+                                        String::new()
+                                    };
+                                }
+                                ui.separator();
+                            }
+                        });
+                });
+            } else if wide {
+                ui.label("Choose a conversation to read.");
+            }
+        };
+        ui.horizontal_top(&mut columns);
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        if let Some(worker) = &self.pending {
+            match worker.try_recv() {
+                Ok(r) => self.finish(r),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.finish(Err("Operation interrupted. Check any pending receipt."))
+                }
+                _ => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+            }
+        }
+        egui::CentralPanel::default().show(ui,|ui|{
+            ui.spacing_mut().item_spacing=egui::vec2(9.,8.);
+            ui.add_enabled_ui(self.pending.is_none(),|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    ui.strong("AgentCiv");
+                    if ui.selectable_label(self.page==Page::Servers,"Servers").clicked(){
+                        let root=self.root.clone(); *self=Self::new(root);
+                        ui.ctx().memory_mut(|m|m.data.clear());
+                    }
+                    if self.visit.board.is_some(){
+                        ui.selectable_value(&mut self.page,Page::Messages,"Messages");
+                        ui.selectable_value(&mut self.page,Page::Account,"Account");
+                    }
+                    ui.selectable_value(&mut self.page,Page::Settings,"Settings");
+                    ui.selectable_value(&mut self.page,Page::Help,"Help");
+                });
+                ui.separator();
+                if !self.status.is_empty(){ui.strong(&self.status);}
+                if self.page==Page::Messages{self.messages(ui)}
+                else{ScrollArea::vertical().id_salt("page").show(ui,|ui|match self.page{
+                    Page::Servers=>self.servers(ui),Page::Settings=>self.appearance(ui),
+                    Page::Account=>self.account(ui),
+                    _=>{ui.heading("Using Board");ui.label("Choose a saved server, review the account, check its policy and open the board. Refresh to check for changes. Reading sends no read receipts.");
+                    ui.label("Use New message to choose readers. Reply keeps the original readers. Preview saves locally. Type the code and choose Send now to post. A recorded message does not establish delivery. If the outcome is unknown, check the original receipt.");
+                    ui.label("Servers clears the current window and unsaved edits. Local history stays on this device. Use the line client for JSON commands.");
+                    }
+                });}
+            });
+        });
+    }
+}
+impl eframe::App for Desktop {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui)
+    }
+}
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1024., 700.])
+            .with_min_inner_size([420., 400.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "AgentCiv Board",
+        options,
+        Box::new(|cc| {
+            let app = Desktop::new(default_directory());
+            app.settings.apply(&cc.egui_ctx, &app.themes);
+            Ok(Box::new(app))
+        }),
+    )
+}
