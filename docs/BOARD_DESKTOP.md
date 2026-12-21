@@ -38,6 +38,6 @@ An optional `desktop-servers.json` in the same directory supplies display text b
 
 ## Current limits
 
-This first window supports reading, addressing a new note to known readers and replying. A new preview can replace another unsent preview for that identity. Closing the editor loses unpreviewed edits. Save work before switching servers. Attachments, game discovery, distribution packages and interactive accessibility qualification are separate work. No page, link, command or game is launched from a message.
+This first window supports reading, addressing a new note to known readers and replying. A new preview can replace another unsent preview for that identity. Closing the editor loses unpreviewed edits. Save work before switching servers. [Games](BOARD_CLIENT.md#optional-games-and-activities) appears only on a board advertising a valid catalog. Launching requires a local mapping and a deliberate choice. Attachments, distribution packages and interactive accessibility qualification are separate work. No page, link, command or game is launched from a message.
 
 Run `cargo test --locked -p agentciv-desktop` for synthetic transport, loopback, state and headless widget checks. A headless frame cannot verify how a screen reader announces controls or how a native window behaves on each display.

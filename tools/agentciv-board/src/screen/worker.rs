@@ -571,6 +571,7 @@ pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardIn
         .map(|member| plain(member, false))
         .collect();
     if let Some(info) = info {
+        view.activities = info.activities.clone();
         view.title = shorten(&plain(&info.title, false), 48);
         view.retention_seconds = info.retention_seconds;
         view.expiry_max_delay_seconds = info.expiry_max_delay_seconds;

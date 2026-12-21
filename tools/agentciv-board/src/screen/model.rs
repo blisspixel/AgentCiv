@@ -172,6 +172,7 @@ pub enum Posting {
 /// One board as the screen shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoardView {
+    pub activities: Vec<crate::activities::Activity>,
     pub name: String,
     pub kind: BoardKind,
     pub title: String,
@@ -199,6 +200,7 @@ pub struct BoardView {
 impl BoardView {
     pub fn waiting(name: &str, kind: BoardKind) -> Self {
         Self {
+            activities: vec![],
             name: name.to_owned(),
             kind,
             title: name.to_owned(),
@@ -254,8 +256,13 @@ impl BoardView {
                 )
             }
             BoardKind::Private => format!(
-                "{} - PRIVATE - operator can read - {}",
+                "{}{} - PRIVATE - operator can read - {}",
                 self.name,
+                if self.activities.is_empty() {
+                    ""
+                } else {
+                    " :games"
+                },
                 self.history_label()
             ),
         }
@@ -465,6 +472,10 @@ pub enum Overlay {
 /// Things `update` asks the runtime to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
+    Launch {
+        binding: String,
+        activity: crate::activities::Activity,
+    },
     LocalProfile {
         save: bool,
     },
@@ -1776,6 +1787,44 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
     let name = words.next().unwrap_or_default();
     let rest = words.next().unwrap_or_default().trim();
     match name {
+        "games" | "play" => {
+            let Some(board) = app
+                .board()
+                .filter(|b| !b.activities.is_empty() && b.error.is_none())
+            else {
+                app.status = "No activities advertised.".into();
+                return;
+            };
+            if name == "play" {
+                if let Some(a) = board.activities.iter().find(|a| a.id == rest)
+                    && let Some(binding) = &board.profile_binding
+                {
+                    effects.push(Effect::Launch {
+                        binding: binding.clone(),
+                        activity: a.clone(),
+                    });
+                } else {
+                    app.status = "Choose an advertised id with :games.".into();
+                }
+                return;
+            }
+            let mut lines=vec!["Separate access. :games ID for details. :play ID starts a configured local launcher.".into()];
+            for a in &board.activities {
+                if rest.is_empty() {
+                    lines.push(format!("{}  {}", a.id, a.name))
+                } else if rest == a.id {
+                    lines.extend([
+                        a.name.clone(),
+                        a.description.clone(),
+                        a.launch.label().into(),
+                    ]);
+                }
+            }
+            app.overlay = Some(Overlay::Notice {
+                title: "Games and activities".into(),
+                lines,
+            });
+        }
         "theme" | "board-theme" => {
             let local = name == "board-theme";
             if local && rest == "default" {

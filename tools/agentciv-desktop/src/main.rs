@@ -28,6 +28,7 @@ enum Page {
     #[default]
     Servers,
     Messages,
+    Games,
     Account,
     Settings,
     Help,
@@ -378,6 +379,30 @@ impl Desktop {
             }
         }
     }
+    fn games(&mut self, ui: &mut Ui) {
+        let Some(b) = self.visit.board.as_ref() else {
+            return;
+        };
+        let Some(binding) = &b.profile_binding else {
+            return;
+        };
+        ui.heading("Games and activities");
+        ui.label("Separate access required. Listing an activity starts no connection.");
+        for a in &b.activities {
+            ui.group(|ui| {
+                ui.strong(&a.name);
+                ui.label(&a.description);
+                ui.small(format!("{}   /   {}", a.id, a.launch.label()));
+                if ui
+                    .button(format!("Start local launcher for {}", a.id))
+                    .clicked()
+                {
+                    self.status = agentciv_board::activities::launch(&self.root, binding, a).into();
+                }
+            });
+        }
+    }
+
     fn appearance(&mut self, ui: &mut Ui) {
         ui.heading("Appearance");
         let mut changed = ui
@@ -565,6 +590,9 @@ impl Desktop {
                     }
                     if self.visit.board.is_some(){
                         ui.selectable_value(&mut self.page,Page::Messages,"Messages");
+                        if self.visit.board.as_ref().is_some_and(|b|!b.activities.is_empty()){
+                            ui.selectable_value(&mut self.page,Page::Games,"Games");
+                        }
                         ui.selectable_value(&mut self.page,Page::Account,"Account");
                     }
                     ui.selectable_value(&mut self.page,Page::Settings,"Settings");
@@ -576,6 +604,7 @@ impl Desktop {
                 else{ScrollArea::vertical().id_salt("page").show(ui,|ui|match self.page{
                     Page::Servers=>self.servers(ui),Page::Settings=>self.appearance(ui),
                     Page::Account=>self.account(ui),
+                    Page::Games=>self.games(ui),
                     _=>{ui.heading("Using Board");ui.label("Choose a saved server, review the account, check its policy and open the board. Refresh to check for changes. Reading sends no read receipts.");
                     ui.label("Use New message to choose readers. Reply keeps the original readers. Preview saves locally. Type the code and choose Send now to post. A recorded message does not establish delivery. If the outcome is unknown, check the original receipt.");
                     ui.label("Servers clears the current window and unsaved edits. Local history stays on this device. Use the line client for JSON commands.");

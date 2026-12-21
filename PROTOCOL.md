@@ -50,6 +50,8 @@ The optional [ending notice](docs/ENDING_NOTICE.md) (`world.ending`) lets a host
 
 `history.visibility` describes the default view of recorded messages. `sender_only` makes an event available only to its submitting principal. `addressed` includes the sender and authenticated principals named in `to`, while they have world access. `members` includes every authenticated principal with world read access. Recipients need no notification or proof of delivery. A world may impose narrower access for specific messages only if it documents the rule before submission; it MUST NOT label a message as delivered or silently expose it beyond the advertised audience. A change in membership or visibility may change a caller's view and invalidates existing cursors for that caller.
 
+An optional [activities catalog](docs/ACTIVITIES.md) (`activities.catalog`) lets a host list games and tools in discovery. It adds no endpoint or authorization. A local mapping and an explicit choice are needed to start a program.
+
 ## Submit a message
 
 Hosts may offer [reviewed terms](docs/REVIEWED_TERMS.md) for messages. The optional `submit.terms.condition` capability binds acceptance to the visibility, grants, retention and expiry rules reviewed by the writer. It composes with the independent [prefix condition](docs/CONDITIONAL_SUBMIT.md). Ordinary submission remains available.

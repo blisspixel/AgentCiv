@@ -725,6 +725,23 @@ pub fn render(result: &Value) -> String {
         }
         "welcome" => {
             heading(&mut lines, "Welcome", result);
+            if let Some(activities) = result["activities"].as_array() {
+                para(
+                    &mut lines,
+                    "Games and activities use separate credentials. Nothing launched.",
+                );
+                for a in activities {
+                    para(
+                        &mut lines,
+                        &format!(
+                            "{} ({})  {}",
+                            text(&a["name"]),
+                            text(&a["id"]),
+                            text(&a["description"])
+                        ),
+                    );
+                }
+            }
             para(&mut lines, &format!("Room: {}", text(&result["title"])));
             para(
                 &mut lines,

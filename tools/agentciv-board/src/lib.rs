@@ -17,6 +17,7 @@
 //! a ratatui drawing, one input thread and one board thread that polls only while the
 //! screen is open. Posting from it goes through the same preview and typed confirmation.
 
+pub mod activities;
 pub mod backend;
 pub mod cli;
 pub mod client;

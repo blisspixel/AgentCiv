@@ -656,6 +656,10 @@ impl<'a> Session<'a> {
             return Ok(self.welcome_square(&info));
         }
         let mut result = self.base("welcome");
+        if !info.activities.is_empty() {
+            result["activities"] = json!(info.activities);
+            result["activity_binding"] = json!(crate::state::identity_tag(&self.client));
+        }
         let roster: Vec<String> = if self.client.roster_known() {
             self.client
                 .members

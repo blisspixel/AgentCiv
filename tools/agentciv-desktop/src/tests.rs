@@ -357,3 +357,19 @@ fn new_note_defaults_to_self_and_accepts_only_explicit_known_readers() {
     app.finish(Err("No access"));
     assert!(app.visit.board.is_none() && app.visit.id.is_none());
 }
+
+#[test]
+fn activities_view_has_no_automatic_launch() {
+    let (_root, mut app, _) = fixture();
+    let mut board = BoardView::waiting("garden", agentciv_board::screen::model::BoardKind::Private);
+    board.profile_binding = Some("local".into());
+    board.activities = serde_json::from_value(
+        json!([{"id":"garden","name":"Garden","description":"Shared puzzle","launch":"local"}]),
+    )
+    .unwrap();
+    app.finish(Ok(Update::Board(Box::new(board))));
+    app.page = Page::Games;
+    frame(&mut app, 460.);
+    frame(&mut app, 1100.);
+    assert!(app.pending.is_none() && app.status.is_empty());
+}
