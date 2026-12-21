@@ -271,7 +271,6 @@ impl<'a> Visit<'a> {
 pub(crate) fn valid_page(page: &Value, events: &[Value], client: &ClientFile) -> bool {
     let safe = |s: &str| client.token.is_empty() || !s.contains(&client.token);
     let named = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty() && safe(s));
-    let optional = |v: &Value| v.is_null() || v.as_str().is_some_and(safe);
     if page["type"] != "event_page"
         || page["protocol_version"] != PROTOCOL_VERSION
         || !page["has_more"].is_boolean()
@@ -279,6 +278,13 @@ pub(crate) fn valid_page(page: &Value, events: &[Value], client: &ClientFile) ->
     {
         return false;
     }
+    valid_events(events, client)
+}
+
+pub(crate) fn valid_events(events: &[Value], client: &ClientFile) -> bool {
+    let safe = |s: &str| client.token.is_empty() || !s.contains(&client.token);
+    let named = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty() && safe(s));
+    let optional = |v: &Value| v.is_null() || v.as_str().is_some_and(safe);
     events.iter().all(|event| {
         if event["type"] != "event"
             || event["protocol_version"] != PROTOCOL_VERSION

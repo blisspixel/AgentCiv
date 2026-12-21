@@ -74,6 +74,7 @@ pub struct Credential {
 /// What discovery found. Fetching it never sends a credential.
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
+    pub history: bool,
     pub activities: Vec<crate::activities::Activity>,
     /// `http-commons` or `town-square`.
     pub kind: &'static str,
@@ -197,6 +198,9 @@ pub trait Backend {
     /// Some callers require a receipt check instead of any automatic replay.
     fn automatic_post_retry(&self) -> bool {
         true
+    }
+    fn history(&mut self, _: &crate::history::Request) -> Result<crate::history::Window> {
+        Err(crate::history::unsupported())
     }
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;

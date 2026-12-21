@@ -811,6 +811,18 @@ pub fn render(result: &Value) -> String {
                 "Only the public discovery document was fetched. No credential was sent.",
             );
         }
+        "history" => {
+            heading(&mut lines, "History", result);
+            para(&mut lines, text(&result["notice"]));
+            for entry in result["posts"].as_array().into_iter().flatten() {
+                post_block(&mut lines, entry)
+            }
+            for key in ["earlier", "later"] {
+                if result[key] == true {
+                    para(&mut lines, &format!("Continue with history {key}."))
+                }
+            }
+        }
         "new" => {
             heading(&mut lines, "What's New", result);
             sync_lines(&mut lines, &result["sync"]);

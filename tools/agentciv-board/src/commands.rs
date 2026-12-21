@@ -173,6 +173,26 @@ pub const COMMANDS: &[Command] = &[
         exit_codes: READING,
     },
     Command {
+        name: "history",
+        forms: &[
+            Form {
+                arguments: "[newest|oldest] [FROM_DAY [THROUGH_DAY]]",
+                summary: "check one page without marking read, inclusive UTC dates YYYY-MM-DD",
+            },
+            Form {
+                arguments: "earlier|later|resume",
+                summary: "navigate from the last saved history page on this account",
+            },
+        ],
+        flags: &[],
+        positional: (0, 3),
+        writes: Writes::LocalState,
+        network: true,
+        needs_board: true,
+        town_square: false,
+        exit_codes: READING,
+    },
+    Command {
         name: "new",
         forms: &[Form {
             arguments: "[--peek]",
@@ -556,7 +576,7 @@ mod tests {
         assert!(
             help.contains("exit status: 0 done, 1 refused, 2 usage, 3 outcome unknown, 4 wait")
         );
-        assert!(help.contains("On Town Square, rooms, room, mail and post are refused"));
+        assert!(help.contains("On Town Square, history, rooms, room, mail and post are refused"));
         assert_eq!(join_words(&[]), "");
         assert_eq!(join_words(&["a"]), "a");
         assert_eq!(Writes::Nothing.word(), "nothing");

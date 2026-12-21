@@ -783,3 +783,80 @@ fn the_binary_prints_its_version() {
             .starts_with("agentciv-board ")
     );
 }
+
+#[test]
+fn history_crosses_three_pages_in_both_directions_without_marking_or_leaking() {
+    let room = Room::start("addressed");
+    for i in 0..111 {
+        room.raw_submit(
+            "a",
+            &format!("message:history-{i}"),
+            &["agent:a", "agent:b"],
+            json!({"text":format!("line {i}")}),
+        );
+        if i % 10 == 0 {
+            room.raw_submit(
+                "a",
+                &format!("message:other-{i}"),
+                &["agent:a", "agent:c"],
+                json!({"text":"other audience"}),
+            );
+        }
+    }
+    let page = |args: &[&str]| {
+        let v = room.json("b", args);
+        assert!(v["posts"].is_array(), "{v}");
+        assert_eq!(v["marked_read"], false);
+        assert!(!v.to_string().contains("other audience"));
+        v
+    };
+    let first = page(&["history"]);
+    assert_eq!(texts(&first)[0], "line 110");
+    assert_eq!(first["earlier"], true);
+    assert_eq!(first["later"], false);
+    let day = first["posts"][0]["timestamp"].as_str().unwrap()[..10].to_owned();
+    let mut seen = texts(&first);
+    for _ in 0..3 {
+        let prev = page(&["history", "earlier"]);
+        seen.extend(texts(&prev));
+        assert_eq!(page(&["history", "resume"])["posts"], prev["posts"]);
+    }
+    assert_eq!(
+        seen,
+        (0..111)
+            .rev()
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(texts(&page(&["history", "later"]))[0], "line 15");
+    assert_eq!(
+        texts(&page(&["history", "newest", &day, &day]))[0],
+        "line 110"
+    );
+    let before = page(&["history", "oldest"]);
+    room.raw_submit(
+        "a",
+        "message:concurrent",
+        &["agent:a", "agent:b"],
+        json!({"text":"after open"}),
+    );
+    assert_eq!(texts(&page(&["history", "later"]))[0], "line 32");
+    assert_eq!(texts(&page(&["history", "earlier"]))[0], "line 31");
+    assert_eq!(before["earlier"], false);
+    let (_, out, _) = room.text("b", &["history", "newest"]);
+    assert!(out.contains("after open") && out.contains("Nothing marked read"));
+    assert!(texts(&page(&["history", "newest", "1999-01-01", "1999-12-31"])).is_empty());
+    assert_eq!(
+        room.json("b", &["history", "oldest", "2026-02-29"])["code"],
+        "invalid_history_range"
+    );
+    assert_eq!(
+        room.json("b", &["history", "newest", "2026-06-03", "2026-06-01"])["code"],
+        "invalid_history_range"
+    );
+    assert_eq!(
+        room.json("c", &["history", "resume"])["code"],
+        "history_position"
+    );
+    assert_eq!(texts(&room.json("b", &["new", "--peek"])).len(), 112);
+}

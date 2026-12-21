@@ -4,6 +4,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 use agentciv_board::{
+    history::Request,
     http::{HttpWire, Wire},
     post::DraftInput,
     profiles::{self, BoardProfile},
@@ -198,6 +199,8 @@ struct Visit {
     filter: usize,
     editor: Option<Editor>,
     find: String,
+    from_day: String,
+    through_day: String,
 }
 
 struct Desktop {
@@ -372,6 +375,11 @@ impl Desktop {
             if ui.button("Open board").clicked() {
                 self.launch(Action::Read, ui.ctx())
             }
+            if self.visit.terms.as_ref().is_some_and(|t| t.history)
+                && ui.button("Resume saved history page").clicked()
+            {
+                self.launch(Action::History(Request::first("resume", "", "")), ui.ctx())
+            }
         } else if self.visit.id.is_some() {
             ui.small("Check the policy without sending a credential.");
             if ui.button("Check policy").clicked() {
@@ -437,7 +445,47 @@ impl Desktop {
             });
             return;
         }
-        if ui.button("Refresh").clicked() {
+        if let Some(pos) = self.visit.board.as_ref().and_then(|b| b.history.as_ref()) {
+            let mut choice = None;
+            ui.horizontal_wrapped(|ui| {
+                for (label, dir, enabled) in [
+                    ("Newest", "newest", true),
+                    ("Earlier", "earlier", pos.earlier),
+                    ("Later", "later", pos.later),
+                    ("Oldest", "oldest", true),
+                    ("Refresh page", "resume", true),
+                ] {
+                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                        choice = Some(Request::first(dir, "", ""));
+                    }
+                }
+                ui.menu_button("Jump to date", |ui| {
+                    ui.label("UTC dates YYYY-MM-DD");
+                    ui.label("From");
+                    ui.text_edit_singleline(&mut self.visit.from_day);
+                    ui.label("Through (optional, inclusive)");
+                    ui.text_edit_singleline(&mut self.visit.through_day);
+                    let q = Request::first(
+                        "oldest",
+                        self.visit.from_day.trim(),
+                        self.visit.through_day.trim(),
+                    );
+                    if q.valid() && q.from.is_some() {
+                        if ui.button("Show from this day").clicked() {
+                            choice = Some(q);
+                            ui.close();
+                        }
+                    } else {
+                        ui.label("Enter a valid starting day and check the order.");
+                    }
+                });
+            });
+            if let Some(q) = choice {
+                self.launch(Action::History(q), ui.ctx());
+                return;
+            }
+            ui.small(&pos.notice);
+        } else if ui.button("Refresh").clicked() {
             self.launch(Action::Read, ui.ctx());
             return;
         }
@@ -484,7 +532,13 @@ impl Desktop {
                         let q = self.visit.find.to_lowercase();
                         let mut listed = std::collections::BTreeSet::new();
                         ScrollArea::vertical().id_salt("inbox").show(ui, |ui| {
-                            for p in board.posts.iter().rev() {
+                            let reverse = board.history.as_ref().is_some_and(|p| p.reverse);
+                            for i in 0..board.posts.len() {
+                                let p = &board.posts[if reverse {
+                                    i
+                                } else {
+                                    board.posts.len() - 1 - i
+                                }];
                                 let group = kind(p, &board.principal);
                                 if self.visit.filter != 0 && group != FILTERS[self.visit.filter] {
                                     continue;
@@ -527,8 +581,15 @@ impl Desktop {
                         return;
                     }
                     ScrollArea::vertical()
-                        .id_salt(("messages", &key))
-                        .stick_to_bottom(true)
+                        .id_salt((
+                            "messages",
+                            &key,
+                            board
+                                .history
+                                .as_ref()
+                                .and_then(|_| board.posts.first().map(|p| &p.id)),
+                        ))
+                        .stick_to_bottom(board.history.is_none())
                         .show(ui, |ui| {
                             for p in board.posts.iter().filter(|p| p.area == key) {
                                 ui.strong(format!("{}    {}", p.author, p.timestamp));

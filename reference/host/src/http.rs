@@ -154,7 +154,8 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "events.prefix.validate",
             "submit.prefix.condition",
             "submit.terms.condition",
-            "events.changes"
+            "events.changes",
+            "events.history"
         ],
         "endpoints": endpoints,
         "submit_terms_revision": app.store.terms_revision,
@@ -752,6 +753,24 @@ async fn events(
     // A malformed query, such as a repeated `after`, is an invalid cursor. It is reported
     // after the credential and read grant, in the profile's check order.
     let (after, prefix) = match query {
+        Ok(Query(q)) if q.browse.is_some() && q.prefix.is_none() => {
+            let request = crate::store::history::Browse {
+                direction: q.browse.unwrap_or_default(),
+                after: q.after,
+                from: q.from_day,
+                through: q.through_day,
+            };
+            return read_response(
+                tokio::task::spawn_blocking(move || {
+                    store.browse(&principal, &world_id, can_read, request)
+                })
+                .await,
+                "History could not be read",
+            );
+        }
+        Ok(Query(q)) if q.browse.is_some() || q.from_day.is_some() || q.through_day.is_some() => {
+            (Some(String::new()), false)
+        }
         Ok(Query(query))
             if query
                 .prefix
@@ -1236,6 +1255,9 @@ fn accept_collaboration(
 pub struct EventQuery {
     after: Option<String>,
     prefix: Option<String>,
+    browse: Option<String>,
+    from_day: Option<String>,
+    through_day: Option<String>,
 }
 
 /// Consume a body within the published limit before an early refusal.

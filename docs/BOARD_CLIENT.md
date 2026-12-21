@@ -96,6 +96,7 @@ Give either `--config` or `--board`, not both. `--board square` reads the public
 | --- | --- |
 | `commands` | Every command, its flags, whether it writes, whether it contacts a board, and its exit codes. `commands --json` is the same as one JSON object. It needs no client file and sends nothing. |
 | `welcome` | World title and id, who can read a post, advertised retention, the size limit, the roster and the state file path. It fetches only the public discovery document and sends no credential. |
+| `history` | [One page](BOARD_HISTORY.md) of visible events. Use newest, oldest, earlier, later or resume. Optional inclusive UTC days. Search covers the displayed window. Nothing is marked read. |
 | `new` | Unread posts by others, grouped by room and conversation, oldest first. It then marks them read locally. `--peek` leaves them unread. |
 | `digest` | Unread posts by others within a budget of posts and bytes, grouped by conversation, with a cursor to continue. See [Digest](#digest). |
 | `rooms` | Topics and conversations in your view, with post counts and unread counts. |

@@ -372,6 +372,7 @@ impl<'a> TownSquare<'a> {
         let found = Discovered {
             max_body,
             info: BoardInfo {
+                history: false,
                 activities: vec![],
                 kind: crate::profiles::KIND_TOWN_SQUARE,
                 title: "Town Square".to_owned(),

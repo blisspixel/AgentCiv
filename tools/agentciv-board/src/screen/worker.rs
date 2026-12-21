@@ -33,6 +33,10 @@ pub enum Command {
     /// Read every board now, except one already read by hand in the last
     /// [`MANUAL_REFRESH_GAP`].
     Poll,
+    History {
+        board: String,
+        args: Vec<String>,
+    },
     /// Mark posts read (or unread again), locally.
     Mark {
         board: String,
@@ -300,6 +304,16 @@ impl<'w> Boards<'w> {
                 }
                 vec![Event::MarkSaved(saved)]
             }
+            Command::History { board, args } => {
+                let result = self.posting(&board, now, Sends::Reads, |session| {
+                    session.history_result(&args)
+                });
+                let text = match result {
+                    Ok(page) => crate::render::render(&page),
+                    Err((_, message)) => message,
+                };
+                vec![Event::History { board, text }]
+            }
             Command::Preview { board, input } => {
                 let result = self.posting(&board, now, Sends::Reads, |session| {
                     let draft = build_draft(session, &input)?;
@@ -557,7 +571,34 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
 
 /// A board as the screen shows it: facts from discovery when it was reached, and the posts
 /// held, whether or not this read reached it.
-pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardInfo>) -> BoardView {
+pub fn describe_history(
+    profile: &BoardProfile,
+    session: &Session,
+    info: &BoardInfo,
+    window: crate::history::Window,
+) -> BoardView {
+    let mut view = describe_metadata(profile, session, Some(info));
+    view.other_records = window.posts.iter().filter(|p| !p.is_message()).count();
+    view.posts = window
+        .posts
+        .iter()
+        .filter(|p| p.is_message())
+        .map(|p| view_post(session, p))
+        .collect();
+    view.history = Some(crate::history::Position {
+        earlier: window.earlier.is_some(),
+        later: window.later.is_some(),
+        notice: window.notice,
+        reverse: window.reverse,
+    });
+    view
+}
+
+fn describe_metadata(
+    profile: &BoardProfile,
+    session: &Session,
+    info: Option<&BoardInfo>,
+) -> BoardView {
     let mut view = BoardView::waiting(&profile.name, kind_of(profile));
     view.loaded = info.is_some();
     view.principal = plain(&session.client.principal, false);
@@ -584,6 +625,11 @@ pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardIn
         view.posting = Posting::Closed(POSTING_CLOSED.to_owned());
         view.addressed = false;
     }
+    view
+}
+
+pub fn describe(profile: &BoardProfile, session: &Session, info: Option<&BoardInfo>) -> BoardView {
+    let mut view = describe_metadata(profile, session, info);
     let ordered = session.ordered();
     view.other_records = ordered.iter().filter(|post| !post.is_message()).count();
     view.posts = ordered

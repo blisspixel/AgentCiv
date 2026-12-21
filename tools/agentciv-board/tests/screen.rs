@@ -1828,3 +1828,55 @@ fn activities_list_is_inert_and_only_local_play_is_deliberate() {
     run_command(&mut a, "play garden", &mut effects);
     assert!(matches!(effects.as_slice(),[Effect::Launch{binding,..}] if binding=="local"));
 }
+
+#[test]
+fn history_uses_a_deliberate_request_and_closing_keeps_selection() {
+    let room = Room::start("addressed");
+    room.raw_submit(
+        "b",
+        "message:window",
+        &["agent:a", "agent:b"],
+        json!({"text":"Message in history"}),
+    );
+    let state = room.state();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("boards.json"),
+        json!({"format":"agentciv-board-profiles/0.1-draft","boards":{
+        "home":{"kind":"http-commons","client_file":room.directory.path().join("client-a.json")}}})
+        .to_string(),
+    )
+    .unwrap();
+    let wire = agentciv_board::http::HttpWire::default();
+    let mut boards = Boards::open(
+        agentciv_board::profiles::load_all(&state).unwrap(),
+        &state,
+        &wire,
+        NOW,
+    );
+    let mut app = app_with(vec![boards.poll_one(0, NOW)]);
+    let mut effects = vec![];
+    agentciv_board::screen::model::run_command(&mut app, "history newest", &mut effects);
+    let [Effect::Command(request)] = effects.as_slice() else {
+        panic!("expected one request")
+    };
+    let events = boards.handle(request.clone(), NOW);
+    assert_eq!(events.len(), 1);
+    assert!(step(&mut app, events[0].clone()).is_empty());
+    let drawn = render(&app, 110, 38);
+    assert!(drawn.contains("Message in history"), "{drawn}");
+    assert!(
+        press(
+            &mut app,
+            &[Key::PageDown, Key::PageUp, Key::Down, Key::Up, Key::Esc]
+        )
+        .is_empty()
+    );
+    assert!(app.overlay.is_none());
+    step(&mut app, events[0].clone());
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        common::texts(&room.json("a", &["new", "--peek"])),
+        ["Message in history"]
+    );
+}

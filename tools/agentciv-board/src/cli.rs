@@ -307,6 +307,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         )?;
         paced(args, &mut session, |session| match args.command.as_str() {
             "welcome" => session.welcome(),
+            "history" => session.history_result(&args.positional),
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
             "rooms" => session.rooms(),
@@ -401,6 +402,12 @@ fn square(
                 "not_supported_here",
                 "Town Square has no mail: every post is public, and there are no direct or \
                  small-group notes. Nothing was sent.",
+            ));
+        }
+        "history" => {
+            return Err(refuse(
+                "not_supported_here",
+                "History windows are unavailable on Town Square.",
             ));
         }
         "rooms" | "room" => {

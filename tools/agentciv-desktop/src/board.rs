@@ -3,6 +3,7 @@
 use agentciv_board::{
     backend::{Backend, BoardInfo},
     client::{ClientFile, load_client},
+    history::Request,
     http::Wire,
     http_commons::HttpCommons,
     pace::{Paced, Policy, READ, SYSTEM_CLOCK, WRITE},
@@ -75,6 +76,7 @@ impl Identity {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Terms {
+    pub history: bool,
     pub visibility: String,
     pub readers: String,
     pub minimum: Option<i64>,
@@ -94,6 +96,7 @@ pub struct Preview {
 pub enum Action {
     Check,
     Read,
+    History(Request),
     Preview(DraftInput),
     Confirm(Box<Preview>, String),
 }
@@ -158,6 +161,7 @@ pub fn run(
 
 fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
     Terms {
+        history: info.history,
         readers: info.who_can_read.to_owned(),
         visibility: plain(&info.visibility, false),
         minimum: info.retention_seconds,
@@ -182,9 +186,29 @@ fn perform(
     writable: bool,
     action: Action,
 ) -> Result<Update> {
-    if matches!(action, Action::Read) {
-        s.sync().map_err(|e| e.code)?;
-        let mut view = describe(&id.profile, s, Some(info));
+    if matches!(action, Action::Read | Action::History(_)) {
+        let mut view = if info.history {
+            let request = match action {
+                Action::History(q) => q,
+                _ => Request::first("newest", "", ""),
+            };
+            let window = s.history(request).map_err(|e| match e.code {
+                "history_position" => {
+                    "No saved page in that direction. Choose Open board for recent messages."
+                }
+                "history_expired" => {
+                    "Saved page expired. Open the board again to choose a new range."
+                }
+                _ => "Could not read this history page. Check the account and policy.",
+            })?;
+            agentciv_board::screen::worker::describe_history(&id.profile, s, info, window)
+        } else {
+            if !matches!(action, Action::Read) {
+                return Err(CHANGED);
+            }
+            s.sync().map_err(|e| e.code)?;
+            describe(&id.profile, s, Some(info))
+        };
         if !s.state.ephemeral {
             for post in &mut view.posts {
                 // Even the same room title can appear under different sets of readers.
@@ -222,8 +246,19 @@ fn perform(
         _ => return Err("Check the confirmation code."),
     };
     if let Some(parent) = &input.re {
-        s.sync().map_err(|e| e.code)?;
-        let post = s.state.posts.get(parent).ok_or(CHANGED)?;
+        let page;
+        let post = if info.history {
+            page = s
+                .history(Request::first("resume", "", ""))
+                .map_err(|_| CHANGED)?;
+            page.posts
+                .iter()
+                .find(|p| &p.event_id == parent)
+                .ok_or(CHANGED)?
+        } else {
+            s.sync().map_err(|e| e.code)?;
+            s.state.posts.get(parent).ok_or(CHANGED)?
+        };
         let mut audience = post.audience();
         let mut readers = input.to.clone();
         audience.sort();
