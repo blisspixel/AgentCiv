@@ -857,16 +857,17 @@ fn an_id_conflict_never_picks_a_new_id() {
 fn a_state_file_for_another_identity_is_refused() {
     let room = Room::start("addressed");
     room.json("a", &["new"]);
-    let path = std::fs::read_dir(room.state())
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, text.replace("\"agent:a\"", "\"agent:z\"")).unwrap();
+    let config = room.directory.path().join("client-a.json");
+    let client = agentciv_board::client::load_client(&config).unwrap();
+    let path = agentciv_board::state::path_for(&room.state(), &client);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["principal"], "agent:a");
+    saved["principal"] = json!("agent:z");
+    let changed = serde_json::to_vec(&saved).unwrap();
+    std::fs::write(&path, &changed).unwrap();
     assert_eq!(room.json("a", &["new"])["code"], "state_mismatch");
-    assert!(path.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), changed);
 }
 
 #[test]
