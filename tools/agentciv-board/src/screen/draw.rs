@@ -1369,6 +1369,19 @@ fn draw_overlay(
                 }
                 (Some(value), None) => {
                     let draft = &value["draft"];
+                    if draft["terms_revision"].is_string() {
+                        lines.extend(wrapped_lines(
+                            "Host checks reviewed terms at acceptance.",
+                            inner,
+                            styles.dim,
+                        ));
+                    } else if draft.get("terms_revision").is_some() {
+                        lines.extend(wrapped_lines(
+                            "No host check for changed terms.",
+                            inner,
+                            styles.dim,
+                        ));
+                    }
                     for warning in [&draft["sensitive_warnings"], &draft["audience_warnings"]]
                         .into_iter()
                         .filter_map(|v| v.as_array())

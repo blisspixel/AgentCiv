@@ -223,8 +223,17 @@ fn follow_receipt(session: &mut Session, sent: &Prepared, event_id: &str, sequen
 /// A short code that names one exact post for one client. The basis is built in a fixed
 /// member order, so it does not depend on how a JSON library orders object keys.
 pub fn preview_code(session: &Session, draft: &Draft, condition: Option<&Condition>) -> String {
+    code_for_terms(session, draft, condition, session.backend.terms_revision())
+}
+
+fn code_for_terms(
+    session: &Session,
+    draft: &Draft,
+    condition: Option<&Condition>,
+    terms: Option<&str>,
+) -> String {
     let field = |value: &Value| value.to_string();
-    let basis = [
+    let mut basis = [
         field(&json!(session.client.origin)),
         field(&json!(session.client.world)),
         field(&json!(session.client.principal)),
@@ -238,6 +247,10 @@ pub fn preview_code(session: &Session, draft: &Draft, condition: Option<&Conditi
         )),
     ]
     .join("\n");
+    if let Some(revision) = terms {
+        basis.push_str("\nsubmit.terms.condition\n");
+        basis.push_str(revision);
+    }
     Sha256::digest(basis.as_bytes())
         .iter()
         .take(6)
@@ -311,6 +324,7 @@ fn draft_view(
         "author": plain(&client.principal, false),
         "to": draft.to.iter().map(|item| plain(item, false)).collect::<Vec<_>>(),
         "who_can_read": info.who_can_read,
+        "terms_revision": session.backend.terms_revision(),
         "room": draft.room.as_ref().map(|room| plain(room, false)),
         "room_note": "The room is a label only. It does not change who can read this post.",
         "listed_under": {"kind": kind, "label": plain(&label, false)},
@@ -351,11 +365,22 @@ pub fn preview(session: &mut Session, draft: &Draft) -> Result<Value> {
              or post --discard to give it up. Nothing was sent.",
         ));
     }
-    let pending = match current.filter(|pending| pending.code == code) {
+    // A changed revision requires new approval, never a new message id.
+    let pending = match current.filter(|p| {
+        p.code == code
+            || p.code
+                == code_for_terms(
+                    session,
+                    draft,
+                    condition.as_ref(),
+                    p.view["terms_revision"].as_str(),
+                )
+    }) {
         Some(mut pending) => {
             // The same bytes may now have a different parent or roster in the local view.
             let view = draft_view(session, draft, condition.as_ref())?;
-            if view != pending.view {
+            if view != pending.view || pending.code != code {
+                pending.code.clone_from(&code);
                 pending.view = view;
                 session.state.pending = Some(pending.clone());
                 session.state.save()?;
@@ -471,6 +496,17 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
     // A saved draft can predate a warning. Require its normal preview again,
     // preserving the original ID, request bytes and any uncertain outcome.
     let view = &pending.view;
+    let terms = view["terms_revision"].as_str();
+    if terms != session.backend.terms_revision() {
+        return Err(refuse(
+            "review_required",
+            if pending.status == "uncertain" {
+                "The terms changed while delivery was unknown. Check the original receipt. Nothing was resent."
+            } else {
+                "The terms changed. Preview the same draft again. Nothing was sent."
+            },
+        ));
+    }
     let warnings = crate::sensitive::warnings(
         &session.client.origin,
         [&view["text"], &view["room"], &view["parent"]["event_id"]]
@@ -494,7 +530,12 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
     let mut answer = None;
     let mut attempts = 0;
     let mut before = pending.status.clone();
-    while answer.is_none() && attempts < SEND_ATTEMPTS {
+    let limit = if session.backend.automatic_post_retry() {
+        SEND_ATTEMPTS
+    } else {
+        1
+    };
+    while answer.is_none() && attempts < limit {
         attempts += 1;
         let kept = session.state.pending.as_mut().expect("pending post");
         if kept.status != "uncertain" {
@@ -525,8 +566,23 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
         ));
         return Ok(result);
     };
+    if before == "uncertain"
+        && terms.is_some()
+        && matches!(
+            answer,
+            SubmitOutcome::NotRecorded { .. } | SubmitOutcome::Refused { .. }
+        )
+    {
+        result["message"] = json!(
+            "This attempt was refused. The earlier result is unknown. Check the original receipt."
+        );
+        return Ok(result);
+    }
     match answer {
         SubmitOutcome::Recorded { event_id, sequence } => {
+            if let Some(revision) = terms {
+                result["accepted_terms_revision"] = json!(revision);
+            }
             session.state.pending = None;
             session.state.seen.insert(event_id.clone());
             session.state.save()?;
@@ -549,7 +605,11 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
         }
         SubmitOutcome::IdConflict => conflict(session, &pending, result),
         SubmitOutcome::NotRecorded { code, message } => {
-            session.state.pending = None;
+            if code == "terms_changed" && terms.is_some() {
+                session.state.pending.as_mut().expect("pending post").status = "draft".to_owned();
+            } else {
+                session.state.pending = None;
+            }
             session.state.save()?;
             result["outcome"] = json!("not_recorded");
             result["code"] = json!(code);
@@ -597,6 +657,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
 
 /// Send only when the confirmation names this exact draft; otherwise show a new preview.
 pub fn confirm(session: &mut Session, draft: &Draft, code: &str) -> Result<Value> {
+    session.info()?;
     let condition = condition(session, draft)?;
     let matches = session
         .state

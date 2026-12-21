@@ -551,6 +551,17 @@ fn draft_lines(lines: &mut Vec<String>, view: &Value) {
         ),
     );
     parent_line(lines, &view["parent"]);
+    if view["terms_revision"].is_string() {
+        para(
+            lines,
+            "The host will check the reviewed delivery and retention terms before recording.",
+        );
+    } else if view.get("terms_revision").is_some() {
+        para(
+            lines,
+            "No server check for changes to reviewed terms is available.",
+        );
+    }
     if let Some(note) = view["condition_note"].as_str() {
         para(lines, note);
     }

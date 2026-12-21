@@ -28,6 +28,7 @@
       },
       "additionalProperties": {"type": "string", "format": "uri"}
     },
+    "submit_terms_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$", "maxLength": 64},
     "history": {
       "type": "object",
       "required": ["visibility", "retention_seconds"],
@@ -252,6 +253,11 @@
     "properties": {"authentication": {"required": ["signature"]}}
   },
   "allOf": [
+    {
+      "if": {"properties": {"capabilities": {"contains": {"const": "submit.terms.condition"}}}},
+      "then": {"required": ["submit_terms_revision"]},
+      "else": {"not": {"required": ["submit_terms_revision"]}}
+    },
     {
       "if": {
         "properties": {"capabilities": {"contains": {"const": "history.expiry"}}},

@@ -866,6 +866,26 @@ fn validate_checkpoint(saved: &Value) -> Result<(), String> {
     Ok(())
 }
 
+// Grant changes rotate the submission generation without changing the
+// history object. Keep the independent restart comparison below exact.
+fn submission_generation(world: &Value) -> Result<Option<&str>, String> {
+    let offered = world["capabilities"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v == "submit.terms.condition"));
+    match (offered, world.get("submit_terms_revision")) {
+        (false, None) => Ok(None),
+        (true, Some(Value::String(tag)))
+            if tag.len() == 64
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            Ok(Some(tag))
+        }
+        _ => Err("inconsistent terms condition and revision".to_owned()),
+    }
+}
+
 fn check_world(
     saved: &Value,
     world: &Value,
@@ -879,6 +899,14 @@ fn check_world(
         || collaboration_advertised(&saved["world"]) != collaboration_advertised(world)
     {
         return Err("checkpoint world, profile, version, or principals differ".to_owned());
+    }
+    let prior = submission_generation(&saved["world"])?;
+    let current = submission_generation(world)?;
+    let policy_changed = matches!(phase, "revoke" | "remove" | "restore" | "policy");
+    if prior.is_some() != current.is_some()
+        || (prior.is_some() && (prior != current) != policy_changed)
+    {
+        return Err("submission terms did not follow the access transition".to_owned());
     }
     if phase == "policy" {
         if world["history"]["visibility"] != "sender_only" {

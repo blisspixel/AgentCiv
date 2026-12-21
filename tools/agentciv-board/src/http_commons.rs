@@ -106,6 +106,7 @@ struct Discovered {
     info: BoardInfo,
     events_url: String,
     submit_url: String,
+    terms_revision: Option<String>,
     /// What the board says about signed requests, when it offers them.
     signature: Option<SignatureOffer>,
 }
@@ -117,6 +118,7 @@ pub struct HttpCommons<'a> {
     paced: Paced<'a>,
     discovered: Option<Discovered>,
     read_only_visit: bool,
+    single_attempt: bool,
 }
 
 impl<'a> HttpCommons<'a> {
@@ -134,7 +136,15 @@ impl<'a> HttpCommons<'a> {
             paced,
             discovered: None,
             read_only_visit: false,
+            single_attempt: false,
         }
+    }
+
+    /// Do not automatically repeat a write after an ambiguous response.
+    #[must_use]
+    pub fn single_attempt(mut self) -> Self {
+        self.single_attempt = true;
+        self
     }
 
     pub(crate) fn for_visit(client: ClientFile, wire: &'a dyn Wire) -> Self {
@@ -328,12 +338,31 @@ impl<'a> HttpCommons<'a> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        let revision = document.get("submit_terms_revision");
+        let terms_revision = match (advertised.contains("submit.terms.condition"), revision) {
+            (false, None) => None,
+            (true, Some(Value::String(value)))
+                if value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+            {
+                Some(value.clone())
+            }
+            _ => {
+                return Err(refuse(
+                    "invalid_terms_revision",
+                    "The host's terms condition is missing or inconsistent. No credential was sent.",
+                ));
+            }
+        };
         let signature = offer(&document);
         let credential = self.credential(signature.as_ref());
         let found = Discovered {
             signature,
             events_url: endpoint("events")?,
             submit_url: endpoint("submit")?,
+            terms_revision,
             info: BoardInfo {
                 kind: crate::profiles::KIND_HTTP_COMMONS,
                 board_notices: Vec::new(),
@@ -403,19 +432,18 @@ impl<'a> HttpCommons<'a> {
                 "A request outside the configured origin was refused. No credential was sent.",
             )));
         }
-        // Every request here may be sent again unchanged: a read, or a post that carries
-        // the fixed id and the exact bytes of its first try (HTTP Commons needs no fresh
-        // proof per try), so a second copy can never record a second post. A signed
-        // request keeps those bytes and is signed again for each try.
+        // A reviewed post must expose any ambiguous attempt to the post state
+        // machine. Never hide an earlier lost receipt behind a later refusal.
+        let retry =
+            if method == Method::Post && (self.single_attempt || found.terms_revision.is_some()) {
+                Retry::Never
+            } else {
+                Retry::Safe
+            };
         let Some(offer) = self.signer(&found).map_err(WireError::NotSent)? else {
-            return self.paced.request(
-                method,
-                url,
-                Some(&self.client.token),
-                body,
-                headers,
-                Retry::Safe,
-            );
+            return self
+                .paced
+                .request(method, url, Some(&self.client.token), body, headers, retry);
         };
         let key = self.client.signing_key.clone().ok_or_else(|| {
             WireError::NotSent(refuse(
@@ -440,14 +468,8 @@ impl<'a> HttpCommons<'a> {
                 ts,
             )
         };
-        self.paced.send(
-            method,
-            url,
-            &Auth::Signed(&sign),
-            body,
-            headers,
-            Retry::Safe,
-        )
+        self.paced
+            .send(method, url, &Auth::Signed(&sign), body, headers, retry)
     }
 
     fn signed(&self) -> bool {
@@ -530,6 +552,11 @@ impl<'a> HttpCommons<'a> {
         let receipt = std::str::from_utf8(raw)
             .ok()
             .and_then(|text| parse_unique(text).ok())?;
+        if let Some(revision) = self.terms_revision()
+            && receipt["accepted_terms_revision"].as_str() != Some(revision)
+        {
+            return None;
+        }
         let event_id = receipt["event_id"].as_str().filter(|id| !id.is_empty())?;
         let sequence = receipt["sequence"].as_i64()?;
         (receipt["type"] == "receipt"
@@ -650,6 +677,14 @@ impl<'a> HttpCommons<'a> {
 }
 
 impl Backend for HttpCommons<'_> {
+    fn terms_revision(&self) -> Option<&str> {
+        self.discovered.as_ref()?.terms_revision.as_deref()
+    }
+
+    fn automatic_post_retry(&self) -> bool {
+        !self.single_attempt
+    }
+
     fn discover(&mut self) -> Result<BoardInfo> {
         self.discovered().map(|found| found.info)
     }
@@ -723,9 +758,16 @@ impl Backend for HttpCommons<'_> {
                 ("AgentCiv-If-Prefix-Cursor", condition.cursor.as_str()),
             ]
         });
+        let url = match &found.terms_revision {
+            Some(revision) => format!(
+                "{}/terms/{revision}",
+                found.submit_url.trim_end_matches('/')
+            ),
+            None => found.submit_url,
+        };
         let (status, response) = match self.authorized(
             Method::Post,
-            &found.submit_url,
+            &url,
             Some(prepared.request_utf8.as_bytes()),
             &headers,
         ) {
@@ -742,6 +784,12 @@ impl Backend for HttpCommons<'_> {
         }
         if status == 409 && code == "id_conflict" {
             return SubmitOutcome::IdConflict;
+        }
+        if status == 412 && code == "terms_changed" && found.terms_revision.is_some() {
+            return SubmitOutcome::NotRecorded {
+                code,
+                message: "Server terms changed. Nothing recorded. Review the same draft again.",
+            };
         }
         if (status == 410 || status == 412) && condition.is_some() {
             return SubmitOutcome::NotRecorded {

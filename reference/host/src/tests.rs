@@ -1821,6 +1821,111 @@ fn wire_vectors_round_trip_opaquely_and_reject_negative_cases() {
 }
 
 #[test]
+fn reviewed_terms_survive_restart_and_protect_new_messages_after_a_change() {
+    let dir = tempdir().expect("test directory");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let mut cfg = config(dir.path(), Visibility::Addressed);
+    let http = client();
+    let discover = |url: &str| {
+        let descriptor = body_json(http.get(url).send().expect("discovery"));
+        assert!(
+            descriptor["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("submit.terms.condition"))
+        );
+        let terms = descriptor["submit_terms_revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(crate::store::valid_terms(&terms));
+        (
+            descriptor["endpoints"]["submit"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+            terms,
+        )
+    };
+    let post = |url: &str, body: Vec<u8>, status: u16| {
+        let response = http
+            .post(url)
+            .header(AUTHORIZATION, "Bearer token-writer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .expect("submit");
+        assert_eq!(response.status(), status);
+        body_json(response)
+    };
+    let first = || message("message:review-1", "first");
+    let next = || message("message:review-2", "next");
+    let host = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("host");
+    let (url, old) = discover(&host.discovery);
+    let malformed = format!("{url}/terms/{}", "A".repeat(64));
+    assert_eq!(
+        post(&malformed, first(), 400)["code"],
+        "invalid_terms_revision"
+    );
+    post(&url, message("message:other", "unrelated"), 200);
+    let receipt = post(&format!("{url}/terms/{old}"), first(), 200);
+    assert_eq!(receipt["accepted_terms_revision"], old);
+    assert_eq!(receipt["sequence"], 2);
+    drop(host);
+
+    cfg.title = "A new title".to_owned();
+    let host = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("restart");
+    assert_eq!(discover(&host.discovery).1, old);
+    drop(host);
+    cfg.enforce_expiry = true;
+    let host = runtime
+        .block_on(start_test_host(cfg.clone()))
+        .expect("expiry");
+    let (url, current) = discover(&host.discovery);
+    assert_ne!(current, old);
+    let stale = format!("{url}/terms/{old}");
+    assert_eq!(post(&stale, first(), 200), receipt);
+    assert_eq!(
+        post(&stale, message("message:review-1", "different"), 409)["code"],
+        "id_conflict"
+    );
+    assert_eq!(post(&stale, next(), 412)["code"], "terms_changed");
+    let fresh = format!("{url}/terms/{current}");
+    assert_eq!(post(&fresh, first(), 200), receipt);
+    assert_eq!(post(&fresh, next(), 200)["sequence"], 3);
+    drop(host);
+
+    let mut prior = current;
+    for change in 0..5 {
+        match change {
+            0 => cfg.retention_seconds += 60,
+            1 => cfg.retention_seconds -= 60,
+            2 => cfg.visibility = Visibility::Members,
+            3 => cfg.credentials[1].write = true,
+            _ => cfg.enforce_expiry = false,
+        }
+        let host = runtime
+            .block_on(start_test_host(cfg.clone()))
+            .expect("reconfigured");
+        let (url, revision) = discover(&host.discovery);
+        assert_ne!(revision, prior);
+        assert_eq!(
+            post(
+                &format!("{url}/terms/{prior}"),
+                message("message:new", "held"),
+                412
+            )["code"],
+            "terms_changed"
+        );
+        prior = revision;
+    }
+}
+
+#[test]
 fn conditional_submit_enforces_prefix_retry_visibility_auth_and_restart() {
     let dir = tempdir().expect("temp");
     let mut cfg = config(dir.path(), Visibility::Addressed);

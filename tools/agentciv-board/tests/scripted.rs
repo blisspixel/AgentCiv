@@ -9,6 +9,77 @@ use common::{ORIGIN, SCRIPT_TOKEN, Script, Scripted, discovery, event, page, str
 use serde_json::{Value, json};
 
 #[test]
+fn reviewed_terms_pin_the_route_and_survive_a_rule_change_or_lost_reply() {
+    let offered = |revision: &str| {
+        let mut doc: Value = serde_json::from_str(&discovery()).unwrap();
+        doc["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("submit.terms.condition"));
+        doc["history"] = json!({"visibility":"addressed","retention_seconds":86400});
+        if !revision.is_empty() {
+            doc["submit_terms_revision"] = json!(revision);
+        }
+        Ok((200, doc.to_string()))
+    };
+    let draft = ["post", "--to", "agent:you", "--text", "hello"];
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let s = Scripted::new();
+    for invalid in ["", "bad", &"F".repeat(64)] {
+        let (_, error, calls) = s.run(vec![offered(invalid)], &draft);
+        assert_eq!(error["code"], "invalid_terms_revision");
+        assert_eq!(calls.len(), 1);
+    }
+    let (_, preview, _) = s.run(vec![offered(&a)], &draft);
+    assert_eq!(preview["draft"]["terms_revision"], a);
+    let code = preview["confirm"].as_str().unwrap();
+    let mut args = draft.to_vec();
+    args.extend(["--confirm", code]);
+    let changed = || Ok((412, json!({"code":"terms_changed"}).to_string()));
+    let (_, rejected, calls) = s.run(vec![offered(&a), changed()], &args);
+    assert_eq!(rejected["outcome"], "not_recorded");
+    assert_eq!(rejected["code"], "terms_changed");
+    assert_eq!(calls.last().unwrap(), &format!("{ORIGIN}/submit/terms/{a}"));
+    let (_, review, calls) = s.run(vec![offered(&b)], &args);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(review["code"], "preview_invalid");
+    assert_ne!(review["confirm"], preview["confirm"]);
+    assert_eq!(review["message_id"], preview["message_id"]);
+    let mut fresh = draft.to_vec();
+    fresh.extend(["--confirm", review["confirm"].as_str().unwrap()]);
+
+    // A lost response followed by a refusal is still uncertain. An older
+    // host or changed revision cannot authorize another attempt.
+    let (exit, result, calls) = s.run(
+        vec![offered(&b), Err(WireError::Uncertain), changed()],
+        &fresh,
+    );
+    assert_eq!(exit, 3);
+    assert_eq!(result["outcome"], "uncertain");
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1], calls[2]);
+    let retry = ["post", "--retry"];
+    for info in [world(), offered(&a)] {
+        let (_, held, calls) = s.run(vec![info], &retry);
+        assert_eq!(held["code"], "review_required");
+        assert_eq!(calls.len(), 1);
+    }
+    let mut receipt = json!({"type":"receipt","world":"civ:script","event_id":"event:1",
+        "record_id":preview["message_id"],"sequence":1,"status":"recorded"});
+    for value in [Value::Null, json!(&a)] {
+        receipt["accepted_terms_revision"] = value;
+        let (_, unknown, _) = s.run(vec![offered(&b), Ok((200, receipt.to_string()))], &retry);
+        assert_eq!(unknown["outcome"], "uncertain");
+    }
+    receipt["accepted_terms_revision"] = json!(&b);
+    let (_, recorded, _) = s.run(vec![offered(&b), Ok((200, receipt.to_string()))], &retry);
+    assert_eq!(recorded["accepted_terms_revision"], b);
+    assert_eq!(recorded["message_id"], preview["message_id"]);
+    assert_eq!(recorded["outcome"], "recorded");
+}
+
+#[test]
 fn discovery_distinguishes_retention_from_an_advertised_expiry_pass() {
     for (advertised, delay, expected) in [
         (true, 60, Some(60)),

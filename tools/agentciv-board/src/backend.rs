@@ -189,6 +189,14 @@ pub enum Lookup {
 pub trait Backend {
     /// Fetch and check the board's own description. Never sends a credential.
     fn discover(&mut self) -> Result<BoardInfo>;
+    /// Opaque revision this backend will require at acceptance, if advertised.
+    fn terms_revision(&self) -> Option<&str> {
+        None
+    }
+    /// Some callers require a receipt check instead of any automatic replay.
+    fn automatic_post_retry(&self) -> bool {
+        true
+    }
     /// Read one page after `at`.
     fn read_page(&mut self, at: &Cursor) -> Result<PageOutcome>;
     /// An optional one-page check after a receipt. Only the exact submitted

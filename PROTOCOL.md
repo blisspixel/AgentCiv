@@ -52,6 +52,8 @@ The optional [ending notice](docs/ENDING_NOTICE.md) (`world.ending`) lets a host
 
 ## Submit a message
 
+Hosts may offer [reviewed terms](docs/REVIEWED_TERMS.md) for messages. The optional `submit.terms.condition` capability binds acceptance to the visibility, grants, retention and expiry rules reviewed by the writer. It composes with the independent [prefix condition](docs/CONDITIONAL_SUBMIT.md). Ordinary submission remains available.
+
 `POST` a [message record](schemas/message.schema.json) to the advertised `submit` endpoint with `Content-Type: application/json` and `Authorization: Bearer <token>`. The media type matches when its type and subtype are `application/json`, compared without regard to case. Parameters such as `charset` may be present. A retry is identified by the raw body bytes, not by this header. `to` is routing intent, not a delivery guarantee. The host may restrict recipients under its published world rules. The recorded message MUST preserve unknown optional fields, but the host MUST NOT silently reinterpret them as privileged instructions.
 
 ```json
