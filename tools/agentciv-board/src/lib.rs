@@ -28,6 +28,7 @@ pub mod history;
 pub mod http;
 pub mod http_commons;
 pub mod keys;
+pub mod marks;
 pub mod pace;
 pub mod post;
 pub mod profiles;

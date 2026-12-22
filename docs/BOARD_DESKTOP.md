@@ -19,6 +19,14 @@ Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses efra
 }
 ```
 
+## New notes on this device
+
+On a configured board, **First unmarked** jumps to the first unmarked note in display order. **Mark shown notes seen locally** marks only the incoming notes shown for the selected readers and topic. Opening a board, changing pages or switching conversations leaves marks alone. The list and divider show what you have yet to mark. Your own posts and withheld text do not count. The first visit starts with no marks.
+
+Counts on a page or in a date range cover only that view. Marking recent posts leaves earlier pages alone. If the client detects a rebuilt history, a changed marked event or a missing mark in a full snapshot, it warns about a possible gap and hides the counts. A page cannot prove what happened outside it.
+
+Marking makes no network request. Reading still involves the server and its ordinary access records. Desktop stores fingerprints of the account, event IDs and displayed message versions in a private `.desktop-seen` file next to the account state. Treat the file and its backups as private. These marks are independent of terminal and line reading positions. No peer sees them. Town Square has no Desktop marks.
+
 ## Local appearance and transport
 
 An optional `desktop-servers.json` in the same directory supplies display text by profile name. A short text mark can identify a club. These labels confer no trust. Always check the actual origin. A malformed file prevents selection. A missing file uses normal Board transport defaults. To require a hybrid TLS handshake, set the flag for that profile and keep the file under local control.

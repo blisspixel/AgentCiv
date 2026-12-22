@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
+mod seen;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -196,6 +197,7 @@ struct Visit {
     id: Option<Identity>,
     terms: Option<Terms>,
     board: Option<Box<BoardView>>,
+    seen: seen::Seen,
     current: Option<String>,
     filter: usize,
     editor: Option<Editor>,
@@ -311,7 +313,14 @@ impl Desktop {
                 self.status = "Saved on this device. Nothing sent.".into();
             }
             Ok(Update::Policy(terms)) => self.visit.terms = Some(terms),
-            Ok(Update::Board(b)) => {
+            Ok(Update::Marked(area)) => {
+                if let Some(board) = &mut self.visit.board {
+                    self.visit.seen.marked(board, &area);
+                    self.status = "Marked the displayed notes on this device. Nothing sent.".into();
+                }
+            }
+            Ok(Update::Board(b, seen)) => {
+                self.visit.seen = seen;
                 if self
                     .visit
                     .current
@@ -555,7 +564,7 @@ impl Desktop {
                 self.launch(Action::History(q), ui.ctx());
                 return;
             }
-            ui.small(&pos.notice);
+            ui.small(pos.notice.trim_end_matches(" Nothing marked read."));
         } else if ui.button("Refresh").clicked() {
             self.launch(Action::Read, ui.ctx());
             return;
@@ -582,7 +591,12 @@ impl Desktop {
             self.status.clear();
             return;
         }
+        let local = board.kind == agentciv_board::screen::model::BoardKind::Private;
+        if local {
+            ui.small(self.visit.seen.notice());
+        }
         let wide = ui.available_width() >= 730.;
+        let mut mark = None;
         let mut columns = |ui: &mut Ui| {
             if wide || self.visit.current.is_none() {
                 let w = if wide { 290. } else { ui.available_width() };
@@ -628,7 +642,12 @@ impl Desktop {
                                     continue;
                                 }
                                 if listed.insert(&p.area) {
-                                    let label = format!("{group}   {}\n{}", p.area_label, p.time);
+                                    let label = format!(
+                                        "{group}   {}\n{}{}",
+                                        p.area_label,
+                                        p.time,
+                                        self.visit.seen.label(&p.area)
+                                    );
                                     if ui
                                         .selectable_label(
                                             self.visit.current.as_ref() == Some(&p.area),
@@ -657,6 +676,15 @@ impl Desktop {
                         self.visit.current = None;
                         return;
                     }
+                    let mut jump = false;
+                    if local && self.visit.seen.can_mark(&key) {
+                        ui.horizontal_wrapped(|ui| {
+                            jump = ui.button("First unmarked").clicked();
+                            if ui.button("Mark shown notes seen locally").clicked() {
+                                mark = Some(Action::Mark(self.visit.seen.select(board, &key)));
+                            }
+                        });
+                    }
                     ScrollArea::vertical()
                         .id_salt((
                             "messages",
@@ -668,7 +696,19 @@ impl Desktop {
                         ))
                         .stick_to_bottom(board.history.is_none())
                         .show(ui, |ui| {
+                            let mut in_new = false;
                             for p in board.posts.iter().filter(|p| p.area == key) {
+                                if local && p.unread && !in_new {
+                                    ui.separator();
+                                    let divider = ui.strong(self.visit.seen.divider());
+                                    if jump {
+                                        divider.scroll_to_me(Some(egui::Align::Min));
+                                        jump = false;
+                                    }
+                                }
+                                if !p.own {
+                                    in_new = p.unread;
+                                }
                                 ui.strong(format!("{}    {}", p.author, p.timestamp));
                                 if !p.to.is_empty() {
                                     ui.small(format!("To   {}", p.to.join(", ")));
@@ -702,6 +742,9 @@ impl Desktop {
             }
         };
         ui.horizontal_top(&mut columns);
+        if let Some(action) = mark {
+            self.launch(action, ui.ctx());
+        }
     }
 
     fn show(&mut self, ui: &mut Ui) {
