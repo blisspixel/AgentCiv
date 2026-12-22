@@ -127,6 +127,60 @@ fn one_post() -> String {
 }
 
 #[test]
+fn cursor_capacity_stops_one_read_without_blocking_other_reads() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    let problem = json!({"code":"cursor_capacity","detail":"untrusted-words"}).to_string();
+    let (code, error, requests) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), (429, problem.clone(), None)],
+        &["rooms"],
+    );
+    assert_eq!(code, 1, "{error}");
+    assert_eq!(error["code"], "cursor_capacity");
+    assert!(error["retry_after_seconds"].is_null());
+    assert!(!error.to_string().contains("untrusted-words"));
+    assert_eq!(requests.len(), 2);
+    assert!(clock.slept.borrow().is_empty());
+    // The next read goes straight through. An explicit wait still applies.
+    let (code, read, requests) = call(
+        &s,
+        &clock,
+        vec![ok(discovery()), (429, problem, Some(2)), ok(one_post())],
+        &["new", "--peek"],
+    );
+    assert_eq!(code, 0, "{read}");
+    assert_eq!(requests.len(), 3);
+    assert_eq!(read["unread"], 1);
+    assert_eq!(*clock.slept.borrow(), [Duration::from_secs(2)]);
+}
+
+#[test]
+fn only_an_unambiguous_authenticated_read_can_signal_capacity() {
+    let s = Scripted::new();
+    let clock = Fake::new();
+    let (code, _, requests) = call(
+        &s,
+        &clock,
+        vec![
+            (429, r#"{"code":"cursor_capacity"}"#.into(), None),
+            ok(discovery()),
+            (
+                429,
+                r#"{"code":"other","code":"cursor_capacity"}"#.into(),
+                None,
+            ),
+            ok(one_post()),
+        ],
+        &["rooms"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(requests.len(), 4);
+    assert_eq!(*clock.slept.borrow(), [Duration::from_secs(1); 2]);
+}
+
+#[test]
 fn a_read_waits_as_asked_then_stops_and_a_later_run_honours_the_hold() {
     let s = Scripted::new();
     let clock = Fake::new();

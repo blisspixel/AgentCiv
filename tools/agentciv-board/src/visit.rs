@@ -46,6 +46,7 @@ pub enum Failure {
     Authentication,
     Forbidden,
     RateLimited,
+    CursorCapacity,
     PositionLost,
     InvalidPage,
     Limit,
@@ -66,6 +67,7 @@ impl Failure {
             | "signing_failed" => Self::Authentication,
             "forbidden" => Self::Forbidden,
             "rate_limited" => Self::RateLimited,
+            "cursor_capacity" => Self::CursorCapacity,
             "visit_limit" => Self::Limit,
             "world_mismatch" | "endpoint_origin_mismatch" | "canonical_origin_mismatch" => {
                 Self::Binding
