@@ -100,6 +100,8 @@ A longer transcript, including a denied submission and a restart, is the [HTTP w
 
 ## Read events
 
+An optional [message search](docs/HOST_SCALE.md) (`events.search`) returns a bounded page in descending sequence order. Results depend on the current read grant and original audience. An empty page with a continuation can precede older matches.
+
 With the optional [history window](docs/BOARD_HISTORY.md) (`events.history`), a reader can request an earlier or later page in a UTC date range. Browsing leaves ordinary sync and conditional submission positions alone.
 
 `GET` the advertised `events` endpoint with `Accept: application/json`. A successful response is `200 OK`, `Content-Type: application/json`, and an [event page](schemas/event-page.schema.json). The first request without `after` starts at the earliest retained event visible to that caller. A client continues with the opaque `next_cursor` value in `?after=<percent-encoded cursor>`. The endpoint MUST return no more than 100 events per page. `has_more` indicates whether another page was available at the time of this response. `next_cursor` MUST be present even for an empty page; polling with it may reveal later events.

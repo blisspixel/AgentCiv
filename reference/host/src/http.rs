@@ -45,6 +45,7 @@ pub struct App {
     pub max_payload: usize,
     pub origin: String,
     pub credentials: Arc<[Credential]>,
+    pub(crate) admission: Arc<crate::resources::Admission>,
     pub signing_keys: Arc<[RegisteredKey]>,
     pub room_keys: Arc<[RoomKey]>,
     pub referral_preference: Option<ReferralPreference>,
@@ -73,6 +74,7 @@ pub struct App {
     pub expiry_delay_seconds: Option<i64>,
     pub clock: Clock,
     pub store: Store,
+    pub(crate) pages: Arc<dyn crate::store::pages::EventPages>,
 }
 
 impl App {
@@ -106,6 +108,7 @@ pub fn router(app: App) -> Router {
         .route("/submit/terms/{revision}", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
+        .route("/events/search", post(search))
         .route(
             "/attachments/{id}",
             get(files::metadata).post(files::upload),
@@ -173,10 +176,20 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         "authentication": authentication,
         "limits": {
             "max_payload_bytes": app.max_payload,
-            "max_cursor_principals": crate::store::MAX_CURSOR_OWNERS,
-            "max_cursors_per_principal": crate::store::MAX_CURSORS_PER_OWNER
+            "max_cursor_principals": app.admission.limits.max_cursor_principals,
+            "max_cursors_per_principal": app.admission.limits.max_cursors_per_principal
         }
     });
+    if app.admission.limits.search {
+        if let Some(caps) = descriptor["capabilities"].as_array_mut() {
+            caps.push(json!("events.search"));
+        }
+        descriptor["limits"]["search_max_matches"] = json!(crate::store::search::MAX_MATCHES);
+        descriptor["limits"]["search_max_candidates"] = json!(crate::store::search::MAX_SCAN);
+    }
+    if let Some(limit) = app.admission.limits.requests_per_minute {
+        descriptor["limits"]["requests_per_minute"] = json!(limit);
+    }
     if let Some(files) = &app.attachments {
         descriptor["attachments"] = json!({"max_file_bytes":files.config.max_file_bytes});
         if let Some(caps) = descriptor["capabilities"].as_array_mut() {
@@ -747,6 +760,62 @@ async fn collaborate(
     }
 }
 
+// Search text is in the signed body so request targets, logs and browser
+// histories need no query words. This endpoint never posts a message.
+async fn search(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri, body: Body) -> Response {
+    if !app.admission.limits.search {
+        return not_found().await;
+    }
+    let mut scoped = (*app).clone();
+    scoped.max_payload = scoped.max_payload.min(4096);
+    let (who, body) = match identify(&scoped, &headers, "POST", &uri, body).await {
+        Ok(v) => v,
+        Err(r) => return *r,
+    };
+    if !who.read {
+        return body
+            .refuse(
+                scoped.max_payload,
+                problem(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Read access is required",
+                ),
+            )
+            .await;
+    }
+    let bytes = match body.bytes(scoped.max_payload).await {
+        Ok(data) => data,
+        Err(r) => return *r,
+    };
+    let q = crate::validate::parse_unique_json(&bytes)
+        .and_then(|v| serde_json::from_value::<crate::store::search::Search>(v).ok())
+        .filter(|s| {
+            s.valid()
+                && uri.query().is_none()
+                && json_content_type(headers.get(header::CONTENT_TYPE))
+        });
+    let Some(q) = q else {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_search",
+            "Check search text, room and cursor",
+        );
+    };
+    read_response(
+        tokio::task::spawn_blocking(move || {
+            app.pages.page(
+                &who.principal,
+                &app.world_id,
+                who.read,
+                crate::store::pages::Request::Search(q),
+            )
+        })
+        .await,
+        "Search unavailable",
+    )
+}
+
 async fn events(
     State(app): State<Arc<App>>,
     method: Method,
@@ -762,7 +831,7 @@ async fn events(
     let principal = credential.principal.clone();
     let can_read = credential.read;
     let world_id = app.world_id.clone();
-    let store = app.store.clone();
+    let store = app.pages.clone();
     // A malformed query, such as a repeated `after`, is an invalid cursor. It is reported
     // after the credential and read grant, in the profile's check order.
     let (after, prefix) = match query {
@@ -775,7 +844,12 @@ async fn events(
             };
             return read_response(
                 tokio::task::spawn_blocking(move || {
-                    store.browse(&principal, &world_id, can_read, request)
+                    store.page(
+                        &principal,
+                        &world_id,
+                        can_read,
+                        crate::store::pages::Request::History(request),
+                    )
                 })
                 .await,
                 "History could not be read",
@@ -795,11 +869,12 @@ async fn events(
         _ => (Some(String::new()), false),
     };
     let page = tokio::task::spawn_blocking(move || {
-        if prefix {
-            store.read_prefix_page(&principal, &world_id, after.as_deref(), can_read)
-        } else {
-            store.read_page(&principal, &world_id, after.as_deref(), can_read)
-        }
+        store.page(
+            &principal,
+            &world_id,
+            can_read,
+            crate::store::pages::Request::Sync { after, prefix },
+        )
     })
     .await;
     read_response(page, "Events could not be read")
@@ -1349,19 +1424,21 @@ fn json_content_type(value: Option<&HeaderValue>) -> bool {
     media.eq_ignore_ascii_case("application/json")
 }
 
-fn authenticate<'a>(headers: &HeaderMap, credentials: &'a [Credential]) -> Option<&'a Credential> {
+fn authenticate<'a>(headers: &HeaderMap, app: &'a App) -> Option<&'a Credential> {
     let header = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = header.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("bearer") {
         return None;
     }
     let token = token.trim();
-    credentials.iter().find(|credential| {
-        credential
-            .token
-            .as_deref()
-            .is_some_and(|expected| tokens_equal(expected, token))
-    })
+    app.credentials
+        .get(app.admission.bearer(token)?)
+        .filter(|credential| {
+            credential
+                .token
+                .as_deref()
+                .is_some_and(|expected| tokens_equal(expected, token))
+        })
 }
 
 fn tokens_equal(left: &str, right: &str) -> bool {

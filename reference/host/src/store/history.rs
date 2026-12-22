@@ -1,5 +1,5 @@
 //! Optional time-ordered reads, independent from the forward sync and prefix feeds.
-use super::{ReadError, Store, StoreError, cursor_at_feed, expiry, policy, visible_to};
+use super::{ReadError, Store, StoreError, pages::CursorStore, policy, visible_to};
 use crate::Visibility;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -111,27 +111,9 @@ fn window(
     }
     let current = policy(conn)?;
     let feed = format!("history:{from}:{until}");
-    let revision = conn
-        .query_row(
-            "SELECT view_revision FROM cursor_owners WHERE principal=?1",
-            [principal],
-            |r| r.get::<_, Option<i64>>(0),
-        )
-        .optional()
-        .map_err(|_| ReadError::Storage)?
-        .flatten()
-        .unwrap_or(current.revision);
+    let revision = conn.revision(principal, current.revision)?;
     let (stamp, seq) = if let Some(token) = &req.after {
-        let (owner,rev,seq,issued)=conn.query_row(
-            "SELECT principal,revision,last_sequence,horizon FROM cursors WHERE token=?1 AND feed=?2",
-            params![token,feed],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<i64>>(3)?))
-        ).optional().map_err(|_|ReadError::Storage)?.ok_or(ReadError::InvalidCursor)?;
-        if owner != principal {
-            return Err(ReadError::ForeignCursor);
-        }
-        if rev != revision || expiry::issue_horizon(conn, Some(&feed))? != issued {
-            return Err(ReadError::Expired);
-        }
+        let seq = conn.resume(principal, &feed, revision, token)?;
         let stamp = conn
             .query_row(
                 "SELECT stamp FROM history_lookup WHERE sequence=?1 LIMIT 1",
@@ -192,28 +174,26 @@ fn window(
     drop(rows);
     drop(stmt);
     let next = if more {
-        Some(cursor_at_feed(
-            conn,
-            principal,
-            revision,
-            events
-                .last()
-                .and_then(|v| v["sequence"].as_i64())
-                .ok_or(ReadError::Storage)?,
-            None,
-            Some(&feed),
-        )?)
+        Some(
+            conn.issue(
+                principal,
+                &feed,
+                revision,
+                events
+                    .last()
+                    .and_then(|v| v["sequence"].as_i64())
+                    .ok_or(ReadError::Storage)?,
+            )?,
+        )
     } else {
         None
     };
     let back = if req.after.is_some() && !events.is_empty() {
-        Some(cursor_at_feed(
-            conn,
+        Some(conn.issue(
             principal,
+            &feed,
             revision,
             events[0]["sequence"].as_i64().ok_or(ReadError::Storage)?,
-            None,
-            Some(&feed),
         )?)
     } else {
         None

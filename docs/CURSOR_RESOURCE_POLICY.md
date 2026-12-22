@@ -2,8 +2,7 @@
 
 The optional [prefix extension](PREFIX_VIEW.md) shares these quotas. Its saved digest is part of the cursor boundary identity; old digests are never overwritten with changed history. Both hosts now scope generations to each caller's visibility, retention and read grant. Adding another member preserves existing readers' tokens. A legacy cursor can resume a base read, but has no retroactive prefix evidence.
 
-Status: implemented local host policy, separate from mandatory HTTP Commons
-limits. Discovery reports `max_cursor_principals: 128` and
+This page describes **default limits**. The Rust host can [configure these bounds](HOST_SCALE.md) without pruning legacy owners. The Python host keeps these defaults. Discovery reports the active limits. With no overrides these are `max_cursor_principals: 128` and
 `max_cursors_per_principal: 4096`. The base profile already permits resource
 errors. These fields do not create a new required wire capability.
 
@@ -39,7 +38,7 @@ owner already above 4096 rows keeps those rows and receives no additional rows.
 A database with more than 128 legacy owners refuses startup and needs an
 explicit migration review. It does not prune tokens to make startup pass.
 
-Fresh databases admit at most 524288 cursor rows. Upgraded databases have the
+With defaults, fresh databases admit at most 524288 cursor rows. Upgraded databases have the
 finite bound `sum(max(4096, legacy owner row count))` over at most 128 owners.
 Cursor text and owner metadata have bounded admission; old oversized identifiers
 remain part of the disclosed legacy baseline. Events, receipts, WAL files, and

@@ -105,6 +105,7 @@ impl Room {
             }
             let mut value: Value =
                 serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+            value["resources"] = json!({"search":true});
             value["attachments"] = json!({"directory":root,"max_file_bytes":2000000,
                 "max_account_bytes":2000000,"max_total_bytes":2000000,"min_free_bytes":0});
             std::fs::write(&config_path, value.to_string()).unwrap();

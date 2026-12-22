@@ -49,6 +49,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         enforce_expiry: false,
         activities: vec![],
         attachments: None,
+        resources: Default::default(),
     }
 }
 

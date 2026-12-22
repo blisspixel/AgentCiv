@@ -11,6 +11,7 @@ python_version = "3.11"
 strict = true
 files = [
     "implementations/http-commons-python",
+    "reference/host/measure_scale.py",
     "examples/http-commons",
     "examples/homebrew",
     "examples/participants",

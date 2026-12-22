@@ -321,6 +321,11 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "welcome" => session.welcome(),
             "file" => crate::attachments::command(session, &args.positional),
             "drafts" => crate::drafts::command(session, &args.positional),
+            "search" => session.search_result(
+                &args.positional[0],
+                args.draft.room.as_deref(),
+                args.positional.get(1).map(String::as_str),
+            ),
             "history" => session.history_result(&args.positional),
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
@@ -427,6 +432,12 @@ fn square(
             return Err(refuse(
                 "not_supported_here",
                 "Town Square has no addressed drafts.",
+            ));
+        }
+        "search" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Server search is unavailable on Town Square.",
             ));
         }
         "history" => {

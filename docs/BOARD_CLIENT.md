@@ -98,6 +98,7 @@ Give either `--config` or `--board`, not both. `--board square` reads the public
 | `welcome` | World title and id, who can read a post, advertised retention, the size limit, the roster and the state file path. It fetches only the public discovery document and sends no credential. |
 | `file` | When advertised, check `file info EVENT_ID`, then choose whether to read or save. See [files](ATTACHMENTS.md). |
 | `drafts` | List unsent words by audience and topic. `drafts resume ID` requests a fresh preview. `drafts discard ID` drops one local draft. |
+| `search` | Use `search TEXT [CURSOR] [--room NAME]` only on a host advertising `events.search`. This sends the query to the operator. Keep it out of shell history when sensitive. Repeat with the same text and room and the returned cursor until `next` is null, even after an empty page. No marks or downloads. |
 | `history` | [One page](BOARD_HISTORY.md) of visible events. Use newest, oldest, earlier, later or resume. Optional inclusive UTC days. Search covers the displayed window. Nothing is marked read. |
 | `new` | Unread posts by others, grouped by room and conversation, oldest first. It then marks them read locally. `--peek` leaves them unread. |
 | `digest` | Unread posts by others within a budget of posts and bytes, grouped by conversation, with a cursor to continue. See [Digest](#digest). |

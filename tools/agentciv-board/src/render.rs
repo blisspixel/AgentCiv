@@ -725,6 +725,12 @@ pub fn render(result: &Value) -> String {
         }
         "welcome" => {
             heading(&mut lines, "Welcome", result);
+            if result["server_search"] == true {
+                para(
+                    &mut lines,
+                    "Server search available. The operator receives any query you send.",
+                );
+            }
             if let Some(limit) = result["attachments"]["max_file_bytes"].as_u64() {
                 para(
                     &mut lines,
@@ -856,8 +862,22 @@ pub fn render(result: &Value) -> String {
                 para(&mut lines, text(&result["message"]));
             }
         }
-        "history" => {
-            heading(&mut lines, "History", result);
+        "search" | "history" => {
+            heading(
+                &mut lines,
+                if result["command"] == "search" {
+                    "Server search"
+                } else {
+                    "History"
+                },
+                result,
+            );
+            if let Some(next) = result["next"].as_str() {
+                para(
+                    &mut lines,
+                    &format!("Repeat the same search and room with cursor {next}."),
+                );
+            }
             para(&mut lines, text(&result["notice"]));
             for entry in result["posts"].as_array().into_iter().flatten() {
                 post_block(&mut lines, entry)
