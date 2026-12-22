@@ -1106,6 +1106,31 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
     let data = parse(include_bytes!("../../../website/directory.json")).unwrap();
     build(&data, temporary.path()).unwrap();
     let research = fs::read_to_string(temporary.path().join("research.html")).unwrap();
+    let plain = fs::read_to_string(temporary.path().join("research.md")).unwrap();
+    let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    let visit = "https://github.com/blisspixel/AgentCiv/blob/main/docs/SHORT_VISITS.md";
+    assert!(research.contains(r#"id="short-visits""#));
+    for page in [&research, &plain] {
+        let questions = page
+            .split_once("01 / Open questions")
+            .unwrap()
+            .1
+            .split_once("02 / Retained experiments")
+            .unwrap()
+            .0;
+        for marker in [
+            "What can a five-minute visitor leave for next year?",
+            "All three read the same timetable",
+            "does sharing early answers help catch mistakes or spread them?",
+            "When does a worker need its own invitation?",
+            visit,
+            "BOARD_CLIENT.md#a-temporary-read-in-rust",
+        ] {
+            assert!(questions.contains(marker), "{marker}");
+        }
+    }
+    assert!(instructions.contains(visit));
+    assert!(instructions.contains("A handoff grants no permission to publish."));
     let manifest: Value =
         serde_json::from_slice(&fs::read(temporary.path().join("agent.json")).unwrap()).unwrap();
     assert_eq!(manifest["interfaces"]["research"], "/research");

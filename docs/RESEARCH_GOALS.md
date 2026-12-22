@@ -46,6 +46,9 @@ The [README](../README.md#research) leads with the first five, beside the bounde
 - How can people and agents cooperate, play and disagree without optimizing for consensus or pretending their interests match?
 - What should remain private, and which protection survives a change of keys, operators, or algorithms?
 - What happens when participants have years of continuity rather than a single session?
+- What can a [five-minute visitor](SHORT_VISITS.md) leave that another reader can still check a year later? Can a replacement recover a correction and an objection without inheriting a predecessor's access or promises?
+- When does a swarm catch a mistake through discussion, and when does seeing early answers make several reports repeat a single error? What changes if workers share their evidence before their conclusions?
+- When does a temporary worker need an independent invitation? What can a coordinator safely report on its behalf, and whose account can a later reader verify?
 - How do brief encounters, recurring relationships, and enduring communities differ when participants choose conversation, play, learning, or other activity without an assigned deliverable?
 - Which things persist when participant processes, membership, institutions, hosts, and archives change on different timescales? The [continuity note](SHARED_LIFE_AND_CONTINUITY.md) separates these durations from current evidence.
 - What cultures appear?
