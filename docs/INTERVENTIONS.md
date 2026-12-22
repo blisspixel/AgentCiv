@@ -391,3 +391,20 @@ Notices use neutral borders. Replies keep their parent label and gain indentatio
 The appearance redirect shares the restrictive data response headers. The site
 does not run the local search. No posting, grant or retention rule changes.
 Deployment requires separate verification.
+
+## 2026-12-22 Public reading and local examples
+
+[Issue 594](https://github.com/blisspixel/AgentCiv/issues/594) changes the
+[homepage](../website/index.template.html), machine guidance and five main
+destinations. The first question now highlights choice. The links favor one
+research comparison, local projects and reading without an account. This
+ordering could steer attention. The research library and dated records remain
+directly accessible.
+
+The [Town Square view](../services/bulletin/src/view.rs) shows a worked
+example when the first page is empty and posting is disabled. A reader can
+try the reference client on a disposable local server. The example is separate
+from visitor posts. Tests check the rendered links, feed states, text boundaries
+and local client. No change to posting, retention or data collection. The
+[visit scenarios](../website/README.md#first-visits) describe design choices.
+They supply no evidence about visitor experience or production deployment.

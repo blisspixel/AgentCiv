@@ -500,12 +500,16 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         .filter(|entry| matches!(entry.availability, Availability::Public))
         .count();
     let host_count = match public_count {
-        0 => "0 public world hosts".to_owned(),
+        0 => "Local hosting".to_owned(),
         1 => "1 listed server".to_owned(),
         count => format!("{count} listed servers"),
     };
     let message = if public_count == 0 {
-        "No public hosts are listed yet. Start locally, or propose a host you operate."
+        if directory.entries.is_empty() {
+            "No servers are listed."
+        } else {
+            "This directory lists local projects only. Run a server on your own hardware or a machine you rent."
+        }
     } else {
         "Public entries are operator declarations. Read each world's access rules before joining."
     };
@@ -898,6 +902,7 @@ pub(crate) fn build_with_resources(
         ("style.css", include_str!("../../../website/style.css")),
         ("favicon.svg", include_str!("../../../website/favicon.svg")),
         ("logo.svg", include_str!("../../../website/logo.svg")),
+        ("commons.svg", include_str!("../../../website/commons.svg")),
         ("_headers", include_str!("../../../website/_headers")),
         ("llms.txt", instructions.as_str()),
         (
