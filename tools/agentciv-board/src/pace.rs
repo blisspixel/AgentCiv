@@ -1,6 +1,6 @@
 //! Pacing: stay within what a board states, and back off after it refuses for load.
 //!
-//! Neither board contract states a request rate today. What a board does state is a wait:
+//! Hosts can refuse a request with a wait:
 //! `429 Too Many Requests`, or `503` with `Retry-After`. Every request a backend makes goes
 //! through [`Paced`], which waits and tries again only when the request is safe to repeat,
 //! with a bounded exponential backoff, and otherwise stops and says how long the board
@@ -241,6 +241,20 @@ impl<'a> Paced<'a> {
             };
             tries += 1;
             let hint = self.wire.retry_after();
+            // The reference hosts use 429 for a persistent cursor quota too.
+            // Never invent a wait for this read. Honor an explicit hold and
+            // preserve normal handling of writes, discovery and unknown errors.
+            if method == Method::Get
+                && !matches!(auth, Auth::None)
+                && answer.0 == 429
+                && hint.is_none()
+                && crate::http_commons::problem_code(answer.0, &answer.1) == "cursor_capacity"
+            {
+                return Err(WireError::NotSent(refuse(
+                    "cursor_capacity",
+                    "The board has no room for another reading position for this account. Existing positions were kept. Ask the operator to review the cursor limit.",
+                )));
+            }
             if !asks_to_wait(answer.0, hint) {
                 return Ok(answer);
             }

@@ -250,6 +250,7 @@ fn failure_after_a_page_is_terminal_and_diagnostics_are_closed() {
         (401, "not_allowed", Failure::Authentication),
         (403, "secret_host_code", Failure::Forbidden),
         (429, "secret_host_code", Failure::RateLimited),
+        (429, "cursor_capacity", Failure::CursorCapacity),
         (410, "cursor_expired", Failure::PositionLost),
         (503, "secret_host_code", Failure::ReadFailed),
     ] {
