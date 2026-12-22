@@ -375,8 +375,18 @@ pub fn review_again(session: &mut Session, draft: &Draft) -> Result<Value> {
     review(session, draft, true)
 }
 
+fn check_offer(session: &mut Session, text: &str) -> Result<()> {
+    let info = session.info()?;
+    if let Some(offer) = agentciv_attachments::Offer::parse(text)
+        && (info.visibility != "addressed" || info.file_limit.is_none_or(|cap| offer.bytes > cap))
+    {
+        return Err(crate::attachments::unsupported());
+    }
+    Ok(())
+}
+
 fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
-    session.info()?;
+    check_offer(session, &draft.text)?;
     let condition = condition(session, draft)?;
     let mut code = preview_code(session, draft, condition.as_ref());
     let current = session.state.pending.clone();
@@ -536,6 +546,9 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
     // A saved draft can predate a warning. Require its normal preview again,
     // preserving the original ID, request bytes and any uncertain outcome.
     let view = &pending.view;
+    if let Some(text) = view["text"].as_str() {
+        check_offer(session, text)?;
+    }
     let terms = view["terms_revision"].as_str();
     if terms != session.backend.terms_revision() {
         return Err(refuse(

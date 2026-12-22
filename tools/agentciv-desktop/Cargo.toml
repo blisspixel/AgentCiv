@@ -14,5 +14,8 @@ eframe = { version = "0.38.1", default-features = false, features = ["default_fo
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Playback only after an explicit request. No recording or network sources.
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "mp3", "wav"] }
+
 [dev-dependencies]
 tempfile = "3"

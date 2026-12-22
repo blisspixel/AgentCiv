@@ -33,6 +33,7 @@ use crate::webfinger::{Offered, WEBFINGER_PATH};
 use crate::{Credential, Visibility};
 
 mod auth;
+mod files;
 use auth::identify;
 
 #[derive(Clone)]
@@ -66,6 +67,7 @@ pub struct App {
     pub checkpoint_additional_keys: Arc<[RoomKey]>,
     /// Optional activities offered through discovery. Empty means no catalog.
     pub activities: Vec<agentciv_activities::Activity>,
+    pub(crate) attachments: Option<Arc<crate::store::files::Files>>,
     /// The advertised `history.expiry.max_delay_seconds` when the operator enabled enforced
     /// expiry (`history.expiry`); `None` keeps every event and advertises nothing.
     pub expiry_delay_seconds: Option<i64>,
@@ -104,6 +106,11 @@ pub fn router(app: App) -> Router {
         .route("/submit/terms/{revision}", post(submit))
         .route("/collaborate", post(collaborate))
         .route("/events", get(events))
+        .route(
+            "/attachments/{id}",
+            get(files::metadata).post(files::upload),
+        )
+        .route("/attachments/{id}/data", get(files::download))
         .route("/charter", get(current_charter))
         .route("/charter/sha256/{digest}", get(charter_version))
         .route("/oversight", get(current_oversight))
@@ -170,6 +177,12 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
             "max_cursors_per_principal": crate::store::MAX_CURSORS_PER_OWNER
         }
     });
+    if let Some(files) = &app.attachments {
+        descriptor["attachments"] = json!({"max_file_bytes":files.config.max_file_bytes});
+        if let Some(caps) = descriptor["capabilities"].as_array_mut() {
+            caps.push(json!(agentciv_attachments::CAPABILITY));
+        }
+    }
     if !app.activities.is_empty() {
         descriptor["activities"] = json!(app.activities);
         if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
@@ -1304,7 +1317,13 @@ async fn collect_body(mut body: Body, limit: usize) -> Result<Vec<u8>, BodyError
     if usize::try_from(body.size_hint().lower()).map_or(true, |declared| declared > limit) {
         return Err(BodyError::TooLarge);
     }
-    let mut bytes = Vec::new();
+    // Reserve larger buffers only for the serialized transfer path.
+    let hint = body.size_hint().lower() as usize;
+    let mut bytes = Vec::with_capacity(if limit > 8 * 1024 * 1024 {
+        hint
+    } else {
+        hint.min(64 * 1024)
+    });
     loop {
         let frame = std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await;
         match frame {

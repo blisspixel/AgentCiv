@@ -904,3 +904,83 @@ fn clipboard_menu_warns_before_copy_and_quote_opens_an_unsent_reply() {
     assert!(editor.review.is_none() && editor.typed.is_empty());
     assert_eq!(wire.posts.get(), 0);
 }
+
+#[test]
+fn file_actions_are_explicit_and_failure_keeps_the_conversation() {
+    #[derive(Default)]
+    struct Transfers {
+        regular: Room,
+        requests: Cell<usize>,
+        offline: Cell<bool>,
+    }
+    let event = "event:00112233445566778899aabbccddeeff";
+    impl Wire for Transfers {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&[u8]>,
+            headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            if self.offline.get() {
+                return Err(WireError::Uncertain);
+            }
+            let event = "event:00112233445566778899aabbccddeeff";
+            let file: Value = serde_json::from_str(include_str!(
+                "../../../conformance/fixtures/valid/attachment-offer.json"
+            ))
+            .unwrap();
+            if url.contains("/attachments/") {
+                assert_eq!(token, Some("synthetic-credential"));
+                assert_eq!(method, Method::Get);
+                self.requests.set(self.requests.get() + 1);
+                if url.ends_with("/data") {
+                    return Ok((206, b"# wrong".to_vec()));
+                }
+                return Ok((200,json!({"file":file,"owner":"agent:b","readers":["agent:a","agent:b"],"ready":true,"event_id":event}).to_string().into_bytes()));
+            }
+            let (status, data) = self.regular.request(method, url, token, body, headers)?;
+            let mut doc: Value = serde_json::from_slice(&data).unwrap();
+            if url.ends_with("/.well-known/agentciv") {
+                doc["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("attachments.v1"));
+                doc["attachments"] = json!({"max_file_bytes":2048});
+            } else if url.ends_with("/events") {
+                doc["events"][0]["id"] = json!(event);
+                doc["events"][0]["body"]["message"]["body"]["text"] =
+                    json!(format!("File offer v1 {file}"));
+            }
+            Ok((status, doc.to_string().into_bytes()))
+        }
+    }
+    let (dir, mut app, id) = fixture();
+    let wire = Transfers::default();
+    app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+    let policy = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(dir.path(), &id, Some(&policy), action, &wire);
+    app.finish(run(Action::Read));
+    let p = app.visit.board.as_ref().unwrap().posts[0].clone();
+    app.visit.current = Some(p.area.clone());
+    app.visit.transfer = files::Panel::new(&p);
+    assert!(app.visit.transfer.is_some());
+    for w in [460., 1040.] {
+        frame(&mut app, w);
+    }
+    assert_eq!(wire.requests.get(), 0);
+    let request =
+        |verb: &str| Action::File(files::Request::Command(vec![verb.into(), event.into()]));
+    app.finish(run(request("info")));
+    assert_eq!(wire.requests.get(), 1);
+    frame(&mut app, 600.);
+    app.finish(run(request("read")));
+    assert_eq!(wire.requests.get(), 3);
+    assert!(app.status.contains("Check access"));
+    wire.offline.set(true);
+    app.finish(run(request("info")));
+    assert!(app.status.contains("Policy unavailable"));
+    assert_eq!(app.visit.board.as_ref().unwrap().posts[0].id, event);
+    assert_eq!(wire.regular.posts.get(), 0);
+}

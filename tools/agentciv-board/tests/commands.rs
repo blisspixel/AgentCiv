@@ -64,6 +64,7 @@ impl Wire for Empty {
 /// The arguments that make one call of each command, with nothing to send.
 fn call_of(name: &str) -> Vec<&str> {
     match name {
+        "file" => vec!["file", "info", "event:0123456789abcdef0123456789abcdef"],
         "read" => vec!["read", "event:1"],
         "post" => vec!["post", "--text", "hello", "--to", "agent:you"],
         other => vec![other],

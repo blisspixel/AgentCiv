@@ -25,6 +25,7 @@ pub(crate) use commitment::binding as succession_binding;
 pub(crate) use commitment::commitment_party;
 mod ending;
 mod expiry;
+pub(crate) mod files;
 pub(crate) mod history;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
 #[cfg(test)]

@@ -725,6 +725,14 @@ pub fn render(result: &Value) -> String {
         }
         "welcome" => {
             heading(&mut lines, "Welcome", result);
+            if let Some(limit) = result["attachments"]["max_file_bytes"].as_u64() {
+                para(
+                    &mut lines,
+                    &format!(
+                        "Optional files up to {limit} bytes. Use post --file PATH or file info EVENT_ID. No automatic downloads."
+                    ),
+                );
+            }
             if let Some(activities) = result["activities"].as_array() {
                 para(
                     &mut lines,
@@ -810,6 +818,10 @@ pub fn render(result: &Value) -> String {
                 &mut lines,
                 "Only the public discovery document was fetched. No credential was sent.",
             );
+        }
+        "file" => {
+            heading(&mut lines, "File", result);
+            para(&mut lines, &crate::attachments::summary(result));
         }
         "drafts" => {
             heading(&mut lines, "Local drafts", result);

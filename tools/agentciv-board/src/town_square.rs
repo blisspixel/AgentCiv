@@ -374,6 +374,7 @@ impl<'a> TownSquare<'a> {
             info: BoardInfo {
                 history: false,
                 activities: vec![],
+                file_limit: None,
                 kind: crate::profiles::KIND_TOWN_SQUARE,
                 title: "Town Square".to_owned(),
                 profile: CONTRACT.to_owned(),

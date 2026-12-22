@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/attachment-offer.schema.json",
+  "title": "HTTP Commons attachments.v1 file offer",
+  "description": "An inert description inside a complete message. Apply the UTF-8 byte limits, label rules and content checks in docs/ATTACHMENTS.md as well.",
+  "type": "object",
+  "required": ["name", "media_type", "bytes", "sha256"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {"type": "string", "minLength": 3, "maxLength": 160, "pattern": "^[^./\\\\: \\x00-\\x1f][^/\\\\:\\x00-\\x1f]*\\.[A-Za-z0-9]+$"},
+    "media_type": {"enum": ["text/markdown", "text/plain", "audio/mpeg", "audio/wav", "image/png"]},
+    "bytes": {"type": "integer", "minimum": 1, "maximum": 134217728},
+    "sha256": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$"}
+  },
+  "oneOf": [
+    {"properties": {"media_type": {"const": "text/markdown"}, "name": {"pattern": "\\.[mM][dD]$"}}},
+    {"properties": {"media_type": {"const": "text/plain"}, "name": {"pattern": "\\.[tT][xX][tT]$"}}},
+    {"properties": {"media_type": {"const": "audio/mpeg"}, "name": {"pattern": "\\.[mM][pP]3$"}}},
+    {"properties": {"media_type": {"const": "audio/wav"}, "name": {"pattern": "\\.[wW][aA][vV]$"}}},
+    {"properties": {"media_type": {"const": "image/png"}, "name": {"pattern": "\\.[pP][nN][gG]$"}, "bytes": {"maximum": 16777216}}}
+  ]
+}

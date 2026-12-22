@@ -35,6 +35,7 @@ struct Args {
     with: Vec<String>,
     positional: Vec<String>,
     draft: DraftInput,
+    file: Option<PathBuf>,
     text_given: bool,
     confirm: Option<String>,
     retry: bool,
@@ -88,6 +89,9 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--require-pq-tls" => args.require_pq_tls = true,
             "--peek" => args.peek = true,
             "--with" => args.with.push(value("--with")?),
+            "--file" => {
+                args.file = Some(value("--file")?.into());
+            }
             "--text" => {
                 args.draft.text = value("--text")?;
                 args.text_given = true;
@@ -179,7 +183,11 @@ fn parse(arguments: &[String]) -> Result<Args> {
         }
     }
     if args.command == "post" {
-        let drafting = args.text_given
+        if args.file.is_some() && args.text_given {
+            return Err(usage("Choose --text or --file"));
+        }
+        let drafting = args.file.is_some()
+            || args.text_given
             || !args.draft.to.is_empty()
             || args.draft.everyone
             || args.draft.room.is_some()
@@ -189,8 +197,8 @@ fn parse(arguments: &[String]) -> Result<Args> {
         if (args.retry && args.discard) || ((args.retry || args.discard) && drafting) {
             return Err(usage("Use --retry or --discard alone"));
         }
-        if !args.retry && !args.discard && !args.text_given {
-            return Err(usage("post needs --text, --retry or --discard"));
+        if !args.retry && !args.discard && !args.text_given && args.file.is_none() {
+            return Err(usage("post needs --text, --file, --retry or --discard"));
         }
     }
     Ok(args)
@@ -204,7 +212,9 @@ fn paced(
     run: impl FnOnce(&mut Session) -> Result<Value>,
 ) -> Result<Value> {
     let spec = commands::find(&args.command).expect("parsed command");
-    let sending = args.command == "post" && (args.retry || args.confirm.is_some());
+    let sending = (args.command == "file"
+        && args.positional.first().is_some_and(|p| p == "upload"))
+        || args.command == "post" && (args.retry || args.confirm.is_some());
     let local = (args.command == "post" && args.discard)
         || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"));
     let waiting = if spec.network && !local {
@@ -309,6 +319,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         )?;
         paced(args, &mut session, |session| match args.command.as_str() {
             "welcome" => session.welcome(),
+            "file" => crate::attachments::command(session, &args.positional),
             "drafts" => crate::drafts::command(session, &args.positional),
             "history" => session.history_result(&args.positional),
             "new" => session.new_posts(args.peek),
@@ -321,7 +332,11 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "post" if args.retry => retry(session),
             "post" if args.discard => discard(session),
             "post" => {
-                let draft = build_draft(session, &args.draft)?;
+                let mut input = args.draft.clone();
+                if let Some(path) = &args.file {
+                    input.text = crate::attachments::offer(session, path)?.text();
+                }
+                let draft = build_draft(session, &input)?;
                 match &args.confirm {
                     Some(code) => confirm(session, &draft, code),
                     None => preview(session, &draft),
@@ -407,6 +422,7 @@ fn square(
                  small-group notes. Nothing was sent.",
             ));
         }
+        "file" => return Err(refuse("not_supported_here", "Town Square is text only.")),
         "drafts" => {
             return Err(refuse(
                 "not_supported_here",

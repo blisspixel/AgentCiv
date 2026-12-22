@@ -33,6 +33,10 @@ pub enum Command {
     /// Read every board now, except one already read by hand in the last
     /// [`MANUAL_REFRESH_GAP`].
     Poll,
+    File {
+        board: String,
+        args: Vec<String>,
+    },
     History {
         board: String,
         args: Vec<String>,
@@ -303,6 +307,31 @@ impl<'w> Boards<'w> {
                     session.state.read = before;
                 }
                 vec![Event::MarkSaved(saved)]
+            }
+            Command::File { board, args } => {
+                let sends = if args.first().is_some_and(|a| a == "upload") {
+                    Sends::Post
+                } else {
+                    Sends::Reads
+                };
+                let result = self.posting(&board, now, sends, |session| {
+                    if let [op, path] = args.as_slice()
+                        && op == "offer"
+                    {
+                        return crate::attachments::offer(session, std::path::Path::new(path))
+                            .map(|file| Value::String(file.text()));
+                    }
+                    crate::attachments::command(session, &args)
+                });
+                let text = match result {
+                    Ok(Value::String(text)) => return vec![Event::Offered { board, text }],
+                    Ok(value) => crate::attachments::summary(&value),
+                    Err((_, message)) => message,
+                };
+                vec![Event::History {
+                    board,
+                    text: format!("File action\n{text}"),
+                }]
             }
             Command::History { board, args } => {
                 let result = self.posting(&board, now, Sends::Reads, |session| {
@@ -652,6 +681,7 @@ fn describe_metadata(
         .collect();
     if let Some(info) = info {
         view.activities = info.activities.clone();
+        view.file_limit = info.file_limit;
         view.title = shorten(&plain(&info.title, false), 48);
         view.retention_seconds = info.retention_seconds;
         view.expiry_max_delay_seconds = info.expiry_max_delay_seconds;

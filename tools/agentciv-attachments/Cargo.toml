@@ -1,0 +1,18 @@
+[package]
+name = "agentciv-attachments"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+description = "Data-only attachment offers and validation for HTTP Commons"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+# The same safe image codecs as the workspace. No remote, platform or SVG loader.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

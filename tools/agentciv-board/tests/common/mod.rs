@@ -90,7 +90,25 @@ impl Room {
 
     /// The Rust reference host with these credentials added, for example key-only ones.
     pub fn start_with(visibility: &str, extra: &[Value]) -> Self {
+        Self::configured(visibility, extra, false)
+    }
+
+    pub fn configured(visibility: &str, extra: &[Value], files: bool) -> Self {
         let (directory, config_path) = Self::host_config(visibility, extra);
+        if files {
+            let root = directory.path().join("objects");
+            std::fs::create_dir(&root).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut value: Value =
+                serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+            value["attachments"] = json!({"directory":root,"max_file_bytes":2000000,
+                "max_account_bytes":2000000,"max_total_bytes":2000000,"min_free_bytes":0});
+            std::fs::write(&config_path, value.to_string()).unwrap();
+        }
         let config = load_config(&config_path).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)

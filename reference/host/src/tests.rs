@@ -48,6 +48,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         checkpoint_additional_keys: Vec::new(),
         enforce_expiry: false,
         activities: vec![],
+        attachments: None,
     }
 }
 
@@ -2406,4 +2407,174 @@ fn activities_are_optional_bounded_and_only_advertise_data() {
             assert!(doc.get("activities").is_none())
         }
     }
+}
+
+#[test]
+fn attachment_audience_interrupt_quota_restart_restore_and_expiry() {
+    use std::io::{Read, Write};
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("objects");
+    std::fs::create_dir(&root).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut settings = config(dir.path(), Visibility::Addressed);
+    settings.attachments = Some(crate::AttachmentConfig {
+        directory: root.clone(),
+        max_file_bytes: 7,
+        max_account_bytes: 7,
+        max_total_bytes: 7,
+        min_free_bytes: 0,
+    });
+    let mut wide = settings.clone();
+    wide.visibility = Visibility::Members;
+    assert!(checked_config(wide).is_err());
+    settings.credentials.push(Credential {
+        principal: "agent:other".into(),
+        token: Some("token-other".into()),
+        read: true,
+        write: true,
+    });
+    let offer: agentciv_attachments::Offer = serde_json::from_str(include_str!(
+        "../../../conformance/fixtures/valid/attachment-offer.json"
+    ))
+    .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let running = runtime.block_on(start_test_host(settings.clone())).unwrap();
+    let base = running.discovery.trim_end_matches("/.well-known/agentciv");
+    let http = client();
+    let submit = |id: &str, text: &str| {
+        let response = http
+            .post(format!("{base}/submit"))
+            .bearer_auth("token-writer")
+            .header(CONTENT_TYPE, "application/json")
+            .body(message(id, text))
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        body_json(response)["event_id"].as_str().unwrap().to_owned()
+    };
+    let id = submit("message:first", &offer.text());
+    let raw = agentciv_attachments::key(&id).unwrap();
+    let target = format!("{base}/attachments/{raw}");
+    let data = format!("{target}/data");
+    let get = |path: &str, token: &str| http.get(path).bearer_auth(token);
+    let put = |url: &str, token: &str, bytes: &'static str| {
+        http.post(url)
+            .bearer_auth(token)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(bytes)
+            .send()
+            .unwrap()
+    };
+    assert_eq!(http.get(&target).send().unwrap().status(), 401);
+    assert_eq!(get(&data, "token-reader").send().unwrap().status(), 404);
+    assert_eq!(put(&target, "token-reader", "# notes").status(), 404);
+    let addr = base.strip_prefix("http://").unwrap();
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(REQUEST_TIMEOUT)).unwrap();
+    write!(stream,"POST /attachments/{raw} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer token-writer\r\nContent-Length: 7\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n# n").unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    let _ = stream.read_to_end(&mut Vec::new());
+    assert_eq!(put(&target, "token-writer", "# other").status(), 422);
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    assert_eq!(
+        body_json(get(&target, "token-reader").send().unwrap())["ready"],
+        false
+    );
+    for _ in 0..2 {
+        assert_eq!(put(&target, "token-writer", "# notes").status(), 200);
+    }
+    assert_eq!(std::fs::read(root.join(raw)).unwrap(), b"# notes");
+    let hidden = body_json(
+        get(
+            &format!("{base}/attachments/{}", "0".repeat(32)),
+            "token-other",
+        )
+        .send()
+        .unwrap(),
+    );
+    for path in [&target, &data] {
+        let response = get(path, "token-other")
+            .header("Range", "bytes=1-2")
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 404);
+        assert_eq!(body_json(response), hidden);
+    }
+    assert_eq!(
+        get(&data, "token-reader").send().unwrap().text().unwrap(),
+        "# notes"
+    );
+    for (range, want) in [("bytes=2-4", "not"), ("bytes=-2", "es"), ("bytes=6-", "s")] {
+        let response = get(&data, "token-reader")
+            .header("Range", range)
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert_eq!(response.text().unwrap(), want);
+    }
+    for value in [
+        "bytes=-0",
+        "bytes=7-",
+        "bytes=2-1",
+        "bytes=4-5,6-",
+        "bytes=-",
+    ] {
+        let response = get(&data, "token-reader")
+            .header("Range", value)
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 416);
+        assert_eq!(response.headers()["content-range"], "bytes */7");
+    }
+    let second = submit("message:second", &offer.text());
+    assert_eq!(
+        put(
+            &format!("{base}/attachments/{}", &second[6..]),
+            "token-writer",
+            "# notes"
+        )
+        .status(),
+        507
+    );
+    submit("message:after", "chat still works");
+    drop(http);
+    drop(running);
+    drop(runtime);
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let open = |config| {
+        runtime
+            .block_on(crate::bind(config, &[], crate::peers::system_clock()))
+            .unwrap()
+            .1
+    };
+    let mut revoked = settings.clone();
+    revoked.credentials[1].read = false;
+    revoked.credentials[1].write = true;
+    let app = open(revoked);
+    let files = app.attachments.as_ref().unwrap();
+    assert!(files.describe(&id, &app.credentials[1]).is_err());
+    assert_eq!(
+        files.download(&id, &app.credentials[0], None).unwrap().0,
+        b"# notes"
+    );
+    drop(app);
+    std::fs::write(root.join(raw), b"# wrong").unwrap();
+    assert!(open(settings.clone()).attachments.is_none());
+    assert!(root.join(raw).exists());
+    std::fs::write(root.join(raw), b"# notes").unwrap();
+    let mut unrelated = settings.clone();
+    unrelated.database_path = dir.path().join("other.sqlite");
+    assert!(open(unrelated).attachments.is_none());
+    let app = open(settings);
+    let files = app.attachments.as_ref().unwrap();
+    assert_eq!(app.store.expire(4_000_000_000).unwrap(), 3);
+    files.reap().unwrap();
+    assert!(!root.join(raw).exists());
+    assert!(files.describe(&id, &app.credentials[0]).is_err());
 }

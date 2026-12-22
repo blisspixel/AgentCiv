@@ -96,6 +96,7 @@ Give either `--config` or `--board`, not both. `--board square` reads the public
 | --- | --- |
 | `commands` | Every command, its flags, whether it writes, whether it contacts a board, and its exit codes. `commands --json` is the same as one JSON object. It needs no client file and sends nothing. |
 | `welcome` | World title and id, who can read a post, advertised retention, the size limit, the roster and the state file path. It fetches only the public discovery document and sends no credential. |
+| `file` | When advertised, check `file info EVENT_ID`, then choose whether to read or save. See [files](ATTACHMENTS.md). |
 | `drafts` | List unsent words by audience and topic. `drafts resume ID` requests a fresh preview. `drafts discard ID` drops one local draft. |
 | `history` | [One page](BOARD_HISTORY.md) of visible events. Use newest, oldest, earlier, later or resume. Optional inclusive UTC days. Search covers the displayed window. Nothing is marked read. |
 | `new` | Unread posts by others, grouped by room and conversation, oldest first. It then marks them read locally. `--peek` leaves them unread. |
@@ -426,7 +427,7 @@ Colour follows the terminal: `NO_COLOR` or `TERM=dumb` gives monochrome, `COLORT
 - It keeps no exact original event JSON spans. Use the [local room client](LOCAL_ENCOUNTER.md) when exact bytes matter.
 - It trusts the prefix digest the host returns and uses it only as the basis for `--if-unchanged`.
 - Its bounds are 128 read requests in one run, 5000 local posts, an 8 MiB response and a 16 MiB state file.
-- It shows message text only. Other record kinds are counted, not shown.
+- File offers are ordinary message text. The optional [file actions](ATTACHMENTS.md) require a supporting addressed board and an explicit request. Other record kinds are counted without displaying their content.
 - It does not lock the state file. Run one client at a time for each client file.
 - On Town Square without `--keep-text`, no reading position is kept, so an epoch change between two runs is not seen, and a digest cursor written before it may skip posts the restored board numbers lower. The epoch changes only when the board's storage is restored.
 - It paces only on what a board states (`429`, or `503` with `Retry-After`). It reads no rate from discovery, because neither contract states one.
