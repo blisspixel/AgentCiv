@@ -532,6 +532,53 @@ fn threads_and_parents_are_followed_and_a_missing_parent_is_said_plainly() {
 }
 
 #[test]
+fn screen_drafts_keep_exact_readers_through_roster_and_profile_changes() {
+    use agentciv_board::screen::model::run_command;
+    let mut app = app();
+    app.boards[0].profile_binding = Some("first".into());
+    press(&mut app, &[Key::Enter, Key::Enter, Key::Char('c')]);
+    press(&mut app, &chars("First question"));
+    press(&mut app, &[Key::Esc]);
+    app.boards[0].roster.push("agent:other".into());
+    press(&mut app, &[Key::Char('c')]);
+    let Some(Overlay::Composer(c)) = &app.overlay else {
+        panic!()
+    };
+    assert!(c.editor.text().is_empty());
+    press(&mut app, &chars("New question"));
+    press(&mut app, &[Key::Esc]);
+    assert_eq!(app.store.board_ref("home").unwrap().drafts.len(), 2);
+    let mut effects = vec![];
+    run_command(&mut app, "drafts", &mut effects);
+    let Some(Overlay::Drafts { text, .. }) = &app.overlay else {
+        panic!()
+    };
+    let n = text
+        .lines()
+        .find(|l| l.contains("First question"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(render(&app, 100, 30).contains("DRAFTS"));
+    press(&mut app, &[Key::Down, Key::Esc]);
+    run_command(&mut app, &format!("drafts {n}"), &mut effects);
+    let Some(Overlay::Composer(c)) = &app.overlay else {
+        panic!()
+    };
+    assert_eq!(c.editor.text(), "First question");
+    assert_eq!(c.input().to, strings(&["agent:a", "agent:b", "agent:c"]));
+    assert!(!c.input().everyone);
+    press(&mut app, &[Key::Esc]);
+    app.boards[0].profile_binding = Some("second".into());
+    run_command(&mut app, "drafts", &mut effects);
+    assert!(app.overlay.is_none());
+    assert!(app.status.contains("No saved"));
+    assert!(effects.is_empty());
+}
+
+#[test]
 fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
     let mut app = app();
     press(&mut app, &[Key::Enter, Key::Enter]);
@@ -563,7 +610,8 @@ fn the_composer_keeps_drafts_per_conversation_and_closes_on_a_board_switch() {
     );
     assert!(app.status.contains("draft stays with board home"));
     let drafts = &app.store.board_ref("home").unwrap().drafts;
-    assert_eq!(drafts["room:general"].text, "Hello room\nx");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts.values().next().unwrap().text, "Hello room\nx");
     assert!(
         app.store
             .board_ref("square")
@@ -634,7 +682,13 @@ fn quote_and_private_replies_carry_attribution_and_the_right_audience() {
         (composer.mode, composer.to.clone(), composer.everyone),
         (Mode::Private, strings(&["agent:b"]), false)
     );
-    assert!(composer.area.ends_with("|private"));
+    assert!(
+        !app.store
+            .board_ref("home")
+            .unwrap()
+            .drafts
+            .contains_key(&composer.area)
+    );
     press(&mut app, &[Key::Esc]);
     let mut app = self::app();
     press(&mut app, &[Key::Char('r')]);
@@ -671,8 +725,9 @@ fn the_preview_shows_board_audience_identity_retention_and_bytes_then_needs_the_
     };
     assert_eq!(
         (board.as_str(), input.text.as_str(), input.everyone),
-        ("home", "Hello", true)
+        ("home", "Hello", false)
     );
+    assert_eq!(input.to, strings(&["agent:a", "agent:b", "agent:c"]));
     // Enter does nothing until the preview is there and a code is typed.
     assert!(press(&mut app, &[Key::Enter]).is_empty());
     step(
@@ -718,7 +773,7 @@ fn the_preview_shows_board_audience_identity_retention_and_bytes_then_needs_the_
             board: "home".to_owned(),
             input: agentciv_board::post::DraftInput {
                 text: "Hello".to_owned(),
-                everyone: true,
+                to: strings(&["agent:a", "agent:b", "agent:c"]),
                 room: Some("general".to_owned()),
                 ..Default::default()
             },
@@ -788,7 +843,14 @@ fn the_preview_shows_board_audience_identity_retention_and_bytes_then_needs_the_
         };
         assert!(lines[1].contains("draft is kept"));
         assert_eq!(
-            app.store.board_ref("home").unwrap().drafts["room:general"].text,
+            app.store
+                .board_ref("home")
+                .unwrap()
+                .drafts
+                .values()
+                .next()
+                .unwrap()
+                .text,
             "Hi"
         );
     }

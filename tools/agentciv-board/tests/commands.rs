@@ -97,7 +97,8 @@ fn every_command_in_the_table_is_run_by_the_line_face_on_both_kinds_of_board() {
         );
         assert_eq!(
             !wire.seen.borrow().is_empty(),
-            command.network,
+            // Listing drafts is local. Only the resume form checks discovery.
+            command.network && command.name != "drafts",
             "{}",
             command.name
         );

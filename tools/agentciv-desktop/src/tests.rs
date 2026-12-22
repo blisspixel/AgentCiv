@@ -6,6 +6,67 @@ use agentciv_board::{
 use serde_json::{Value, json};
 use std::cell::Cell;
 
+#[test]
+fn desktop_drafts_are_local_and_resuming_clears_approval() {
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    let run = |action| board::run(d.path(), &id, terms.as_ref(), action, &wire);
+    app.finish(run(Action::Read));
+    let mut direct = DraftInput {
+        to: vec!["agent:a".into(), "agent:b".into()],
+        room: Some("Maps".into()),
+        text: "a\tb".into(),
+        ..Default::default()
+    };
+    let Update::Review(first) = run(Action::Preview(direct.clone())).unwrap() else {
+        panic!()
+    };
+    let mut group = direct.clone();
+    group.to.push("agent:c".into());
+    group.text = "a group note".into();
+    run(Action::Preview(group)).unwrap();
+    let reads = wire.reads.get();
+    let mut room = direct.clone();
+    room.room = Some("Sketches".into());
+    room.text = "third note".into();
+    app.finish(run(Action::Save(room)));
+    assert!(app.visit.editor.is_none());
+    app.finish(run(Action::Drafts));
+    frame(&mut app, 460.);
+    let rows = app.visit.drafts.as_ref().unwrap();
+    assert_eq!(rows.len(), 3);
+    let row = rows.iter().find(|r| r.excerpt == "a b").unwrap();
+    assert_eq!(row.readers, direct.to);
+    let key = row.id.clone();
+    let other = rows
+        .iter()
+        .find(|r| r.excerpt == "third note")
+        .unwrap()
+        .id
+        .clone();
+    app.visit.dropping = Some(other.clone());
+    frame(&mut app, 900.);
+    app.finish(run(Action::Discard(other.clone())));
+    assert_eq!(app.visit.drafts.as_ref().unwrap().len(), 2);
+    assert!(run(Action::Discard(other)).is_err());
+    app.finish(run(Action::Resume(key.clone())));
+    let editor = app.visit.editor.as_ref().unwrap();
+    assert!(editor.review.is_none() && editor.typed.is_empty());
+    assert_eq!(editor.draft, direct);
+    assert_eq!(wire.reads.get(), reads);
+    let Update::Review(fresh) = run(Action::Preview(direct.clone())).unwrap() else {
+        panic!()
+    };
+    assert_ne!(first.code, fresh.code);
+    assert!(run(Action::Confirm(Box::new(first.clone()), first.code)).is_err());
+    direct.text = "replacement".into();
+    run(Action::Save(direct)).unwrap();
+    assert!(run(Action::Discard(key)).is_err());
+    assert_eq!(wire.posts.get(), 0);
+}
+
 #[derive(Default)]
 struct Room {
     history: bool,

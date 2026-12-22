@@ -7,6 +7,136 @@ use common::{LostAnswers, NAMES, Room, Spy, texts, token, unwrapped};
 use serde_json::json;
 
 #[test]
+fn exact_conversations_resume_without_an_old_approval() {
+    let room = Room::start("addressed");
+    room.write_client(
+        "a",
+        common::WORLD,
+        &["agent:a", "agent:b", "agent:c", "agent:r"],
+    );
+    let first = ["post", "--all", "--room", "Maps", "--text", "room words"];
+    let group = [
+        "post",
+        "--to",
+        "agent:b",
+        "--to",
+        "agent:c",
+        "--room",
+        "Maps",
+        "--text",
+        "group words",
+    ];
+    let direct = [
+        "post",
+        "--to",
+        "agent:b",
+        "--room",
+        "Maps",
+        "--text",
+        "private words",
+    ];
+    let note = [
+        "post",
+        "--to",
+        "agent:b",
+        "--room",
+        "Art",
+        "--text",
+        "other topic",
+    ];
+    let commands = [&first[..], &group[..], &direct[..], &note[..]];
+    let previews: Vec<_> = commands.iter().map(|args| room.json("a", args)).collect();
+    let list = room.json("a", &["drafts"]);
+    assert_eq!(list["drafts"].as_array().unwrap().len(), 4, "{list}");
+    assert_eq!(room.json("b", &["drafts"])["drafts"], json!([]));
+    assert!(!list.to_string().contains("confirm"));
+    let display = agentciv_board::render::render(&list);
+    assert!(display.contains("Maps") && display.contains("group words"));
+    let find = |excerpt: &str| {
+        list["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["excerpt"] == excerpt)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+    };
+    for original in &previews {
+        let key = find(original["draft"]["text"].as_str().unwrap());
+        let again = room.json("a", &["drafts", "resume", key]);
+        assert_eq!(again["draft"], original["draft"]);
+        assert_ne!(again["confirm"], original["confirm"]);
+        assert_ne!(again["message_id"], original["message_id"]);
+        assert_eq!(again["sent"], false);
+    }
+    let mut stale = first.to_vec();
+    stale.extend(["--confirm", previews[0]["confirm"].as_str().unwrap()]);
+    assert_eq!(room.json("a", &stale)["code"], "preview_invalid");
+    assert!(texts(&room.json("b", &["new", "--peek"])).is_empty());
+    let replace = room.json(
+        "a",
+        &[
+            "post", "--to", "agent:c", "--to", "agent:b", "--room", "Maps", "--text", "edited",
+        ],
+    );
+    assert_eq!(replace["outcome"], "preview");
+    assert_eq!(
+        room.json("a", &["drafts", "discard", find("group words")])["code"],
+        "draft_changed"
+    );
+    assert_eq!(
+        room.json("a", &["drafts", "discard", find("room words")])["outcome"],
+        "discarded"
+    );
+    let resumed = room.json("a", &["drafts", "resume", find("private words")]);
+    let mut send = direct.to_vec();
+    send.extend(["--confirm", resumed["confirm"].as_str().unwrap()]);
+    assert_eq!(room.json("a", &send)["outcome"], "recorded");
+    assert_eq!(
+        texts(&room.json("b", &["new", "--peek"])),
+        ["private words"]
+    );
+    assert!(texts(&room.json("c", &["new", "--peek"])).is_empty());
+    assert_eq!(
+        room.json("a", &["drafts"])["drafts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn unknown_outcome_blocks_even_a_saved_preview_across_restarts() {
+    let room = Room::start("addressed");
+    room.json("a", &["post", "--to", "agent:b", "--text", "other words"]);
+    let list = room.json("a", &["drafts"]);
+    let other = list["drafts"][0]["id"].as_str().unwrap();
+    let mut args = vec!["post", "--all", "--text", "one attempt"];
+    let preview = room.json("a", &args);
+    args.extend(["--confirm", preview["confirm"].as_str().unwrap()]);
+    let (status, _) = room.json_with(&LostAnswers::new(2), "a", &args);
+    assert_eq!(status, 3);
+    let locked = room.json("a", &["drafts"]);
+    assert_eq!(locked["delivery_unresolved"], true);
+    assert_eq!(locked["drafts"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        room.json("a", &["drafts", "resume", other])["code"],
+        "earlier_post_uncertain"
+    );
+    assert_eq!(
+        room.json("a", &["post", "--retry"])["message_id"],
+        preview["message_id"]
+    );
+    assert_eq!(
+        room.json("a", &["drafts", "resume", other])["draft"]["text"],
+        "other words"
+    );
+    assert_eq!(texts(&room.json("b", &["new"])), ["one attempt"]);
+}
+
+#[test]
 fn a_replaced_preview_explains_why_the_same_code_did_not_send() {
     let room = Room::start("addressed");
     let welcome = room.json("a", &["welcome"]);
@@ -727,16 +857,17 @@ fn an_id_conflict_never_picks_a_new_id() {
 fn a_state_file_for_another_identity_is_refused() {
     let room = Room::start("addressed");
     room.json("a", &["new"]);
-    let path = std::fs::read_dir(room.state())
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, text.replace("\"agent:a\"", "\"agent:z\"")).unwrap();
+    let config = room.directory.path().join("client-a.json");
+    let client = agentciv_board::client::load_client(&config).unwrap();
+    let path = agentciv_board::state::path_for(&room.state(), &client);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["principal"], "agent:a");
+    saved["principal"] = json!("agent:z");
+    let changed = serde_json::to_vec(&saved).unwrap();
+    std::fs::write(&path, &changed).unwrap();
     assert_eq!(room.json("a", &["new"])["code"], "state_mismatch");
-    assert!(path.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), changed);
 }
 
 #[test]

@@ -162,9 +162,10 @@ impl Editor {
                     .hint_text("Write a message")
                     .desired_width(f32::INFINITY),
             );
-            ui.small(
-                "Preview saves one local draft per account and replaces an earlier unsent preview.",
-            );
+            ui.small("Save or preview updates this conversation's local draft. Changing readers or topic keeps the original separately.");
+            if self.draft.if_unchanged {
+                ui.label("Conditional post. Preview checks your current reading position.");
+            }
             if ui
                 .add_enabled(
                     !self.draft.text.trim().is_empty(),
@@ -198,6 +199,8 @@ struct Visit {
     current: Option<String>,
     filter: usize,
     editor: Option<Editor>,
+    drafts: Option<Vec<agentciv_board::drafts::Summary>>,
+    dropping: Option<String>,
     find: String,
     from_day: String,
     through_day: String,
@@ -286,6 +289,26 @@ impl Desktop {
                     e.review = None;
                     e.typed.clear()
                 }
+            }
+            Ok(Update::Drafts(items, unresolved)) => {
+                self.visit.drafts = Some(items);
+                self.visit.dropping = None;
+                if unresolved {
+                    self.status =
+                        "Check the earlier delivery before sending. No retry was made.".into()
+                }
+            }
+            Ok(Update::Edit(draft)) => {
+                self.visit.drafts = None;
+                self.visit.editor = Some(Editor {
+                    draft,
+                    ..Default::default()
+                });
+                self.status = "Draft restored. Review the readers and preview again.".into();
+            }
+            Ok(Update::Saved) => {
+                self.visit.editor = None;
+                self.status = "Saved on this device. Nothing sent.".into();
             }
             Ok(Update::Policy(terms)) => self.visit.terms = Some(terms),
             Ok(Update::Board(b)) => {
@@ -430,6 +453,47 @@ impl Desktop {
     }
 
     fn messages(&mut self, ui: &mut Ui) {
+        if let Some(items) = &self.visit.drafts {
+            ui.heading("Local drafts");
+            if ui.button("Back to messages").clicked() {
+                self.visit.drafts = None;
+                self.visit.dropping = None;
+                return;
+            }
+            let mut request = None;
+            ScrollArea::vertical().show(ui, |ui| {
+                if items.is_empty() {
+                    ui.label("No unsent drafts for this account.");
+                }
+                for row in items {
+                    ui.push_id(&row.id, |ui| {
+                        ui.separator();
+                        ui.strong(row.topic.as_deref().unwrap_or("No topic"));
+                        ui.label(format!("To   {}", row.readers.join(", ")));
+                        ui.label(&row.excerpt);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Resume").clicked() {
+                                request = Some(Action::Resume(row.id.clone()))
+                            }
+                            if self.visit.dropping.as_ref() == Some(&row.id) {
+                                if ui.button("Discard this local draft").clicked() {
+                                    request = Some(Action::Discard(row.id.clone()))
+                                }
+                                if ui.button("Keep").clicked() {
+                                    self.visit.dropping = None
+                                }
+                            } else if ui.button("Discard...").clicked() {
+                                self.visit.dropping = Some(row.id.clone())
+                            }
+                        });
+                    });
+                }
+            });
+            if let Some(action) = request {
+                self.launch(action, ui.ctx())
+            }
+            return;
+        }
         if self.visit.editor.is_some() {
             ScrollArea::vertical().id_salt("reply").show(ui, |ui| {
                 if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
@@ -438,7 +502,14 @@ impl Desktop {
                 if let Some(action) = self.visit.editor.as_mut().and_then(|e| e.draw(ui)) {
                     self.launch(action, ui.ctx())
                 }
-                if ui.button("Close editor").clicked() {
+                if let Some(e) = &self.visit.editor
+                    && !e.draft.text.trim().is_empty()
+                    && ui.button("Save draft and close").clicked()
+                {
+                    self.launch(Action::Save(e.draft.clone()), ui.ctx());
+                    return;
+                }
+                if ui.button("Close without saving changes").clicked() {
                     self.visit.editor = None;
                     self.status.clear()
                 }
@@ -497,6 +568,12 @@ impl Desktop {
             ui.small(&t.readers);
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
+        if board.kind == agentciv_board::screen::model::BoardKind::Private
+            && ui.button("Saved drafts").clicked()
+        {
+            self.launch(Action::Drafts, ui.ctx());
+            return;
+        }
         if writable
             && let Some(id) = &self.visit.id
             && ui.button("New message").clicked()
@@ -646,8 +723,13 @@ impl Desktop {
                 ui.horizontal_wrapped(|ui|{
                     ui.strong("AgentCiv");
                     if ui.selectable_label(self.page==Page::Servers,"Servers").clicked(){
+                        if self.visit.editor.is_some(){
+                            self.status="Save or close the editor before switching servers.".into();
+                            self.page=Page::Messages;
+                        }else{
                         let root=self.root.clone(); *self=Self::new(root);
                         ui.ctx().memory_mut(|m|m.data.clear());
+                        }
                     }
                     if self.visit.board.is_some(){
                         ui.selectable_value(&mut self.page,Page::Messages,"Messages");

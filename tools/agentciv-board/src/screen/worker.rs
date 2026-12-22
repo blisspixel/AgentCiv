@@ -10,7 +10,7 @@ use crate::client::load_client;
 use crate::http::Wire;
 use crate::http_commons::HttpCommons;
 use crate::pace::{READ, WRITE};
-use crate::post::{DraftInput, build_draft, confirm, discard, preview, retry};
+use crate::post::{DraftInput, build_draft, confirm, discard, retry, review_again};
 use crate::profiles::{BoardProfile, Target};
 use crate::session::{Session, connection};
 use crate::state::Post;
@@ -317,7 +317,16 @@ impl<'w> Boards<'w> {
             Command::Preview { board, input } => {
                 let result = self.posting(&board, now, Sends::Reads, |session| {
                     let draft = build_draft(session, &input)?;
-                    preview(session, &draft)
+                    if session
+                        .state
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| p.status == "uncertain")
+                    {
+                        crate::post::preview(session, &draft)
+                    } else {
+                        review_again(session, &draft)
+                    }
                 });
                 vec![Event::Previewed { board, result }]
             }

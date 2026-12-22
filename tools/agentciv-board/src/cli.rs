@@ -205,7 +205,9 @@ fn paced(
 ) -> Result<Value> {
     let spec = commands::find(&args.command).expect("parsed command");
     let sending = args.command == "post" && (args.retry || args.confirm.is_some());
-    let waiting = if spec.network && !(args.command == "post" && args.discard) {
+    let local = (args.command == "post" && args.discard)
+        || (args.command == "drafts" && args.positional.first().is_none_or(|v| v != "resume"));
+    let waiting = if spec.network && !local {
         session
             .waiting(READ)
             .or_else(|| sending.then(|| session.waiting(WRITE)).flatten())
@@ -307,6 +309,7 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         )?;
         paced(args, &mut session, |session| match args.command.as_str() {
             "welcome" => session.welcome(),
+            "drafts" => crate::drafts::command(session, &args.positional),
             "history" => session.history_result(&args.positional),
             "new" => session.new_posts(args.peek),
             "digest" => session.digest(&args.digest),
@@ -402,6 +405,12 @@ fn square(
                 "not_supported_here",
                 "Town Square has no mail: every post is public, and there are no direct or \
                  small-group notes. Nothing was sent.",
+            ));
+        }
+        "drafts" => {
+            return Err(refuse(
+                "not_supported_here",
+                "Town Square has no addressed drafts.",
             ));
         }
         "history" => {

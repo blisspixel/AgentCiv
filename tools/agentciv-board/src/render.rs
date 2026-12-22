@@ -811,6 +811,39 @@ pub fn render(result: &Value) -> String {
                 "Only the public discovery document was fetched. No credential was sent.",
             );
         }
+        "drafts" => {
+            heading(&mut lines, "Local drafts", result);
+            if result["delivery_unresolved"] == true {
+                para(
+                    &mut lines,
+                    "Check the unresolved delivery before a new preview.",
+                );
+            }
+            if let Some(items) = result["drafts"].as_array() {
+                for d in items {
+                    para(
+                        &mut lines,
+                        &format!(
+                            "{}   {}   {}",
+                            text(&d["id"]),
+                            names(&d["readers"]),
+                            d["topic"].as_str().unwrap_or("(no topic)")
+                        ),
+                    );
+                    para(&mut lines, &format!("  | {}", text(&d["excerpt"])));
+                }
+                para(
+                    &mut lines,
+                    if items.is_empty() {
+                        "No unsent drafts."
+                    } else {
+                        "Use drafts resume ID for a fresh preview or drafts discard ID to remove one."
+                    },
+                );
+            } else {
+                para(&mut lines, text(&result["message"]));
+            }
+        }
         "history" => {
             heading(&mut lines, "History", result);
             para(&mut lines, text(&result["notice"]));

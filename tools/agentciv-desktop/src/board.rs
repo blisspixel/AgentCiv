@@ -94,6 +94,10 @@ pub struct Preview {
     pub view: Value,
 }
 pub enum Action {
+    Drafts,
+    Save(DraftInput),
+    Resume(String),
+    Discard(String),
     Check,
     Read,
     History(Request),
@@ -101,6 +105,9 @@ pub enum Action {
     Confirm(Box<Preview>, String),
 }
 pub enum Update {
+    Drafts(Vec<agentciv_board::drafts::Summary>, bool),
+    Edit(DraftInput),
+    Saved,
     Policy(Terms),
     Board(Box<BoardView>),
     Review(Preview),
@@ -129,6 +136,35 @@ pub fn run(
     let mut s = Session::open_at(c, name, root, backend, now)
         .map_err(|_| "Cannot open the local board state.")?;
     s.state.ephemeral = public;
+    if !public && expected.is_some() {
+        use agentciv_board::drafts;
+        let local = |s: &Session| {
+            Ok(Update::Drafts(
+                drafts::list(s).map_err(|e| e.code)?,
+                s.state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.status != "draft"),
+            ))
+        };
+        match &action {
+            Action::Drafts => return local(&s),
+            Action::Save(input) => {
+                drafts::save(&mut s, input).map_err(|e| e.code)?;
+                return Ok(Update::Saved);
+            }
+            Action::Resume(key) => {
+                return drafts::edit(&mut s, key)
+                    .map(Update::Edit)
+                    .map_err(|e| e.code);
+            }
+            Action::Discard(key) => {
+                drafts::discard(&mut s, key).map_err(|e| e.code)?;
+                return local(&s);
+            }
+            _ => {}
+        }
+    }
     if s.waiting(READ).is_some() {
         return Err("The server asked this reader to wait. Try later.");
     }
@@ -307,7 +343,7 @@ fn perform(
         };
         return Ok(Update::Outcome(status));
     }
-    let r = post::preview(s, &draft).map_err(|e| e.code)?;
+    let r = post::review_again(s, &draft).map_err(|e| e.code)?;
     Ok(Update::Review(Preview {
         input,
         view: r["draft"].clone(),

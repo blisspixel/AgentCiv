@@ -703,8 +703,21 @@ fn area_lines<'a>(
             };
             let local = app.store.board_ref(&board.name);
             let saved = local.is_some_and(|data| {
-                data.drafts.contains_key(&area.key)
-                    || data.drafts.contains_key(&format!("{}|private", area.key))
+                !data.drafts.is_empty()
+                    && board.posts.iter().filter(|p| p.area == area.key).any(|p| {
+                        let mut readers = p.to.clone();
+                        readers.push(p.author_id.clone());
+                        let saved = |to: &[String]| {
+                            data.drafts.contains_key(&super::model::draft_key(
+                                board,
+                                to,
+                                p.room.as_deref(),
+                            ))
+                        };
+                        saved(&readers)
+                            || saved(std::slice::from_ref(&p.author_id))
+                            || (p.area_kind == "room" && saved(&board.roster))
+                    })
             });
             let unread = if area.unread > 0 {
                 format!(" +{}", area.unread)
@@ -1136,13 +1149,18 @@ fn draw_overlay(
                 set,
             );
         }
-        Overlay::History { text, scroll, .. } => {
+        Overlay::History { text, scroll, .. } | Overlay::Drafts { text, scroll } => {
             let rect = centered(area, width, area.height.saturating_sub(2));
             let height = usize::from(rect.height.saturating_sub(2));
             let mut lines = wrapped_lines(text, inner, styles.base);
             let start = (*scroll).min(lines.len().saturating_sub(height));
             lines.drain(..start);
-            boxed(frame, styles, rect, "HISTORY (Esc closes)", lines, set);
+            let title = if matches!(app.overlay, Some(Overlay::Drafts { .. })) {
+                "DRAFTS (Esc closes)"
+            } else {
+                "HISTORY (Esc closes)"
+            };
+            boxed(frame, styles, rect, title, lines, set);
         }
         Overlay::Help { scroll } => {
             let mut lines = vec![Line::from(Span::styled(
