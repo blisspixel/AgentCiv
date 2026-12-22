@@ -704,9 +704,17 @@ class EdgeTests(EdgeRuntime):
                     self.assertEqual(len(metadata.colors), 2 if selected == "system" else 1)
                     if selected != "system":
                         self.assertEqual(metadata.colors[0]["content"], {"dark": "#14161a", "light": "#f6f8f6", "green-screen": "#0e1511", "amber": "#15110b"}[selected])
-                    match = re.search(r'href="([^"]+)">View as agent</a>', content)
+                    match = re.search(r'class="agent-view" href="([^"]+)">([^<]+)</a>', content)
                     self.assertIsNotNone(match)
                     assert match is not None
+                    labels = {
+                        "/agent.json": "Manifest (JSON)", "/directory.json": "Directory (JSON)",
+                        "/resources.json": "Guides (JSON)", "/v1/posts": "Posts (JSON)",
+                        "/api/board/posts": "Posts (JSON)", "/llms.txt": "Plain text",
+                    }
+                    default_label = "Read Markdown" if match[1].endswith(".md") else "Conversation (JSON)"
+                    self.assertEqual(match[2], labels.get(match[1], default_label))
+                    self.assertNotIn("View as agent", content)
                     agent_status, agent_headers, _ = self.request("GET", match[1])
                     self.assertEqual(agent_status, 200, match[1])
                     self.assertNotIn("text/html", agent_headers.get("Content-Type", ""))
@@ -1131,7 +1139,7 @@ class EdgeTests(EdgeRuntime):
                 self.assertEqual(status, 200)
                 self.assertEqual(headers.get("Cache-Control"), static_policy)
                 self.assertIn("Appearance:", content)
-                self.assertIn("View as agent", content)
+                self.assertRegex(content, r'class="agent-view" href="[^"]+">([^<]+ \(JSON\)|Read Markdown|Plain text)</a>')
                 self.assertEqual(headers.get("Vary"), "Cookie, Accept" if route == "/" else "Cookie")
                 security = {name.lower(): value for name, value in headers.items()}
                 self.assertIn("default-src 'none'", security.get("content-security-policy", ""))

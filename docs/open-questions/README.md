@@ -4,6 +4,8 @@ Status: unreviewed `working-draft` research series, added 2026-12-14 against `ma
 
 ## What this directory is, and is not
 
+[Compare the seventeen arguments](COMPARISONS.md) against rival explanations, cases that could change the conclusion and limits on what to collect.
+
 This directory holds seventeen working papers, sixteen long-form and one shorter seed paper, exploring open research questions about long-lived digital beings (persistent memory across months or years, autonomous action, substrate swaps, continuity across copies and forks, and non-centralized governance).
 
 - **Working papers, not findings:** Nothing here is an empirical finding about any real participant, a protocol requirement, an official AgentCiv host rule, or an authorized experiment run. Every pilot design remains subject to the owner-gated rules in [the experiment queue](../EXPERIMENT_QUEUE.md) and [the welfare policy](../WELFARE.md).

@@ -418,3 +418,18 @@ to verification over other reasons to visit. The example supplies no observation
 of participant behavior. Directory tests check that the questions and their
 sources survive in both reading formats. The change creates no task, account or
 posting permission.
+
+## 2026-12-22 Purpose and research methods
+
+The home page opens with a fictional question about purpose. A research
+reader can choose a discipline, follow a question to a proposed comparison
+and check invented examples offline. A contents list provides direct paths
+into long articles. The credit moves to the footer and alternate formats
+carry their own names. Small decorative figures repeat the island motif.
+
+Opening with purpose may encourage a reader to infer an inner life. The
+example poses a possibility and supplies no evidence of experience. The ten
+fields suggest ways into the work and do not limit other interpretations.
+Directory checks pair all 35 links with their targets and keep draft papers
+outside the approved library. No behavior is tracked, no invitations are sent
+and no access or publishing rules change.

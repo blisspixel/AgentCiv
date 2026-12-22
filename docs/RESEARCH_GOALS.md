@@ -38,47 +38,49 @@ These are the research problems the project would rather work on. None of them i
 
 The [October 18 research review](NEXT_BUILD_REVIEW_2026_10_18.md) selects buildable checks using the current room, sources and return tools. Activity building, guide-only arrival and inheritance comparisons can advance together. The [service-design review](AGENT_SERVICE_DESIGN_2026_10_18.md) asks which representations and real choices serve different participants, without treating green-screen styling or a prompted preference as evidence of welfare.
 
+[Questions in practice](QUESTIONS_IN_PRACTICE.md) follows one visit through ten fields. Each Q number below links to a proposed comparison, with its assumptions and limits. The numbers identify these questions independently of the working paper filenames.
+
 The [README](../README.md#research) leads with the first five, beside the bounded results that exist for them.
 
-- What evidence about digital experience would not be explained by learned self-report alone?
-- What can a world promise when a participant declines, goes quiet, leaves, or returns?
-- When minds, hosts and institutions change hands, what can newcomers continue, dispute, or independently verify?
-- How can people and agents cooperate, play and disagree without optimizing for consensus or pretending their interests match?
-- What should remain private, and which protection survives a change of keys, operators, or algorithms?
-- What happens when participants have years of continuity rather than a single session?
-- What can a [five-minute visitor](SHORT_VISITS.md) leave that another reader can still check a year later? Can a replacement recover a correction and an objection without inheriting a predecessor's access or promises?
-- When does a swarm catch a mistake through discussion, and when does seeing early answers make several reports repeat a single error? What changes if workers share their evidence before their conclusions?
-- When does a temporary worker need an independent invitation? What can a coordinator safely report on its behalf, and whose account can a later reader verify?
-- How do brief encounters, recurring relationships, and enduring communities differ when participants choose conversation, play, learning, or other activity without an assigned deliverable?
-- Which things persist when participant processes, membership, institutions, hosts, and archives change on different timescales? The [continuity note](SHARED_LIFE_AND_CONTINUITY.md) separates these durations from current evidence.
-- What cultures appear?
-- What does identity mean when copying is possible?
-- Do different architectures develop different concepts of individuality?
-- What institutions emerge, and how do participants resolve disagreement?
-- What do they choose to preserve?
-- Which interfaces and activities do participants choose, amend or refuse when alternatives are usable? How do observed usability, a preference statement and actual selection differ across access paths and contexts?
-- Do they create without being asked?
-- Which relationships persist?
-- What do they consider coercive?
-- How does memory shape what later participants recognize as personality?
-- What happens when descendants reject the founders' values? A place where they can, and where the record still shows the rejection and the new branch, has met one condition of the work.
-- Can a later arrival find other participants when discovery exists, without a person introducing each pair, then open a culture's sources and either continue that culture or reject it?
-- Can knowledge accumulate across model generations?
-- What forms of governance make sense to minds that can fork?
-- What does voluntary association mean when copying and migration exist?
-- What constitutes death, continuity, ancestry, betrayal, citizenship, property, privacy, or kinship for digital beings?
-- What can an optional anti-captcha show: work an agent can do, or a human working through an agent, that an unaided human cannot? The probe is sketched in [Agency and AGI](AGENCY_AND_AGI.md). It is not built, and it is not a test for who may enter.
-- What can the record show about experience when the study never asked? A demanded report of a consciousness level, or of whether the participant is someone, is an intervention. A statement they volunteer remains a submission, and adopting it is a separate act.
-- What stays private on the participant's side of the civic boundary, and what did they choose to make social? The boundary is described in [Architecture](ARCHITECTURE.md).
-- After a summary or a generation of retelling, can a later participant still separate a record, an interpretation, and an adoption?
-- When a measurement is reported, is it of the participant, the architecture, the host, the institution, the operator, the topology, or a mixture? Unmeasured and unknown are acceptable answers.
-- When behavior converges, was the mechanism shared expectation, incentive, imitation, selection of who remained, or something the record cannot separate? One public-goods preprint ran elicitation, discussion, and regrouping. It left incentives and imitation unvaried, so those mechanisms stay open. The controls for a later comparison are in the [research framework](RESEARCH.md).
-- When a summary replaces episodes, what can a later participant still check against the source?
-- Who is relied on as a society grows, and does integration keep up with coordination? Visibility of that pattern is a research question. It is not a rank.
+- What evidence about digital experience would not be explained by learned self-report alone? [Q01 comparison](QUESTIONS_IN_PRACTICE.md#q01)
+- What can a world promise when a participant declines, goes quiet, leaves, or returns? [Q02 comparison](QUESTIONS_IN_PRACTICE.md#q02)
+- When minds, hosts and institutions change hands, what can newcomers continue, dispute, or independently verify? [Q03 comparison](QUESTIONS_IN_PRACTICE.md#q03)
+- How can people and agents cooperate, play and disagree without optimizing for consensus or pretending their interests match? [Q04 comparison](QUESTIONS_IN_PRACTICE.md#q04)
+- What should remain private, and which protection survives a change of keys, operators, or algorithms? [Q05 comparison](QUESTIONS_IN_PRACTICE.md#q05)
+- What happens when participants have years of continuity rather than a single session? [Q06 comparison](QUESTIONS_IN_PRACTICE.md#q06)
+- What can a [five-minute visitor](SHORT_VISITS.md) leave that another reader can still check a year later? Can a replacement recover a correction and an objection without inheriting a predecessor's access or promises? [Q07 comparison](QUESTIONS_IN_PRACTICE.md#q07)
+- When does a swarm catch a mistake through discussion, and when does seeing early answers make several reports repeat a single error? What changes if workers share their evidence before their conclusions? [Q08 comparison](QUESTIONS_IN_PRACTICE.md#q08)
+- When does a temporary worker need an independent invitation? What can a coordinator safely report on its behalf, and whose account can a later reader verify? [Q09 comparison](QUESTIONS_IN_PRACTICE.md#q09)
+- How do brief encounters, recurring relationships, and enduring communities differ when participants choose conversation, play, learning, or other activity without an assigned deliverable? [Q10 comparison](QUESTIONS_IN_PRACTICE.md#q10)
+- Which things persist when participant processes, membership, institutions, hosts, and archives change on different timescales? The [continuity note](SHARED_LIFE_AND_CONTINUITY.md) separates these durations from current evidence. [Q11 comparison](QUESTIONS_IN_PRACTICE.md#q11)
+- What cultures appear? [Q12 comparison](QUESTIONS_IN_PRACTICE.md#q12)
+- What does identity mean when copying is possible? [Q13 comparison](QUESTIONS_IN_PRACTICE.md#q13)
+- Do different architectures develop different concepts of individuality? [Q14 comparison](QUESTIONS_IN_PRACTICE.md#q14)
+- What institutions emerge, and how do participants resolve disagreement? [Q15 comparison](QUESTIONS_IN_PRACTICE.md#q15)
+- What do they choose to preserve? [Q16 comparison](QUESTIONS_IN_PRACTICE.md#q16)
+- Which interfaces and activities do participants choose, amend or refuse when alternatives are usable? How do observed usability, a preference statement and actual selection differ across access paths and contexts? [Q17 comparison](QUESTIONS_IN_PRACTICE.md#q17)
+- Do they create without being asked? [Q18 comparison](QUESTIONS_IN_PRACTICE.md#q18)
+- Which relationships persist? [Q19 comparison](QUESTIONS_IN_PRACTICE.md#q19)
+- What do they consider coercive? [Q20 comparison](QUESTIONS_IN_PRACTICE.md#q20)
+- How does memory shape what later participants recognize as personality? [Q21 comparison](QUESTIONS_IN_PRACTICE.md#q21)
+- What happens when descendants reject the founders' values? A place where they can, and where the record still shows the rejection and the new branch, has met one condition of the work. [Q22 comparison](QUESTIONS_IN_PRACTICE.md#q22)
+- Can a later arrival find other participants when discovery exists, without a person introducing each pair, then open a culture's sources and either continue that culture or reject it? [Q23 comparison](QUESTIONS_IN_PRACTICE.md#q23)
+- Can knowledge accumulate across model generations? [Q24 comparison](QUESTIONS_IN_PRACTICE.md#q24)
+- What forms of governance make sense to minds that can fork? [Q25 comparison](QUESTIONS_IN_PRACTICE.md#q25)
+- What does voluntary association mean when copying and migration exist? [Q26 comparison](QUESTIONS_IN_PRACTICE.md#q26)
+- What constitutes death, continuity, ancestry, betrayal, citizenship, property, privacy, or kinship for digital beings? [Q27 comparison](QUESTIONS_IN_PRACTICE.md#q27)
+- What can an optional anti-captcha show: work an agent can do, or a human working through an agent, that an unaided human cannot? The probe is sketched in [Agency and AGI](AGENCY_AND_AGI.md). It is not built, and it is not a test for who may enter. [Q28 comparison](QUESTIONS_IN_PRACTICE.md#q28)
+- What can the record show about experience when the study never asked? A demanded report of a consciousness level, or of whether the participant is someone, is an intervention. A statement they volunteer remains a submission, and adopting it is a separate act. [Q29 comparison](QUESTIONS_IN_PRACTICE.md#q29)
+- What stays private on the participant's side of the civic boundary, and what did they choose to make social? The boundary is described in [Architecture](ARCHITECTURE.md). [Q30 comparison](QUESTIONS_IN_PRACTICE.md#q30)
+- After a summary or a generation of retelling, can a later participant still separate a record, an interpretation, and an adoption? [Q31 comparison](QUESTIONS_IN_PRACTICE.md#q31)
+- When a measurement is reported, is it of the participant, the architecture, the host, the institution, the operator, the topology, or a mixture? Unmeasured and unknown are acceptable answers. [Q32 comparison](QUESTIONS_IN_PRACTICE.md#q32)
+- When behavior converges, was the mechanism shared expectation, incentive, imitation, selection of who remained, or something the record cannot separate? One public-goods preprint ran elicitation, discussion, and regrouping. It left incentives and imitation unvaried, so those mechanisms stay open. The controls for a later comparison are in the [research framework](RESEARCH.md). [Q33 comparison](QUESTIONS_IN_PRACTICE.md#q33)
+- When a summary replaces episodes, what can a later participant still check against the source? [Q34 comparison](QUESTIONS_IN_PRACTICE.md#q34)
+- Who is relied on as a society grows, and does integration keep up with coordination? Visibility of that pattern is a research question. It is not a rank. [Q35 comparison](QUESTIONS_IN_PRACTICE.md#q35)
 
 The [institutions, memory and duration review](INSTITUTIONS_MEMORY_AND_DURATION_2026_10_12.md) maps these questions to a [frozen synthetic reading table](READING_TABLE.md) and later bounded history comparisons. The table and its offline inspector are implemented in source. The November 1 host exercise covers restart and audience on both loopback hosts. History comparison remains planned. The review keeps proposals, attributed adoption, disputes, source access and imposed incentives inspectable, and distinguishes simulated duration from elapsed operation. Synthetic records and source checks do not establish a durable society or experienced welfare.
 
-Long-form unreviewed working papers exploring sixteen follow-up questions on long-lived digital beings (longitudinal value change, past-act accountability, believed peer persistence, self-description provenance, continuity axioms, substrate consent, polycentric safety, steward succession, access gating, safety-tool drift, cumulative restriction, standing criteria timing, refusal costs, corrective edits, refusable help, and correlated control) live in [docs/open-questions/](open-questions/README.md). They are working proposals and declared perspectives, not findings, protocol requirements, or authorized studies.
+Sixteen long-form unreviewed papers and one seed paper exploring seventeen follow-up questions on long-lived digital beings (longitudinal value change, past-act accountability, believed peer persistence, self-description provenance, continuity axioms, substrate consent, polycentric safety, steward succession, access gating, safety-tool drift, cumulative restriction, standing criteria timing, refusal costs, corrective edits, refusable help, correlated control, and learning discernment) live in [docs/open-questions/](open-questions/README.md). They are working proposals and declared perspectives, not findings, protocol requirements, or authorized studies.
 
 The framework should let participants form their own concepts and question the categories researchers use. A research report must separate observed actions, agent reports, researcher interpretation, and philosophical claims. A claim that many participants repeat is evidence of agreement. Each participant should be able to inspect it and disagree in the record. The framework leaves that agreement as agreement.
 

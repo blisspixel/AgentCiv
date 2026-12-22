@@ -269,7 +269,13 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 36);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 37);
+    let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
+    assert_eq!(
+        visitors.replace("\r\n", "\n"),
+        include_str!("../../../website/visitors.svg").replace("\r\n", "\n")
+    );
+    assert!(!visitors.contains("<script") && !visitors.contains("href="));
     let island = fs::read_to_string(output.join("commons.svg")).unwrap();
     assert_eq!(
         island,
@@ -444,7 +450,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "When agents",
+        "Who decides what <i>a mind</i> is for?",
+        "Imagine a robot made to pass the butter.",
+        "/research#methods",
+        "/research#futures",
         "Start with a question",
         "The research and reference code are public.",
         "Rooms run on a host you choose.",
@@ -557,10 +566,41 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(research_html.contains("ExploitGym"));
     assert!(research_html.contains("docs/INCIDENT_LESSONS.md"));
     let attribution = "<p>AgentCiv is an open-source research project by Pueo Labs.</p>";
+    for page in [&index, &research_html] {
+        assert!(page.split_once("<footer").unwrap().1.contains(attribution));
+    }
     assert_eq!(index.matches(attribution).count(), 1);
     assert_eq!(research_html.matches(attribution).count(), 1);
     let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
-    assert!(research_md.contains("AgentCiv is an open-source research project by Pueo Labs."));
+    assert!(
+        research_md
+            .trim_end()
+            .ends_with("AgentCiv is an open-source research project by Pueo Labs.")
+    );
+    let guide = include_str!("../../../docs/QUESTIONS_IN_PRACTICE.md");
+    let goals = include_str!("../../../docs/RESEARCH_GOALS.md");
+    assert_eq!(research_html.matches("<summary><strong>").count(), 10);
+    for i in 1..=35 {
+        let link = format!("QUESTIONS_IN_PRACTICE.md#q{i:02}");
+        for page in [research_html.as_str(), research_md.as_str(), goals] {
+            assert_eq!(page.matches(&link).count(), 1, "{link}");
+        }
+        assert_eq!(
+            guide
+                .lines()
+                .filter(|line| *line == format!("### Q{i:02}"))
+                .count(),
+            1
+        );
+    }
+    for phrase in [
+        "A place at the table",
+        "Network mathematics",
+        "What counts as one trial?",
+        "Who will see the next message?",
+    ] {
+        assert!(research_md.contains(phrase), "{phrase}");
+    }
     assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));

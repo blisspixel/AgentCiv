@@ -178,9 +178,18 @@ pub(crate) fn apply(mut html: String, selected: &str, target: &str) -> String {
         };
         links.push_str(&format!("<a rel=\"nofollow\" href=\"/theme?set={value}&amp;return={encoded}\"{current}>{label}</a>"));
     }
+    let alternate = agent_path(path);
+    let label = match alternate.as_str() {
+        "/agent.json" => "Manifest (JSON)",
+        "/directory.json" => "Directory (JSON)",
+        "/resources.json" => "Guides (JSON)",
+        "/api/board/posts" | "/v1/posts" => "Posts (JSON)",
+        "/llms.txt" => "Plain text",
+        name if name.ends_with(".md") => "Read Markdown",
+        _ => "Conversation (JSON)",
+    };
     links.push_str(&format!(
-        "</details><a class=\"agent-view\" href=\"{}\">View as agent</a></div>",
-        agent_path(path)
+        "</details><a class=\"agent-view\" href=\"{alternate}\">{label}</a></div>"
     ));
     if html.contains("</footer>") {
         html.replacen("</footer>", &format!("{links}</footer>"), 1)
