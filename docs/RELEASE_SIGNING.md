@@ -2,7 +2,7 @@
 
 This page describes offline, post-quantum seals over a native release's `SHA256SUMS` manifest, and the steps the owner follows to create the keys, seal a release, rotate a key, and recover from loss or compromise.
 
-**Status (page written 2026-12-02, release statements updated 2026-12-18, signed status changes updated 2026-12-15).** The file seal format, the release key set format, signed `add`/`retire`/`revoke` statements, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.6` and earlier never will be**, because a published release is immutable. The commands (`seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`) are in the published `v0.1.5` archive binary; `decide-release-trust` and the signed `retire` / succession checks ship in [v0.1.6](NATIVE_RELEASE_V0_1_6.md). `v0.1.5` itself was published without a seal, and its `release-seal` verification job reported `not sealed: no release key set at this commit` ([release record](NATIVE_RELEASE_V0_1_5.md)). The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
+**Status (page written 2026-12-02, release statements updated 2026-12-22, signed status changes updated 2026-12-15).** The file seal format, the release key set format, signed `add`/`retire`/`revoke` statements, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.7` and earlier never will be**, because a published release is immutable. The commands (`seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`) are in the published `v0.1.5` archive binary; `decide-release-trust` and the signed `retire` / succession checks ship in [v0.1.6](NATIVE_RELEASE_V0_1_6.md). `v0.1.5` itself was published without a seal, and its `release-seal` verification job reported `not sealed: no release key set at this commit` ([release record](NATIVE_RELEASE_V0_1_5.md)). The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
 
 ## 1. What a release seal is, and what it is not
 
@@ -134,15 +134,16 @@ From the first release whose source commit contains the non-empty key set, the p
 
 ## 4. Seal a release (every release)
 
-The seals must be attached while the release is still a draft. After publication GitHub makes the release immutable and nothing can be added.
+These steps apply to a future draft after publishing the trusted key set. Set `DRAFT_TAG` to the exact approved draft tag in a dedicated shell. No release through v0.1.7 qualifies. The seals must be attached while the release is still a draft. After publication GitHub makes the release immutable and nothing can be added.
 
 1. Run the `Native release candidate` workflow with `create_draft: true`, as today. It leaves the draft unsealed. It never holds a key.
 
 2. Decrypt both keys into memory-backed storage.
 
    ```sh
+   set -eu
    umask 077
-   K="${XDG_RUNTIME_DIR:-/dev/shm}/agentciv-release-keys" && mkdir -m 700 "$K"
+   K="$(mktemp -d "${XDG_RUNTIME_DIR:-/dev/shm}/agentciv-release-keys.XXXXXXXX")"
    age -d -o "$K/release-hybrid.key.json" /path/to/usb/release-hybrid.key.json.age
    age -d -o "$K/release-slh-dsa.key.json" /path/to/usb/release-slh-dsa.key.json.age
    ```
@@ -150,20 +151,28 @@ The seals must be attached while the release is still a draft. After publication
 3. Download, check, seal, verify, and upload. The helper does all of it and refuses on any mismatch. Run it first with `--dry-run`, which does everything except the upload.
 
    ```sh
-   V=v0.1.6
-   python3 release/seal_release.py "$V" --workdir "$K/$V" \
+   V="${DRAFT_TAG:?Set the reviewed draft tag}"
+   python3 release/seal_release.py "$V" --workdir "$K/review" \
      --key "$K/release-hybrid.key.json" --key "$K/release-slh-dsa.key.json" --dry-run
-   rm -rf "$K/$V"
-   python3 release/seal_release.py "$V" --workdir "$K/$V" \
+   ```
+
+   Stop on any failure. Compare the source commit and manifest with the reviewed build. Only after approval, run the upload in a separate fresh directory.
+
+   ```sh
+   python3 release/seal_release.py "$V" --workdir "$K/upload" \
      --key "$K/release-hybrid.key.json" --key "$K/release-slh-dsa.key.json"
    ```
 
    The helper needs `gh` (signed in), `agentciv-archive` built with `pq-seal` on `PATH`, and a checkout whose `release/keys/keyset.json` is the published key set. It refuses when the key set has no active key, the release is not a draft, an asset is missing from or absent in `SHA256SUMS`, `VERSION` or `SOURCE_COMMIT` do not match, the build provenance attestation of `SHA256SUMS` does not verify for `release.yml` on `main` at that commit, a key file is not an active key or is not on memory-backed storage, or the finished seals do not verify together. It never reads a key file itself, never publishes, and never edits the key set.
 
-   The same steps by hand:
+   The manual alternative uses Bash. Check the expected source and manifest before signing or uploading.
 
-   ```sh
-   V=v0.1.6; R=blisspixel/AgentCiv; W="$K/$V"; mkdir "$W"
+   ```bash
+   set -eu
+   V="${DRAFT_TAG:?Set the reviewed draft tag}"
+   R=blisspixel/AgentCiv
+   W="$K/manual"
+   mkdir "$W"
    gh release download "$V" --repo "$R" --dir "$W"
    (cd "$W" && sha256sum --check --strict SHA256SUMS)
    test "$(cat "$W/VERSION")" = "$V"
@@ -182,7 +191,7 @@ The seals must be attached while the release is still a draft. After publication
 
 4. Confirm `SOURCE_COMMIT` is the commit you meant to release, and that you are sealing what you reviewed. A seal is your approval; do not make one for a build you have not looked at.
 
-5. Erase the plain keys: `rm -rf "$K"`.
+5. Remove the two plaintext key files from this session's memory-backed directory with `rm -- "${K:?}/release-hybrid.key.json" "${K:?}/release-slh-dsa.key.json"`. Do this on a failed or interrupted rehearsal too. Keep the evidence needed for review, then remove the temporary directory after checking its contents.
 
 6. Review the draft once more and publish it yourself. Then run the `Published native verification` workflow for that version. Its `release-seal` job reads the key set at the release's source commit, builds `agentciv-archive` from that source, requires a valid seal from every active key, and requires the published binary to reach the same verdict. If the key set at that commit is empty it reports `not sealed: no release key set at this commit` and does not fail.
 
@@ -191,7 +200,8 @@ The seals must be attached while the release is still a draft. After publication
 ## 5. Verify a sealed release (anyone)
 
 ```sh
-V=v0.1.6; R=blisspixel/AgentCiv
+V="${SEALED_TAG:?Set the tag of a release with published seals}"
+R=blisspixel/AgentCiv
 gh release download "$V" --repo "$R" --pattern SHA256SUMS --pattern 'SHA256SUMS.*.seal.json' --pattern SOURCE_COMMIT
 git -C AgentCiv show "$(cat SOURCE_COMMIT)":release/keys/keyset.json > keyset.json
 agentciv-archive verify-file-seal-set SHA256SUMS --keys keyset.json \
@@ -238,7 +248,7 @@ Assume the holder can sign anything with any claimed time.
 
 ## 10. Trust rehearsal with test-only keys
 
-**Status:** implemented and tested with test-only keys (issue #194). No project key was made, nothing was sealed for real, no time anchor was obtained, and nothing was published. `decide-release-trust` is not in any published release. The rehearsal asks one question before the owner makes real keys: after a rotation, a retirement, a loss, or a suspected compromise, does a fresh verifier, holding only trust inputs it supplied itself, reach the decision this page intends?
+**Status:** implemented and tested with test-only keys (issue #194). No project key was made, nothing was sealed for real, no time anchor was obtained, and nothing was published. The rehearsal command `decide-release-trust` shipped in v0.1.6. The rehearsal asks one question before the owner makes real keys: after a rotation, a retirement, a loss, or a suspected compromise, does a fresh verifier, holding only trust inputs it supplied itself, reach the decision this page intends?
 
 `verify-file-seal-set` answers whether every key that is active in one key set copy sealed a file. That is not enough to act on: it cannot say why a release fails, and it cannot say what was true at an earlier time. `decide-release-trust` keeps those answers apart and gives one result code.
 

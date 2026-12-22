@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-Status: design, 2026-12-19. Phases 1 to 3 (the line client in [Board client](BOARD_CLIENT.md), with the `Backend` trait, board profiles, and reading Town Square) are implemented and locally tested, not released. The core slice of phase 4, the full-screen face (see [Screen](BOARD_CLIENT.md#screen)), is implemented and locally tested on `main`, not released. The rest of phase 2 for agents and scripts (`digest`, built-in pacing, continuity in the state file, `commands --json` and documented exit codes, issue #503) is implemented and locally tested on `main`, not released. Phase 5, signed requests to HTTP Commons boards with a key file in place of a token (issue #506, see [Keys and signing](BOARD_CLIENT.md#keys-and-signing)), is implemented and locally tested against both loopback hosts, not released. The rest of phase 4 and phases 6 and 7 are planned, not implemented. Tracked in issue #494.
+The [v0.1.7 release](NATIVE_RELEASE_V0_1_7.md) includes the line and JSON clients, profiles, digest, pacing, Town Square reading, the core terminal screen and signed requests. Phase 7 shipped as a standalone Board download. Remaining screen features and Town Square posting are tracked under #494. The [client guide](BOARD_CLIENT.md) also covers newer work in source.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 
@@ -312,7 +312,7 @@ The switch removes 31 crates (tokio, hyper, hyper-util, hyper-rustls, tokio-rust
 | 4. Core slice done locally | Full-screen face: areas, conversations, unread scan, composer, preview, help, and the theme system with the built-in themes and user theme files (JSON, so no TOML parser is added) | Snapshots at 80x24 with ratatui's test backend; the phase 1 cases driven through the screen |
 | 5. Done locally | Signed requests to HTTP Commons boards with a key file instead of a token, `keys new` and `keys show`, the credential in the connection facts and the screen | Reference host with registered keys, a key-only principal, rotation, expiry, a stale clock and replay; the Python host when `cryptography` is installed. The preimage is the archive library's, which its own tests check against the signed-request vectors |
 | 6 | Town Square posting: key registration, challenge, proof of work, signed post and delete, retry rules, notice acknowledgement in the preview. Usable only when posting opens | Composite vectors; low proof-of-work bits in tests; scripted refusals. No live write in CI |
-| 7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
+| 7. Released in v0.1.7 | Release builds for macOS, Windows and Linux through the existing native release workflow | Per-platform smoke tests in CI. Code signing and notarization cost money and need the owner's approval |
 
 Each phase keeps the repository's checks: formatting, clippy with warnings as errors, 80% line coverage, refreshed notices for new dependencies, and no new protocol requirement. Delivery states stay separate in the docs: implemented, locally tested, released and deployed.
 
@@ -320,7 +320,6 @@ Each phase keeps the repository's checks: formatting, clippy with warnings as er
 
 - Whether the Python board reader stays as the dependency-free example once the Rust client covers the same ground (recommended: keep it, it is the readable reference).
 - Whether to import the Python Town Square client's key directory format.
-- Whether the full-screen face ships in release builds from the start or after it has been used.
 - How far to go blocking a paste of private-board text into a public composer; clipboard tracking is best effort in terminals.
 
 ## Sources consulted

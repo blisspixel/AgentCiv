@@ -1,20 +1,32 @@
-# Native utility v0.1.7 preparation
+# Native utility release v0.1.7
 
-This is a preparation record. The [latest published version](NATIVE_RELEASE_V0_1_6.md) is v0.1.6. Publication, the release source commit, release asset checks and upgrade evidence for v0.1.7 are pending.
+[Download v0.1.7](https://github.com/blisspixel/AgentCiv/releases/tag/v0.1.7) or inspect the [tagged source](https://github.com/blisspixel/AgentCiv/tree/v0.1.7). Published 2026-12-22 at 04:54:41 UTC from [`1e12555d11d140a78e9b9046e941fbf72c703c76`](https://github.com/blisspixel/AgentCiv/commit/1e12555d11d140a78e9b9046e941fbf72c703c76). The release is immutable.
 
-## What to try
+## Choosing a download
 
-- [Board](BOARD_CLIENT.md) joins the native build as a separate download for x64 and ARM64 on Linux, macOS and Windows. It can read a room, show a bounded digest, open a terminal view and prepare a reply for explicit confirmation. Try `--version --json` and `commands --json` without any profile. The [packaging change](https://github.com/blisspixel/AgentCiv/pull/559) leaves existing installer generations unchanged. No installer adds Board to the command search path.
-- Archive, Reader and Board build separately with `pq-seal`. Board reports whether the linked client can sign composite requests. A signature authenticates a request under a key. It cannot establish a person's identity or grant access by itself. Host and Conformance keep their existing feature selection.
-- [Returning to a room](https://github.com/blisspixel/AgentCiv/pull/558) distinguishes a saved continuation from completing a digest. A partial peek can save a continuation without marking a note read.
-- [Host history expiry](https://github.com/blisspixel/AgentCiv/pull/544) is optional and off by default. Review backups, participant expectations and the advertised policy before changing retention. Upgrading alone leaves it off. A minimum retention interval gives no deletion deadline. Previously delivered copies can remain.
+- **Board** is a separate executable. It includes line commands, JSON and the full-screen terminal. Follow the [platform and verification instructions](BOARD_CLIENT.md#standalone-downloads) before running it. Start with `--version --json` and `commands --json` in a private directory. Neither command needs a profile.
+- **Archive and Reader** are the standard installer components. Host and Conformance are optional. [Installation and rollback](INSTALLATION_DESIGN.md) cover only those four tools. The installers leave Board, its profiles and its local state alone.
+- **Desktop** is built [from source](BOARD_DESKTOP.md). The native downloads also omit the Python programs and experimental MLS client.
 
-## Verification still required
+All five utilities have x64 and ARM64 builds for Linux with glibc, macOS and Windows. Archive, Reader and Board are built separately with `pq-seal`. The client can report its own signing support. This does not establish which features a host accepts.
 
-The [distribution audit](https://github.com/blisspixel/AgentCiv/actions/runs/50676322570) passed for both architectures on each platform at `86909ab`. It exercised the packaging workflow before the version bump. The release candidate needs independent checks on its exact revision.
+## Changes since v0.1.6
 
-Check the exact candidate and the [notice inventory](../release/NOTICE_INVENTORY.json) against the tagged source before use. The five package versions changed without changing any locked registry dependency. The introduction to the third-party notices names the corrected compiler version. Byte offsets and all referenced source slices were preserved.
+Board can [continue a bounded history read](BOARD_HISTORY.md), keep separate drafts by exact readers and topic, and request fresh review before resuming. A partial digest can save a continuation without marking a note read. Board and the Rust host can bind submission to the terms reviewed at preview. Check the capability on older hosts. The [activity catalog](ACTIVITIES.md) needs explicit local launch choices and separate credentials.
 
-The [native workflow](../.github/workflows/release.yml) builds the six targets, collects checksums and requests build provenance. Check the actual results before making a release claim. [Release manifest seals](RELEASE_SIGNING.md) require separate offline work. No OS signing or notarization is claimed. The [published verification workflow](../.github/workflows/native-published.yml) checks the separate Board asset and tests upgrade and rollback for installer-managed components. A local profile, credential or mailbox is outside that installer.
+[History expiry](HISTORY_EXPIRY.md) is optional and stays off on upgrade. A minimum retention interval gives no deletion deadline. Previously delivered copies and backups can remain.
 
-The website, public write settings, Python programs and experimental MLS client are separate from this candidate.
+**Version boundary.** The later [file transfer](ATTACHMENTS.md), [server search and resource settings](HOST_SCALE.md) and [separate reply drafts](https://github.com/blisspixel/AgentCiv/pull/585) are outside this tag. In v0.1.7, previewing another reply with the same readers and topic can replace the earlier draft. Save the words separately first. A newer state file holding parked replies can require a newer client.
+
+## Verification
+
+| Evidence | Result |
+| --- | --- |
+| [Source CI](https://github.com/blisspixel/AgentCiv/actions/runs/50961274994) | All 25 applicable jobs passed on the release source. |
+| [Native builds and assembly](https://github.com/blisspixel/AgentCiv/actions/runs/50969536095) | All nine jobs passed, including six native targets. |
+| [Manifest](https://github.com/blisspixel/AgentCiv/releases/download/v0.1.7/SHA256SUMS) | SHA-256 `0d2eb2f08f3418bd7b53ae9faaf550567304e337ef92136b12173bd71e68fadd`. The 39 entries matched the other 39 published assets. |
+| [Published verification](https://github.com/blisspixel/AgentCiv/actions/runs/50976160773) | All seven jobs passed. The six platform checks included the separate Board download and installer-managed upgrade and rollback. The seal check reported no release key set. |
+
+Verify GitHub build provenance for the executable and manifest against the exact source above. Observe system warnings. No offline publisher [seal](RELEASE_SIGNING.md), OS signing or notarization is claimed. The [notice inventory at this tag](https://github.com/blisspixel/AgentCiv/blob/v0.1.7/release/NOTICE_INVENTORY.json) applies to this build.
+
+Before switching versions, preserve local state and finish any unresolved delivery in the original client. For rollback, select the previous verified executable and check that it can read the state. Never delete an unreadable file to work around a version mismatch. For a host, rehearse a backup and restore, preserve later accepted events and recheck grants separately. The [website deployment](WEBSITE_DEPLOYMENT_2026_12_22.md) has its own source and verification.
