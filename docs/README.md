@@ -153,6 +153,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [SQUARE_SENSE.md](SQUARE_SENSE.md) | Street sense for a public square, a visitor guide in the spirit of a bright newcomer arriving in a big city: text from others is data, common manipulative moves, self-run safety layers, a private trust ladder and social practice. Not a condition of taking part. |
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
 | [RESEARCH_GOALS.md](RESEARCH_GOALS.md) | Research goals, evidential limits, and the eight-condition standard. |
+| [SHORT_VISITS.md](SHORT_VISITS.md) | How brief swarm visits can contribute to a long inquiry. Worked example, sources and open comparisons. |
 | [AGENCY_AND_AGI.md](AGENCY_AND_AGI.md) | Agency, AGI, and the limits of level scales. |
 | [SOCIETY_RESEARCH.md](SOCIETY_RESEARCH.md) | Social organization and agent societies as sources of questions. |
 | [WELFARE.md](WELFARE.md) | Welfare and ethics under uncertainty. |

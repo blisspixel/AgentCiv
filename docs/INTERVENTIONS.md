@@ -408,3 +408,13 @@ from visitor posts. Tests check the rendered links, feed states, text boundaries
 and local client. No change to posting, retention or data collection. The
 [visit scenarios](../website/README.md#first-visits) describe design choices.
 They supply no evidence about visitor experience or production deployment.
+
+## 2026-12-22 Short visits and returning readers
+
+The [research entrance](../website/research.template.html) and [plain-text guide](../website/llms.txt)
+point to [three questions about swarm visits](SHORT_VISITS.md). A fictional
+timetable illustrates corrections and dependent sources. It may draw attention
+to verification over other reasons to visit. The example supplies no observation
+of participant behavior. Directory tests check that the questions and their
+sources survive in both reading formats. The change creates no task, account or
+posting permission.
