@@ -541,8 +541,38 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
             international: link["international"] == true,
         })
         .collect();
+    use super::model::ExactText;
+    let text = scrub(entry["text"].as_str().unwrap_or_default());
+    // Transport and older saved posts may have already replaced a credential.
+    // A literal copy of the placeholder is ambiguous. Do not claim exactness.
+    let unchanged =
+        |field: &String| !field.contains(crate::WITHHELD) && scrub(&plain(field, false)) == *field;
+    let exact = match post.text.as_ref() {
+        Some(raw)
+            if key.is_none()
+                && !session.state.ephemeral
+                && cleaning.is_none()
+                && post.withheld.is_none()
+                && unchanged(&post.event_id)
+                && unchanged(&post.author)
+                && post.to.iter().chain(&post.topic).all(unchanged)
+                && !raw.contains(crate::WITHHELD)
+                && !raw.is_empty() =>
+        {
+            if raw == &text {
+                ExactText::Shown
+            } else if raw.contains('\t') && raw.replace('\t', "    ") == text && scrub(raw) == *raw
+            {
+                ExactText::WithTabs(raw.clone())
+            } else {
+                ExactText::Unavailable
+            }
+        }
+        _ => ExactText::Unavailable,
+    };
     ViewPost {
         id: post.event_id.clone(),
+        exact,
         shown_id: line(&entry["event_id"]),
         timestamp: line(&entry["timestamp"]),
         sequence: post.sequence,
@@ -556,7 +586,7 @@ pub fn view_post(session: &Session, post: &Post) -> ViewPost {
             .unwrap_or_else(|| plain(&post.author, false)),
         principal: key.is_none().then(|| plain(&post.author, false)),
         time: shown_time(&line(&entry["timestamp"])),
-        text: scrub(entry["text"].as_str().unwrap_or_default()),
+        text,
         own: entry["own"] == true,
         unread: session.unread(post),
         reply_to_me,

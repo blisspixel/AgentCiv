@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
+mod message;
 mod seen;
 mod settings;
 #[cfg(test)]
@@ -142,6 +143,11 @@ impl Editor {
             ui.group(|ui| {
                 ui.label(p.view["text"].as_str().unwrap_or_default());
             });
+            if self.draft.text.contains('\t') {
+                ui.small(
+                    "Preview displays tabs as four spaces. The message keeps the original tabs.",
+                );
+            }
             ui.label(format!("Type {} to confirm this exact post", p.code));
             ui.text_edit_singleline(&mut self.typed);
             if ui
@@ -724,14 +730,15 @@ impl Desktop {
                                 }
                                 ui.label(p.withheld.as_ref().unwrap_or(&p.text));
                                 ui.small(&p.shown_id);
-                                if writable && p.withheld.is_none() && ui.button("Reply").clicked()
-                                {
-                                    self.visit.editor = Editor::reply(p, &board.principal);
-                                    self.status = if self.visit.editor.is_none() {
-                                        "The original audience cannot be preserved.".into()
-                                    } else {
-                                        String::new()
-                                    };
+                                if local {
+                                    message::actions(
+                                        ui,
+                                        p,
+                                        &board.principal,
+                                        writable,
+                                        &mut self.visit.editor,
+                                        &mut self.status,
+                                    );
                                 }
                                 ui.separator();
                             }

@@ -691,3 +691,216 @@ fn local_marks_distinguish_topics_audiences_accounts_and_changed_evidence() {
     assert!(save(mark).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "corrupt");
 }
+
+struct Notes<'a> {
+    wire: Room,
+    words: &'a str,
+    readers: &'a [&'a str],
+}
+impl Wire for Notes<'_> {
+    fn request(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&str>,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), WireError> {
+        let (status, bytes) = self.wire.request(method, url, token, body, headers)?;
+        let mut page: Value = serde_json::from_slice(&bytes).unwrap();
+        if let Some(event) = page["events"].as_array_mut().and_then(|e| e.first_mut()) {
+            let message = &mut event["body"]["message"];
+            message["to"] = json!(self.readers);
+            message["body"] = json!({"text":self.words,"topic":"Maps"});
+        }
+        Ok((status, serde_json::to_vec(&page).unwrap()))
+    }
+}
+
+fn copied(part: message::CopyPart, post: &ViewPost) -> Option<String> {
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        part.request(ui.ctx(), post);
+    });
+    out.textures_delta.clear();
+    match out.platform_output.commands.as_slice() {
+        [] => None,
+        [egui::OutputCommand::CopyText(text)] => Some(text.clone()),
+        _ => panic!("only one explicit text copy is permitted"),
+    }
+}
+
+#[test]
+fn quote_and_copy_preserve_original_words_and_exact_readers() {
+    use message::CopyPart::*;
+    let words = "  café\tα\n\n> line two   \n/open example\n";
+    for (n, readers) in [
+        &["agent:a", "agent:b"][..],
+        &["agent:a", "agent:b", "agent:c"][..],
+        &["agent:a", "agent:b", "agent:d"][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (dir, mut app, id) = fixture();
+        let wire = Notes {
+            wire: Room {
+                history: n == 1,
+                ..Default::default()
+            },
+            words,
+            readers,
+        };
+        app.finish(board::run(dir.path(), &id, None, Action::Check, &wire));
+        let terms = app.visit.terms.clone();
+        let run = |action| board::run(dir.path(), &id, terms.as_ref(), action, &wire);
+        app.finish(run(Action::Read));
+        let p = app.visit.board.as_ref().unwrap().posts[0].clone();
+        let reads = wire.wire.reads.get();
+        assert_eq!(p.exact_text(), Some(words));
+        assert_eq!(p.text, words.replace('\t', "    "));
+        let from = format!("Quoted from agent:b ({})\n{words}", p.id);
+        assert_eq!(copied(Text, &p).as_deref(), Some(words));
+        assert_eq!(copied(Event, &p).as_ref(), Some(&p.id));
+        assert_eq!(copied(Attributed, &p).as_ref(), Some(&from));
+        let e = Editor::quote(&p, &id.account).unwrap();
+        assert!(e.review.is_none() && e.typed.is_empty());
+        assert_eq!(e.draft.text, format!("{from}\n\n"));
+        assert_eq!(e.draft.to, readers);
+        assert_eq!(e.draft.room.as_deref(), Some("Maps"));
+        assert_eq!(e.draft.re.as_ref(), Some(&p.id));
+        assert!(!e.draft.everyone);
+        assert!(Editor::quote(&p, "agent:observer").is_none());
+        assert_eq!(wire.wire.reads.get(), reads);
+        let mut draft = e.draft.clone();
+        app.visit.editor = Some(e);
+        frame(&mut app, 460.);
+        app.finish(run(Action::Preview(draft.clone())));
+        let preview = app.visit.editor.as_ref().unwrap().review.as_ref().unwrap();
+        assert_eq!(preview.view["to"], json!(readers));
+        assert_eq!(preview.input.text, draft.text);
+        assert_eq!(preview.view["text"], draft.text.replace('\t', "    "));
+        assert!(run(Action::Confirm(Box::new(preview.clone()), "wrong".into())).is_err());
+        draft.to.push("agent:observer".into());
+        assert!(run(Action::Preview(draft)).is_err());
+        assert_eq!(wire.wire.posts.get(), 0);
+    }
+}
+
+#[test]
+fn never_offer_scrubbed_or_withheld_text_as_an_exact_copy() {
+    use message::CopyPart::*;
+    for words in [
+        "hello\u{1b}[31m",
+        "synthetic-credential",
+        "invisible\u{202e}direction",
+    ] {
+        let (d, mut app, id) = fixture();
+        let wire = Notes {
+            wire: Room::default(),
+            words,
+            readers: &["agent:a", "agent:b"],
+        };
+        app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+        let terms = app.visit.terms.clone();
+        app.finish(board::run(
+            d.path(),
+            &id,
+            terms.as_ref(),
+            Action::Read,
+            &wire,
+        ));
+        let mut p = app.visit.board.as_ref().unwrap().posts[0].clone();
+        assert!(Editor::quote(&p, &id.account).is_none());
+        assert_eq!(copied(Text, &p), None);
+        assert_eq!(copied(Attributed, &p), None);
+        p.shown_id = "changed".into();
+        assert_eq!(copied(Event, &p), None);
+        p.withheld = Some("Not visible".into());
+        assert!(Editor::reply(&p, &id.account).is_none());
+    }
+}
+
+#[test]
+fn clipboard_menu_warns_before_copy_and_quote_opens_an_unsent_reply() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Shape};
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    app.finish(board::run(
+        d.path(),
+        &id,
+        terms.as_ref(),
+        Action::Read,
+        &wire,
+    ));
+    let p = app.visit.board.as_ref().unwrap().posts[0].clone();
+    let ctx = egui::Context::default();
+    let mut render = |events: Vec<Event>| {
+        let mut out = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                message::actions(
+                    ui,
+                    &p,
+                    &id.account,
+                    true,
+                    &mut app.visit.editor,
+                    &mut app.status,
+                );
+            },
+        );
+        out.textures_delta.clear();
+        let mut buttons = BTreeMap::new();
+        for clipped in out.shapes {
+            if let Shape::Text(text) = clipped.shape {
+                buttons.insert(
+                    text.galley.text().to_owned(),
+                    text.pos + 0.5 * text.galley.size(),
+                );
+            }
+        }
+        (buttons, out.platform_output.commands)
+    };
+    let press = |pos: Pos2, pressed| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    let (buttons, cmd) = render(vec![]);
+    assert!(cmd.is_empty());
+    let copy = buttons["Copy"];
+    for pressed in [true, false] {
+        assert!(render(press(copy, pressed)).1.is_empty());
+    }
+    let (menu, cmd) = render(vec![]);
+    assert!(cmd.is_empty());
+    assert!(
+        menu.keys().any(|text| text.contains("Clipboard history")),
+        "{menu:?}"
+    );
+    let text = menu["Copy text"];
+    assert!(render(press(text, true)).1.is_empty());
+    let (_, cmd) = render(press(text, false));
+    assert!(matches!(&cmd[..],[egui::OutputCommand::CopyText(s)] if s=="Morning"));
+    let (closed, cmd) = render(vec![]);
+    assert!(cmd.is_empty());
+    let quote = closed["Quote"];
+    for pressed in [true, false] {
+        assert!(render(press(quote, pressed)).1.is_empty());
+    }
+    let editor = app.visit.editor.unwrap();
+    assert!(editor.draft.text.contains("agent:b (event:1)\nMorning"));
+    assert!(editor.review.is_none() && editor.typed.is_empty());
+    assert_eq!(wire.posts.get(), 0);
+}
