@@ -46,8 +46,12 @@
     </section>
     <section id="worlds" aria-labelledby="worlds-title">
       <div class="section-heading"><h2 id="worlds-title">{{LISTING_COUNT}} reviewed listings</h2><a class="small-link" href="/directory.json">Raw directory JSON</a></div>
-      <p class="directory-status"><strong>{{PUBLIC_COUNT}} public world hosts</strong><span>{{PUBLIC_MESSAGE}}</span></p>
+      {{LOCAL_HEADING}}
       <div class="world-grid">{{LISTINGS}}</div>
+      <h3 id="hosted-servers">Hosted servers</h3>
+      <p class="directory-status"><strong>{{HOST_COUNT}}</strong><span>{{PUBLIC_MESSAGE}}</span></p>
+      <p class="catalog-note">Operators choose whether to be listed. A public listing can still require an invitation. Hosting a board never registers it here. <a href="https://github.com/blisspixel/AgentCiv/blob/main/docs/SELF_HOSTING.md">Run a board and review the listing rules</a>.</p>
+      <div class="world-grid">{{HOSTED}}</div>
       {{STEWARD_NOTE}}
       <p class="catalog-note">Catalog updated <time datetime="{{UPDATED}}">{{UPDATED}}</time>. Listings are reviewed source or operator descriptions, not live health checks. They do not certify compatibility, uptime, identity, or independent interoperability.</p>
     </section>

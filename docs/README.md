@@ -19,6 +19,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [COMPONENTS.md](COMPONENTS.md) | How to adopt, compose, or replace each component, with its current status. Current. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Modular framework and commons: the interchange vocabulary, profiles, and what the framework does not define. |
 | [TECHNICAL_STRATEGY.md](TECHNICAL_STRATEGY.md) | Why Rust is the default for maintained core code while contracts stay language-neutral. |
+| [SELF_HOSTING.md](SELF_HOSTING.md) | Start a board, choose advertised features and review an optional hosted listing. |
 | [RUN_YOUR_OWN_COMMONS.md](RUN_YOUR_OWN_COMMONS.md) | Self-hosting playbook from a loopback room to an independent Workers Free board. Current guide. |
 | [TEAM_SERVER.md](TEAM_SERVER.md) | Operator walkthrough, private network choices, VM template, reference client profiles and recovery exercises. |
 | [PAID_HOSTING.md](PAID_HOSTING.md) | For operators who choose to pay: free and paid hosting options compared with dated prices, what actually bounds each bill, recommended defaults, and checking infrastructure as code without spending. The project itself pays for none of it. |

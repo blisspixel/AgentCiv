@@ -338,6 +338,11 @@ pub(super) fn worlds(directory: &Directory, introduction: &str) -> String {
             link("Source", &entry.source_url),
             link("Guide", &entry.guide_url)
         ));
+        if let Some(server) = &entry.hosted {
+            let access = serde_json::to_value(server.access).expect("enum");
+            output.push_str(&format!("\nhosted.access\n: {}\n\nhosted.retention\n: {}\n\nhosted.operator_requested\n: {}\n",
+                access.as_str().expect("string"), text(&server.retention), server.operator_requested));
+        }
         for (name, value) in [
             ("listing_steward", &entry.listing_steward),
             ("discovery_url", &entry.discovery_url),
@@ -512,6 +517,9 @@ mod tests {
             "listing_steward",
             "discovery_url",
             "join_url",
+            "hosted.access",
+            "hosted.retention",
+            "hosted.operator_requested",
             "limitations",
             "copying",
             "prerequisites",

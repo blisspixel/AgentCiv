@@ -56,6 +56,50 @@ struct Listing {
     discovery_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     join_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hosted: Option<Hosted>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Hosted {
+    operator_requested: bool,
+    access: Access,
+    retention: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Access {
+    Public,
+    Invite,
+}
+
+impl Access {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Public => "Public access",
+            Self::Invite => "Invitation required",
+        }
+    }
+}
+
+// A listing points to public documentation. Never follow it during a build.
+// Human review must still establish control and check the link destination.
+fn public_document(value: &str) -> Result<(), String> {
+    let url = Url::parse(value).map_err(|_| "invalid document URL")?;
+    if !matches!(url.host(), Some(url::Host::Domain(name)) if {
+        let domain = name.trim_end_matches('.');
+        domain.contains('.') && ![".local", ".localhost", ".internal", ".home.arpa", ".onion"]
+            .iter().any(|suffix| domain.ends_with(suffix))
+    }) || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "hosted listings need public DNS names and links without queries or fragments".into(),
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -298,6 +342,7 @@ pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
         for text in [&entry.name, &entry.summary, &entry.notes]
             .into_iter()
             .chain(entry.listing_steward.as_ref())
+            .chain(entry.hosted.as_ref().map(|server| &server.retention))
         {
             if text.trim().is_empty() || text.chars().any(char::is_control) {
                 return Err(format!(
@@ -312,21 +357,17 @@ pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
             .chain(entry.join_url.as_ref())
         {
             https_url(value)?;
+            if entry.hosted.is_some() {
+                public_document(value)?;
+            }
         }
-        match entry.availability {
-            Availability::Local if entry.discovery_url.is_some() || entry.join_url.is_some() => {
-                return Err(format!(
-                    "{}: local examples cannot advertise public entry points",
-                    entry.id
-                ));
-            }
-            Availability::Public if entry.join_url.is_none() => {
-                return Err(format!(
-                    "{}: public listings need a join URL explaining access",
-                    entry.id
-                ));
-            }
-            _ => {}
+        if matches!(entry.availability, Availability::Local)
+            && (entry.discovery_url.is_some() || entry.join_url.is_some())
+        {
+            return Err(format!(
+                "{}: local examples cannot advertise public entry points",
+                entry.id
+            ));
         }
         if entry.discovery_url.is_some() && !matches!(entry.kind, Kind::Commons) {
             return Err(format!(
@@ -458,6 +499,11 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         .iter()
         .filter(|entry| matches!(entry.availability, Availability::Public))
         .count();
+    let host_count = match public_count {
+        0 => "0 public world hosts".to_owned(),
+        1 => "1 listed server".to_owned(),
+        count => format!("{count} listed servers"),
+    };
     let message = if public_count == 0 {
         "No public hosts are listed yet. Start locally, or propose a host you operate."
     } else {
@@ -500,15 +546,33 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
     } else {
         String::new()
     };
-    let cards: String = directory.entries.iter().map(|entry| {
-        let availability = match entry.availability {
-            Availability::Local => "Run locally",
-            Availability::Public => "Public entry point",
+    let card = |entry: &Listing| {
+        let (availability, retention) = match &entry.hosted {
+            None => ("Run locally", String::new()),
+            Some(server) => (
+                server.access.label(),
+                format!(
+                    "<p class=\"world-note\"><strong>Retention</strong> {}</p>",
+                    escape(&server.retention)
+                ),
+            ),
         };
-        let interfaces = entry.interfaces.iter().map(|interface| interface.label()).collect::<Vec<_>>().join(" / ");
-        let mut links = format!("<a class=\"card-link\" href=\"{}\">Read the guide</a><a href=\"{}\">Source</a>", escape(&entry.guide_url), escape(&entry.source_url));
+        let interfaces = entry
+            .interfaces
+            .iter()
+            .map(|interface| interface.label())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let mut links = format!(
+            "<a class=\"card-link\" href=\"{}\">Read the guide</a><a href=\"{}\">Source</a>",
+            escape(&entry.guide_url),
+            escape(&entry.source_url)
+        );
         if let Some(url) = &entry.join_url {
-            links.push_str(&format!("<a href=\"{}\">Joining and access</a>", escape(url)));
+            links.push_str(&format!(
+                "<a href=\"{}\">Joining and access</a>",
+                escape(url)
+            ));
         }
         if let Some(url) = &entry.discovery_url {
             links.push_str(&format!("<a href=\"{}\">World descriptor</a>", escape(url)));
@@ -516,10 +580,40 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         let steward = if shared_steward.is_some() {
             String::new()
         } else {
-            entry.listing_steward.as_ref().map(|name| format!("<p class=\"world-note\">Listing steward: {}.</p>", display_handle(name))).unwrap_or_default()
+            entry
+                .listing_steward
+                .as_ref()
+                .map(|name| {
+                    format!(
+                        "<p class=\"world-note\">Listing steward: {}.</p>",
+                        display_handle(name)
+                    )
+                })
+                .unwrap_or_default()
         };
-        format!("<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{steward}<div class=\"world-links\">{links}</div></article>", escape(&entry.id), entry.kind.label(), availability, display_handle(&entry.name), escape(&entry.summary), interfaces, escape(&entry.notes))
-    }).collect();
+        format!(
+            "<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{retention}{steward}<div class=\"world-links\">{links}</div></article>",
+            escape(&entry.id),
+            entry.kind.label(),
+            availability,
+            display_handle(&entry.name),
+            escape(&entry.summary),
+            interfaces,
+            escape(&entry.notes)
+        )
+    };
+    let cards: String = directory
+        .entries
+        .iter()
+        .filter(|e| e.hosted.is_none())
+        .map(card)
+        .collect();
+    let hosted: String = directory
+        .entries
+        .iter()
+        .filter(|e| e.hosted.is_some())
+        .map(card)
+        .collect();
     let names: String = directory
         .entries
         .iter()
@@ -532,7 +626,7 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
             )
         })
         .collect();
-    let cards = if cards.is_empty() {
+    let cards = if directory.entries.is_empty() {
         "<p class=\"empty\">No worlds have been listed. Propose the first one below.</p>".to_owned()
     } else {
         cards
@@ -541,10 +635,19 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
         template,
         &[
             ("UPDATED", &escape(&directory.updated)),
-            ("PUBLIC_COUNT", &public_count.to_string()),
+            ("HOST_COUNT", &host_count),
+            (
+                "LOCAL_HEADING",
+                if directory.entries.len() == public_count {
+                    ""
+                } else {
+                    "<h3 id=\"local-projects\">Local projects</h3>"
+                },
+            ),
             ("LISTING_COUNT", &directory.entries.len().to_string()),
             ("PUBLIC_MESSAGE", message),
             ("LISTINGS", &cards),
+            ("HOSTED", &hosted),
             ("LISTING_NAMES", &names),
             ("STEWARD_NOTE", &steward_note),
         ],
@@ -684,7 +787,15 @@ pub(crate) fn build_with_resources(
     let metadata = markdown::current_metadata_for(&build_utc)?;
     let world_intro = render_directory(
         directory,
-        &pages::fill(WORLDS_TEMPLATE, &[("LISTINGS", ""), ("STEWARD_NOTE", "")]),
+        &pages::fill(
+            WORLDS_TEMPLATE,
+            &[
+                ("LOCAL_HEADING", ""),
+                ("LISTINGS", ""),
+                ("HOSTED", ""),
+                ("STEWARD_NOTE", ""),
+            ],
+        ),
         &maintainer_handles(),
     );
     let guide_intro = pages::resources_with_template(
