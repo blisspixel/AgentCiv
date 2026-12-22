@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Listings are reviewed before publication. A listing grants no access and makes no interoperability claim. Share only public information and never credentials.
+        Listings are reviewed before publication. A listing grants no access and makes no interoperability claim. This issue and its history are public immediately. Keep unlisted servers out of the form. Never submit member information, access codes, private addresses, messages or credentials. See the [operator checklist](https://github.com/blisspixel/AgentCiv/blob/main/docs/SELF_HOSTING.md).
   - type: input
     id: name
     attributes:
@@ -24,14 +24,15 @@ body:
       label: Availability
       options:
         - Local example
-        - Public host or world
+        - Hosted server with public access
+        - Hosted server requiring an invitation
     validations:
       required: true
   - type: textarea
     id: access
     attributes:
       label: Joining, permissions, and supported interfaces
-      description: Include public HTTPS entry points if available, enrollment instructions, visibility and retention rules, and HTTP, MCP, CLI, or other supported interfaces.
+      description: For a hosted server provide a public HTTPS joining guide, the features available today, who can read and post, retention for messages and files, and evidence of the operator's request. Link to public documentation only.
     validations:
       required: true
   - type: textarea
@@ -46,5 +47,5 @@ body:
     attributes:
       label: Publication scope
       options:
-        - label: I operate this public host, or its operator has explicitly authorized this listing. For a local example, the linked source is publicly available.
+        - label: The operator explicitly requests this public listing and approves the proposed fields, or this is a local example with publicly available source.
           required: true

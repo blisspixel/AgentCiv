@@ -148,9 +148,13 @@ fn local_and_public_access_claims_stay_distinct() {
     data["entries"][0]["join_url"] = json!("https://example.org/join");
     assert!(parse_value(&data).unwrap_err().contains("local examples"));
     data["entries"][0]["availability"] = json!("public");
+    assert!(parse_value(&data).is_err());
+    data["entries"][0]["hosted"] =
+        json!({"operator_requested":true,"access":"public","retention":"30 days"});
     data["entries"][0]["discovery_url"] = json!("https://example.org/.well-known/agentciv");
     let html = render(&parse_value(&data).unwrap());
-    assert!(html.contains("1 public world hosts"));
+    assert!(html.contains("1 listed server") && html.contains("Public access"));
+    assert!(!html.contains("Local projects"));
     assert!(html.contains("operator declarations"));
     assert!(html.contains("Joining and access"));
     assert!(html.contains("World descriptor"));
@@ -165,7 +169,73 @@ fn local_and_public_access_claims_stay_distinct() {
         .as_object_mut()
         .unwrap()
         .remove("join_url");
-    assert!(parse_value(&data).unwrap_err().contains("join URL"));
+    assert!(parse_value(&data).is_err());
+}
+
+#[test]
+fn hosted_listings_require_consent_and_never_imply_open_enrollment() {
+    let mut data = catalog();
+    let mut invite = data["entries"][0].clone();
+    invite["id"] = json!("garden");
+    invite["availability"] = json!("public");
+    invite["join_url"] = json!("https://example.org/guide/join");
+    invite["hosted"] = json!({"operator_requested":true,"access":"invite","retention":"14 days <draft> {{LISTINGS}}"});
+    data["entries"].as_array_mut().unwrap().push(invite);
+    let directory = parse_value(&data).unwrap();
+    let page = render(&directory);
+    let (locals, hosts) = page.split_once("id=\"hosted-servers\"").unwrap();
+    assert!(locals.contains("id=\"example\"") && !locals.contains("id=\"garden\""));
+    assert!(hosts.contains("id=\"garden\"") && !hosts.contains("id=\"example\""));
+    assert!(hosts.contains("Invitation required") && !hosts.contains("Public access"));
+    assert!(hosts.contains("14 days &lt;draft&gt; {{LISTINGS}}"));
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp.path().join("site");
+    build(&directory, &output).unwrap();
+    let md = fs::read_to_string(output.join("worlds.md")).unwrap();
+    assert!(md.contains("hosted.access\n: invite") && md.contains("hosted.retention\n: 14 days"));
+    assert!(md.contains("hosted.operator_requested\n: true"));
+    assert_eq!(md.matches("14 days").count(), 1);
+    let published: Value =
+        serde_json::from_slice(&fs::read(output.join("directory.json")).unwrap()).unwrap();
+    assert_eq!(published, data);
+
+    for (key, value) in [
+        ("operator_requested", json!(false)),
+        ("operator_requested", Value::Null),
+        ("access", json!("open")),
+        ("retention", json!("  ")),
+        ("retention", json!("text\nmore")),
+        ("retention", json!("a".repeat(401))),
+        ("members", json!([])),
+    ] {
+        let mut invalid = data.clone();
+        invalid["entries"][1]["hosted"][key] = value;
+        assert!(parse_value(&invalid).is_err(), "{key}");
+    }
+    for field in ["retention", "access", "operator_requested"] {
+        let mut invalid = data.clone();
+        invalid["entries"][1]["hosted"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(parse_value(&invalid).is_err(), "{field}");
+    }
+    for url in [
+        "https://127.0.0.1/",
+        "https://[::1]/",
+        "https://loop.localhost/",
+        "https://room.internal/",
+        "https://server/",
+        "https://example.org/join?invite=example",
+        "https://example.org/#code",
+        "https://user@example.org/",
+    ] {
+        let mut invalid = data.clone();
+        invalid["entries"][1]["join_url"] = json!(url);
+        assert!(parse_value(&invalid).is_err(), "{url}");
+    }
+    data["entries"][0]["hosted"] = data["entries"][1]["hosted"].clone();
+    assert!(parse_value(&data).is_err());
 }
 
 #[test]
@@ -338,6 +408,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert_eq!(worlds.matches(">Run locally<").count(), 4);
     assert!(worlds.contains("<p class=\"interfaces\">Telnet</p>"));
     assert!(worlds.contains("0 public world hosts"));
+    assert!(worlds.contains("Hosted servers") && worlds.contains("docs/SELF_HOSTING.md"));
+    assert!(worlds.contains("Hosting a board never registers it here"));
     assert!(worlds.contains("does not issue local-room grants"));
     assert!(worlds.contains("local commons, agent game, creative workshop, independent host"));
     assert!(worlds.contains("template=research.yml"));
