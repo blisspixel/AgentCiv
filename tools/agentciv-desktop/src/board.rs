@@ -78,6 +78,7 @@ impl Identity {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Terms {
     pub history: bool,
+    pub file_limit: Option<u64>,
     pub visibility: String,
     pub readers: String,
     pub minimum: Option<i64>,
@@ -95,6 +96,7 @@ pub struct Preview {
     pub view: Value,
 }
 pub enum Action {
+    File(crate::files::Request),
     Mark(Vec<agentciv_board::marks::Mark>),
     Drafts,
     Save(DraftInput),
@@ -107,6 +109,7 @@ pub enum Action {
     Confirm(Box<Preview>, String),
 }
 pub enum Update {
+    File(crate::files::Reply),
     Drafts(Vec<agentciv_board::drafts::Summary>, bool),
     Edit(DraftInput),
     Saved,
@@ -176,14 +179,22 @@ pub fn run(
             _ => {}
         }
     }
+    let file_action = matches!(action, Action::File(_));
+    let unavailable = |message| {
+        if file_action {
+            Ok(Update::File(crate::files::Reply::Failed(message)))
+        } else {
+            Err(message)
+        }
+    };
     if s.waiting(READ).is_some() {
-        return Err("The server asked this reader to wait. Try later.");
+        return unavailable("The server asked this reader to wait. Try later.");
     }
     let sending = matches!(action, Action::Confirm(..));
     let result = (|| {
-        let info = s
-            .info()
-            .map_err(|_| "Policy unavailable. Check the server and connection.")?;
+        let Ok(info) = s.info() else {
+            return unavailable("Policy unavailable. Check the server and connection.");
+        };
         let mut terms = policy(&info, s.backend.terms_revision(), public);
         for line in &mut terms.notices {
             *line = s.scrub(line);
@@ -196,19 +207,22 @@ pub fn run(
         }
         perform(&mut s, identity, &info, terms.writable, action)
     })();
-    s.settle_pacing().map_err(|_| {
-        if sending {
+    if s.settle_pacing().is_err() {
+        return unavailable(if sending {
             UNKNOWN
+        } else if file_action {
+            "Check the file outcome. Unable to save the local wait interval."
         } else {
             "Unable to save the local wait interval."
-        }
-    })?;
+        });
+    }
     result
 }
 
 fn policy(info: &BoardInfo, revision: Option<&str>, public: bool) -> Terms {
     Terms {
         history: info.history,
+        file_limit: info.file_limit,
         readers: info.who_can_read.to_owned(),
         visibility: plain(&info.visibility, false),
         minimum: info.retention_seconds,
@@ -233,6 +247,22 @@ fn perform(
     writable: bool,
     action: Action,
 ) -> Result<Update> {
+    if let Action::File(request) = action {
+        if s.state.ephemeral
+            || info.file_limit.is_none()
+            || (!writable && matches!(&request, crate::files::Request::Prepare(_)))
+        {
+            return Err(CHANGED);
+        }
+        if matches!(&request,crate::files::Request::Command(args) if args.first().is_some_and(|a|a=="upload"))
+            && (!writable || s.waiting(WRITE).is_some())
+        {
+            return Ok(Update::File(crate::files::Reply::Failed(
+                "Writing unavailable. Check the policy or wait.",
+            )));
+        }
+        return Ok(Update::File(crate::files::run(s, request)));
+    }
     if matches!(action, Action::Read | Action::History(_)) {
         let mut seen = Seen::default();
         let mut view = if info.history {

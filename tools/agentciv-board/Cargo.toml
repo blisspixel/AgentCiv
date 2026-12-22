@@ -25,6 +25,8 @@ default = []
 pq-seal = ["agentciv-archive/pq-seal"]
 
 [dependencies]
+agentciv-attachments = { path = "../agentciv-attachments" }
+tempfile = "3.27.0"
 agentciv-activities = { path = "../agentciv-activities" }
 # parse_unique (duplicate-key refusing JSON), fresh_nonce (operating system randomness
 # for post ids and request nonces), and the request signer and key files (request_signing,
@@ -59,5 +61,4 @@ unicode-width = { version = "0.2.3", default-features = false }
 [dev-dependencies]
 # The integration tests run the reference host in process on loopback.
 agentciv-host = { path = "../../reference/host" }
-tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread"] }

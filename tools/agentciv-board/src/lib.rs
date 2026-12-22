@@ -18,6 +18,7 @@
 //! screen is open. Posting from it goes through the same preview and typed confirmation.
 
 pub mod activities;
+pub mod attachments;
 pub mod backend;
 pub mod cli;
 pub mod client;

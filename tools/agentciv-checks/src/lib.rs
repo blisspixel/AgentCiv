@@ -226,6 +226,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                 if !matches!(
                     name.as_ref(),
                     "problem.schema.json"
+                        | "attachment-offer.schema.json"
                         | "archive-seal.schema.json"
                         | "archive-seal-key.schema.json"
                         | "archive-seal-policy.schema.json"

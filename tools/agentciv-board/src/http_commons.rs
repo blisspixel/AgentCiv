@@ -365,6 +365,13 @@ impl<'a> HttpCommons<'a> {
             terms_revision,
             info: BoardInfo {
                 history: advertised.contains("events.history"),
+                file_limit: document["attachments"]["max_file_bytes"]
+                    .as_u64()
+                    .filter(|n| {
+                        visibility == "addressed"
+                            && advertised.contains(agentciv_attachments::CAPABILITY)
+                            && (1..=agentciv_attachments::MAX_BYTES).contains(n)
+                    }),
                 activities: crate::activities::catalog(
                     advertised.contains(crate::activities::CAPABILITY),
                     &document["activities"],
@@ -693,6 +700,52 @@ impl Backend for HttpCommons<'_> {
 
     fn discover(&mut self) -> Result<BoardInfo> {
         self.discovered().map(|found| found.info)
+    }
+
+    fn advertises_files(&self) -> bool {
+        self.discovered
+            .as_ref()
+            .is_some_and(|d| d.info.file_limit.is_some() && d.info.visibility == "addressed")
+    }
+
+    fn attachment(
+        &mut self,
+        id: &str,
+        op: crate::attachments::Operation<'_>,
+    ) -> Result<(u16, Vec<u8>)> {
+        use crate::attachments::{Operation, unsupported};
+        let key = agentciv_attachments::key(id).ok_or_else(unsupported)?;
+        let cap = self.discovered()?.info.file_limit.ok_or_else(unsupported)?;
+        let url = format!(
+            "{}/attachments/{key}",
+            self.client.origin.trim_end_matches('/')
+        );
+        let response = match op {
+            Operation::Metadata => self.authorized(Method::Get, &url, None, &[]),
+            Operation::Upload(bytes) if bytes.len() as u64 <= cap => self.authorized(
+                Method::Post,
+                &url,
+                Some(bytes),
+                &[("Content-Type", "application/octet-stream")],
+            ),
+            Operation::Range(start, end)
+                if start <= end
+                    && end - start < agentciv_attachments::CHUNK
+                    && end < agentciv_attachments::MAX_BYTES =>
+            {
+                self.authorized(
+                    Method::Get,
+                    &format!("{url}/data"),
+                    None,
+                    &[("Range", &format!("bytes={start}-{end}"))],
+                )
+            }
+            _ => return Err(unsupported()),
+        };
+        response.map_err(|e|match e{
+            WireError::NotSent(e)=>e,
+            WireError::Uncertain=>refuse("transfer_unknown","Transfer interrupted. Check metadata before retrying. The original message is unchanged.")
+        })
     }
 
     fn history(&mut self, req: &crate::history::Request) -> Result<crate::history::Window> {

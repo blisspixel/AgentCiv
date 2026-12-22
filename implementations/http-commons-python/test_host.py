@@ -692,6 +692,84 @@ class StoreTests(unittest.TestCase):
             sender_only.read_page("agent:reader", expect_str(sender["next_cursor"]), True)
 
 
+class AttachmentTests(HostDirectoryCase):
+    def test_optional_files(self) -> None:
+        with self.storage() as temporary:
+            base = Path(temporary)
+            root = base / "objects"
+            root.mkdir(mode=0o700)
+            cfg = replace(config(base, visibility="addressed"),
+                          attachments=host.AttachmentConfig(root, 7, 7, 7, 0))
+            with self.assertRaises(host.ConfigError):
+                host.checked_config(replace(cfg, visibility="members"))
+            server = self.track(host.start_server(cfg))
+            writer, reader, other = "writer-token-value", "reader-token-value", "second-writer-token"
+            vector = json.loads((REPOSITORY / "conformance/fixtures/valid/attachment-offer.json").read_bytes())
+            offer = "File offer v1 " + json.dumps(vector)
+            for bad in ["../x.md", ".hidden.md", "a.md:extra.md", "secret.mp3", "left\u202eright.md"]:
+                with self.assertRaises(host.FileRefusal):
+                    host.FileOffer.parse("File offer v1 " + json.dumps({**vector, "name": bad}))
+
+            def submit(label: str, text: str) -> str:
+                record = message("message:" + label, "agent:abc123", text=text, recipients=["agent:reader"])
+                status, _, reply = request("POST", server.origin + "/submit", writer, record)
+                self.assertEqual(status, 200)
+                return expect_str(json_body(reply)["event_id"])[6:]
+
+            key = submit("first", offer)
+            target = server.origin + "/attachments/" + key
+            binary = "application/octet-stream"
+            data = target + "/data"
+            self.assertEqual(request("GET", target)[0], 401)
+            self.assertEqual(request("GET", data, reader)[0], 404)
+            self.assertEqual(request("POST", target, reader, b"# notes", binary)[0], 404)
+            cut = raw_post("/attachments/" + key, ["Content-Length: 7"], b"# n")
+            raw_exchange(server, cut.replace(b"application/json", binary.encode()))
+            self.assertEqual(request("POST", target, writer, b"# other", binary)[0], 422)
+            self.assertEqual([p.name for p in root.iterdir()], [".writer"])
+            self.assertFalse(json_body(request("GET", target, reader)[2])["ready"])
+            for _ in range(2):
+                self.assertEqual(request("POST", target, writer, b"# notes", binary)[0], 200)
+            self.assertEqual((root / key).read_bytes(), b"# notes")
+            absent = request("GET", server.origin + "/attachments/" + "0" * 32, other)
+            for url in [target, data]:
+                status, _, reply = request("GET", url, other, extra_headers=[("Range", "bytes=1-2")])
+                self.assertEqual((status, reply), (404, absent[2]))
+            self.assertEqual(request("GET", data, reader)[2], b"# notes")
+            for span, want in [("2-4", b"not"), ("-2", b"es"), ("6-", b"s")]:
+                status, headers, reply = request("GET", data, reader, extra_headers=[("Range", "bytes=" + span)])
+                self.assertEqual((status, reply), (206, want))
+                self.assertIn("no-store", headers["cache-control"])
+            for bad in ["-0", "7-", "2-1", "4-5,6-", "-"]:
+                status, headers, _ = request("GET", data, reader, extra_headers=[("Range", "bytes=" + bad)])
+                self.assertEqual((status, headers.get("content-range")), (416, "bytes */7"))
+            second = server.origin + "/attachments/" + submit("second", offer)
+            self.assertEqual(request("POST", second, writer, b"# notes", binary)[0], 507)
+            submit("after", "chat still works")
+            stop_server(server)
+
+            revoked = replace(cfg, credentials=tuple(c for c in cfg.credentials if c.principal != "agent:reader"))
+            restarted = self.track(host.start_server(revoked))
+            reopened = restarted.origin + "/attachments/" + key
+            self.assertEqual(request("GET", reopened, reader)[0], 401)
+            self.assertEqual(request("GET", reopened + "/data", writer)[2], b"# notes")
+            stop_server(restarted)
+            (root / key).write_bytes(b"# wrong")
+            broken = self.track(host.start_server(cfg))
+            self.assertIsNone(broken.store.files)
+            self.assertEqual(request("GET", broken.origin + "/events", writer)[0], 200)
+            stop_server(broken)
+            (root / key).write_bytes(b"# notes")
+            wrong = self.track(host.start_server(replace(cfg, database_path=base / "other.sqlite")))
+            self.assertIsNone(wrong.store.files)
+            stop_server(wrong)
+            recovered = self.track(host.start_server(cfg))
+            self.assertIsNotNone(recovered.store.files)
+            self.assertEqual(recovered.store.expire(4_000_000_000), 3)
+            self.assertFalse((root / key).exists())
+            self.assertEqual(request("GET", recovered.origin + "/attachments/" + key, writer)[0], 404)
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()

@@ -22,6 +22,8 @@ import math
 import os
 import re
 import secrets
+import shutil
+from contextlib import closing
 import socket
 import socketserver
 import sqlite3
@@ -1953,6 +1955,31 @@ class PlannedEnding:
 
 
 @dataclass(frozen=True)
+class AttachmentConfig:
+    directory: Path
+    max_file_bytes: int
+    max_account_bytes: int
+    max_total_bytes: int
+    min_free_bytes: int
+
+    @staticmethod
+    def parse(value: object) -> AttachmentConfig | None:
+        if value is None:
+            return None
+        keys = ("max_file_bytes", "max_account_bytes", "max_total_bytes", "min_free_bytes")
+        if (not isinstance(value, dict) or set(value) != {"directory", *keys}
+                or not isinstance(value["directory"], str)
+                or any(type(value[k]) is not int for k in keys)):
+            raise ConfigError("invalid attachments configuration")
+        return AttachmentConfig(Path(value["directory"]), *(value[k] for k in keys))
+
+    def valid(self) -> bool:
+        return (self.directory.is_absolute() and 1 <= self.max_file_bytes <= 128 * 1024 * 1024
+                and self.max_file_bytes <= self.max_account_bytes <= self.max_total_bytes < 2**63
+                and 0 <= self.min_free_bytes < 2**63)
+
+
+@dataclass(frozen=True)
 class HostConfig:
     world_id: str
     title: str
@@ -1992,6 +2019,7 @@ class HostConfig:
     # Optional `history.expiry`: delete events past `retention_seconds` at startup and then at
     # least every `min(retention_seconds, 3600)` seconds. False, the default, keeps every event.
     enforce_expiry: bool = False
+    attachments: AttachmentConfig | None = None
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -2016,6 +2044,8 @@ def parse_listen(value: str) -> tuple[str, int]:
 
 
 def checked_config(config: HostConfig) -> HostConfig:
+    if config.attachments and (config.visibility != "addressed" or not config.attachments.valid()):
+        raise ConfigError("invalid attachment limits or visibility")
     if not config.world_id or not config.title:
         raise ConfigError("world id and title are required")
     if config.visibility not in {"sender_only", "addressed", "members"}:
@@ -2209,6 +2239,7 @@ def load_config(path: Path) -> HostConfig:
             room_key_rotations_path=None if rotations_path is None else Path(rotations_path),
             webfinger=file.get("webfinger", False),
             enforce_expiry=file.get("enforce_expiry", False),
+            attachments=AttachmentConfig.parse(file.get("attachments")),
         )
     except ConfigError:
         raise
@@ -3160,11 +3191,213 @@ OVERSIGHT = AddressedDocument("oversight", "oversight_notices", "oversight.chang
 AUTONOMY_CASE = AddressedDocument("autonomy_case", "autonomy_cases", "autonomy_case.changed", False)
 
 
+class FileRefusal(Exception):
+    def __init__(self, status: int = 404, code: str = "not_found"):
+        self.status = status
+        self.code = code
+
+
+@dataclass(frozen=True)
+class FileOffer:
+    name: str
+    media_type: str
+    size: int
+    digest: str
+
+    @staticmethod
+    def parse(text: object) -> FileOffer:
+        prefix = "File offer v1 "
+        if not isinstance(text, str) or not text.startswith(prefix):
+            raise FileRefusal
+        raw = text[len(prefix):]
+        if "\n" in raw or "\r" in raw or len(raw.encode()) > 768:
+            raise FileRefusal
+        try:
+            value = parse_request_json(raw.encode())
+        except MalformedJson:
+            raise FileRefusal from None
+        if not isinstance(value, dict) or set(value) != {"name", "media_type", "bytes", "sha256"}:
+            raise FileRefusal
+        name, size, checksum = value["name"], value["bytes"], value["sha256"]
+        kinds = {"png": "image/png", "mp3": "audio/mpeg", "wav": "audio/wav",
+                 "md": "text/markdown", "txt": "text/plain"}
+        if (not isinstance(name, str) or name.startswith(".") or "." not in name
+                or name.strip() != name or len(name.encode()) > 160
+                or any(not (c.isalnum() or c in " _-.()") for c in name)
+                or type(size) is not int or not 0 < size <= 128 * 1024 * 1024
+                or not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum)):
+            raise FileRefusal
+        mime = kinds.get(name.rsplit(".", 1)[1].lower())
+        if (mime is None or mime != value["media_type"] or (mime == "image/png" and size > 16 * 1024 * 1024)):
+            raise FileRefusal
+        return FileOffer(name, mime, size, checksum)
+
+    def document(self) -> JsonObject:
+        return {"name": self.name, "bytes": self.size, "sha256": self.digest, "media_type": self.media_type}
+
+    def matches(self, data: bytes) -> bool:
+        if len(data) != self.size or hashlib.sha256(data).hexdigest() != self.digest:
+            return False
+        if self.media_type.startswith("text/"):
+            try:
+                return "\0" not in data.decode("utf-8")
+            except UnicodeError:
+                return False
+        if self.media_type == "audio/wav":
+            return data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+        if self.media_type == "audio/mpeg":
+            return data[:3] == b"ID3" or (len(data) > 3 and data[0] == 255 and data[1] & 224 == 224)
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return False
+        pos = 8
+        pixels = False
+        while pos + 12 <= len(data):
+            size = int.from_bytes(data[pos:pos + 4], "big")
+            kind = data[pos + 4:pos + 8]
+            if pos == 8:
+                w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+                if (kind != b"IHDR" or size != 13 or data[24:29] != bytes([8, 6, 0, 0, 0])
+                        or not (1 <= w <= 4096 and 1 <= h <= 4096 and w * h <= 8_000_000)):
+                    return False
+            elif kind == b"IDAT":
+                pixels = True
+            elif kind == b"IEND":
+                return pixels and size == 0 and pos + 12 == len(data)
+            else:
+                return False
+            pos += 12 + size
+        return False
+
+
+def file_range(header: str | None, size: int) -> tuple[int, int]:
+    if header is None:
+        return 0, size - 1
+    pair = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header)
+    if pair and pair[1] + pair[2] and all(int(n or "0") < 2**64 for n in pair.groups()):
+        start = int(pair[1]) if pair[1] else max(0, size - int(pair[2]))
+        end = min(size - 1, int(pair[2])) if pair[1] and pair[2] else size - 1
+        if start <= end:
+            return start, end
+    raise FileRefusal(416, "invalid_range")
+
+
+class Files:
+    """Private immutable objects for already recorded offers. No member paths."""
+
+    def __init__(self, config: AttachmentConfig, store: Store) -> None:
+        self.config = config
+        self.store = store
+        self.gate = threading.Lock()
+        self.root = config.directory
+        if (not self.root.is_dir() or self.root.is_symlink() or (os.name == "posix" and self.root.stat().st_mode & 0o077)
+                or (self.root / ".writer").is_symlink()):
+            raise OSError
+        self.lock = (self.root / ".writer").open("a+b")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                self.lock.seek(0)
+                msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with closing(store._connect()) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS attachment_index (event_id TEXT PRIMARY KEY, "
+                           "owner TEXT NOT NULL, size INTEGER NOT NULL, binding TEXT NOT NULL)")
+                names = {".writer"}
+                for row in db.execute("SELECT event_id FROM attachment_index"):
+                    event = row[0]
+                    offer, info = self.metadata(event, None)
+                    path = self.path(event)
+                    if not info["ready"] or path.is_symlink() or path.stat().st_size != offer.size or not offer.matches(path.read_bytes()):
+                        raise OSError
+                    names.add(path.name)
+                if names != {p.name for p in self.root.iterdir()}:
+                    raise OSError
+        except BaseException:
+            self.lock.close()
+            raise
+
+    def path(self, event: str) -> Path:
+        if not re.fullmatch(r"event:[a-f0-9]{32}", event):
+            raise FileRefusal
+        return self.root / event[6:]
+
+    def metadata(self, event: str, user: Credential | None) -> tuple[FileOffer, JsonObject]:
+        with closing(self.store._connect()) as db:
+            row = db.execute("SELECT actor, event_json, message_json FROM events WHERE event_id=?", (event,)).fetchone()
+            if not row:
+                raise FileRefusal
+            owner, raw, msg = row
+            record, message = json.loads(raw), json.loads(msg)
+            if user and (not user.read or not visible_to(self.store.config.visibility, user.principal, owner, message)):
+                raise FileRefusal
+            if (record.get("id") != event or record.get("kind") != "message.recorded" or record.get("actor") != owner
+                    or record.get("world") != self.store.config.world_id or message.get("from") != owner
+                    or message.get("type") != "message" or record["body"].get("message") != message):
+                raise FileRefusal
+            offer = FileOffer.parse(message["body"].get("text"))
+            linked = db.execute("SELECT owner, size, binding FROM attachment_index WHERE event_id=?", (event,)).fetchone()
+            if linked and tuple(linked) != (owner, offer.size, hashlib.sha256(raw.encode()).hexdigest()):
+                raise OSError
+            return offer, {"file": offer.document(), "ready": bool(linked), "owner": owner,
+                           "readers": message["to"], "event_id": event}
+
+    def admit(self, user: Credential, offer: FileOffer, info: JsonObject) -> None:
+        if not user.write or info["owner"] != user.principal:
+            raise FileRefusal
+        if offer.size > self.config.max_file_bytes:
+            raise FileRefusal(507, "attachment_full")
+        if info["ready"]:
+            return
+        with closing(self.store._connect()) as db:
+            used, mine, count = db.execute(
+                "SELECT coalesce(sum(size),0), coalesce(sum(CASE WHEN owner=? THEN size ELSE 0 END),0), "
+                "count(*) FROM attachment_index", (user.principal,)).fetchone()
+        if (used + offer.size > self.config.max_total_bytes or mine + offer.size > self.config.max_account_bytes
+                or count >= 65536 or shutil.disk_usage(self.root).free < offer.size + self.config.min_free_bytes):
+            raise FileRefusal(507, "attachment_full")
+
+    def upload(self, event: str, user: Credential, body: bytes) -> None:
+        offer, info = self.metadata(event, user)
+        self.admit(user, offer, info)
+        if not offer.matches(body):
+            raise FileRefusal(422, "attachment_mismatch")
+        if info["ready"]:
+            return
+        tmp = self.root / (".temp-" + secrets.token_hex(16))
+        with tmp.open("xb") as output:
+            try:
+                output.write(body)
+                output.flush()
+                os.fsync(output.fileno())
+                output.close()
+                with closing(self.store._connect()) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if self.metadata(event, user) != (offer, info):
+                        raise FileRefusal
+                    raw = db.execute("SELECT event_json FROM events WHERE event_id=?", (event,)).fetchone()[0]
+                    db.execute("INSERT INTO attachment_index VALUES (?,?,?,?)",
+                               (event, user.principal, offer.size, hashlib.sha256(raw.encode()).hexdigest()))
+                    os.link(tmp, self.path(event))
+                    db.execute("COMMIT")
+            finally:
+                output.close()
+                tmp.unlink(missing_ok=True)
+
+    def reap(self) -> None:
+        with closing(self.store._connect()) as db:
+            for row in db.execute("SELECT event_id FROM attachment_index WHERE event_id NOT IN (SELECT event_id FROM events)").fetchall():
+                self.path(row[0]).unlink(missing_ok=True)
+                db.execute("DELETE FROM attachment_index WHERE event_id=?", (row[0],))
+
+
 class Store:
     def __init__(self, config: HostConfig, *, defer_sync: bool = False) -> None:
         self.config = config
         self.clock: Callable[[], int] = _wall_time
         self._lock = threading.Lock()
+        self.files: Files | None = None
         self._startup_synced = False
         self.terms_revision = ""
         if not defer_sync:
@@ -3187,6 +3420,11 @@ class Store:
         self._sync_charter(charter)
         self._sync_oversight(notice)
         self._sync_autonomy_case(autonomy_case)
+        if self.config.attachments:
+            try:
+                self.files = Files(self.config.attachments, self)
+            except (OSError, sqlite3.Error, FileRefusal, ValueError):
+                print("Attachment verification failed. Serving messages only.", file=sys.stderr)
         # Enforced expiry runs its first pass before anything is served.
         if self.config.enforce_expiry:
             self.expire()
@@ -4830,6 +5068,11 @@ class Store:
                     pass
                 finally:
                     connection.close()
+        if self.files:
+            try:
+                self.files.reap()
+            except (OSError, sqlite3.Error):
+                raise StorageFailure from None
         return events
 
     def _expire_batch(self, connection: sqlite3.Connection, now: int) -> tuple[int, int]:
@@ -5126,6 +5369,8 @@ class CommonsServer(ThreadingHTTPServer):
         super().server_close()
         if self._expiry_thread is not None:
             self._expiry_thread.join()
+        if self.store.files:
+            self.store.files.lock.close()
 
     def handle_error(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         """A caller that left or stalled before its answer is ordinary; anything else is a defect
@@ -5199,6 +5444,11 @@ class CommonsServer(ThreadingHTTPServer):
                        "max_cursor_principals": MAX_CURSOR_OWNERS,
                        "max_cursors_per_principal": MAX_CURSORS_PER_OWNER},
         }
+        if self.store.files:
+            described["attachments"] = {"max_file_bytes": self.store.files.config.max_file_bytes}
+            caps = described["capabilities"]
+            assert isinstance(caps, list)
+            caps.append("attachments.v1")
         # `world.charter` appears once a charter was configured and stays after removal.
         charter = self.store.charter_descriptor()
         if charter is not None:
@@ -5331,6 +5581,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == WEBFINGER_PATH:
             self._webfinger(path.query, with_body=True)
+            return
+        if path.path.startswith("/attachments/"):
+            self._attachment(path.path)
             return
         if path.path == "/events":
             self._events(path.query)
@@ -5495,6 +5748,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.path in (PEERS_PATH, ROOM_KEYS_PATH, WEBFINGER_PATH):
             self._peers_method_not_allowed()
             return
+        if path.path.startswith("/attachments/"):
+            self._attachment(path.path)
+            return
         if path.path == "/submit":
             self._submit()
             return
@@ -5505,6 +5761,73 @@ class Handler(BaseHTTPRequestHandler):
             self._collaborate()
             return
         self._problem(404, "not_found", "Not found")
+
+    def _attachment(self, path: str) -> None:
+        server = self._commons()
+        files = server.store.files
+        match = re.fullmatch(r"/attachments/([a-f0-9]{32})(/data)?", path)
+        upload = self.command == "POST"
+        if files is None or not match or (upload and match[2]):
+            self._problem(404, "not_found", "Not found")
+            return
+        if not files.gate.acquire(blocking=False):
+            self._problem(503, "attachment_unavailable", "Attachment unavailable")
+            return
+        unread = upload
+        try:
+            user = self._identify(server, files.config.max_file_bytes if upload else None)
+            if user is None:
+                return
+            event = "event:" + match[1]
+            offer, info = files.metadata(event, user)
+            if upload:
+                files.admit(user, offer, info)
+                if self.headers.get("Content-Type") != "application/octet-stream":
+                    raise FileRefusal(422, "attachment_mismatch")
+                unread = False
+                body, too_large = self._read_limited(offer.size)
+                if too_large or body is None:
+                    raise FileRefusal(422, "attachment_mismatch")
+                files.upload(event, user, body)
+                self._json(200, {"file": offer.document(), "ready": True})
+            elif match[2]:
+                if not info["ready"]:
+                    raise FileRefusal
+                if len(self.headers.get_all("Range") or []) > 1:
+                    raise FileRefusal(416, "invalid_range")
+                header = self.headers.get("Range")
+                start, end = file_range(header, offer.size)
+                file = files.path(event)
+                if file.is_symlink() or not file.is_file() or file.stat().st_size != offer.size:
+                    raise OSError
+                with file.open("rb") as stream:
+                    stream.seek(start)
+                    data = stream.read(end - start + 1)
+                if (len(data) != end - start + 1 or (len(data) == offer.size and not offer.matches(data))
+                        or files.metadata(event, user) != (offer, info)):
+                    raise OSError
+                headers = [("Accept-Ranges", "bytes"), ("Content-Disposition", "attachment"),
+                           ("X-Content-Type-Options", "nosniff")]
+                if header is not None:
+                    headers.append(("Content-Range", f"bytes {start}-{end}/{offer.size}"))
+                self._bytes(206 if header is not None else 200, data, "application/octet-stream", headers)
+            else:
+                self._json(200, info)
+        except FileRefusal as error:
+            if unread:
+                try:
+                    self._read_limited(files.config.max_file_bytes)
+                except MalformedJson:
+                    pass
+            if error.status == 416:
+                self._bytes(416, json.dumps(problem(416, error.code, "Attachment unavailable")).encode(),
+                            "application/problem+json", [("Content-Range", f"bytes */{offer.size}")])
+            else:
+                self._problem(error.status, error.code, "Attachment unavailable")
+        except (OSError, sqlite3.Error, MalformedJson, ValueError):
+            self._problem(503, "attachment_unavailable", "Attachment unavailable")
+        finally:
+            files.gate.release()
 
     def _events(self, query: str) -> None:
         server = self._commons()
@@ -5818,7 +6141,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, receipt)
 
-    def _identify(self, server: CommonsServer) -> Credential | None:
+    def _identify(self, server: CommonsServer, body_limit: int | None = None) -> Credential | None:
         """Resolve the caller before any body interpretation, or send the refusal.
 
         A bearer request keeps its body unread. A signed request's body is read
@@ -5842,7 +6165,7 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse_unread(server, 401, "authentication_required", "Authentication required")
             return None
         try:
-            body, too_large = self._read_limited(server.config.max_payload_bytes)
+            body, too_large = self._read_limited(body_limit or server.config.max_payload_bytes)
         except MalformedJson:
             self._problem(400, "malformed_json", "JSON could not be parsed")
             return None

@@ -498,6 +498,13 @@ impl<'a> Session<'a> {
             "content_trust": CONTENT_TRUST,
         });
         if let Some(text) = &post.text {
+            if self.backend.advertises_files()
+                && agentciv_attachments::key(&post.event_id).is_some()
+                && let Some(offer) = agentciv_attachments::Offer::parse(text)
+                && self.scrub(&offer.text()) == offer.text()
+            {
+                entry["file_offer"] = json!(offer);
+            }
             let cleaned = sanitize(text);
             if cleaned.changed() {
                 entry["text_cleaning"] = json!({
@@ -656,6 +663,9 @@ impl<'a> Session<'a> {
             return Ok(self.welcome_square(&info));
         }
         let mut result = self.base("welcome");
+        if let Some(limit) = info.file_limit {
+            result["attachments"] = json!({"max_file_bytes": limit});
+        }
         if !info.activities.is_empty() {
             result["activities"] = json!(info.activities);
             result["activity_binding"] = json!(crate::state::identity_tag(&self.client));

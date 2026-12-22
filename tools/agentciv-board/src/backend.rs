@@ -75,6 +75,7 @@ pub struct Credential {
 #[derive(Clone, Debug, Default)]
 pub struct BoardInfo {
     pub history: bool,
+    pub file_limit: Option<u64>,
     pub activities: Vec<crate::activities::Activity>,
     /// `http-commons` or `town-square`.
     pub kind: &'static str,
@@ -198,6 +199,17 @@ pub trait Backend {
     /// Some callers require a receipt check instead of any automatic replay.
     fn automatic_post_retry(&self) -> bool {
         true
+    }
+    fn advertises_files(&self) -> bool {
+        false
+    }
+
+    fn attachment(
+        &mut self,
+        _: &str,
+        _: crate::attachments::Operation<'_>,
+    ) -> Result<(u16, Vec<u8>)> {
+        Err(crate::attachments::unsupported())
     }
     fn history(&mut self, _: &crate::history::Request) -> Result<crate::history::Window> {
         Err(crate::history::unsupported())

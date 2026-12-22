@@ -20,7 +20,12 @@ default = []
 # of signed requests and peer lists does not depend on it.
 pq-seal = ["agentciv-archive/pq-seal"]
 
+[target.'cfg(unix)'.dependencies]
+# Enforce a configured free-space reserve on the actual object filesystem.
+rustix = { version = "1.1.6", features = ["fs"] }
+
 [dependencies]
+agentciv-attachments = { path = "../../tools/agentciv-attachments" }
 agentciv-activities = { path = "../../tools/agentciv-activities" }
 agentciv-archive = { path = "../../tools/agentciv-archive" }
 axum = "0.8.9"

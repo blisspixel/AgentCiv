@@ -1,0 +1,362 @@
+//! Optional private byte store. Only the post and a binding live in the board
+//! database. File names and paths never come from attachment labels.
+use super::{Store, visible_to};
+use crate::{Credential, Visibility};
+use agentciv_attachments::{MAX_BYTES, Offer, digest, key};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub directory: PathBuf,
+    pub max_file_bytes: u64,
+    pub max_account_bytes: u64,
+    pub max_total_bytes: u64,
+    pub min_free_bytes: u64,
+}
+impl Config {
+    pub fn valid(&self) -> bool {
+        self.directory.is_absolute()
+            && (1..=MAX_BYTES).contains(&self.max_file_bytes)
+            && self.max_account_bytes >= self.max_file_bytes
+            && self.max_total_bytes >= self.max_account_bytes
+            && self.max_total_bytes <= i64::MAX as u64
+            && self.min_free_bytes <= i64::MAX as u64
+            && (cfg!(unix) || self.min_free_bytes == 0)
+    }
+}
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(crate) enum Error {
+    Hidden,
+    Full,
+    Offline,
+    Invalid,
+    Range,
+}
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Offline
+    }
+}
+impl From<std::io::Error> for Error {
+    fn from(_: std::io::Error) -> Self {
+        Self::Offline
+    }
+}
+type Result<T> = std::result::Result<T, Error>;
+pub(crate) struct Files {
+    pub config: Config,
+    pub gate: std::sync::Arc<tokio::sync::Semaphore>,
+    store: Store,
+    offline: AtomicBool,
+    visibility: Visibility,
+    world: String,
+    // An object root has one writer. Keep the lock for the entire host lifetime.
+    _lock: File,
+}
+struct Record {
+    audience: Value,
+    offer: Offer,
+    binding: String,
+    owner: String,
+    ready: bool,
+}
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS attachment_index (
+    event_id TEXT PRIMARY KEY, owner TEXT NOT NULL, size INTEGER NOT NULL, binding TEXT NOT NULL)";
+impl Files {
+    pub fn open(
+        config: Config,
+        store: Store,
+        visibility: Visibility,
+        world: String,
+    ) -> Result<Self> {
+        let meta = fs::symlink_metadata(&config.directory)?;
+        if !meta.is_dir() {
+            return Err(Error::Offline);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(Error::Offline);
+            }
+        }
+        let lock_path = config.directory.join(".writer");
+        if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
+            return Err(Error::Offline);
+        }
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)?;
+        lock.try_lock().map_err(|_| Error::Offline)?;
+        let files = Self {
+            config,
+            store,
+            visibility,
+            world,
+            gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            offline: AtomicBool::new(false),
+            _lock: lock,
+        };
+        files.verify()?;
+        Ok(files)
+    }
+    fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.store.conn.lock().map_err(|_| Error::Offline)
+    }
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.config.directory.join(key(id).ok_or(Error::Hidden)?))
+    }
+    fn file(&self, id: &str, offer: &Offer) -> Result<File> {
+        let path = self.path(id)?;
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != offer.bytes {
+            return Err(Error::Offline);
+        }
+        Ok(File::open(path)?)
+    }
+    fn verify(&self) -> Result<()> {
+        let entries = {
+            let db = self.db()?;
+            db.execute_batch(SCHEMA)?;
+            let mut q = db.prepare("SELECT event_id FROM attachment_index")?;
+            q.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut expected = BTreeSet::from([".writer".to_owned()]);
+        for id in entries {
+            let r = self.record(&*self.db()?, &id, None)?;
+            expected.insert(key(&id).ok_or(Error::Offline)?.to_owned());
+            let mut data = Vec::with_capacity(r.offer.bytes as usize + 1);
+            self.file(&id, &r.offer)?
+                .take(r.offer.bytes + 1)
+                .read_to_end(&mut data)?;
+            if !r.ready || !r.offer.matches(&data) {
+                return Err(Error::Offline);
+            }
+        }
+        for entry in fs::read_dir(&self.config.directory)? {
+            let name = entry?
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::Offline)?;
+            if !expected.remove(&name) {
+                return Err(Error::Offline);
+            }
+        }
+        if !expected.is_empty() {
+            return Err(Error::Offline);
+        }
+        Ok(())
+    }
+    fn record(&self, db: &Connection, id: &str, user: Option<&Credential>) -> Result<Record> {
+        if self.offline.load(Ordering::Acquire) {
+            return Err(Error::Offline);
+        }
+        let (owner, raw, msg): (String, String, String) = db
+            .query_row(
+                "SELECT actor,event_json,message_json FROM events WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or(Error::Hidden)?;
+        if let Some(who) = user
+            && (!who.read || !visible_to(self.visibility, &who.principal, &owner, &msg))
+        {
+            return Err(Error::Hidden);
+        }
+        let event: Value = serde_json::from_str(&raw).map_err(|_| Error::Hidden)?;
+        let message = &event["body"]["message"];
+        if event["id"] != id
+            || event["world"] != self.world
+            || event["kind"] != "message.recorded"
+            || event["actor"] != owner
+            || message["from"] != owner
+            || message["type"] != "message"
+            || serde_json::from_str::<Value>(&msg).ok().as_ref() != Some(message)
+        {
+            return Err(Error::Hidden);
+        }
+        let offer = message["body"]["text"]
+            .as_str()
+            .and_then(Offer::parse)
+            .ok_or(Error::Hidden)?;
+        let binding = digest(raw.as_bytes());
+        let row: Option<(String, i64, String)> = db
+            .query_row(
+                "SELECT owner,size,binding FROM attachment_index WHERE event_id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((who, size, stamp)) = &row
+            && (*who != owner || *size != offer.bytes as i64 || *stamp != binding)
+        {
+            return Err(Error::Offline);
+        }
+        Ok(Record {
+            audience: message["to"].clone(),
+            owner,
+            offer,
+            binding,
+            ready: row.is_some(),
+        })
+    }
+    pub fn describe(&self, id: &str, user: &Credential) -> Result<Value> {
+        let r = self.record(&*self.db()?, id, Some(user))?;
+        Ok(
+            serde_json::json!({"event_id":id,"owner":r.owner,"readers":r.audience,"file":r.offer,"ready":r.ready}),
+        )
+    }
+    pub fn metadata(&self, id: &str, user: &Credential) -> Result<(Offer, bool)> {
+        let r = self.record(&*self.db()?, id, Some(user))?;
+        Ok((r.offer, r.ready))
+    }
+    pub fn admit(&self, id: &str, user: &Credential) -> Result<Offer> {
+        let db = self.db()?;
+        let r = self.record(&db, id, Some(user))?;
+        if !user.write || user.principal != r.owner {
+            return Err(Error::Hidden);
+        }
+        let n = r.offer.bytes;
+        if n > self.config.max_file_bytes {
+            return Err(Error::Full);
+        }
+        if r.ready {
+            return Ok(r.offer);
+        }
+        let (used,mine,count):(i64,i64,i64)=db.query_row(
+            "SELECT coalesce(sum(size),0),coalesce(sum(CASE WHEN owner=?1 THEN size ELSE 0 END),0),count(*) FROM attachment_index",
+            [&r.owner],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+        drop(db);
+        if (used as u64).saturating_add(n) > self.config.max_total_bytes
+            || (mine as u64).saturating_add(n) > self.config.max_account_bytes
+            || count >= 65536
+        {
+            return Err(Error::Full);
+        }
+        #[cfg(unix)]
+        {
+            let stat = rustix::fs::statvfs(&self.config.directory).map_err(|_| Error::Offline)?;
+            if stat.f_bavail.saturating_mul(stat.f_frsize)
+                < self.config.min_free_bytes.saturating_add(n)
+            {
+                return Err(Error::Full);
+            }
+        }
+        Ok(r.offer)
+    }
+    // The transfer permit serializes admission through publication. Never wait
+    // for a network read, file copy or hash with the chat database locked.
+    pub fn upload(&self, id: &str, user: &Credential, bytes: &[u8]) -> Result<Offer> {
+        let offer = self.admit(id, user)?;
+        if !offer.matches(bytes) {
+            return Err(Error::Invalid);
+        }
+        if self.metadata(id, user)?.1 {
+            return Ok(offer);
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.config.directory)?;
+        tmp.write_all(bytes)?;
+        tmp.as_file().sync_all()?;
+        let path = self.path(id)?;
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let r = self.record(&tx, id, Some(user))?;
+        if r.owner != user.principal || r.ready || r.offer != offer {
+            return Err(Error::Hidden);
+        }
+        tx.execute(
+            "INSERT INTO attachment_index(event_id,owner,size,binding) VALUES (?1,?2,?3,?4)",
+            params![id, r.owner, offer.bytes as i64, r.binding],
+        )?;
+        tmp.persist_noclobber(&path).map_err(|_| Error::Offline)?;
+        if tx.commit().is_err() {
+            self.offline.store(true, Ordering::Release);
+            return Err(Error::Offline);
+        }
+        Ok(offer)
+    }
+    pub fn download(
+        &self,
+        id: &str,
+        user: &Credential,
+        range: Option<&str>,
+    ) -> Result<(Vec<u8>, u64, u64)> {
+        let (offer, true) = self.metadata(id, user)? else {
+            return Err(Error::Hidden);
+        };
+        let n = offer.bytes;
+        let (start, end) = bounds(range, n)?;
+        let mut f = self.file(id, &offer)?;
+        f.seek(SeekFrom::Start(start))?;
+        let mut bytes = vec![0; (end - start + 1) as usize];
+        f.read_exact(&mut bytes)?;
+        if self.metadata(id, user)? != (offer.clone(), true) {
+            return Err(Error::Hidden);
+        }
+        if start == 0 && end + 1 == n && !offer.matches(&bytes) {
+            return Err(Error::Offline);
+        }
+        Ok((bytes, start, n))
+    }
+    // Called only after a successful authoritative expiry pass. Never infer
+    // deletion from a failed read, a missing grant or a mismatched restore.
+    pub fn reap(&self) -> Result<()> {
+        let db = self.db()?;
+        let expired = {
+            let mut q = db.prepare(
+                "SELECT a.event_id FROM attachment_index a
+                WHERE NOT EXISTS(SELECT 1 FROM events e WHERE e.id=a.event_id)",
+            )?;
+            q.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for id in expired {
+            fs::remove_file(self.path(&id)?)?;
+            db.execute("DELETE FROM attachment_index WHERE event_id=?1", [id])?;
+        }
+        Ok(())
+    }
+}
+
+fn bounds(range: Option<&str>, n: u64) -> Result<(u64, u64)> {
+    let Some(range) = range else {
+        return Ok((0, n - 1));
+    };
+    let (a, b) = range
+        .strip_prefix("bytes=")
+        .and_then(|s| s.split_once('-'))
+        .ok_or(Error::Range)?;
+    let number = |s: &str| {
+        if s.len() > 20 || !s.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(Error::Range);
+        }
+        s.parse::<u64>().map_err(|_| Error::Range)
+    };
+    let start = if a.is_empty() {
+        n.saturating_sub(number(b)?)
+    } else {
+        number(a)?
+    };
+    let end = if a.is_empty() || b.is_empty() {
+        n - 1
+    } else {
+        number(b)?.min(n - 1)
+    };
+    if start > end {
+        return Err(Error::Range);
+    }
+    Ok((start, end))
+}

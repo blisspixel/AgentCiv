@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod board;
+mod files;
 mod message;
 mod seen;
 mod settings;
@@ -200,6 +201,8 @@ fn kind(post: &ViewPost, account: &str) -> &'static str {
 
 #[derive(Default)]
 struct Visit {
+    transfer: Option<files::Panel>,
+    source_path: String,
     id: Option<Identity>,
     terms: Option<Terms>,
     board: Option<Box<BoardView>>,
@@ -296,6 +299,23 @@ impl Desktop {
                 if let Some(e) = &mut self.visit.editor {
                     e.review = None;
                     e.typed.clear()
+                }
+            }
+            Ok(Update::File(files::Reply::Offer(text))) => {
+                if let Some(editor) = &mut self.visit.editor
+                    && editor.draft.text.is_empty()
+                {
+                    editor.review = None;
+                    editor.typed.clear();
+                    editor.draft.text = text;
+                    self.status="File description ready. Check it and the readers before posting. No bytes uploaded.".into();
+                }
+            }
+            Ok(Update::File(reply)) => {
+                if let Some(panel) = &mut self.visit.transfer {
+                    panel.receive(reply, &mut self.status);
+                } else if let files::Reply::Failed(message) = reply {
+                    self.status = message.into();
                 }
             }
             Ok(Update::Drafts(items, unresolved)) => {
@@ -468,6 +488,20 @@ impl Desktop {
     }
 
     fn messages(&mut self, ui: &mut Ui) {
+        if let Some(panel) = &mut self.visit.transfer {
+            if ui.button("Back to conversation").clicked() {
+                self.visit.transfer = None;
+                self.status.clear();
+                return;
+            }
+            let response = ScrollArea::vertical()
+                .id_salt("file")
+                .show(ui, |ui| panel.draw(ui));
+            if let Some(action) = response.inner {
+                self.launch(action, ui.ctx());
+            }
+            return;
+        }
         if let Some(items) = &self.visit.drafts {
             ui.heading("Local drafts");
             if ui.button("Back to messages").clicked() {
@@ -514,6 +548,17 @@ impl Desktop {
                 if let (Some(editor), Some(id)) = (&mut self.visit.editor, &self.visit.id) {
                     editor.address(ui, id);
                 }
+                if self.visit.terms.as_ref().is_some_and(|t|t.file_limit.is_some() && t.writable)
+                    && self.visit.editor.as_ref().is_some_and(|e|e.review.is_none() && e.draft.text.is_empty()){
+                    ui.collapsing("Offer a file",|ui|{
+                        ui.label("Local source path. Pictures are converted to PNG. Posting shares the description first. After recording, refresh and choose File options on the note to review and transfer bytes.");
+                        ui.text_edit_singleline(&mut self.visit.source_path);
+                        if ui.add_enabled(!self.visit.source_path.is_empty(),egui::Button::new("Prepare description")).clicked(){
+                            let path=std::mem::take(&mut self.visit.source_path);
+                            self.launch(Action::File(files::Request::Prepare(path)),ui.ctx());
+                        }
+                    });
+                }
                 if let Some(action) = self.visit.editor.as_mut().and_then(|e| e.draw(ui)) {
                     self.launch(action, ui.ctx())
                 }
@@ -526,6 +571,7 @@ impl Desktop {
                 }
                 if ui.button("Close without saving changes").clicked() {
                     self.visit.editor = None;
+                    self.visit.source_path.clear();
                     self.status.clear()
                 }
             });
@@ -731,6 +777,13 @@ impl Desktop {
                                 ui.label(p.withheld.as_ref().unwrap_or(&p.text));
                                 ui.small(&p.shown_id);
                                 if local {
+                                    if board.file_limit.is_some()
+                                        && let Some(panel) = files::Panel::new(p)
+                                        && ui.button("File options").clicked()
+                                    {
+                                        self.visit.transfer = Some(panel);
+                                        self.status.clear();
+                                    }
                                     message::actions(
                                         ui,
                                         p,
@@ -813,6 +866,9 @@ impl eframe::App for Desktop {
     }
 }
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--play-audio-stdin")) {
+        std::process::exit(if files::playback().is_some() { 0 } else { 1 });
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1024., 700.])

@@ -198,6 +198,7 @@ pub enum Posting {
 pub struct BoardView {
     pub history: Option<crate::history::Position>,
     pub activities: Vec<crate::activities::Activity>,
+    pub file_limit: Option<u64>,
     pub name: String,
     pub kind: BoardKind,
     pub title: String,
@@ -227,6 +228,7 @@ impl BoardView {
         Self {
             history: None,
             activities: vec![],
+            file_limit: None,
             name: name.to_owned(),
             kind,
             title: name.to_owned(),
@@ -524,6 +526,10 @@ pub enum Effect {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    Offered {
+        board: String,
+        text: String,
+    },
     History {
         board: String,
         text: String,
@@ -838,6 +844,22 @@ pub fn step(app: &mut App, event: Event) -> Vec<Effect> {
             }
         }
         Event::Board(view) => board_arrived(app, *view),
+        Event::Offered { board, text } => {
+            if app.board().is_some_and(|b| b.name == board)
+                && matches!(&app.overlay,Some(Overlay::History{board:name,..}) if name==&board)
+            {
+                compose(app, Mode::Post, false);
+                if let Some(Overlay::Composer(c)) = &mut app.overlay {
+                    if c.editor.text().is_empty() {
+                        c.editor = Editor::new(&text);
+                        app.status =
+                            "Review this file description and readers. No bytes uploaded.".into();
+                    } else {
+                        app.status = "Kept the existing draft. No file added.".into();
+                    }
+                }
+            }
+        }
         Event::History { board, text } => {
             if app.board().is_some_and(|b| b.name == board)
                 && matches!(&app.overlay,Some(Overlay::History{board:name,..}) if name==&board)
@@ -1916,6 +1938,33 @@ pub fn run_command(app: &mut App, line: &str, effects: &mut Vec<Effect>) {
     let rest = words.next().unwrap_or_default().trim();
     match name {
         "drafts" => drafts(app, rest),
+        "file" => {
+            let Some(board) = app
+                .board()
+                .filter(|b| b.file_limit.is_some() && b.error.is_none())
+                .map(|b| b.name.clone())
+            else {
+                app.status = "No file capability advertised.".into();
+                return;
+            };
+            let args: Vec<_> = if let Some(path) = rest.strip_prefix("offer ") {
+                vec!["offer".to_owned(), path.trim().to_owned()]
+            } else {
+                rest.split_whitespace().map(str::to_owned).collect()
+            };
+            if !(2..=4).contains(&args.len()) {
+                app.status =
+                    "Use :file offer PATH, info ID, read ID [OFFSET], save ID PATH or upload ID PATH [CODE]."
+                        .into();
+                return;
+            }
+            app.overlay = Some(Overlay::History {
+                board: board.clone(),
+                text: "File action in progress...".into(),
+                scroll: 0,
+            });
+            effects.push(Effect::Command(Command::File { board, args }));
+        }
         "history" => {
             let Some(board) = app.board().map(|b| b.name.clone()) else {
                 return;

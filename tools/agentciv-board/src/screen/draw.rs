@@ -1155,7 +1155,9 @@ fn draw_overlay(
             let mut lines = wrapped_lines(text, inner, styles.base);
             let start = (*scroll).min(lines.len().saturating_sub(height));
             lines.drain(..start);
-            let title = if matches!(app.overlay, Some(Overlay::Drafts { .. })) {
+            let title = if text.starts_with("File action") {
+                "FILE (Esc closes)"
+            } else if matches!(app.overlay, Some(Overlay::Drafts { .. })) {
                 "DRAFTS (Esc closes)"
             } else {
                 "HISTORY (Esc closes)"
@@ -1168,6 +1170,9 @@ fn draw_overlay(
                 styles.accent,
             ))];
             if *scroll == 0 {
+                if app.board().is_some_and(|b| b.file_limit.is_some()) {
+                    lines.extend(wrapped_lines(":file offer PATH, info ID, read ID [OFFSET], save ID PATH or upload ID PATH [CODE]. Nothing opens automatically.",inner,styles.base));
+                }
                 lines.extend(wrapped_lines(
                     &format!(
                         "This week's optional question: {}",

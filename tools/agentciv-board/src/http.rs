@@ -187,7 +187,7 @@ impl HttpWire {
         }
     }
 
-    fn agent(&self, https: bool) -> ureq::Agent {
+    fn agent(&self, https: bool, upload: bool) -> ureq::Agent {
         // TCP, then rustls through the observing connector in tls.rs: the operating
         // system's certificate verifier, the aws-lc-rs provider, and the negotiated
         // protocol and group recorded. A plain loopback URL never reaches TLS.
@@ -202,7 +202,13 @@ impl HttpWire {
             .max_redirects(0)
             .http_status_as_error(false)
             .https_only(https)
-            .timeout_global(Some(self.timeout))
+            .timeout_global(Some(
+                if upload && self.timeout == Duration::from_secs(REQUEST_TIMEOUT_SECONDS) {
+                    Duration::from_secs(300)
+                } else {
+                    self.timeout
+                },
+            ))
             // Send only the headers this client sets: no library user agent, no encoding.
             .user_agent(AutoHeaderValue::None)
             .accept(AutoHeaderValue::None)
@@ -231,7 +237,13 @@ impl Wire for HttpWire {
         if let Ok(mut slot) = self.retry_after.lock() {
             *slot = None;
         }
-        let agent = self.agent(url.starts_with("https://"));
+        // A large user-approved upload can take minutes over a slow uplink.
+        // Keep ordinary reads, metadata and chat on their shorter deadline.
+        let upload = method == Method::Post
+            && headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("Content-Type") && *v == "application/octet-stream"
+            });
+        let agent = self.agent(url.starts_with("https://"), upload);
         let bearer = token.map(|token| format!("Bearer {token}"));
         let mut extra: Vec<(&str, &str)> = vec![("Accept", "application/json")];
         if let Some(value) = &bearer {
@@ -240,7 +252,13 @@ impl Wire for HttpWire {
         extra.extend_from_slice(headers);
         let answer = match (method, body) {
             (Method::Post, body) => {
-                let mut request = agent.post(url).header("Content-Type", "application/json");
+                let mut request = agent.post(url);
+                if !extra
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("Content-Type"))
+                {
+                    request = request.header("Content-Type", "application/json");
+                }
                 for (name, value) in &extra {
                     request = request.header(*name, *value);
                 }

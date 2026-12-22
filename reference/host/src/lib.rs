@@ -10,6 +10,7 @@ pub mod peers;
 pub mod runtime;
 pub mod signature;
 mod store;
+pub use store::files::Config as AttachmentConfig;
 mod validate;
 pub mod webfinger;
 
@@ -121,6 +122,7 @@ pub struct HostConfig {
     /// startup and then at least every `min(retention_seconds, 3600)` seconds.
     pub enforce_expiry: bool,
     pub activities: Vec<agentciv_activities::Activity>,
+    pub attachments: Option<AttachmentConfig>,
 }
 
 #[derive(Clone, Debug)]
@@ -190,6 +192,8 @@ struct ConfigFile {
     enforce_expiry: bool,
     #[serde(default)]
     activities: Vec<agentciv_activities::Activity>,
+    #[serde(default)]
+    attachments: Option<AttachmentConfig>,
 }
 
 #[derive(Deserialize)]
@@ -357,10 +361,18 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         checkpoint_additional_keys,
         enforce_expiry: file.enforce_expiry,
         activities: file.activities,
+        attachments: file.attachments,
     })
 }
 
 pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
+    if config
+        .attachments
+        .as_ref()
+        .is_some_and(|a| !a.valid() || config.visibility != Visibility::Addressed)
+    {
+        return Err(HostError::Config("invalid attachment limits".into()));
+    }
     if !config.activities.is_empty() && !agentciv_activities::valid(&config.activities) {
         return Err(HostError::Config("invalid activities catalog".into()));
     }
@@ -522,6 +534,7 @@ pub async fn serve(config: HostConfig) -> Result<(), HostError> {
 /// ran in `bind`, so the first one waits a full interval. A failed pass is retried at the next.
 fn spawn_expiry(app: &App) -> Option<tokio::task::JoinHandle<()>> {
     let delay = app.expiry_delay_seconds?;
+    let attachments = app.attachments.clone();
     let store = app.store.clone();
     let clock = app.clock.clone();
     Some(tokio::spawn(async move {
@@ -532,7 +545,15 @@ fn spawn_expiry(app: &App) -> Option<tokio::task::JoinHandle<()>> {
             ticker.tick().await;
             let store = store.clone();
             let now = clock();
-            let _ = tokio::task::spawn_blocking(move || store.expire(now)).await;
+            let files = attachments.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if store.expire(now).is_ok()
+                    && let Some(files) = files
+                {
+                    let _ = files.reap();
+                }
+            })
+            .await;
         }
     }))
 }
@@ -810,14 +831,29 @@ async fn bind(
     let room_key_history = store
         .room_key_history_recorded()
         .map_err(|_| HostError::Storage)?;
+    let attachments = config.attachments.and_then(|cfg| {
+        store::files::Files::open(
+            cfg,
+            store.clone(),
+            config.visibility,
+            config.world_id.clone(),
+        )
+        .map(Arc::new)
+        .map_err(|_| eprintln!("Attachment verification failed. Serving messages only."))
+        .ok()
+    });
     // Enforced expiry runs its first pass before the listener serves anything.
     if config.enforce_expiry {
         store.expire(clock()).map_err(|_| HostError::Storage)?;
+        if let Some(files) = &attachments {
+            let _ = files.reap();
+        }
     }
     let app = App {
         world_id: config.world_id,
         title: config.title,
         activities: config.activities,
+        attachments,
         visibility: config.visibility,
         retention_seconds: config.retention_seconds,
         max_payload: config.max_payload_bytes,
