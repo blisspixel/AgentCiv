@@ -848,6 +848,9 @@ pub fn render(result: &Value) -> String {
                             d["topic"].as_str().unwrap_or("(no topic)")
                         ),
                     );
+                    if let Some(id) = d["parent"].as_str() {
+                        para(&mut lines, &format!("  Reply to {id}"));
+                    }
                     para(&mut lines, &format!("  | {}", text(&d["excerpt"])));
                 }
                 para(

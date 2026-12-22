@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub const STATE_FORMAT: &str = "agentciv-board-state/0.4-draft";
 /// Write this version only when there are additional unsent conversations.
 const WITH_DRAFTS: &str = "agentciv-board-state/0.5-draft";
+const WITH_REPLIES: &str = "agentciv-board-state/0.6-draft";
 /// The last format without a summary for an interrupted rebuild.
 pub const STATE_FORMAT_V3: &str = "agentciv-board-state/0.3-draft";
 const ADDED_IN_V4: [&str; 2] = ["resync_reason", "resync_changed"];
@@ -379,17 +380,20 @@ impl State {
         // instead of failing on a member this client does not know.
         let format = value["format"].as_str().ok_or_else(not_ours)?.to_owned();
         let older = [STATE_FORMAT_V1, STATE_FORMAT_V2].contains(&format.as_str());
-        if !older && ![STATE_FORMAT_V3, STATE_FORMAT, WITH_DRAFTS].contains(&format.as_str()) {
+        if !older
+            && ![STATE_FORMAT_V3, STATE_FORMAT, WITH_DRAFTS, WITH_REPLIES]
+                .contains(&format.as_str())
+        {
             return Err(unusable(&format!(
                 "the file has another format ({}); this client reads {STATE_FORMAT_V1}, \
-                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3}, {STATE_FORMAT} and {WITH_DRAFTS}, and leaves the file in place",
+                 {STATE_FORMAT_V2}, {STATE_FORMAT_V3}, {STATE_FORMAT}, {WITH_DRAFTS} and {WITH_REPLIES}, and leaves the file in place",
                 crate::text::shorten(&crate::text::plain(&format, false), 64)
             )));
         }
         if older && ADDED_IN_V3.iter().any(|member| value.get(member).is_some()) {
             return Err(not_ours());
         }
-        if (format == WITH_DRAFTS) != value.get("drafts").is_some() {
+        if matches!(format.as_str(), WITH_DRAFTS | WITH_REPLIES) != value.get("drafts").is_some() {
             return Err(not_ours());
         }
         if (older || format == STATE_FORMAT_V3)
@@ -428,6 +432,9 @@ impl State {
                  not merged. Nothing was sent.",
             ));
         }
+        if format == WITH_DRAFTS {
+            crate::drafts::upgrade_replies(&mut state)?;
+        }
         state.path = path;
         state.observed.set(Some(Sha256::digest(&bytes).into()));
         Ok(state)
@@ -452,7 +459,11 @@ impl State {
         let failed = || unusable("it could not be written");
         let mut value = serde_json::to_value(self).map_err(|_| failed())?;
         if !self.drafts.is_empty() {
-            value["format"] = serde_json::json!(WITH_DRAFTS);
+            value["format"] = serde_json::json!(if self.drafts.values().any(|d| d.re.is_some()) {
+                WITH_REPLIES
+            } else {
+                WITH_DRAFTS
+            });
         }
         if self.ephemeral {
             value["posts"] = serde_json::json!({});
@@ -526,13 +537,57 @@ mod tests {
     }
 
     #[test]
+    fn old_reply_slot_is_upgraded_in_memory_and_only_saved_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = client("agent:a");
+        let mut state = State::load(dir.path(), &account).unwrap();
+        let mut draft = crate::post::DraftInput {
+            to: vec!["agent:a".into(), "agent:b".into()],
+            text: "two\tlines\nexact".into(),
+            room: Some("Garden".into()),
+            re: Some("event:first".into()),
+            ..Default::default()
+        };
+        let base = crate::drafts::key(&draft.to, draft.room.as_deref(), None);
+        let threaded = crate::drafts::key(&draft.to, draft.room.as_deref(), draft.re.as_deref());
+        state.drafts.insert(base.clone(), draft.clone());
+        let mut value = serde_json::to_value(&state).unwrap();
+        value["format"] = json!(WITH_DRAFTS);
+        let old = serde_json::to_vec(&value).unwrap();
+        std::fs::write(&state.path, &old).unwrap();
+        let mut current = State::load(dir.path(), &account).unwrap();
+        assert_eq!(current.drafts[&threaded], draft);
+        assert_eq!(std::fs::read(&state.path).unwrap(), old);
+        draft.re = None;
+        current.drafts.insert(base.clone(), draft);
+        current.save().unwrap();
+        let text = std::fs::read_to_string(&state.path).unwrap();
+        assert!(text.contains(WITH_REPLIES));
+        assert_eq!(
+            State::load(dir.path(), &account).unwrap().drafts,
+            current.drafts
+        );
+        current.drafts.remove(&threaded);
+        current.save().unwrap();
+        let text = std::fs::read_to_string(&state.path).unwrap();
+        assert!(text.contains(WITH_DRAFTS));
+        let bad = text.replace(&base, "wrong-slot");
+        std::fs::write(&state.path, &bad).unwrap();
+        assert_eq!(
+            State::load(dir.path(), &account).unwrap_err().code,
+            "draft_changed"
+        );
+        assert_eq!(std::fs::read_to_string(&state.path).unwrap(), bad);
+    }
+
+    #[test]
     fn stale_reader_cannot_overwrite_another_clients_draft() {
         let dir = tempfile::tempdir().unwrap();
         let a = client("agent:a");
         let stale = State::load(dir.path(), &a).unwrap();
         let mut writer = State::load(dir.path(), &a).unwrap();
         writer.drafts.insert(
-            "saved".into(),
+            crate::drafts::key(&[], None, None),
             crate::post::DraftInput {
                 text: "saved".into(),
                 ..Default::default()
@@ -771,14 +826,14 @@ mod tests {
             "state_unusable"
         );
         // A newer file with members this client does not know is named by its format.
-        newer["format"] = serde_json::json!("agentciv-board-state/0.6-draft");
+        newer["format"] = serde_json::json!("agentciv-board-state/0.7-draft");
         std::fs::write(&path, newer.to_string()).unwrap();
         let refused = State::load(directory.path(), &a).unwrap_err();
         assert_eq!(refused.code, "state_unusable");
         assert!(
             refused
                 .message
-                .contains("another format (agentciv-board-state/0.6-draft)")
+                .contains("another format (agentciv-board-state/0.7-draft)")
                 && refused.message.contains(STATE_FORMAT_V2),
             "{}",
             refused.message

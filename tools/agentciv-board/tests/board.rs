@@ -991,3 +991,57 @@ fn history_crosses_three_pages_in_both_directions_without_marking_or_leaking() {
     );
     assert_eq!(texts(&room.json("b", &["new", "--peek"])).len(), 112);
 }
+
+#[test]
+fn separate_reply_parents_survive_edits_resume_and_discard() {
+    let room = Room::start("addressed");
+    let preview = |parent: &str, text: &str| {
+        let mut args = vec![
+            "post", "--room", "Garden", "--to", "agent:b", "--text", text,
+        ];
+        if !parent.is_empty() {
+            args.extend(["--re", parent]);
+        }
+        let reply = room.json("a", &args);
+        assert_eq!(reply["outcome"], "preview", "{reply}");
+        reply
+    };
+    let original = preview("event:red", "same words");
+    preview("event:blue", "same words");
+    preview("", "same words");
+    let list = room.json("a", &["drafts"]);
+    let rows = list["drafts"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let display = agentciv_board::render::render(&list);
+    assert!(display.contains("Reply to event:blue"));
+    let key = |parent: Option<&str>| {
+        rows.iter().find(|d| d["parent"] == json!(parent)).unwrap()["id"]
+            .as_str()
+            .unwrap()
+    };
+    let red = key(Some("event:red"));
+    let blue = key(Some("event:blue"));
+    assert_ne!(red, blue);
+    let again = room.json("a", &["drafts", "resume", red]);
+    assert_eq!(again["draft"], original["draft"]);
+    assert_ne!(again["confirm"], original["confirm"]);
+    assert_eq!(again["sent"], false);
+    preview("event:blue", "changed");
+    assert_eq!(
+        room.json("a", &["drafts", "discard", blue])["code"],
+        "draft_changed"
+    );
+    assert_eq!(
+        room.json("a", &["drafts", "discard", key(None)])["outcome"],
+        "discarded"
+    );
+    let remaining = room.json("a", &["drafts"]);
+    let kept = remaining["drafts"].as_array().unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().any(|r| r["id"] == red));
+    assert!(
+        kept.iter()
+            .any(|r| r["parent"] == "event:blue" && r["excerpt"] == "changed")
+    );
+    assert!(texts(&room.json("b", &["new", "--peek"])).is_empty());
+}

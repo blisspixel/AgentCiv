@@ -1942,3 +1942,75 @@ fn history_uses_a_deliberate_request_and_closing_keeps_selection() {
         ["Message in history"]
     );
 }
+
+#[test]
+fn a_room_can_keep_two_replies_and_a_note_with_the_same_readers() {
+    use agentciv_board::screen::model::run_command;
+    let mut app = app();
+    press(&mut app, &[Key::Enter, Key::Enter, Key::Char('r')]);
+    press(&mut app, &chars("first"));
+    press(&mut app, &[Key::Esc, Key::Down, Key::Char('r')]);
+    let Some(Overlay::Composer(second)) = &app.overlay else {
+        panic!()
+    };
+    assert_eq!(second.input().re.as_deref(), Some("e4"));
+    assert!(second.editor.text().is_empty());
+    press(&mut app, &chars("second"));
+    press(&mut app, &[Key::Esc, Key::Char('c')]);
+    press(&mut app, &chars("new note"));
+    press(&mut app, &[Key::Esc]);
+    assert_eq!(app.store.board_ref("home").unwrap().drafts.len(), 3);
+    run_command(&mut app, "drafts", &mut Vec::new());
+    let Some(Overlay::Drafts { text, .. }) = &app.overlay else {
+        panic!()
+    };
+    assert!(
+        text.contains("Reply to e3") && text.contains("Reply to e4"),
+        "{text}"
+    );
+    press(&mut app, &[Key::Esc, Key::Up, Key::Char('Q')]);
+    let Some(Overlay::Composer(first)) = &app.overlay else {
+        panic!()
+    };
+    assert_eq!(first.input().re.as_deref(), Some("e3"));
+    assert_eq!(first.editor.text(), "first");
+
+    // Reproduce an older screen file with one reply under the note key.
+    let mut old = app.store;
+    let drafts = &mut old.board("home").drafts;
+    let base = drafts
+        .iter()
+        .find(|(_, d)| d.re.is_none())
+        .unwrap()
+        .0
+        .clone();
+    let reply = drafts.values().find(|d| d.text == "first").unwrap().clone();
+    // Mixed client versions can leave a conflicting older reply. Preserve both.
+    let mut mixed = drafts.clone();
+    mixed.insert(base.clone(), reply.clone());
+    let mut store = Store::default();
+    store.board("home").drafts = mixed.clone();
+    let mut conflict = App::new(
+        vec![home()],
+        KeyMap::new(Preset::Both),
+        theme::built_in(),
+        store,
+    );
+    press(&mut conflict, &[Key::Enter, Key::Enter, Key::Char('c')]);
+    assert!(conflict.overlay.is_none() && conflict.status.contains("Conflicting"));
+    assert_eq!(conflict.store.board("home").drafts, mixed);
+    drafts.clear();
+    drafts.insert(base, reply);
+    let mut again = App::new(
+        vec![home()],
+        KeyMap::new(Preset::Both),
+        theme::built_in(),
+        old,
+    );
+    press(&mut again, &[Key::Enter, Key::Enter, Key::Char('r')]);
+    let Some(Overlay::Composer(c)) = &again.overlay else {
+        panic!()
+    };
+    assert_eq!(c.editor.text(), "first");
+    assert_eq!(c.input().re.as_deref(), Some("e3"));
+}

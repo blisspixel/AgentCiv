@@ -9,11 +9,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(crate) fn key(to: &[String], room: Option<&str>) -> String {
+pub(crate) fn key(to: &[String], room: Option<&str>, parent: Option<&str>) -> String {
     let mut readers = to.to_vec();
     readers.sort();
     readers.dedup();
-    tag(&json!([readers, room]))
+    match parent {
+        None => tag(&json!([readers, room])),
+        Some(id) => tag(&json!([readers, room, id])),
+    }
 }
 
 fn tag(value: &Value) -> String {
@@ -37,7 +40,20 @@ fn choice(s: &Session, d: &DraftInput) -> String {
 }
 
 fn slot(d: &DraftInput) -> String {
-    key(&d.to, d.room.as_deref())
+    key(&d.to, d.room.as_deref(), d.re.as_deref())
+}
+
+// Versions before threaded drafts used the same slot for replies and notes.
+// Only convert an exact old key. Never trust the parent to change the audience.
+pub(crate) fn upgrade_replies(state: &mut crate::state::State) -> Result<()> {
+    for (old, input) in std::mem::take(&mut state.drafts) {
+        if old != key(&input.to, input.room.as_deref(), None)
+            || state.drafts.insert(slot(&input), input).is_some()
+        {
+            return Err(missing());
+        }
+    }
+    Ok(())
 }
 
 fn missing() -> crate::BoardError {
@@ -91,6 +107,7 @@ pub struct Summary {
     pub id: String,
     pub readers: Vec<String>,
     pub topic: Option<String>,
+    pub parent: Option<String>,
     pub excerpt: String,
     pub active: bool,
 }
@@ -102,6 +119,7 @@ pub fn list(s: &Session) -> Result<Vec<Summary>> {
             id: choice(s, &d),
             readers: d.to,
             topic: d.room,
+            parent: d.re,
             excerpt: shorten(&plain(&d.text.replace(['\n', '\t'], " "), false), 72),
             active,
         });
@@ -141,7 +159,7 @@ fn lookup(s: &Session, id: &str) -> Result<(DraftInput, bool)> {
 // Move only unsent material. An unresolved send stays in place, even when
 // editing a different conversation. Persist changes together with the preview.
 pub(crate) fn select(s: &mut Session, d: &Draft) -> Result<()> {
-    let id = key(&d.to, d.room.as_deref());
+    let id = key(&d.to, d.room.as_deref(), d.re.as_deref());
     if let Some(p) = &s.state.pending {
         if p.status != "draft" {
             return Err(locked());

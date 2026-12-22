@@ -586,7 +586,15 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(boards: Vec<BoardView>, keymap: KeyMap, themes: Vec<Theme>, store: Store) -> Self {
+    pub fn new(
+        boards: Vec<BoardView>,
+        keymap: KeyMap,
+        themes: Vec<Theme>,
+        mut store: Store,
+    ) -> Self {
+        for board in &boards {
+            upgrade_replies(&mut store, board);
+        }
         let layout = store.layout.filter(|n| (1..=3).contains(n)).unwrap_or(2);
         Self {
             boards,
@@ -919,6 +927,7 @@ fn board_arrived(app: &mut App, mut view: BoardView) {
     if !view.loaded && old.loaded && view.posts.is_empty() {
         view.posts = old.posts.clone();
     }
+    upgrade_replies(&mut app.store, &view);
     app.boards[index] = view;
 }
 
@@ -1664,20 +1673,25 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
     if everyone {
         to = board.roster.clone();
     }
-    let key = draft_key(&board, &to, room.as_deref());
+    let parent = (mode != Mode::Post)
+        .then(|| selected.as_ref().map(|post| post.id.clone()))
+        .flatten();
+    let key = draft_key(&board, &to, room.as_deref(), parent.as_deref());
     let kept = app
         .store
         .board_ref(&board.name)
         .and_then(|local| local.drafts.get(&key))
-        .filter(|d| belongs(&board, &key, d))
         .cloned();
+    if kept.as_ref().is_some_and(|d| !belongs(&board, &key, d)) {
+        app.status =
+            "Conflicting saved draft. Nothing was replaced. Check the local screen file.".into();
+        return;
+    }
     let mut composer = Composer {
         board: board.name.clone(),
         area: key,
         mode,
-        re: (mode != Mode::Post)
-            .then(|| selected.as_ref().map(|post| post.id.clone()))
-            .flatten(),
+        re: parent,
         to,
         everyone,
         room,
@@ -1709,18 +1723,51 @@ fn compose(app: &mut App, mode: Mode, quote: bool) {
     app.overlay = Some(Overlay::Composer(composer));
 }
 
-pub(super) fn draft_key(board: &BoardView, to: &[String], room: Option<&str>) -> String {
+// The screen store spans accounts. Move only keys proven to belong to this
+// profile and leave other profiles untouched until their board is opened.
+fn upgrade_replies(store: &mut Store, board: &BoardView) {
+    if board.principal.is_empty() || board.kind != BoardKind::Private {
+        return;
+    }
+    let Some(local) = store.boards.get_mut(&board.name) else {
+        return;
+    };
+    let moves: Vec<_> = local
+        .drafts
+        .iter()
+        .filter(|(id, d)| {
+            d.re.is_some()
+                && !d.everyone
+                && **id == draft_key(board, &d.to, d.room.as_deref(), None)
+        })
+        .map(|(id, d)| (id.clone(), key_for_draft(board, d)))
+        .collect();
+    for (old, new) in moves {
+        if !local.drafts.contains_key(&new)
+            && let Some(d) = local.drafts.remove(&old)
+        {
+            local.drafts.insert(new, d);
+        }
+    }
+}
+
+pub(super) fn draft_key(
+    board: &BoardView,
+    to: &[String],
+    room: Option<&str>,
+    parent: Option<&str>,
+) -> String {
     let mut readers = to.to_vec();
     readers.push(board.principal.clone());
     format!(
         "{}:{}",
         board.profile_binding.as_deref().unwrap_or(&board.principal),
-        crate::drafts::key(&readers, room)
+        crate::drafts::key(&readers, room, parent)
     )
 }
 
 fn key_for_draft(board: &BoardView, d: &SavedDraft) -> String {
-    draft_key(board, &d.to, d.room.as_deref())
+    draft_key(board, &d.to, d.room.as_deref(), d.re.as_deref())
 }
 
 fn belongs(board: &BoardView, key: &str, d: &SavedDraft) -> bool {
@@ -1776,9 +1823,12 @@ fn drafts(app: &mut App, which: &str) {
         readers.sort();
         readers.dedup();
         lines.push(format!(
-            "{number}   {}   {}   | {text}",
+            "{number}   {}   {}{}   | {text}",
             plain(&readers.join(", "), false),
-            plain(d.room.as_deref().unwrap_or("(no topic)"), false)
+            plain(d.room.as_deref().unwrap_or("(no topic)"), false),
+            d.re.as_deref()
+                .map(|id| format!("   Reply to {}", plain(id, false)))
+                .unwrap_or_default()
         ));
     }
     if lines.is_empty() {
