@@ -509,10 +509,12 @@ fn digest(lines: &mut Vec<String>, result: &Value) {
     }
     para(
         lines,
-        if result["marked_read"] == true {
+        if result["marked_read"] == true && result["included"] != 0 {
             "The posts shown were marked read in your own state file. Posts left out stay unread."
-        } else {
+        } else if result["cursor_saved"] == true {
             "Nothing was marked read. Where this digest stopped was kept for --resume."
+        } else {
+            "Nothing was marked read."
         },
     );
 }

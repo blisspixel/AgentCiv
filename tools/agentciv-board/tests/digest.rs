@@ -21,6 +21,37 @@ fn state_of(room: &Room) -> Value {
 }
 
 #[test]
+fn terminal_peek_only_promises_a_resume_point_while_posts_remain() {
+    let room = Room::start("addressed");
+    let show = |args: &[&str]| {
+        let (code, text, _) = room.text("b", args);
+        assert_eq!(code, 0, "{text}");
+        let flat = common::unwrapped(&text);
+        assert!(flat.contains("Nothing was marked read."), "{text}");
+        flat
+    };
+    let complete = |args: &[&str]| {
+        let text = show(args);
+        assert!(!text.contains("--resume"), "{text}");
+        assert!(state_of(&room)["visit"]["digest_cursor"].is_null());
+    };
+    complete(&["digest"]);
+    complete(&["digest", "--peek"]);
+    for item in ["first", "second"] {
+        assert_eq!(
+            room.say("a", &["--to", "agent:b", "--text", item])["outcome"],
+            "recorded"
+        );
+    }
+    let partial = show(&["digest", "--peek", "--max-posts", "1"]);
+    assert!(partial.contains("kept for --resume"), "{partial}");
+    assert!(state_of(&room)["visit"]["digest_cursor"].is_string());
+    complete(&["digest", "--peek", "--resume"]);
+    complete(&["digest", "--peek"]);
+    assert_eq!(room.json("b", &["new", "--peek"])["unread"], 2);
+}
+
+#[test]
 fn a_digest_keeps_to_its_budget_and_a_later_run_resumes_where_it_stopped() {
     let room = Room::start("addressed");
     for (args, what) in [
