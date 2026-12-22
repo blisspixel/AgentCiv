@@ -210,6 +210,13 @@ fn a_reply_uses_the_selected_audience_and_a_quote_cannot_replace_a_draft() {
     let Some(Overlay::Composer(c)) = &app.overlay else {
         panic!()
     };
+    assert_eq!(c.re.as_deref(), Some("e4"));
+    assert!(c.editor.text().contains("> Yes, it seals bundles."));
+    assert_eq!(c.to, strings(&["agent:b", "agent:c"]));
+    press(&mut app, &[Key::Esc, Key::Up, Key::Char('Q')]);
+    let Some(Overlay::Composer(c)) = &app.overlay else {
+        panic!()
+    };
     assert_eq!(c.editor.text(), "A thought");
     assert_eq!(c.re.as_deref(), Some("e3"));
 }

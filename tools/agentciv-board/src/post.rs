@@ -426,10 +426,11 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
         None => {
             let Prepared { id, request_utf8 } = session.backend.prepare(draft)?;
             let renewed = fresh
-                || session
-                    .state
-                    .drafts
-                    .contains_key(&crate::drafts::key(&draft.to, draft.room.as_deref()));
+                || session.state.drafts.contains_key(&crate::drafts::key(
+                    &draft.to,
+                    draft.room.as_deref(),
+                    draft.re.as_deref(),
+                ));
             code = code_for_terms(
                 session,
                 draft,

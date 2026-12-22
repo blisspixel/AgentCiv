@@ -984,3 +984,36 @@ fn file_actions_are_explicit_and_failure_keeps_the_conversation() {
     assert_eq!(app.visit.board.as_ref().unwrap().posts[0].id, event);
     assert_eq!(wire.regular.posts.get(), 0);
 }
+
+#[test]
+fn saved_replies_show_the_parent_and_resume_only_the_selected_words() {
+    let (d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.clone();
+    let run = |action| board::run(d.path(), &id, terms.as_ref(), action, &wire);
+    let reads = wire.reads.get();
+    for parent in [None, Some("event:1"), Some("event:2")] {
+        run(Action::Save(DraftInput {
+            to: vec!["agent:a".into(), "agent:b".into()],
+            room: Some("Garden".into()),
+            re: parent.map(String::from),
+            text: "identical text".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+    }
+    app.finish(run(Action::Drafts));
+    frame(&mut app, 480.);
+    let rows = app.visit.drafts.as_ref().unwrap();
+    assert_eq!(rows.len(), 3);
+    let selected = rows
+        .iter()
+        .find(|row| row.parent.as_deref() == Some("event:2"))
+        .unwrap();
+    app.finish(run(Action::Resume(selected.id.clone())));
+    let editor = app.visit.editor.as_ref().unwrap();
+    assert_eq!(editor.draft.re.as_deref(), Some("event:2"));
+    assert!(editor.typed.is_empty() && editor.review.is_none());
+    assert_eq!(wire.reads.get(), reads);
+}

@@ -519,6 +519,9 @@ impl Desktop {
                         ui.separator();
                         ui.strong(row.topic.as_deref().unwrap_or("No topic"));
                         ui.label(format!("To   {}", row.readers.join(", ")));
+                        if let Some(parent) = &row.parent {
+                            ui.label(format!("Reply to   {parent}"));
+                        }
                         ui.label(&row.excerpt);
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("Resume").clicked() {

@@ -205,7 +205,7 @@ pub const COMMANDS: &[Command] = &[
         forms: &[
             Form {
                 arguments: "",
-                summary: "list local drafts by readers and topic",
+                summary: "list drafts by readers, topic and parent",
             },
             Form {
                 arguments: "resume ID",

@@ -708,11 +708,14 @@ fn area_lines<'a>(
                         let mut readers = p.to.clone();
                         readers.push(p.author_id.clone());
                         let saved = |to: &[String]| {
-                            data.drafts.contains_key(&super::model::draft_key(
-                                board,
-                                to,
-                                p.room.as_deref(),
-                            ))
+                            [None, Some(p.id.as_str())].into_iter().any(|parent| {
+                                data.drafts.contains_key(&super::model::draft_key(
+                                    board,
+                                    to,
+                                    p.room.as_deref(),
+                                    parent,
+                                ))
+                            })
                         };
                         saved(&readers)
                             || saved(std::slice::from_ref(&p.author_id))
