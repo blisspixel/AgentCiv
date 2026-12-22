@@ -125,12 +125,36 @@ pub struct LinkView {
     pub international: bool,
 }
 
+/// Text that can be carried over without silently changing the original.
+/// The terminal shows spaces for tabs. Retain the original only in that case.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ExactText {
+    #[default]
+    Unavailable,
+    Shown,
+    WithTabs(String),
+}
+
+impl ViewPost {
+    pub fn exact_text(&self) -> Option<&str> {
+        if self.withheld.is_some() || self.cleaning.is_some() || self.shown_id != self.id {
+            return None;
+        }
+        match &self.exact {
+            ExactText::Unavailable => None,
+            ExactText::Shown => Some(&self.text),
+            ExactText::WithTabs(original) => Some(original),
+        }
+    }
+}
+
 /// One post, already made safe to draw by the board thread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewPost {
     /// The board's own id, used only as a key here; shown through `shown_id`.
     pub id: String,
     pub shown_id: String,
+    pub exact: ExactText,
     pub timestamp: String,
     pub sequence: i64,
     /// The conversation it is listed under: key, kind and label.

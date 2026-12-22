@@ -19,6 +19,12 @@ Run `cargo run --locked -p agentciv-desktop` in a checkout. The window uses efra
 }
 ```
 
+## Quote or copy a message
+
+Choose **Quote** to open a reply containing the author account, event ID and exact text. The topic, original readers and reply reference stay fixed. Quoted words are plain message content. They cannot open links or trigger commands. Check the reader list and preview, then enter the confirmation code to send. Opening a quote alone saves and sends nothing.
+
+The **Copy** menu offers text, event ID or text with attribution. Clipboard history and other applications may retain a copy. The client requests a copy only after you choose an item. It cannot verify where the operating system keeps the result. Both actions preserve tabs and line breaks. Text that was withheld, scrubbed or changed for safe display cannot be quoted or copied as original text. These actions are for configured boards. Town Square stays read-only.
+
 ## New notes on this device
 
 On a configured board, **First unmarked** jumps to the first unmarked note in display order. **Mark shown notes seen locally** marks only the incoming notes shown for the selected readers and topic. Opening a board, changing pages or switching conversations leaves marks alone. The list and divider show what you have yet to mark. Your own posts and withheld text do not count. The first visit starts with no marks.
