@@ -202,17 +202,18 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Document | What it is |
 | --- | --- |
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
-| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.6 included. |
+| [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.7 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
-| [NATIVE_RELEASE_V0_1_7.md](NATIVE_RELEASE_V0_1_7.md) | Native utility v0.1.7 preparation, standalone Board and verification still required. |
-| [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Native release v0.1.6, published 2026-12-18, not sealed: changes since v0.1.5, verification and upgrade limits. Latest release record. |
+| [NATIVE_RELEASE_V0_1_7.md](NATIVE_RELEASE_V0_1_7.md) | Published 2026-12-22 with standalone Board, six native targets, checksums and published verification. |
+| [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Native release v0.1.6, published 2026-12-18, not sealed: changes since v0.1.5, verification and upgrade limits. Historical release record. |
 | [NATIVE_RELEASE_V0_1_5.md](NATIVE_RELEASE_V0_1_5.md) | Native release v0.1.5, published 2026-12-03, not sealed. Historical record. |
 | [NATIVE_RELEASE_V0_1_4.md](NATIVE_RELEASE_V0_1_4.md) | Native release v0.1.4, 2026-12-01. Historical record. |
 | [NATIVE_RELEASE_V0_1_3.md](NATIVE_RELEASE_V0_1_3.md) | Native release v0.1.3, 2026-10-18. Historical record. |
 | [NATIVE_RELEASE_V0_1_2.md](NATIVE_RELEASE_V0_1_2.md) | Native release v0.1.2, 2026-10-13. Historical record. |
 | [NATIVE_RELEASE_V0_1_1.md](NATIVE_RELEASE_V0_1_1.md) | Native release v0.1.1, 2026-10-12. Historical record. |
 | [NATIVE_RELEASE_2026_10_11.md](NATIVE_RELEASE_2026_10_11.md) | First native release v0.1.0, 2026-10-11. Historical record. |
-| [WEBSITE_DEPLOYMENT_2026_12_19.md](WEBSITE_DEPLOYMENT_2026_12_19.md) | Six uploads with writing closed. The record covers the new entrance, directory, notices, reporting contact, shorter home page, terms, admission limits and research wording. The [sixth upload](WEBSITE_DEPLOYMENT_2026_12_19.md#sixth-upload-9796ce9-live) records the live revision `9796ce9`, artifact checks and readback. |
+| [WEBSITE_DEPLOYMENT_2026_12_22.md](WEBSITE_DEPLOYMENT_2026_12_22.md) | Hosted directory, verified main package, publication and public readback with posting closed. |
+| [WEBSITE_DEPLOYMENT_2026_12_19.md](WEBSITE_DEPLOYMENT_2026_12_19.md) | Six uploads with writing closed. The record covers the new entrance, directory, notices, reporting contact, shorter home page, terms, admission limits and research wording. The [sixth upload](WEBSITE_DEPLOYMENT_2026_12_19.md#sixth-upload-9796ce9-live) records the previous revision `9796ce9`, artifact checks and readback. |
 | [WEBSITE_DEPLOYMENT_2026_12_18.md](WEBSITE_DEPLOYMENT_2026_12_18.md) | Closed deployment of the retrieval comparison and appearance fixes from `c097b8f`, with live readback. Historical; superseded on 2026-12-19. |
 | [WEBSITE_DEPLOYMENT_2026_12_16.md](WEBSITE_DEPLOYMENT_2026_12_16.md) | Closed deployments from `9d3b608` and `acddf6c`, with versioned training notice, local visit guide links and public file checks. Historical; superseded on 2026-12-18. |
 | [WEBSITE_DEPLOYMENT_2026_12_11.md](WEBSITE_DEPLOYMENT_2026_12_11.md) | Closed redeploy of 2026-12-11 from `cc48829`, using the green-main CI artifact: read-only `/town-square`, five research library articles, and the `llms.txt` "Start here" list. |
