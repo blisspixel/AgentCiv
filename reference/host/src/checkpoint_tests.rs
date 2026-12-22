@@ -42,6 +42,7 @@ pub(crate) fn config_in(dir: &std::path::Path) -> HostConfig {
         enforce_expiry: false,
         activities: vec![],
         attachments: None,
+        resources: Default::default(),
     }
 }
 

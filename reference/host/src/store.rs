@@ -27,6 +27,8 @@ mod ending;
 mod expiry;
 pub(crate) mod files;
 pub(crate) mod history;
+pub(crate) mod pages;
+pub(crate) mod search;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
 #[cfg(test)]
 pub use expiry::EXPIRY_BATCH;
@@ -148,7 +150,15 @@ impl Store {
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
     ) -> Result<Self, StoreError> {
-        Self::open_with_expiry(path, world_id, visibility, retention_seconds, grants, None)
+        Self::open_with_expiry(
+            path,
+            world_id,
+            visibility,
+            retention_seconds,
+            grants,
+            None,
+            Default::default(),
+        )
     }
 
     pub fn open_with_expiry(
@@ -158,6 +168,7 @@ impl Store {
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
         expiry_delay: Option<i64>,
+        resources: crate::Resources,
     ) -> Result<Self, StoreError> {
         private::prepare_database_path(path).map_err(|_| StoreError::Storage)?;
         let conn = Connection::open(path).map_err(|_| StoreError::Storage)?;
@@ -254,9 +265,23 @@ impl Store {
             terms_revision: String::new(),
         };
         store.bind_world(world_id)?;
-        store.with_write(|conn| history::install(conn))?;
-        store.terms_revision =
-            store.sync_policy(visibility, retention_seconds, grants, expiry_delay)?;
+        store.with_write(|conn| {
+            history::install(conn)?;
+            if resources.search {
+                search::install(conn)?;
+            }
+            conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS audience_sequence ON history_lookup(audience,sequence)",
+            )
+            .map_err(|_| StoreError::Storage)
+        })?;
+        store.terms_revision = store.sync_policy(
+            visibility,
+            retention_seconds,
+            grants,
+            expiry_delay,
+            resources,
+        )?;
         Ok(store)
     }
 
@@ -507,6 +532,7 @@ impl Store {
         retention_seconds: i64,
         grants: &[(String, bool, bool)],
         expiry_delay: Option<i64>,
+        resources: crate::Resources,
     ) -> Result<String, StoreError> {
         let fingerprint = fingerprint(visibility, retention_seconds, grants);
         self.with_write(|conn| {
@@ -519,18 +545,7 @@ impl Store {
                     [],
                 )
                 .map_err(|_| StoreError::Storage)?;
-                let owners: i64 = conn
-                    .query_row("SELECT COUNT(*) FROM cursor_owners", [], |row| row.get(0))
-                    .map_err(|_| StoreError::Storage)?;
-                if owners > MAX_CURSOR_OWNERS {
-                    return Err(StoreError::CursorOwnersFull);
-                }
-                for (principal, _, _) in grants {
-                    admit_cursor_owner(conn, principal).map_err(|error| match error {
-                        ReadError::Capacity => StoreError::CursorOwnersFull,
-                        _ => StoreError::Storage,
-                    })?;
-                }
+                let readers = reserve_roster(conn, grants, resources)?;
                 let stored = meta(conn, "policy_fingerprint")?;
                 let revision = meta(conn, "policy_revision")?
                     .and_then(|value| value.parse::<i64>().ok())
@@ -569,10 +584,12 @@ impl Store {
                         .map_err(|_| StoreError::Storage)?
                 };
                 for (principal, prior_revision, prior_fingerprint) in owners {
-                    let read = grants.iter().any(|(owner, read, _)| owner == &principal && *read);
+                    let read = readers.contains(principal.as_str());
                     let view = json!([visibility.as_str(), retention_seconds, read]).to_string();
+                    if prior_revision.is_some() && prior_fingerprint.as_ref() == Some(&view) {
+                        continue;
+                    }
                     let next = match (prior_revision, prior_fingerprint) {
-                        (Some(previous), Some(stored)) if stored == view => previous,
                         (Some(previous), Some(_)) => previous.checked_add(1).ok_or(StoreError::Storage)?,
                         _ => revision,
                     };
@@ -1738,14 +1755,21 @@ fn read_page_tx(
         } else {
             None
         };
-        let mut rows = conn
-            .prepare(
-                "SELECT sequence, actor, event_json, message_json FROM events
-                 WHERE sequence > ?1 ORDER BY sequence ASC",
-            )
-            .map_err(|_| ReadError::Storage)?;
+        let sql = if current.visibility == Visibility::Addressed {
+            "SELECT h.sequence, e.actor, e.event_json, e.message_json
+             FROM history_lookup h CROSS JOIN events e ON e.sequence=h.sequence
+             WHERE h.audience='p:'||?2 AND h.sequence>?1
+             UNION ALL
+             SELECT h.sequence, e.actor, e.event_json, e.message_json
+             FROM history_lookup h CROSS JOIN events e ON e.sequence=h.sequence
+             WHERE h.audience='!' AND h.sequence>?1 ORDER BY 1"
+        } else {
+            "SELECT sequence, actor, event_json, message_json FROM events
+             WHERE sequence > ?1 AND ?2 IS NOT NULL ORDER BY sequence ASC"
+        };
+        let mut rows = conn.prepare(sql).map_err(|_| ReadError::Storage)?;
         let scanned = rows
-            .query_map(params![start], |row| {
+            .query_map(params![start, principal], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
@@ -2240,6 +2264,54 @@ fn check_prefix_condition(
     Ok(())
 }
 
+// Reserve the trusted roster in one transaction. Count once even on a
+// fresh installation with thousands of principals. Never evict old owners.
+fn reserve_roster<'a>(
+    conn: &Connection,
+    grants: &'a [(String, bool, bool)],
+    resources: crate::Resources,
+) -> Result<std::collections::BTreeSet<&'a str>, StoreError> {
+    let mut readers = std::collections::BTreeSet::new();
+    let mut reserve = conn
+        .prepare("INSERT OR IGNORE INTO cursor_owners(principal) VALUES (?1)")
+        .map_err(|_| StoreError::Storage)?;
+    for (principal, read, _) in grants {
+        if principal.len() > MAX_CURSOR_OWNER_BYTES {
+            return Err(StoreError::CursorOwnersFull);
+        }
+        reserve
+            .execute([principal])
+            .map_err(|_| StoreError::Storage)?;
+        if *read {
+            readers.insert(principal.as_str());
+        }
+    }
+    let owners: i64 = conn
+        .query_row("SELECT COUNT(*) FROM cursor_owners", [], |r| r.get(0))
+        .map_err(|_| StoreError::Storage)?;
+    if owners > resources.max_cursor_principals {
+        return Err(StoreError::CursorOwnersFull);
+    }
+    put_meta(
+        conn,
+        "max_cursor_principals",
+        &resources.max_cursor_principals.to_string(),
+    )?;
+    put_meta(
+        conn,
+        "max_cursors_per_principal",
+        &resources.max_cursors_per_principal.to_string(),
+    )?;
+    Ok(readers)
+}
+
+fn admission_limit(conn: &Connection, key: &str) -> Result<i64, ReadError> {
+    meta(conn, key)?
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|n| *n > 0)
+        .ok_or(ReadError::Storage)
+}
+
 fn admit_cursor_owner(conn: &Connection, principal: &str) -> Result<(), ReadError> {
     let known: bool = conn
         .query_row(
@@ -2254,7 +2326,9 @@ fn admit_cursor_owner(conn: &Connection, principal: &str) -> Result<(), ReadErro
     let owners: i64 = conn
         .query_row("SELECT COUNT(*) FROM cursor_owners", [], |row| row.get(0))
         .map_err(|_| ReadError::Storage)?;
-    if owners >= MAX_CURSOR_OWNERS || principal.len() > MAX_CURSOR_OWNER_BYTES {
+    if owners >= admission_limit(conn, "max_cursor_principals")?
+        || principal.len() > MAX_CURSOR_OWNER_BYTES
+    {
         return Err(ReadError::Capacity);
     }
     conn.execute(
@@ -2306,14 +2380,15 @@ fn cursor_at_feed(
         return Ok(saved);
     }
     admit_cursor_owner(conn, principal)?;
+    let limit = admission_limit(conn, "max_cursors_per_principal")?;
     let count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM (SELECT 1 FROM cursors WHERE principal = ?1 LIMIT ?2)",
-            params![principal, MAX_CURSORS_PER_OWNER],
+            params![principal, limit],
             |row| row.get(0),
         )
         .map_err(|_| ReadError::Storage)?;
-    if count >= MAX_CURSORS_PER_OWNER {
+    if count >= limit {
         return Err(ReadError::Capacity);
     }
     let token = new_token(conn)?;

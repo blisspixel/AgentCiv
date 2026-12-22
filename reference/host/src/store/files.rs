@@ -58,8 +58,7 @@ pub(crate) struct Files {
     offline: AtomicBool,
     visibility: Visibility,
     world: String,
-    // An object root has one writer. Keep the lock for the entire host lifetime.
-    _lock: File,
+    objects: Box<dyn ObjectBytes>,
 }
 struct Record {
     audience: Value,
@@ -77,28 +76,7 @@ impl Files {
         visibility: Visibility,
         world: String,
     ) -> Result<Self> {
-        let meta = fs::symlink_metadata(&config.directory)?;
-        if !meta.is_dir() {
-            return Err(Error::Offline);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o077 != 0 {
-                return Err(Error::Offline);
-            }
-        }
-        let lock_path = config.directory.join(".writer");
-        if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
-            return Err(Error::Offline);
-        }
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)?;
-        lock.try_lock().map_err(|_| Error::Offline)?;
+        let objects = Box::new(LocalObjects::open(config.directory.clone())?);
         let files = Self {
             config,
             store,
@@ -106,24 +84,13 @@ impl Files {
             world,
             gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             offline: AtomicBool::new(false),
-            _lock: lock,
+            objects,
         };
         files.verify()?;
         Ok(files)
     }
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.store.conn.lock().map_err(|_| Error::Offline)
-    }
-    fn path(&self, id: &str) -> Result<PathBuf> {
-        Ok(self.config.directory.join(key(id).ok_or(Error::Hidden)?))
-    }
-    fn file(&self, id: &str, offer: &Offer) -> Result<File> {
-        let path = self.path(id)?;
-        let meta = fs::symlink_metadata(&path)?;
-        if !meta.is_file() || meta.len() != offer.bytes {
-            return Err(Error::Offline);
-        }
-        Ok(File::open(path)?)
     }
     fn verify(&self) -> Result<()> {
         let entries = {
@@ -133,31 +100,18 @@ impl Files {
             q.query_map([], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let mut expected = BTreeSet::from([".writer".to_owned()]);
+        let mut expected = BTreeSet::new();
         for id in entries {
             let r = self.record(&*self.db()?, &id, None)?;
             expected.insert(key(&id).ok_or(Error::Offline)?.to_owned());
-            let mut data = Vec::with_capacity(r.offer.bytes as usize + 1);
-            self.file(&id, &r.offer)?
-                .take(r.offer.bytes + 1)
-                .read_to_end(&mut data)?;
+            let data = self
+                .objects
+                .read(&id, r.offer.bytes, 0, r.offer.bytes - 1)?;
             if !r.ready || !r.offer.matches(&data) {
                 return Err(Error::Offline);
             }
         }
-        for entry in fs::read_dir(&self.config.directory)? {
-            let name = entry?
-                .file_name()
-                .into_string()
-                .map_err(|_| Error::Offline)?;
-            if !expected.remove(&name) {
-                return Err(Error::Offline);
-            }
-        }
-        if !expected.is_empty() {
-            return Err(Error::Offline);
-        }
-        Ok(())
+        self.objects.check_inventory(expected)
     }
     fn record(&self, db: &Connection, id: &str, user: Option<&Credential>) -> Result<Record> {
         if self.offline.load(Ordering::Acquire) {
@@ -246,15 +200,7 @@ impl Files {
         {
             return Err(Error::Full);
         }
-        #[cfg(unix)]
-        {
-            let stat = rustix::fs::statvfs(&self.config.directory).map_err(|_| Error::Offline)?;
-            if stat.f_bavail.saturating_mul(stat.f_frsize)
-                < self.config.min_free_bytes.saturating_add(n)
-            {
-                return Err(Error::Full);
-            }
-        }
+        self.objects.capacity(n, self.config.min_free_bytes)?;
         Ok(r.offer)
     }
     // The transfer permit serializes admission through publication. Never wait
@@ -267,10 +213,7 @@ impl Files {
         if self.metadata(id, user)?.1 {
             return Ok(offer);
         }
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.config.directory)?;
-        tmp.write_all(bytes)?;
-        tmp.as_file().sync_all()?;
-        let path = self.path(id)?;
+        let staged = self.objects.stage(id, bytes)?;
         let mut db = self.db()?;
         let tx = db.transaction()?;
         let r = self.record(&tx, id, Some(user))?;
@@ -281,7 +224,7 @@ impl Files {
             "INSERT INTO attachment_index(event_id,owner,size,binding) VALUES (?1,?2,?3,?4)",
             params![id, r.owner, offer.bytes as i64, r.binding],
         )?;
-        tmp.persist_noclobber(&path).map_err(|_| Error::Offline)?;
+        staged.publish()?;
         if tx.commit().is_err() {
             self.offline.store(true, Ordering::Release);
             return Err(Error::Offline);
@@ -299,10 +242,7 @@ impl Files {
         };
         let n = offer.bytes;
         let (start, end) = bounds(range, n)?;
-        let mut f = self.file(id, &offer)?;
-        f.seek(SeekFrom::Start(start))?;
-        let mut bytes = vec![0; (end - start + 1) as usize];
-        f.read_exact(&mut bytes)?;
+        let bytes = self.objects.read(id, n, start, end)?;
         if self.metadata(id, user)? != (offer.clone(), true) {
             return Err(Error::Hidden);
         }
@@ -324,7 +264,7 @@ impl Files {
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         for id in expired {
-            fs::remove_file(self.path(&id)?)?;
+            self.objects.delete(&id)?;
             db.execute("DELETE FROM attachment_index WHERE event_id=?1", [id])?;
         }
         Ok(())
@@ -359,4 +299,122 @@ fn bounds(range: Option<&str>, n: u64) -> Result<(u64, u64)> {
         return Err(Error::Range);
     }
     Ok((start, end))
+}
+
+// Byte backends never decide who may read. Staging is outside the transaction.
+// Publishing must fail if the key exists. Dropping a stage aborts it.
+trait StagedObject {
+    fn publish(self: Box<Self>) -> Result<()>;
+}
+trait ObjectBytes: Send + Sync {
+    fn capacity(&self, size: u64, floor: u64) -> Result<()>;
+    fn check_inventory(&self, expected: BTreeSet<String>) -> Result<()>;
+    fn stage(&self, id: &str, bytes: &[u8]) -> Result<Box<dyn StagedObject>>;
+    fn read(&self, id: &str, size: u64, start: u64, end: u64) -> Result<Vec<u8>>;
+    fn delete(&self, id: &str) -> Result<()>;
+}
+struct LocalObjects {
+    root: PathBuf,
+    _writer: File,
+}
+struct LocalStage {
+    tmp: tempfile::NamedTempFile,
+    path: PathBuf,
+}
+impl StagedObject for LocalStage {
+    fn publish(self: Box<Self>) -> Result<()> {
+        self.tmp
+            .persist_noclobber(&self.path)
+            .map_err(|_| Error::Offline)?;
+        Ok(())
+    }
+}
+impl LocalObjects {
+    fn open(root: PathBuf) -> Result<Self> {
+        let meta = fs::symlink_metadata(&root)?;
+        if !meta.is_dir() {
+            return Err(Error::Offline);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                return Err(Error::Offline);
+            }
+        }
+        let path = root.join(".writer");
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) {
+            return Err(Error::Offline);
+        }
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        lock.try_lock().map_err(|_| Error::Offline)?;
+        Ok(Self {
+            root,
+            _writer: lock,
+        })
+    }
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.root.join(key(id).ok_or(Error::Hidden)?))
+    }
+}
+impl ObjectBytes for LocalObjects {
+    #[cfg(unix)]
+    fn capacity(&self, size: u64, floor: u64) -> Result<()> {
+        let stat = rustix::fs::statvfs(&self.root).map_err(|_| Error::Offline)?;
+        if stat.f_bavail.saturating_mul(stat.f_frsize) < floor.saturating_add(size) {
+            return Err(Error::Full);
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    fn capacity(&self, _size: u64, floor: u64) -> Result<()> {
+        if floor != 0 {
+            return Err(Error::Offline);
+        }
+        Ok(())
+    }
+    fn check_inventory(&self, mut expected: BTreeSet<String>) -> Result<()> {
+        expected.insert(".writer".to_owned());
+        for entry in fs::read_dir(&self.root)? {
+            let name = entry?
+                .file_name()
+                .into_string()
+                .map_err(|_| Error::Offline)?;
+            if !expected.remove(&name) {
+                return Err(Error::Offline);
+            }
+        }
+        if !expected.is_empty() {
+            return Err(Error::Offline);
+        }
+        Ok(())
+    }
+    fn stage(&self, id: &str, bytes: &[u8]) -> Result<Box<dyn StagedObject>> {
+        let path = self.path(id)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&self.root)?;
+        tmp.write_all(bytes)?;
+        tmp.as_file().sync_all()?;
+        Ok(Box::new(LocalStage { tmp, path }))
+    }
+    fn read(&self, id: &str, size: u64, start: u64, end: u64) -> Result<Vec<u8>> {
+        let path = self.path(id)?;
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || meta.len() != size || start > end || end >= size {
+            return Err(Error::Offline);
+        }
+        let mut f = File::open(path)?;
+        f.seek(SeekFrom::Start(start))?;
+        let mut bytes = vec![0; (end - start + 1) as usize];
+        f.read_exact(&mut bytes)?;
+        Ok(bytes)
+    }
+    fn delete(&self, id: &str) -> Result<()> {
+        fs::remove_file(self.path(id)?)?;
+        Ok(())
+    }
 }

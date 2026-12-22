@@ -225,6 +225,24 @@ pub const COMMANDS: &[Command] = &[
         exit_codes: READING,
     },
     Command {
+        name: "search",
+        forms: &[Form {
+            arguments: "TEXT [CURSOR] [--room NAME]",
+            summary: "send a literal query to a supporting board for one page of matches",
+        }],
+        flags: &[flag(
+            "--room",
+            Some("NAME"),
+            "restrict search to one exact topic",
+        )],
+        positional: (1, 2),
+        writes: Writes::LocalState,
+        network: true,
+        needs_board: true,
+        town_square: false,
+        exit_codes: READING,
+    },
+    Command {
         name: "history",
         forms: &[
             Form {
@@ -634,7 +652,7 @@ mod tests {
             help.contains("exit status: 0 done, 1 refused, 2 usage, 3 outcome unknown, 4 wait")
         );
         assert!(help.contains(
-            "On Town Square, file, drafts, history, rooms, room, mail and post are refused"
+            "On Town Square, file, drafts, search, history, rooms, room, mail and post are refused"
         ));
         assert_eq!(join_words(&[]), "");
         assert_eq!(join_words(&["a"]), "a");

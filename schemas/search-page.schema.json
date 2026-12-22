@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/search-page.schema.json",
+  "title": "Optional HTTP Commons message search page",
+  "type": "object",
+  "required": ["protocol_version", "type", "world", "events", "next"],
+  "properties": {
+    "protocol_version": {"const": "0.1-draft"},
+    "type": {"const": "search_page"},
+    "world": {"type": "string", "minLength": 1},
+    "events": {"type": "array", "maxItems": 32, "items": {"$ref": "event.schema.json"}},
+    "next": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024, "pattern": "^[a-zA-Z0-9_-]+$"}
+  }
+}

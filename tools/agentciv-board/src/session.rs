@@ -657,12 +657,34 @@ impl<'a> Session<'a> {
         Ok(result)
     }
 
+    pub fn search_result(
+        &mut self,
+        text: &str,
+        room: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<Value> {
+        self.info()?;
+        let (posts, next) = self.backend.search(text, room, after)?;
+        let mut result = self.base("search");
+        result["posts"] = Value::Array(posts.iter().map(|p| self.entry(p)).collect());
+        result["notice"] = json!(if next.is_some() {
+            "Partial results. More history remains, even if this page has no matches."
+        } else {
+            "End of search. Nothing marked read."
+        });
+        result["next"] = json!(next);
+        Ok(result)
+    }
+
     pub fn welcome(&mut self) -> Result<Value> {
         let info = self.info()?;
         if info.kind == crate::profiles::KIND_TOWN_SQUARE {
             return Ok(self.welcome_square(&info));
         }
         let mut result = self.base("welcome");
+        if self.backend.offers_search() {
+            result["server_search"] = json!(true);
+        }
         if let Some(limit) = info.file_limit {
             result["attachments"] = json!({"max_file_bytes": limit});
         }

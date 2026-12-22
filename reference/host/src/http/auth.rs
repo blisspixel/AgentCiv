@@ -66,9 +66,34 @@ pub(super) async fn identify(
     uri: &Uri,
     body: Body,
 ) -> Result<(Credential, Pending), Box<Response>> {
+    let (who, pending) = resolve(app, headers, method, uri, body).await?;
+    if let Err(seconds) = app
+        .admission
+        .admit(&who.principal, std::time::Instant::now())
+    {
+        let mut reply = problem(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Try again later",
+        );
+        reply
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        return Err(Box::new(pending.refuse(app.max_payload, reply).await));
+    }
+    Ok((who, pending))
+}
+
+async fn resolve(
+    app: &App,
+    headers: &HeaderMap,
+    method: &str,
+    uri: &Uri,
+    body: Body,
+) -> Result<(Credential, Pending), Box<Response>> {
     let signed = match signature::classify(headers) {
         HeaderOutcome::Unsigned => {
-            return match authenticate(headers, &app.credentials) {
+            return match authenticate(headers, app) {
                 Some(credential) => Ok((credential.clone(), Pending::Unread(body))),
                 None => Err(Box::new(
                     refuse_unread(body, app.max_payload, unauthorized(app)).await,
@@ -137,8 +162,11 @@ pub(super) async fn identify(
     }
     let credential = app
         .credentials
-        .iter()
-        .find(|credential| credential.principal == principal)
+        .get(
+            app.admission
+                .principal(&principal)
+                .ok_or_else(|| Box::new(unauthorized(app)))?,
+        )
         .cloned()
         .ok_or_else(|| Box::new(unauthorized(app)))?;
     Ok((credential, Pending::Read(bytes)))

@@ -2,6 +2,10 @@
 //! the profile is fully proven until the public conformance cases pass.
 
 mod http;
+#[cfg(test)]
+mod resource_tests;
+mod resources;
+pub use resources::Resources;
 pub mod listener;
 pub mod merkle;
 pub mod mls_relay;
@@ -30,7 +34,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::http::{App, router};
-use crate::listener::{BoundedListener, ConnectionLimits, DEFAULT_LIMITS};
+use crate::listener::{BoundedListener, ConnectionLimits};
 use crate::peers::{
     Clock, DiscoveryConfig, ReferralPreference, RoomKey, ServedPeers, ServedReferral,
     ServedReferralRevocations, ServedRotations,
@@ -123,6 +127,7 @@ pub struct HostConfig {
     pub enforce_expiry: bool,
     pub activities: Vec<agentciv_activities::Activity>,
     pub attachments: Option<AttachmentConfig>,
+    pub resources: Resources,
 }
 
 #[derive(Clone, Debug)]
@@ -194,6 +199,8 @@ struct ConfigFile {
     activities: Vec<agentciv_activities::Activity>,
     #[serde(default)]
     attachments: Option<AttachmentConfig>,
+    #[serde(default)]
+    resources: Resources,
 }
 
 #[derive(Deserialize)]
@@ -362,10 +369,18 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         enforce_expiry: file.enforce_expiry,
         activities: file.activities,
         attachments: file.attachments,
+        resources: file.resources,
     })
 }
 
 pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
+    if !config.resources.valid()
+        || (config.resources.search && config.visibility == Visibility::SenderOnly)
+    {
+        return Err(HostError::Config(
+            "invalid resource bounds or unsupported search visibility".into(),
+        ));
+    }
     if config
         .attachments
         .as_ref()
@@ -453,13 +468,11 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
                 .to_owned(),
         ));
     }
-    let mut principals = Vec::new();
-    let mut tokens = Vec::new();
+    let mut principals = BTreeSet::new();
+    let mut tokens = BTreeSet::new();
+    let keyed_names: BTreeSet<_> = config.signing_keys.iter().map(|k| &k.principal).collect();
     for credential in &config.credentials {
-        let keyed = config
-            .signing_keys
-            .iter()
-            .any(|key| key.principal == credential.principal);
+        let keyed = keyed_names.contains(&credential.principal);
         if credential.principal.is_empty()
             || credential.token.as_ref().is_some_and(String::is_empty)
             || (credential.token.is_none() && !keyed)
@@ -480,12 +493,12 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
                 "credentials must use distinct principals and tokens".to_owned(),
             ));
         }
-        principals.push(credential.principal.clone());
+        principals.insert(credential.principal.clone());
         if let Some(token) = &credential.token {
-            tokens.push(token.clone());
+            tokens.insert(token.clone());
         }
     }
-    let mut key_ids = Vec::new();
+    let mut key_ids = BTreeSet::new();
     for key in &config.signing_keys {
         if !principals.contains(&key.principal) {
             return Err(HostError::Config(
@@ -503,7 +516,7 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
                 "a public key may be registered only once".to_owned(),
             ));
         }
-        key_ids.push(key_id);
+        key_ids.insert(key_id);
     }
     if !config.signing_keys.is_empty() && config.world_id.contains(['\n', '\r']) {
         return Err(HostError::Config(
@@ -523,7 +536,7 @@ pub async fn serve(config: HostConfig) -> Result<(), HostError> {
         );
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
-    let listener = BoundedListener::new(listener, DEFAULT_LIMITS);
+    let listener = BoundedListener::new(listener, app.admission.limits.connections());
     let _expiry = spawn_expiry(&app);
     axum::serve(listener, router(app))
         .await
@@ -593,7 +606,8 @@ async fn start_host(
     forced: &[SignatureAlg],
     clock: Clock,
 ) -> Result<TestHost, HostError> {
-    launch(config, forced, clock, DEFAULT_LIMITS).await
+    let limits = config.resources.connections();
+    launch(config, forced, clock, limits).await
 }
 
 async fn launch(
@@ -785,6 +799,7 @@ async fn bind(
         config.retention_seconds,
         &grants,
         expiry_delay_seconds,
+        config.resources,
     )
     .map_err(|error| match error {
         StoreError::WorldMismatch => {
@@ -850,6 +865,7 @@ async fn bind(
         }
     }
     let app = App {
+        pages: Arc::new(store.clone()),
         world_id: config.world_id,
         title: config.title,
         activities: config.activities,
@@ -858,6 +874,10 @@ async fn bind(
         retention_seconds: config.retention_seconds,
         max_payload: config.max_payload_bytes,
         origin,
+        admission: Arc::new(resources::Admission::new(
+            config.resources,
+            &config.credentials,
+        )),
         credentials: Arc::from(config.credentials),
         signing_keys: Arc::from(config.signing_keys),
         room_keys: Arc::from(config.discovery.room_keys),

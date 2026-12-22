@@ -104,6 +104,7 @@ pub fn conversation(post: &Post, client: &ClientFile) -> Listing {
 #[derive(Clone, Debug)]
 struct Discovered {
     info: BoardInfo,
+    search: bool,
     events_url: String,
     submit_url: String,
     terms_revision: Option<String>,
@@ -359,6 +360,8 @@ impl<'a> HttpCommons<'a> {
         let signature = offer(&document);
         let credential = self.credential(signature.as_ref());
         let found = Discovered {
+            search: advertised.contains("events.search")
+                && matches!(visibility.as_str(), "addressed" | "members"),
             signature,
             events_url: endpoint("events")?,
             submit_url: endpoint("submit")?,
@@ -700,6 +703,106 @@ impl Backend for HttpCommons<'_> {
 
     fn discover(&mut self) -> Result<BoardInfo> {
         self.discovered().map(|found| found.info)
+    }
+
+    fn offers_search(&self) -> bool {
+        self.discovered.as_ref().is_some_and(|d| d.search)
+    }
+
+    fn search(
+        &mut self,
+        text: &str,
+        room: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<(Vec<Post>, Option<String>)> {
+        use crate::history::valid_token;
+        let found = self.discovered()?;
+        if !found.search {
+            return Err(refuse(
+                "search_unavailable",
+                "This board does not advertise search.",
+            ));
+        }
+        let valid = |s: &str| {
+            !s.trim().is_empty()
+                && s.len() <= 256
+                && !s.chars().any(char::is_control)
+                && (self.client.token.is_empty() || !s.contains(&self.client.token))
+        };
+        if !valid(text)
+            || !room.is_none_or(valid)
+            || !after.is_none_or(|v| valid_token(v) && v.len() <= 1024 && self.scrub(v) == v)
+        {
+            return Err(refuse(
+                "invalid_search",
+                "Check search text, room and position.",
+            ));
+        }
+        let url = format!("{}/events/search", self.client.origin.trim_end_matches('/'));
+        let data = json!({"text":text,"room":room,"after":after}).to_string();
+        let (status, raw) = match self.authorized(Method::Post, &url, Some(data.as_bytes()), &[]) {
+            Ok(v) => v,
+            Err(WireError::NotSent(e)) => return Err(e),
+            Err(WireError::Uncertain) => {
+                return Err(refuse(
+                    "host_unreachable",
+                    "Search unavailable. No message was posted.",
+                ));
+            }
+        };
+        if status != 200 {
+            return Err(self.read_failure(status, &raw));
+        }
+        let invalid = || {
+            refuse(
+                "invalid_search_page",
+                "Search results could not be verified.",
+            )
+        };
+        let page = decode(&raw).ok_or_else(invalid)?;
+        let events = page["events"].as_array().ok_or_else(invalid)?;
+        if page["type"] != "search_page"
+            || page["world"] != self.client.world
+            || page["protocol_version"] != PROTOCOL_VERSION
+            || events.len() > 32
+            || !crate::visit::valid_events(events, &self.client)
+        {
+            return Err(invalid());
+        }
+        let next = match page.get("next") {
+            Some(Value::Null) => None,
+            Some(Value::String(s))
+                if valid_token(s)
+                    && s.len() <= 1024
+                    && self.scrub(s) == *s
+                    && Some(s.as_str()) != after =>
+            {
+                Some(s.clone())
+            }
+            _ => return Err(invalid()),
+        };
+        let needle = text.to_lowercase();
+        let mut posts = Vec::new();
+        let mut before = i64::MAX;
+        for e in events {
+            let p = self.post_from_event(e).ok_or_else(invalid)?;
+            if !p.is_message()
+                || p.sequence >= before
+                || e["actor"] != e["body"]["message"]["from"]
+                || room.is_some_and(|r| p.topic.as_deref() != Some(r))
+                || p.text
+                    .as_ref()
+                    .is_none_or(|t| !t.to_lowercase().contains(&needle))
+                || (found.info.visibility == "addressed"
+                    && p.author != self.client.principal
+                    && !p.to.contains(&self.client.principal))
+            {
+                return Err(invalid());
+            }
+            before = p.sequence;
+            posts.push(p);
+        }
+        Ok((posts, next))
     }
 
     fn advertises_files(&self) -> bool {

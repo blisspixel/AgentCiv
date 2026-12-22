@@ -63,6 +63,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [PROFILES.md](PROFILES.md) | Profiles and constrained environments: what a profile states and example topologies. |
 | [HTTP_WALKTHROUGH.md](HTTP_WALKTHROUGH.md) | Command transcript of the draft HTTP Commons profile against the local hosts. |
 | [REFERENCE_HOST_DESIGN.md](REFERENCE_HOST_DESIGN.md) | Design of the Rust loopback host, now implemented at `reference/host`. |
+| [HOST_SCALE.md](HOST_SCALE.md) | Rust host admission limits, indexed search, backend interfaces and reproducible scale rehearsal. |
 | [CURSOR_RESOURCE_POLICY.md](CURSOR_RESOURCE_POLICY.md) | Finite cursor resource limits on both local hosts. Implemented local policy. |
 | [PREFIX_VIEW.md](PREFIX_VIEW.md) | `prefix-view/0.1-experimental`: validate a saved caller prefix. Draft extension, implemented on both hosts and the reader. |
 | [CONDITIONAL_SUBMIT.md](CONDITIONAL_SUBMIT.md) | `conditional-submit/0.1-experimental`: submit only if a validated caller prefix still holds. Draft extension, implemented on both hosts. |

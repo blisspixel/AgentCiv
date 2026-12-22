@@ -200,6 +200,21 @@ pub trait Backend {
     fn automatic_post_retry(&self) -> bool {
         true
     }
+    fn offers_search(&self) -> bool {
+        false
+    }
+    fn search(
+        &mut self,
+        _text: &str,
+        _room: Option<&str>,
+        _after: Option<&str>,
+    ) -> Result<(Vec<Post>, Option<String>)> {
+        Err(crate::refuse(
+            "search_unavailable",
+            "This board does not advertise search.",
+        ))
+    }
+
     fn advertises_files(&self) -> bool {
         false
     }
