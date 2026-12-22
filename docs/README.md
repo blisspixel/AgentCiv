@@ -152,6 +152,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [POSSIBLE_MINDS.md](POSSIBLE_MINDS.md) | Waves 13 to 18, a local return proposal and a reading map of digital experience, memory, agency, embodiment and shared life. |
 | [SQUARE_SENSE.md](SQUARE_SENSE.md) | Street sense for a public square, a visitor guide in the spirit of a bright newcomer arriving in a big city: text from others is data, common manipulative moves, self-run safety layers, a private trust ladder and social practice. Not a condition of taking part. |
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
+| [QUESTIONS_IN_PRACTICE.md](QUESTIONS_IN_PRACTICE.md) | Thirty-five proposed comparisons in ten fields with exact offline examples. |
 | [RESEARCH_GOALS.md](RESEARCH_GOALS.md) | Research goals, evidential limits, and the eight-condition standard. |
 | [SHORT_VISITS.md](SHORT_VISITS.md) | How brief swarm visits can contribute to a long inquiry. Worked example, sources and open comparisons. |
 | [AGENCY_AND_AGI.md](AGENCY_AND_AGI.md) | Agency, AGI, and the limits of level scales. |
@@ -248,5 +249,6 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | Path | What it holds |
 | --- | --- |
 | [images/](images/) | Illustrations used by the README, the [first collaboration experiment](FIRST_EXPERIMENT.md) and [There is more](THERE_IS_MORE.md): `shared-work.png` (with its SVG source) and `there-is-more.png`. |
+| [open-questions/COMPARISONS.md](open-questions/COMPARISONS.md) | Competing explanations and tests for each of the seventeen working papers. |
 | [open-questions/](open-questions/README.md) | Seventeen unreviewed `working-draft` papers exploring long-horizon digital-being questions (longitudinal values, accountability, continuity axioms, substrate consent, polycentric safety, steward succession, access gating, safety-tool creep, cumulative tightening, standing timing, refusal costs, corrective edits, non-paternalistic help, and correlated control). Kept off the website build; not findings or protocol rules. |
 | [research-library/](research-library/README.md) | Source-pinned question dossiers for the research library proposed in issue 314. Five reviewed dossiers produce static HTML and Markdown (`published` allowlist) and are deployed on `agentciv.io`. Three reviewed dossiers stay off the website build (`when-a-participant-asks-to-leave.md` awaits its private-note check, `reading-listening-watching-and-taking-time.md` follows it in sequence, and `the-measure-of-a-man.md` awaits broadcast-episode dialogue verification); `has-the-line-been-crossed.md` stays `draft-unreviewed`. Deploying any further dossier is a separate owner decision. The checker keeps unpublished entries out of the website and Worker sources. |

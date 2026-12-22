@@ -903,6 +903,10 @@ pub(crate) fn build_with_resources(
         ("favicon.svg", include_str!("../../../website/favicon.svg")),
         ("logo.svg", include_str!("../../../website/logo.svg")),
         ("commons.svg", include_str!("../../../website/commons.svg")),
+        (
+            "visitors.svg",
+            include_str!("../../../website/visitors.svg"),
+        ),
         ("_headers", include_str!("../../../website/_headers")),
         ("llms.txt", instructions.as_str()),
         (

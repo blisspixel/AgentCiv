@@ -283,11 +283,15 @@ fn normalize_article_html(main: &str) -> String {
     let cleaned = convert_definition_lists(&cleaned);
     let cleaned = convert_action_links(&cleaned);
     cleaned
+        .replace("<details>", "")
+        .replace("</details>", "")
+        .replace("<summary>", "<p>")
+        .replace("</summary>", "</p>")
         .replace("</strong><span>", "</strong> <span>")
         .replace("</a><span>", "</a> <span>")
 }
 
-/// Only the trusted page main is converted, so navigation and display controls
+/// Only the trusted page main and marked footer credit are converted. Navigation and display controls
 /// cannot drown out the article. A missing main is an authoring error.
 pub(super) fn article(html: &str) -> Result<String, String> {
     let main = html
@@ -297,7 +301,12 @@ pub(super) fn article(html: &str) -> Result<String, String> {
         .map(|(main, _)| main)
         .ok_or("readable HTML must contain a main element")?;
     let normalized = normalize_article_html(main);
-    Ok(format!("{}\n", html2md::parse_html(&normalized)))
+    let mut body = format!("{}\n", html2md::parse_html(&normalized));
+    if let Some((_, footer)) = html.split_once(" data-project-credit><p>") {
+        let (credit, _) = footer.split_once("</p>").ok_or("unclosed project credit")?;
+        body.push_str(&format!("\n{credit}\n"));
+    }
+    Ok(body)
 }
 
 pub(super) fn worlds(directory: &Directory, introduction: &str) -> String {

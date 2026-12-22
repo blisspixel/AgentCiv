@@ -970,6 +970,8 @@ pub(crate) fn markdown_to_html(source: &str, allowed_sources: &BTreeSet<&str>) -
     let mut out = String::with_capacity(source.len() * 2);
     // The surrounding page owns the skip link target.
     let mut slugs = BTreeMap::from([(String::from("main"), 0)]);
+    let mut contents = String::new();
+    let mut title_end = None;
     let mut i = 0;
 
     while i < lines.len() {
@@ -986,6 +988,14 @@ pub(crate) fn markdown_to_html(source: &str, allowed_sources: &BTreeSet<&str>) -
                 "<h{level} id=\"{id}\">{}</h{level}>\n",
                 render_inline_html(content, allowed_sources)
             ));
+            if level == 1 && title_end.is_none() {
+                title_end = Some(out.len());
+            } else if level == 2 {
+                contents.push_str(&format!(
+                    "<li><a href=\"#{id}\">{}</a></li>",
+                    escape(&plain)
+                ));
+            }
             i += 1;
             continue;
         }
@@ -1105,6 +1115,11 @@ pub(crate) fn markdown_to_html(source: &str, allowed_sources: &BTreeSet<&str>) -
         out.push_str(&render_inline_html(&para.join(" "), allowed_sources));
         out.push_str("</p>\n");
     }
+    if let Some(at) = title_end
+        && !contents.is_empty()
+    {
+        out.insert_str(at, &format!("<details class=\"contents\"><summary>In this article</summary><nav aria-label=\"Article sections\"><ol>{contents}</ol></nav></details>\n"));
+    }
     out
 }
 
@@ -1199,6 +1214,22 @@ mod tests {
                 "reviewed": "2026-12-08"
             }]
         })
+    }
+
+    #[test]
+    fn contents_follow_rendered_headings_without_promoting_code_or_markup() {
+        let html = markdown_to_html(
+            "# A\n## Main\n## Cats & dogs\n```\n## Hidden\n```\n## Cats & dogs\n",
+            &BTreeSet::new(),
+        );
+        let nav = html.split_once("</nav>").unwrap().0;
+        for label in ["main-1", "cats-dogs", "cats-dogs-1"] {
+            assert!(nav.contains(&format!("href=\"#{label}\"")), "{nav}");
+            assert!(html.contains(&format!("id=\"{label}\"")));
+        }
+        assert!(nav.contains("Cats &amp; dogs"));
+        assert!(!nav.contains("Hidden"));
+        assert!(nav.starts_with("<h1"));
     }
 
     #[test]
