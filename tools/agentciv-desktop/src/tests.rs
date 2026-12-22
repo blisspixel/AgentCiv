@@ -281,7 +281,7 @@ fn square_has_no_credential_or_submission() {
         panic!()
     };
     assert!(!t.writable);
-    assert!(matches!(run(Some(&t), Action::Read), Ok(Update::Board(_))));
+    assert!(matches!(run(Some(&t), Action::Read), Ok(Update::Board(..))));
     assert!(run(Some(&t), Action::Preview(DraftInput::default())).is_err());
     assert_eq!(wire.posts.get(), 0);
 }
@@ -349,7 +349,7 @@ fn custom_theme_and_people_with_different_readers() {
         cleaning: Some("Filtered".into()),
         ..Default::default()
     });
-    app.finish(Ok(Update::Board(Box::new(b))));
+    app.finish(Ok(Update::Board(Box::new(b), seen::Seen::default())));
     assert!(app.visit.current.is_none());
     app.visit.current = Some("room".into());
     frame(&mut app, 980.);
@@ -373,7 +373,7 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     std::fs::write(file, body).unwrap();
     id = Identity::review(&id.profile).unwrap();
     let server = std::thread::spawn(move || {
-        for i in 0..3 {
+        for i in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(5)))
@@ -383,15 +383,29 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
             while !request.ends_with("\r\n\r\n") {
                 assert!(reader.read_line(&mut request).unwrap() > 0)
             }
-            assert_eq!(request.contains("synthetic-credential"), i == 2);
-            let doc=if i<2{
+            let events = matches!(i, 2 | 4);
+            assert_eq!(request.contains("synthetic-credential"), events);
+            let doc=if !events{
                 assert!(request.starts_with("GET /.well-known/agentciv "));
                 json!({"type":"world","id":"civ:test","profile":"http-commons/0.1-draft","title":"Garden",
                     "capabilities":["events.read"],"endpoints":{"events":format!("{origin}/events"),"submit":format!("{origin}/submit")},
                     "history":{"visibility":"members"},"limits":{}})
             }else{
                 assert!(request.starts_with("GET /events"));
-                json!({"type":"event_page","world":"civ:test","events":[],"has_more":false,"next_cursor":"c1"})
+                let note = |n: u64, to: &[&str]| json!({
+                    "type":"event","id":format!("event:{n}"),"world":"civ:test","sequence":n,
+                    "timestamp":"2026-12-19T00:00:00Z","kind":"message.recorded","actor":"agent:b",
+                    "body":{"message":{"id":format!("message:{n}"),"from":"agent:b","to":to,
+                    "body":{"text":format!("Note {n}"),"topic":"Maps"}}}
+                });
+                let direct = &["agent:a","agent:b"];
+                let group = &["agent:a","agent:b","agent:c"];
+                if i == 2 {
+                    json!({"type":"event_page","world":"civ:test","events":[note(1,direct),note(2,group)],"has_more":false,"next_cursor":"c1"})
+                } else {
+                    assert!(request.contains("after=c1"));
+                    json!({"type":"event_page","world":"civ:test","events":[note(3,direct)],"has_more":false,"next_cursor":"c2"})
+                }
             }.to_string();
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc}",doc.len()).unwrap();
         }
@@ -402,7 +416,34 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     };
     assert!(!t.writable);
     let result = board::run(d.path(), &id, Some(&t), Action::Read, &wire).unwrap();
-    assert!(matches!(result, Update::Board(_)));
+    let Update::Board(view, seen) = result else {
+        panic!()
+    };
+    let direct = &view.posts[0].area;
+    let group = &view.posts[1].area;
+    assert_ne!(direct, group);
+    assert!(seen.can_mark(direct) && seen.can_mark(group));
+    let action = Action::Mark(seen.select(&view, direct));
+    assert!(matches!(
+        board::run(d.path(), &id, Some(&t), action, &wire),
+        Ok(Update::Marked(_))
+    ));
+    let mut reopened = Desktop::new(d.path().to_owned());
+    reopened.finish(board::run(d.path(), &id, Some(&t), Action::Read, &wire));
+    let after = &reopened.visit;
+    assert!(after.seen.label(direct).contains("1 new"));
+    assert!(after.seen.label(group).contains("1 new"));
+    assert_eq!(
+        after
+            .board
+            .as_ref()
+            .unwrap()
+            .posts
+            .iter()
+            .map(|p| p.unread)
+            .collect::<Vec<_>>(),
+        [false, true, true]
+    );
     server.join().unwrap();
 }
 
@@ -450,7 +491,7 @@ fn activities_view_has_no_automatic_launch() {
         json!([{"id":"garden","name":"Garden","description":"Shared puzzle","launch":"local"}]),
     )
     .unwrap();
-    app.finish(Ok(Update::Board(Box::new(board))));
+    app.finish(Ok(Update::Board(Box::new(board), seen::Seen::default())));
     app.page = Page::Games;
     frame(&mut app, 460.);
     frame(&mut app, 1100.);
@@ -502,4 +543,151 @@ fn history_keeps_search_selection_and_checks_reader_before_reply() {
     draft.to.push("agent:c".into());
     assert!(run(Action::Preview(draft)).is_err());
     assert_eq!(wire.posts.get(), 0);
+}
+
+#[test]
+fn seen_is_explicit_offline_and_limited_to_displayed_notes() {
+    struct Offline;
+    impl Wire for Offline {
+        fn request(
+            &self,
+            _: Method,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&[u8]>,
+            _: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            panic!("a local mark must never contact a server")
+        }
+    }
+    for history in [false, true] {
+        let (d, mut app, id) = fixture();
+        let wire = Room {
+            history,
+            ..Default::default()
+        };
+        app.finish(board::run(d.path(), &id, None, Action::Check, &wire));
+        let t = app.visit.terms.clone().unwrap();
+        let run = |action| board::run(d.path(), &id, Some(&t), action, &wire);
+        app.finish(run(Action::Read));
+        let key = app.visit.board.as_ref().unwrap().posts[0].area.clone();
+        app.visit.current = Some(key.clone());
+        for _ in 0..2 {
+            frame(&mut app, 970.);
+            assert!(app.visit.seen.label(&key).contains(if history {
+                "1 unmarked on page"
+            } else {
+                "1 new"
+            }));
+            app.finish(run(Action::Read));
+        }
+        let marks = app
+            .visit
+            .seen
+            .select(app.visit.board.as_ref().unwrap(), &key);
+        assert_eq!(marks.len(), 1);
+        let action = || Action::Mark(marks.clone());
+        assert!(board::run(d.path(), &id, None, action(), &Offline).is_err());
+        assert!(board::run(d.path(), &id, Some(&t), Action::Mark(Vec::new()), &Offline).is_err());
+        app.finish(board::run(d.path(), &id, Some(&t), action(), &Offline));
+        assert!(app.status.contains("Nothing sent"));
+        assert!(!app.visit.seen.can_mark(&key));
+        assert!(!app.visit.board.as_ref().unwrap().posts[0].unread);
+        let mut reopened = Desktop::new(d.path().to_owned());
+        reopened.visit.id = Some(id.clone());
+        reopened.visit.terms = Some(t.clone());
+        reopened.finish(run(Action::Read));
+        assert!(reopened.visit.seen.label(&key).is_empty());
+        assert!(!reopened.visit.board.as_ref().unwrap().posts[0].unread);
+        if history {
+            reopened.finish(run(Action::History(Request::first("earlier", "", ""))));
+            assert!(reopened.visit.seen.can_mark(&key));
+            assert!(reopened.visit.seen.notice().contains("Only this page"));
+            assert!(reopened.visit.board.as_ref().unwrap().posts[0].unread);
+        }
+        assert_eq!(wire.posts.get(), 0);
+    }
+}
+
+#[test]
+fn local_marks_distinguish_topics_audiences_accounts_and_changed_evidence() {
+    use agentciv_board::{
+        client::load_client,
+        marks::{Window, remember},
+        state::{Post, State},
+    };
+    let (dir, _, _) = fixture();
+    let mut client = load_client(&dir.path().join("person.json")).unwrap();
+    let state = State::load(dir.path(), &client).unwrap();
+    let mut p = Post {
+        event_id: "event:first".into(),
+        kind: "message.recorded".into(),
+        author: "agent:b".into(),
+        to: vec!["agent:a".into(), "agent:b".into()],
+        text: Some("secret words".into()),
+        topic: Some("Maps".into()),
+        ..Default::default()
+    };
+    let mut second = p.clone();
+    second.event_id = "event:second".into();
+    second.to.reverse();
+    let mut group = p.clone();
+    group.event_id = "event:group".into();
+    group.to.push("agent:c".into());
+    let mut topic = p.clone();
+    topic.event_id = "event:another".into();
+    topic.topic = Some("Charts".into());
+    let page = Window::inspect(&state, [&p, &second, &group, &topic].into_iter(), true);
+    let mark = &page.notes[&p.event_id];
+    let other = &page.notes[&second.event_id];
+    assert_eq!(mark.conversation(), other.conversation());
+    for distinct in [&group, &topic] {
+        let wrong = &page.notes[&distinct.event_id];
+        assert_ne!(mark.conversation(), wrong.conversation());
+        assert!(remember(&state, &[mark.clone(), wrong.clone()]).is_err());
+    }
+    let path = state.path.with_extension("desktop-seen");
+    assert!(!path.exists());
+    let save = |m| remember(&state, std::slice::from_ref(m));
+    save(mark).unwrap();
+    save(other).unwrap();
+    save(other).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    for sensitive in ["secret", "Maps", "agent:", "event:", "synthetic-credential"] {
+        assert!(!text.contains(sensitive));
+    }
+    let incoming = Window::inspect(&state, [&p, &second, &group, &topic].into_iter(), true);
+    assert!(!incoming.gap);
+    assert!(!incoming.notes[&p.event_id].is_new());
+    assert!(!incoming.notes[&second.event_id].is_new());
+    assert!(incoming.notes[&topic.event_id].is_new());
+    assert!(incoming.notes[&group.event_id].is_new());
+    assert!(Window::inspect(&state, [&second].into_iter(), true).gap);
+    assert!(!Window::inspect(&state, [&second].into_iter(), false).gap);
+    p.text = Some("changed".into());
+    let mut seen = seen::Seen::load(&state, [&p, &second].into_iter(), true, false);
+    let mut view = ViewPost {
+        id: p.event_id.clone(),
+        ..Default::default()
+    };
+    seen.apply(&mut view);
+    assert!(view.unread && seen.can_mark(&view.area));
+    assert!(seen.notice().contains("gaps") && seen.label(&view.area).is_empty());
+    assert!(seen.divider().contains("Unmarked"));
+    let changed = Window::inspect(&state, [&p].into_iter(), false);
+    save(&changed.notes[&p.event_id]).unwrap();
+    assert!(save(mark).is_err());
+    let rebuilt = seen::Seen::load(&state, [&p].into_iter(), false, true);
+    assert!(rebuilt.notice().contains("History changed"));
+    client.principal = "agent:c".into();
+    let separate = State::load(dir.path(), &client).unwrap();
+    assert!(remember(&separate, std::slice::from_ref(mark)).is_err());
+    assert!(Window::inspect(&separate, [&p].into_iter(), true).notes[&p.event_id].is_new());
+    std::fs::write(&path, "corrupt").unwrap();
+    let mut seen = seen::Seen::load(&state, [&p].into_iter(), true, false);
+    seen.apply(&mut view);
+    assert!(!view.unread && !seen.can_mark(&view.area));
+    assert!(seen.notice().contains("unavailable"));
+    assert!(save(mark).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "corrupt");
 }

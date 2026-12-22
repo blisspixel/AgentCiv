@@ -1,5 +1,6 @@
 //! No network activity until the visitor chooses a profile and checks its policy.
 //! Each operation reopens the reviewed identity and rechecks discovery.
+use crate::seen::Seen;
 use agentciv_board::{
     backend::{Backend, BoardInfo},
     client::{ClientFile, load_client},
@@ -94,6 +95,7 @@ pub struct Preview {
     pub view: Value,
 }
 pub enum Action {
+    Mark(Vec<agentciv_board::marks::Mark>),
     Drafts,
     Save(DraftInput),
     Resume(String),
@@ -109,7 +111,8 @@ pub enum Update {
     Edit(DraftInput),
     Saved,
     Policy(Terms),
-    Board(Box<BoardView>),
+    Board(Box<BoardView>, Seen),
+    Marked(String),
     Review(Preview),
     Outcome(String),
 }
@@ -136,6 +139,14 @@ pub fn run(
     let mut s = Session::open_at(c, name, root, backend, now)
         .map_err(|_| "Cannot open the local board state.")?;
     s.state.ephemeral = public;
+    if let Action::Mark(marks) = &action {
+        if public || expected.is_none() {
+            return Err(CHANGED);
+        }
+        agentciv_board::marks::remember(&s.state, marks)
+            .map_err(|_| "Could not save local marks. Reopen the board to check.")?;
+        return Ok(Update::Marked(marks[0].conversation().into()));
+    }
     if !public && expected.is_some() {
         use agentciv_board::drafts;
         let local = |s: &Session| {
@@ -223,11 +234,15 @@ fn perform(
     action: Action,
 ) -> Result<Update> {
     if matches!(action, Action::Read | Action::History(_)) {
+        let mut seen = Seen::default();
         let mut view = if info.history {
             let request = match action {
                 Action::History(q) => q,
                 _ => Request::first("newest", "", ""),
             };
+            let unrestricted = matches!(request.direction.as_str(), "newest" | "oldest")
+                && request.from.is_none()
+                && request.through.is_none();
             let window = s.history(request).map_err(|e| match e.code {
                 "history_position" => {
                     "No saved page in that direction. Choose Open board for recent messages."
@@ -237,24 +252,29 @@ fn perform(
                 }
                 _ => "Could not read this history page. Check the account and policy.",
             })?;
+            if !s.state.ephemeral {
+                let complete = unrestricted && window.earlier.is_none() && window.later.is_none();
+                seen = Seen::load(&s.state, window.posts.iter(), complete, false);
+            }
             agentciv_board::screen::worker::describe_history(&id.profile, s, info, window)
         } else {
             if !matches!(action, Action::Read) {
                 return Err(CHANGED);
             }
-            s.sync().map_err(|e| e.code)?;
+            let result = s.sync().map_err(|e| e.code)?;
+            if !s.state.ephemeral {
+                seen = Seen::load(
+                    &s.state,
+                    s.state.posts.values(),
+                    true,
+                    result["history_gap_possible"] == true,
+                );
+            }
             describe(&id.profile, s, Some(info))
         };
         if !s.state.ephemeral {
             for post in &mut view.posts {
-                // Even the same room title can appear under different sets of readers.
-                let mut readers = post.to.clone();
-                if let Some(author) = &post.principal {
-                    readers.push(author.clone());
-                }
-                readers.sort();
-                readers.dedup();
-                post.area = serde_json::json!([readers, post.room]).to_string();
+                seen.apply(post);
                 if let Some(topic) = &post.room
                     && post.area_kind != "room"
                 {
@@ -262,7 +282,7 @@ fn perform(
                 }
             }
         }
-        return Ok(Update::Board(Box::new(view)));
+        return Ok(Update::Board(Box::new(view), seen));
     }
     if !writable {
         return Err("Reading only on this board.");

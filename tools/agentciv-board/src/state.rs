@@ -286,7 +286,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 // Closing just one descriptor may leave the lock held across a concurrent
 // process launch. Release it explicitly, including on a stale writer's return.
-struct SaveLock(std::fs::File);
+pub(crate) struct SaveLock(std::fs::File);
 
 impl SaveLock {
     fn acquire(file: std::fs::File) -> Result<Self, BoardError> {
@@ -307,6 +307,27 @@ impl Drop for SaveLock {
 }
 
 impl State {
+    pub(crate) fn save_lock(&self) -> Result<SaveLock, BoardError> {
+        let failed = || unusable("it could not be locked");
+        if let Some(parent) = self.path.parent()
+            && !parent.is_dir()
+        {
+            std::fs::create_dir_all(parent).map_err(|_| failed())?;
+            owner_only(parent, true);
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let lock = options
+            .open(self.path.with_extension("lock"))
+            .map_err(|_| failed())?;
+        SaveLock::acquire(lock)
+    }
+
     fn fresh(path: PathBuf, client: &ClientFile) -> Self {
         Self {
             format: STATE_FORMAT.to_owned(),
@@ -454,23 +475,7 @@ impl State {
         // A screen may have been left open while another client saved a draft.
         // Lock a stable name through compare and replace. Never hold it over IO
         // with the host. A crashed process releases the OS lock automatically.
-        if let Some(parent) = self.path.parent()
-            && !parent.is_dir()
-        {
-            std::fs::create_dir_all(parent).map_err(|_| failed())?;
-            owner_only(parent, true);
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.create(true).truncate(false).read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let lock = options
-            .open(self.path.with_extension("lock"))
-            .map_err(|_| failed())?;
-        let _guard = SaveLock::acquire(lock)?;
+        let _guard = self.save_lock()?;
         let current = match std::fs::File::open(&self.path) {
             Ok(file) => {
                 let mut hash = Sha256::new();
