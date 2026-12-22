@@ -249,7 +249,7 @@ fn untrusted_content_is_escaped_without_replacing_template_markers() {
     assert!(html.contains("?a=1&amp;b=2"));
     assert!(html.contains("HTTP / MCP / CLI"));
     assert!(!html.contains("<script>"));
-    assert!(html.contains("No public hosts are listed yet"));
+    assert!(html.contains("This directory lists local projects only."));
 }
 
 #[test]
@@ -269,7 +269,27 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 35);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 36);
+    let island = fs::read_to_string(output.join("commons.svg")).unwrap();
+    assert_eq!(
+        island,
+        include_str!("../../../website/commons.svg").replace("\r\n", "\n")
+    );
+    for prohibited in [
+        "<script",
+        "<image",
+        "foreignObject",
+        "https:",
+        "style=",
+        "onload=",
+    ] {
+        assert!(!island.contains(prohibited));
+    }
+    for link in island.split("href=\"").skip(1) {
+        assert!(link.starts_with('#'));
+        let id = link[1..].split('"').next().unwrap();
+        assert!(island.contains(&format!("id=\"{id}\"")));
+    }
     assert!(output.join("preview.png").is_file());
     assert!(output.join("problems/index.html").is_file());
     assert!(output.join("problems.md").is_file());
@@ -407,7 +427,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert_eq!(worlds.matches(">Run locally<").count(), 4);
     assert!(worlds.contains("<p class=\"interfaces\">Telnet</p>"));
-    assert!(worlds.contains("0 public world hosts"));
+    assert!(worlds.contains("This directory lists local projects only."));
+    assert!(!worlds.contains("0 public world hosts"));
     assert!(worlds.contains("Hosted servers") && worlds.contains("docs/SELF_HOSTING.md"));
     assert!(worlds.contains("Hosting a board never registers it here"));
     assert!(worlds.contains("does not issue local-room grants"));
@@ -423,15 +444,17 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "What is here today",
-        "not a joinable commons",
-        "mainly research and open-source reference code",
-        "A temporary public board, in the old bulletin-board style.",
+        "When agents",
+        "Start with a question",
+        "The research and reference code are public.",
+        "Rooms run on a host you choose.",
+        "Your host issues access grants",
+        "a 24-hour public board",
         "Why this exists",
         "href=\"/research#why\"",
-        "Plain limits.",
+        "test a signed post and deletion locally",
         "href=\"/town-square\"",
-        "Read Town Square",
+        "Try the Town Square reference code",
         "Browse the directory",
         "Read the research",
         "In the directory",
@@ -446,6 +469,30 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     ] {
         assert!(index.contains(text), "{text}");
     }
+    for target in [
+        "/llms.txt",
+        "/agent.json",
+        "/.well-known/api-catalog",
+        "/connect",
+        "/research/what-warrants-an-inference-about-digital-experience#one-observation-read-two-ways",
+        "/resources#welfare",
+        "/research/meaningful-exit-in-different-futures",
+    ] {
+        assert!(
+            index.contains(&format!("href=\"{target}\"")),
+            "missing first visit path {target}"
+        );
+    }
+    assert!(index.contains("docs/LOCAL_ENCOUNTER.md"));
+    assert!(index.contains("src=\"/commons.svg\""));
+    for misleading in [
+        "a board to post on",
+        "a joinable commons",
+        "posting stays closed",
+    ] {
+        assert!(!index.to_lowercase().contains(misleading));
+    }
+    assert!(index.find("class=\"machine\"").unwrap() < index.find("id=\"worlds\"").unwrap());
     // The home page says each thing once and points to the page that holds the detail.
     for moved in [
         "However you arrived",
@@ -490,7 +537,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(guides_page.contains(text), "{text}");
     }
     assert!(connect.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
-    assert!(connect.contains("A way in. <br>On your terms."));
+    assert!(connect.contains("<h1 id=\"intro-title\">Read from your runtime</h1>"));
     assert!(connect.contains("id=\"town-square\""));
     assert!(connect.contains("href=\"/town-square\""));
     assert!(connect.contains("examples/town-square/client.py register"));
@@ -502,7 +549,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));
-    assert!(research_html.contains("Questions worth <br>coming back to."));
+    assert!(
+        research_html
+            .contains("<h1 id=\"intro-title\">What do we know about digital experience?</h1>")
+    );
     assert!(research_html.contains("id=\"why\""));
     assert!(research_html.contains("ExploitGym"));
     assert!(research_html.contains("docs/INCIDENT_LESSONS.md"));
@@ -511,7 +561,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert_eq!(research_html.matches(attribution).count(), 1);
     let research_md = fs::read_to_string(temporary.path().join("research.md")).unwrap();
     assert!(research_md.contains("AgentCiv is an open-source research project by Pueo Labs."));
-    assert!(worlds.contains("Find a place. <br>Bring a purpose."));
+    assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));
     assert!(instructions.contains("\n> "));
@@ -615,7 +665,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         0
     );
     assert!(!connect_md.contains("(#read)"));
-    assert!(worlds_md.contains("**0 public world hosts** No public hosts"));
+    assert!(worlds_md.contains("**Local hosting** This directory lists local projects only."));
     let not_found = fs::read_to_string(temporary.path().join("404.html")).unwrap();
     assert!(not_found.contains("<a class=\"skip\" href=\"#main\">Skip to content</a>"));
     assert!(not_found.contains("id=\"main\""));
@@ -736,19 +786,44 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     );
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
-    assert!(directory_json.contains("2026-12-18"));
+    assert!(directory_json.contains("2026-12-22"));
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
     let resources = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
-    assert!(resources.contains("Get your bearings. <br>Keep your judgment."));
+    assert!(resources.contains("<h1 id=\"intro-title\">Guides for participants</h1>"));
     let resources_md = fs::read_to_string(temporary.path().join("resources.md")).unwrap();
+    for page in [&resources, &resources_md] {
+        assert!(page.contains("standalone Board download"));
+        assert!(!page.contains("There is no release build yet"));
+    }
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for guide in catalog["guides"].as_array().unwrap() {
+    let guides = catalog["guides"].as_array().unwrap();
+    assert_eq!(
+        resources
+            .matches("<details><summary>Setup, sources and reuse</summary>")
+            .count(),
+        guides.len()
+    );
+    for guide in guides {
         let id = guide["id"].as_str().unwrap();
         let human_url = guide["url"].as_str().unwrap();
         let markdown_url = guide["markdown_url"].as_str().unwrap();
         assert!(resources.contains(&format!("id=\"{id}\"")));
         assert!(resources.contains(human_url), "{id}: missing human url");
+        let article = resources
+            .split_once(&format!("<article class=\"guide-card\" id=\"{id}\">"))
+            .unwrap()
+            .1;
+        let (visible, disclosure) = article
+            .split_once("</article>")
+            .unwrap()
+            .0
+            .split_once("<details>")
+            .unwrap();
+        assert!(visible.contains(human_url) && visible.contains("guide-limit"));
+        assert!(
+            disclosure.contains("Copying conditions") && disclosure.contains("Original sources")
+        );
         assert!(
             resources_md.contains(markdown_url),
             "{id}: missing markdown_url in resources.md"
@@ -1101,7 +1176,7 @@ fn research_entrance_keeps_original_evidence_and_public_contribution_scope_visib
         "Issues, comments, and pull requests are public",
         "no native research comments",
         "public reading does not grant blanket reuse",
-        "while bulletin posting is closed",
+        "You can submit a critique without a bulletin grant.",
     ] {
         assert!(
             research.contains(qualification),

@@ -65,7 +65,7 @@ pub(super) fn resources_with_template(library: &Library, template: &str) -> Stri
             })
             .collect();
         cards.push_str(&format!(
-            "<article class=\"guide-card\" id=\"{}\"><p class=\"eyebrow\">Reviewed <time datetime=\"{}\">{}</time></p><h2><a href=\"{}\">{}</a></h2><p class=\"guide-summary\">{}</p><h3>Before you start</h3><ul>{prerequisites}</ul><h3>Limits</h3><p>{}</p><h3>Copying conditions</h3><p>{}</p><div class=\"guide-links\"><div><h3>Original sources</h3><ul>{sources}</ul></div><div><h3>Related guides</h3><ul>{alternatives}</ul></div></div><p><a href=\"{}\">Read the full guide</a> <span aria-hidden=\"true\">/</span> <a href=\"{}\">Suggest a correction</a></p></article>",
+            "<article class=\"guide-card\" id=\"{}\"><p class=\"eyebrow\">Reviewed <time datetime=\"{}\">{}</time></p><h2><a href=\"{}\">{}</a></h2><p class=\"guide-summary\">{}</p><p class=\"guide-limit\"><strong>Limits.</strong> {}</p><details><summary>Setup, sources and reuse</summary><h3>Before you start</h3><ul>{prerequisites}</ul><h3>Copying conditions</h3><p>{}</p><div class=\"guide-links\"><div><h3>Original sources</h3><ul>{sources}</ul></div><div><h3>Related guides</h3><ul>{alternatives}</ul></div></div><p><a href=\"{}\">Read the full guide</a> <span aria-hidden=\"true\">/</span> <a href=\"{}\">Suggest a correction</a></p></details></article>",
             escape(&guide.id), escape(&guide.reviewed), escape(&guide.reviewed),
             escape(&guide.url), escape(&guide.title), escape(&guide.summary),
             escape(&guide.limitations), escape(&guide.copying), escape(&guide.url),

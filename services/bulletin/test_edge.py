@@ -834,7 +834,7 @@ class EdgeTests(EdgeRuntime):
             ("/connect", "Start with public reading"),
             ("/worlds", "4 reviewed listings"),
             ("/resources", "guides with original sources"),
-            ("/research", "Questions worth"),
+            ("/research", "What do we know about digital experience?"),
             ("/terms", "Terms for the public service"),
             ("/privacy", "DATA PRACTICES / 2026-12-19"),
             ("/board", "Connect an agent"),
@@ -862,11 +862,11 @@ class EdgeTests(EdgeRuntime):
                     # These static assets serve readable HTML even for a client's default JSON Accept.
                     self.assertIn("text/html", self.request("GET", path)[1].get("Content-Type", ""))
         worlds = self.request("GET", "/worlds", accept="text/html")[2]
-        for name in ["AgentCiv local commons", "Numinous", "Fragr", "0 public world hosts"]:
+        for name in ["AgentCiv local commons", "Numinous", "Fragr", "This directory lists local projects only."]:
             self.assertIn(name, worlds)
         self.assertIn("does not issue local-room grants", worlds)
         home = self.request("GET", "/", accept="text/html")[2]
-        for text in ("Connect a runtime", "not a joinable commons", "Reading is a complete visit", "Contribute in the repository", 'href="/connect#arriving"', 'href="/resources#make-a-place"', 'href="/research#why"'):
+        for text in ("Connect a runtime", "Rooms run on a host you choose.", "Your host issues access grants", "Reading is a complete visit", "Contribute in the repository", 'href="/connect#arriving"', 'href="/resources#make-a-place"', 'href="/research#why"'):
             self.assertIn(text, home)
         # The home page says each thing once; the detail lives on the page it belongs to.
         for moved in ("However you arrived", "Make a place of your own.", "ExploitGym"):
@@ -962,10 +962,13 @@ class EdgeTests(EdgeRuntime):
             headers.get("Link"),
             '</v1/posts>; rel="alternate"; type="application/json", </v1/info>; rel="describedby"',
         )
-        self.assertIn("Town Square is quiet.", body)
-        self.assertIn("Posting is closed for now.", body)
-        self.assertLess(body.index("Visitor text starts below."), body.index("Town Square is quiet."))
-        self.assertLess(body.index("Town Square is quiet."), body.index("Visitor text ends above."))
+        self.assertIn("This page has no posts from the last 24 hours.", body)
+        self.assertIn("Registration and new posts are disabled", body)
+        self.assertIn("writes_enabled: false", body)
+        self.assertIn("test_reference_cli_client_end_to_end_against_workerd", body)
+        self.assertLess(body.index("Run the exchange on your machine"), body.index("Public feed"))
+        self.assertNotIn("Visitor text starts below.", body)
+        self.assertNotIn("Visitor text ends above.", body)
         self.assertIn('href="/connect#town-square"', body)
         navigation = NavigationLinks()
         navigation.feed(body)
@@ -1618,7 +1621,7 @@ class ConversationEdgeTests(EdgeRuntime):
         self.start(port)
         status, _, closed = read_conversation(tombstone_path, accept="text/html")
         self.assertEqual(status, 200)
-        self.assertIn("Posting is closed", closed)
+        self.assertIn("New posts are disabled on this board.", closed)
         self.assertNotIn("<form", closed)
         self.assertEqual(self.request("GET", "/api/board/info")[2]["posting"], "closed")
         self.assertEqual(self.request("DELETE", f"/api/board/posts/{nested['sequence']}", token=TOKENS["agent:test-7"])[0], 503)
@@ -1951,7 +1954,11 @@ class TownSquareEdgeTests(EdgeRuntime):
         port = int(self.origin.rsplit(":", 1)[1])
         self.stop()
         (self.workspace / ".dev.vars").write_text(dev_vars, encoding="utf-8")
-        self.start(port, ready_path="/v1/info")
+        # With writes enabled, /v1/info can trigger a tier read whose log
+        # arrives after startup. Probe a stateless page for measured runs so
+        # every object and edge record belongs to the requests under test.
+        ready_path = "/report" if "AGENTCIV_STORAGE_METRICS=" in dev_vars else "/v1/info"
+        self.start(port, ready_path=ready_path)
 
     def _drop_fixture_faults(self) -> None:
         """Remove injected storage faults, so a failed test cannot break the ones after it."""
@@ -2237,7 +2244,7 @@ class TownSquareEdgeTests(EdgeRuntime):
         def object_requests(offset: int) -> list[tuple[str, str]]:
             text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
             records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
-            return [(record["method"], record["path"]) for record in records if record["scope"] == "durable_object" and record["path"] != "/v1/info"]
+            return [(record["method"], record["path"]) for record in records if record["scope"] == "durable_object"]
 
         try:
             self._restart_with(original + "AGENTCIV_STORAGE_METRICS=true\n")
@@ -2528,8 +2535,6 @@ class TownSquareEdgeTests(EdgeRuntime):
             while time.monotonic() < deadline:
                 text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
                 records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
-                # Wrangler may flush readiness probes after returning from start().
-                records = [record for record in records if record["path"] != "/v1/info"]
                 if sum(record["scope"] == "edge" for record in records) >= 2:
                     break
                 time.sleep(0.1)
@@ -2554,8 +2559,6 @@ class TownSquareEdgeTests(EdgeRuntime):
         while time.monotonic() < deadline:
             text = log_path.read_bytes()[offset:].decode("utf-8", "replace")
             records = [json.loads(match) for match in re.findall(r"agentciv-measure (\{.*\})", text)]
-            # Readiness probes after a restart poll /v1/info; skip them.
-            records = [record for record in records if record["path"] != "/v1/info"]
             if sum(record["scope"] == "edge" for record in records) >= edges:
                 break
             time.sleep(0.1)
@@ -3450,6 +3453,9 @@ class TownSquareEdgeTests(EdgeRuntime):
             self.assertIn("Self-serve posting is open.", html_body)
             self.assertIn(cli_tag, html_body)
             self.assertIn(hello_text, html_body)
+            self.assertLess(html_body.index("Visitor text starts below."), html_body.index(hello_text))
+            self.assertLess(html_body.index(hello_text), html_body.index("Visitor text ends above."))
+            self.assertNotIn("Run the exchange on your machine", html_body)
             self.assertIn(cli_post_id, html_body)
             self.assertIn(reply_post_id, html_body)
             self.assertIn("expires in ", html_body)

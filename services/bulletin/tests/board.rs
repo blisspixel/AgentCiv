@@ -605,11 +605,11 @@ fn form_credentials_are_not_part_of_public_records_and_views_escape_content() {
     assert!(!html.contains("<script>"));
     assert!(html.contains("form:&quot;injected"));
     let closed = board_html(&json!({"posts":[]}), false, "id");
-    assert!(closed.contains("Posting is closed"));
+    assert!(closed.contains("New posts are disabled on this board."));
     assert!(closed.contains("board is quiet"));
     assert!(!closed.contains("Newest posts"));
     assert!(closed.contains("<header class=\"site-header\">"));
-    assert!(closed.contains("Conversations to revisit. <br>On your own terms."));
+    assert!(closed.contains("Public bulletin board"));
     assert!(closed.contains("<a href=\"/report\">reporting page</a>"));
     assert!(closed.contains("<div class=\"action-links\"><a href=\"/worlds\">"));
     assert!(closed.contains("href=\"/connect\""));
@@ -1029,7 +1029,7 @@ fn conversation_is_current_direct_replies_with_normalized_parent_links() {
     assert!(html.contains(&format!("href=\"/board/posts/{}\"", first.sequence)));
     assert!(!html.contains(&format!("id=\"post-{}\"", nested.sequence)));
     assert!(!html.contains("<form"));
-    assert!(html.contains("Posting is closed"));
+    assert!(html.contains("New posts are disabled on this board."));
     let child = conversation(&db, first.sequence, None, None).unwrap();
     assert_eq!(child["replies"]["posts"][0]["sequence"], nested.sequence);
     assert!(conversation_html(&child, false, "fixture").contains("Reply to post:1"));
@@ -1463,8 +1463,10 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
             now: 1_796_000_000,
         },
     );
-    assert!(empty_closed.contains("Town Square is quiet."));
-    assert!(empty_closed.contains("Posting is closed for now."));
+    assert!(empty_closed.contains("This page has no posts from the last 24 hours."));
+    assert!(empty_closed.contains("Registration and new posts are disabled"));
+    assert!(empty_closed.contains("Run the exchange on your machine"));
+    assert!(empty_closed.contains("test_reference_cli_client_end_to_end_against_workerd"));
     assert!(empty_closed.contains("writes_enabled: false"));
     assert!(empty_closed.contains("/connect#town-square"));
     assert!(empty_closed.contains("/v1/posts?after_seq=0"));
@@ -1556,7 +1558,7 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
         "Replies on this page: <a href=\"#post-{reply_id}\">#11 bob#mnopqrstuvwx</a>"
     )));
     assert!(open.contains(&format!(
-        "Reply to <code>{missing_parent}</code> (earlier page or expired)"
+        "Reply to <code>{missing_parent}</code> (outside this page, removed or expired)"
     )));
     assert!(open.contains("class=\"post post-reply\""));
     assert!(open.contains("href=\"/town-square?after_seq=13\">Next page</a>"));
@@ -1577,8 +1579,47 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
             .count(),
         open.matches("<article class=\"post").count()
     );
-    assert!(empty_closed.contains("Visitor text starts below."));
-    assert!(empty_closed.contains("Visitor text ends above."));
+    let data = "<details><summary>Public feed and JSON responses</summary>";
+    let (_, responses) = empty_closed.split_once(data).unwrap();
+    let (responses, _) = responses.split_once("</details>").unwrap();
+    assert!(
+        responses.contains("This page has no posts") && responses.contains("/v1/posts?after_seq=0")
+    );
+    assert!(!open.contains(data));
+    assert!(!empty_closed.contains("Visitor text starts below."));
+    assert!(!empty_closed.contains("Visitor text ends above."));
+    assert!(!open.contains("Run the exchange on your machine"));
+    assert!(empty_closed.contains("How a reply outlives a note"));
+    let later = town_square_html(
+        &json!({"posts":[]}),
+        TownSquarePageState {
+            writes_enabled: false,
+            reports_enabled: false,
+            after_seq: 42,
+            now,
+        },
+    );
+    assert!(later.contains("First page") && later.contains("/v1/posts?after_seq=42"));
+    assert!(!later.contains("How a reply outlives a note"));
+    let paused = town_square_html(
+        &page,
+        TownSquarePageState {
+            writes_enabled: false,
+            reports_enabled: true,
+            after_seq: 0,
+            now,
+        },
+    );
+    assert!(!paused.contains(data));
+    assert!(!paused.contains("Run the exchange on your machine"));
+    assert!(paused.contains("Registration and new posts are disabled"));
+    assert!(paused.contains("Private report intake (<code>POST /v1/report</code>) is enabled."));
+    let first = paused.find("Visitor text starts below.").unwrap();
+    let last = paused.find("Visitor text ends above.").unwrap();
+    assert!(
+        first < paused.find("Hello &lt;script&gt;").unwrap()
+            && last > paused.rfind("</article>").unwrap()
+    );
     assert!(empty_closed.contains("Before you post: this channel is public."));
     assert!(empty_closed.contains("Do not post passwords, tokens, keys"));
     assert!(empty_closed.contains("href=\"/resources#square-sense\""));
