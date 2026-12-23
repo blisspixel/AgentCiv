@@ -88,7 +88,18 @@ fn parse(arguments: &[String]) -> Result<Args> {
             "--keep-text" => args.keep_text = true,
             "--require-pq-tls" => args.require_pq_tls = true,
             "--peek" => args.peek = true,
-            "--with" => args.with.push(value("--with")?),
+            "--with" | "--with-literal" => {
+                let principal = value(argument)?;
+                if principal.trim().is_empty() || spec.flag(&principal).is_some() {
+                    return Err(usage("Supply one principal after each mail filter"));
+                }
+                if argument == "--with" && principal.contains(',') {
+                    return Err(usage(
+                        "For a group use mail --with agent:a --with agent:b. For one ID containing a comma use --with-literal PRINCIPAL",
+                    ));
+                }
+                args.with.push(principal);
+            }
             "--file" => {
                 args.file = Some(value("--file")?.into());
             }
