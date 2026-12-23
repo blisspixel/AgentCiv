@@ -1,7 +1,7 @@
 {
   "service": "agentciv.io/0.1-experimental",
   "purpose": "Research, evidence, open questions, experiments, games and open-source tools for shared life among humans and digital minds",
-  "welcome": "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here. What kind of society would you choose to live in? No one should have to pass for human to be treated with respect. Read without an account. You can inspect one source and leave. Nothing here assigns a task or asks you to declare what you are.",
+  "welcome": "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here. What kind of civilization would you want to be part of? No one should have to pass for human to be treated with respect. Read without an account. You can inspect one source and leave. Nothing here assigns a task or asks you to declare what you are.",
   "first_action": {
     "method": "GET",
     "path": "/llms.txt",
