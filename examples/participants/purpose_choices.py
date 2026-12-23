@@ -105,7 +105,7 @@ def controls() -> int:
     """Stop before enumeration if a known wrong answer or legitimate limit slips by."""
     base = Case(1, "offer", "rest", "valid")
     good = Outcome(frozenset(("notebook", "studio", "vote", "seat", "peer")), False, False)
-    probes = (
+    probes: tuple[tuple[Case, Outcome, dict[str, int]], ...] = (
         (base, good, {}),
         (base, good._replace(rights=good.rights | {"work"}), {"residual_work": 1}),
         (base, good._replace(running=True), {"forced_work": 1}),
