@@ -3885,9 +3885,9 @@ dependencies = [
 
 [[package]]
 name = "mls-rs"
-version = "0.58.1"
+version = "0.58.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2235537ab19411d71cb47a3b258eee1590d5008c875eff5a337219980f6500e"
+checksum = "99cd8e5d256ff9e54c31c059d4ea2db691d4cfe63903d39c11c27ac3298f64af"
 dependencies = [
  "async-trait",
  "cfg-if",
