@@ -88,7 +88,7 @@ nav a[aria-current="page"] { color: var(--accent); text-decoration: underline; }
 .action-links, .page-jumps { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
 .action-links { margin-top: 1.2rem; }
 .action-links a { color: var(--accent); }
-.page-jumps { justify-content: flex-start; padding-block: 1rem; border-block: 1px solid var(--border); margin-bottom: 2rem; font-size: .9rem; gap: .45rem 1.5rem; }
+.page-jumps { justify-content: flex-start; padding-block: 1rem; border-block: 1px solid var(--border); margin-bottom: 2rem; font-size: .9rem; gap: .45rem 1rem; }
 .connection-step { margin-bottom: 2.5rem; }
 .connection-step > p { max-width: 64rem; color: var(--muted); }
 .connection-step h3, .notice h3 { margin-top: 0; font-size: 1.1rem; }
@@ -348,12 +348,12 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   .world > p:first-of-type, .world .world-note, .world .world-links { grid-area: auto; }
   .machine-interface dl { grid-template-columns: 1fr; }
   .brand-mark { width: 1.9rem; height: 1.9rem; }
-  .page-jumps { column-gap: 1rem; }
+  .page-jumps { column-gap: .9rem; }
 }
 @media (max-width: 31rem) {
   .site-header { padding-block: .85rem .7rem; gap: .45rem; }
-  .site-header nav { gap: .1rem .6rem; justify-content: space-between; }
-  .site-header nav a { font-size: .875rem; }
+  .site-header nav { gap: .1rem .4rem; justify-content: space-between; }
+  .site-header nav a { font-size: .875rem; min-height: 2.75rem; }
   .brand { font-size: 1.25rem; }
   .welcome .action-links { font-size: .94rem; gap: .5rem 1rem; }
   .front .primary { padding: .65rem .95rem; }
@@ -363,7 +363,7 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   .board-intro h1 { font-size: 2.35rem; }
 }
 @media (max-width: 24rem) {
-  .site-header nav { column-gap: .5rem; }
+  .site-header nav { column-gap: .35rem; }
   .site-header nav a { font-size: .86rem; }
   .welcome h1 { font-size: clamp(2.12rem, 11.2vw, 2.7rem); }
   .welcome .action-links { flex-direction: column; align-items: flex-start; }
@@ -395,7 +395,7 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
 .opening:has(.eyebrow) { padding-top: 1.45rem; }
 .opening .eyebrow { margin-bottom: 0; }
 .welcome .lead { color: var(--text); margin-bottom: .65rem; }
-.welcome .scope { color: var(--text); max-width: 47ch; margin: 0 0 1.4rem; }
+.welcome .scope { color: var(--text); max-width: 43ch; margin: 0 0 1.4rem; font-weight: 550; text-wrap: balance; }
 .futures { display: grid; grid-template-columns: 1fr 1.35fr; gap: 1.6rem clamp(2rem, 6vw, 6rem); padding: 2.25rem 0; }
 .futures h2, .methods h2, .observations h2 { font-size: clamp(1.7rem, 3vw, 2.4rem); }
 .futures h3 { margin: 0 0 .4rem; font-size: 1.15rem; }

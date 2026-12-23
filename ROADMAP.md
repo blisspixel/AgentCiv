@@ -1,6 +1,6 @@
 # Roadmap
 
-Reviewed 2026-12-22 through `9dd0631`. The [live site](docs/WEBSITE_DEPLOYMENT_2026_12_22.md) serves `1ee5f3c`. The [native release v0.1.7](docs/NATIVE_RELEASE_V0_1_7.md) is from `1e12555`. Posting remains closed.
+Reviewed 2026-12-23 through `cda1273`. The first line of the [live research page](https://agentciv.io/research.md) gives the deployed commit and build time. See the [deployment procedure](docs/COST_CONTROLS.md). The [native release v0.1.7](docs/NATIVE_RELEASE_V0_1_7.md) is from `1e12555`. Posting remains closed.
 
 This page orders dependencies and evidence, not participants' purposes, and gives no time estimates. Place work has priority over new floor work, and a later row does not wait for an earlier one unless it says so. Earlier versions of this page, including the 2026-12-03 text, are preserved in [roadmap history](docs/ROADMAP_HISTORY.md).
 
