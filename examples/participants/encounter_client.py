@@ -59,6 +59,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "reader_failed": "Preserve the request journal and stop for explicit reconciliation; do not issue a new say id.",
     # Arguments and private state.
     "configuration_invalid": "Check the command arguments against --help and the documented limits, and check that the state directory was created by init; do not edit host.json or client files by hand to recover.",
+    "saved_view_missing": "No saved view was found at the supplied path. Check the view_path returned by read or sync for this member and room.",
     "client_configuration_missing": "No client configuration was found at --config. Use the absolute path to a client-NN.json file from init or member.",
     "invalid_client_configuration": "Pass a client configuration file that init or member wrote for this room; do not edit its token or origin by hand.",
     "private_path_invalid": "Pass an absolute path on a local file system, not a relative path or a network share.",
@@ -222,6 +223,13 @@ def _text(value: object, maximum: int = 1024) -> bool:
     return isinstance(value, str) and 0 < len(value.encode("utf-8")) <= maximum and not any(ord(char) < 32 or ord(char) == 127 for char in value)
 
 
+def _saved_view_bytes(path: Path) -> bytes:
+    try:
+        return private.read_bounded(path, MAX_OUTPUT)
+    except private.PrivateFileMissing:
+        raise private.EncounterError("saved_view_missing") from None
+
+
 def _configuration_bytes(path: Path) -> bytes:
     # Diagnose only a missing path after rejecting links and unsafe ancestors.
     # This check grants no access. The bounded read still validates the file,
@@ -363,7 +371,7 @@ def offers(config: Path, path: Path, *, query: str = "", continuation: str | Non
     directory = Path(str(settings["cache_directory"]))
     with private.lock(directory):
         binary = _binary(reader_binary)
-        raw = private.read_bounded(path, MAX_OUTPUT)
+        raw = _saved_view_bytes(path)
         encounter_return._load(path, settings, binary, raw=raw)
         view = _decode(raw)
         arguments = (query,) if continuation is None else (query, continuation)
@@ -502,7 +510,7 @@ def sync(config: Path, previous: Path | None = None, save: Path | None = None, *
         if previous is not None:
             if previous.parent != directory or not previous.name.startswith("view-") or previous.suffix != ".json":
                 raise private.EncounterError("invalid_private_view_path", field="previous")
-            prior = _decode(private.read_bounded(previous, MAX_OUTPUT))
+            prior = _decode(_saved_view_bytes(previous))
             _validate_view(prior, settings)
         binary = _binary(reader_binary)
         view = _capture(settings, binary, incremental=True, previous=prior)
@@ -813,10 +821,10 @@ def show(config: Path, path: Path, *, event_id: str | None = None, since: Path |
         raise private.EncounterError("configuration_invalid")
     try:
         settings = _configuration(config)
-        view = _decode(private.read_bounded(path, MAX_OUTPUT))
+        view = _decode(_saved_view_bytes(path))
         _validate_display(view, settings)
         if since is not None:
-            previous = _decode(private.read_bounded(since, MAX_OUTPUT))
+            previous = _decode(_saved_view_bytes(since))
             _validate_display(previous, settings)
             return _show_digest(settings, view, previous)
         lines = [f"Room {json.dumps(settings['world'], ensure_ascii=True)}; saved caller view, not live history."]
@@ -920,7 +928,7 @@ def refusals(config: Path, path: Path) -> JsonObject:
     """List every decline, objection and withdrawal in one saved permitted view, offline."""
     try:
         settings = _configuration(config)
-        view = _decode(private.read_bounded(path, MAX_OUTPUT))
+        view = _decode(_saved_view_bytes(path))
         _validate_view(view, settings)
         ordered, _ = _parse_view_events(view, settings)
         entries: list[JsonObject] = []
@@ -1038,7 +1046,7 @@ def _prefix_digest(rows: list[str]) -> str:
 
 
 def _load_basis_view(path: Path, settings: JsonObject, binary: Path) -> JsonObject:
-    previous = civic.decode(private.read_bounded(path, MAX_OUTPUT))
+    previous = civic.decode(_saved_view_bytes(path))
     _validate_view(previous, settings)
     # Revalidate the copied syntax too; a cached report is not a current credential grant.
     _project({"snapshot": previous["snapshot"], "report": previous["transport"]}, binary, Path(str(settings["cache_directory"])))

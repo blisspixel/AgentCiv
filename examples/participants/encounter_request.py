@@ -270,8 +270,8 @@ def inspect(config: Path, journal_path: Path, view_path: Path, *, reader_binary:
         config_raw = client._configuration_bytes(config)
         settings = client._configuration(config, raw=config_raw)
         journal_raw = private.read_bounded(journal_path, client.MAX_OUTPUT)
-        view_raw = private.read_bounded(view_path, client.MAX_OUTPUT)
-        prior_raw = private.read_bounded(prior_path, client.MAX_OUTPUT) if prior_path is not None else None
+        view_raw = client._saved_view_bytes(view_path)
+        prior_raw = client._saved_view_bytes(prior_path) if prior_path is not None else None
         journal, request, record, receipt = _journal(journal_raw, settings)
         prior_observation: returns.Observation | None = None
         with _staging(settings) as validation_settings:

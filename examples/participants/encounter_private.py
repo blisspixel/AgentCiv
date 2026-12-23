@@ -42,6 +42,10 @@ class EncounterError(RuntimeError):
         self.detail = detail
 
 
+class PrivateFileMissing(EncounterError):
+    """The final file was absent inside a checked private directory."""
+
+
 _TOKEN_QUERY = 0x0008
 _TOKEN_USER_CLASS = 1
 _ERROR_SUCCESS = 0
@@ -354,7 +358,11 @@ def check_file(path: Path) -> None:
     try:
         path = _path(path)
         check_directory(path.parent)
-        info = path.lstat()
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            # Preserve the generic code for other private inputs.
+            raise PrivateFileMissing("private_file_invalid") from None
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise EncounterError("private_file_invalid")
         _permissions(path, False)

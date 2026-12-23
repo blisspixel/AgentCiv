@@ -117,6 +117,56 @@ class LocalRoomBudgetDiagnosticTests(unittest.TestCase):
 
 
 class LocalRoomSafeNextStepTests(unittest.TestCase):
+    def test_missing_saved_view_diagnosis_is_private_and_precedes_any_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config, settings = _make_config(Path(temporary).resolve())
+            cache = Path(str(settings["cache_directory"]))
+            view = str(cache / "view-private-typo.json")
+            binary = ["--reader-binary", str(Path(__file__).resolve())]
+            for args in (
+                ["show", view], ["refusals", view], ["offers", view, *binary],
+                ["sync", "--previous", view, *binary], ["sync", "--previous", view, "--python-reader"],
+                ["changes", view, "--previous", view, *binary],
+                ["say", "--text", "private-message", "--to", READER, "--basis", view, *binary],
+            ):
+                with self.subTest(command=args[0]), \
+                        patch.object(sys, "argv", ["local_encounter.py", *args, "--config", str(config)]), \
+                        patch("local_participant.exchange") as exchange, patch("builtins.print") as printed:
+                    self.assertEqual(operator.main(), 1)
+                    exchange.assert_not_called()
+                    payload = json.loads(printed.call_args.args[0])
+                    self.assertEqual(payload["code"], "saved_view_missing")
+                    self.assertEqual(payload, {"outcome": "failed", "code": "saved_view_missing",
+                                               "next_step": client.SAFE_NEXT_STEPS["saved_view_missing"]})
+                    for secret in (view, "private-typo", "private-message", str(settings["token"])):
+                        self.assertNotIn(secret, printed.call_args.args[0])
+            self.assertFalse(list(cache.glob("journal-*")))
+            self.assertFalse(Path(view).exists())
+
+    def test_missing_view_preserves_unsafe_file_and_parent_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config, settings = _make_config(Path(temporary).resolve())
+            cache = Path(str(settings["cache_directory"]))
+            absent = cache / "view-missing.json"
+            with self.assertRaisesRegex(private.EncounterError, "private_file_invalid"):
+                private.read_bounded(absent, 100)
+            with self.assertRaisesRegex(private.EncounterError, "private_directory_invalid"):
+                client._saved_view_bytes(cache / "absent" / "view-a.json")
+            with self.assertRaisesRegex(private.EncounterError, "private_file_invalid"):
+                client.show(config, cache)
+            with patch.object(private, "_permissions", side_effect=private.EncounterError("private_permissions_invalid")), \
+                    self.assertRaisesRegex(private.EncounterError, "private_permissions_invalid"):
+                client._saved_view_bytes(absent)
+            if sys.platform != "win32":
+                link = cache / "view-link.json"
+                link.symlink_to(absent)
+                with self.assertRaisesRegex(private.EncounterError, "private_path_link"):
+                    client.show(config, link)
+                private.write_new(absent, b"{}")
+                absent.chmod(0o644)
+                with self.assertRaisesRegex(private.EncounterError, "private_permissions_invalid"):
+                    client.show(config, absent)
+
     def test_missing_config_before_parent_permissions_without_disclosing_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -166,6 +216,7 @@ class LocalRoomSafeNextStepTests(unittest.TestCase):
                     client.read(link)
 
     STABLE_CODES = (
+        "saved_view_missing",
         "client_configuration_missing",
         "host_unreachable",
         "host_read_timeout",

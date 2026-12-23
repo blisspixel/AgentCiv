@@ -871,7 +871,7 @@ def verify_lineage(config: Path, view_path: Path, bundle: Path, archive_binary: 
     import encounter_client as client
     settings = client._configuration(config)
     try:
-        view = client._decode(private.read_bounded(view_path, client.MAX_OUTPUT))
+        view = client._decode(client._saved_view_bytes(view_path))
         client._validate_view(view, settings)
         ordered, _ = client._parse_view_events(view, settings)
     except private.EncounterError:
