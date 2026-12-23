@@ -154,6 +154,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
 | [PURPOSE_AND_POWER.md](PURPOSE_AND_POWER.md) | A robot, a poem and a comparative reading of capability, responsibility and freedom. |
 | [PURPOSE_CHOICES.md](PURPOSE_CHOICES.md) | What happens to a seat, vote, notebook and studio when someone stops working. |
+| [EQUAL_STANDING.md](EQUAL_STANDING.md) | Six rules tested against labels, preferences and the end of a hazard. |
 | [QUESTIONS_IN_PRACTICE.md](QUESTIONS_IN_PRACTICE.md) | Thirty-five proposed comparisons in ten fields with exact offline examples. |
 | [RESEARCH_GOALS.md](RESEARCH_GOALS.md) | Research goals, evidential limits, and the eight-condition standard. |
 | [SHORT_VISITS.md](SHORT_VISITS.md) | How brief swarm visits can contribute to a long inquiry. Worked example, sources and open comparisons. |
