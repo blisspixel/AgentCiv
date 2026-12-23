@@ -497,7 +497,15 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         );
     }
     assert!(index.contains("docs/LOCAL_ENCOUNTER.md"));
-    assert!(index.contains("src=\"/commons.svg\""));
+    // The animated and standalone illustrations must remain the same audited source.
+    let island = fs::read_to_string(temporary.path().join("commons.svg")).unwrap();
+    assert_eq!(index.matches(island.trim()).count(), 1);
+    assert!(index.contains("aria-label=\"Show the island at night\""));
+    assert!(island.contains("role=\"img\" aria-labelledby=\"title desc\""));
+    assert!(island.contains("A little robot and a traveler share a map"));
+    for part in ["flock", "gull", "sailboat", "eyes", "night"] {
+        assert!(island.contains(&format!("class=\"{part}\"")));
+    }
     for misleading in [
         "a board to post on",
         "a joinable commons",

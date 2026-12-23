@@ -22,6 +22,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website");
 const SCHEMA: &str = include_str!("../../../website/directory.schema.json");
 const RESOURCE_SCHEMA: &str = include_str!("../../../website/resources.schema.json");
 const TEMPLATE: &str = include_str!("../../../website/index.template.html");
+const ISLAND: &str = include_str!("../../../website/commons.svg");
 const WORLDS_TEMPLATE: &str = include_str!("../../../website/worlds.template.html");
 const USAGE: &str = "Usage: agentciv-directory check [--input FILE]\n       agentciv-directory build --output DIRECTORY [--input FILE]\n       agentciv-directory package --output FRESH_DIRECTORY [--input FILE]\n       agentciv-directory corpus-hash --dir DIRECTORY";
 const MAX_CATALOG_BYTES: usize = 65_536;
@@ -638,6 +639,7 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
     pages::fill(
         template,
         &[
+            ("ISLAND", ISLAND.trim()),
             ("UPDATED", &escape(&directory.updated)),
             ("HOST_COUNT", &host_count),
             (
@@ -902,7 +904,7 @@ pub(crate) fn build_with_resources(
         ("style.css", include_str!("../../../website/style.css")),
         ("favicon.svg", include_str!("../../../website/favicon.svg")),
         ("logo.svg", include_str!("../../../website/logo.svg")),
-        ("commons.svg", include_str!("../../../website/commons.svg")),
+        ("commons.svg", ISLAND),
         (
             "visitors.svg",
             include_str!("../../../website/visitors.svg"),
