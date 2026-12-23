@@ -181,15 +181,35 @@ fn flat_readable_presentation_limits_motion_and_avoids_remote_fonts() {
     for selector in ["html::before", "html::after", "body::before", "body::after"] {
         assert!(!css.contains(selector));
     }
-    // Only the terminal sample and a pointer-triggered cursor can move.
+    // Only the cursor may repeat indefinitely. Art needs an interaction and motion consent.
     let cursor = "@media (hover: hover) and (prefers-reduced-motion: no-preference) {\n  .brand:hover::after { animation: cursor-blink 1.1s step-end infinite; }\n}";
     let normalized = css.replace("\r\n", "\n");
     assert_eq!(normalized.matches(cursor).count(), 1);
     assert_eq!(css.matches("@keyframes cursor-blink").count(), 1);
     assert_eq!(css.matches("@keyframes terminal-type").count(), 1);
-    assert_eq!(css.matches("@keyframes").count(), 2);
+    assert_eq!(css.matches("@keyframes").count(), 6);
+    assert_eq!(normalized.matches("infinite").count(), 1);
+    let (_, motion) = normalized
+        .split_once("@media (prefers-reduced-motion: no-preference) {\n")
+        .unwrap();
+    let (motion, _) = motion.split_once("\n}").unwrap();
+    for name in ["wingbeat", "bob", "blink", "greet"] {
+        assert_eq!(css.matches(&format!("@keyframes {name} ")).count(), 1);
+        let (selector, _) = motion.split_once(&format!("animation: {name} ")).unwrap();
+        let rule = selector.rsplit('}').next().unwrap();
+        assert!(rule.contains(":hover") && rule.contains(":focus-within"));
+    }
+    assert!(motion.contains(".island input:checked + svg .flock"));
     assert_eq!(
-        normalized.replace(cursor, "").matches("animation:").count(),
+        normalized.matches("transition:").count(),
+        motion.matches("transition:").count()
+    );
+    assert_eq!(
+        normalized
+            .replace(cursor, "")
+            .replace(motion, "")
+            .matches("animation:")
+            .count(),
         2
     );
     assert!(css.contains("system-ui, -apple-system"));
