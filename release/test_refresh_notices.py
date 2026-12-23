@@ -181,6 +181,38 @@ class Refresh(unittest.TestCase):
         self.assertEqual(repaired[rn.NOTICES], (self.repo.root / rn.NOTICES).read_bytes())
         check_slices(fixed, repaired[rn.NOTICES])
 
+    def test_repair_summary_from_active_notices_without_lock_or_payload_changes(self) -> None:
+        _, files = self.repo.run()
+        for relative, data in files.items():
+            (self.repo.root / relative).write_bytes(data)
+        record = self.repo.root / rn.INVENTORY
+        original = json.loads(record.read_bytes())
+        stale = json.loads(record.read_bytes())
+        stale["counts"]["source_notice_sections_including_headers"] = 900
+        stale["counts"]["total_embedded_source_sections"] = 901
+        record.write_text(json.dumps(stale), encoding="utf-8")
+        _, repaired = self.repo.run()
+        self.assertEqual(json.loads(repaired[rn.INVENTORY])["counts"], original["counts"])
+        self.assertEqual(repaired[rn.NOTICES], files[rn.NOTICES])
+        record.write_bytes(repaired[rn.INVENTORY])
+        self.assertFalse(self.repo.run()[1])
+
+    def test_supplements_and_provider_records_count_once(self) -> None:
+        inv = self.repo.inventory
+        inv["compiler"]["source_notices"].append({"filename": "provider", "kind": "provider_license_readable_text"})
+        inv["entries"][0]["source_notices"] = [
+            {"kind": "license_text", "published_crate_member": False},
+            {"kind": "license_text", "source_kind": "canonical_license_text"},
+        ]
+        inv["non_crate_sources"] = [{"source_notices": [{}]}]
+        counts = rn.active_counts(inv)
+        for key in ("crate_source_notice_files", "supplemental_repository_notice_files", "canonical_license_texts",
+                    "additional_original_source_headers", "provider_notice_files", "non_crate_notice_sections",
+                    "compiler_notice_files"):
+            self.assertEqual(counts[key], 1, key)
+        self.assertEqual(counts["source_notice_sections_including_headers"], 4)
+        self.assertEqual(counts["total_embedded_source_sections"], 7)
+
     def test_new_and_removed_packages_append_only(self) -> None:
         source = b"// Copyright 2026 New Authors\n// SPDX-License-Identifier: MIT\nfn a() {}\n/* Copyright again\n */\n/* plain */\n"
         self.repo.add_archive("new", "2.0.0", crate("new", "2.0.0", {
@@ -289,9 +321,11 @@ class Refresh(unittest.TestCase):
         with self.assertRaisesRegex(rn.RefreshError, "duplicate archive member"):
             rn.archive_members("dup", "1.0.0", dup_buf.getvalue())
 
-        with mock.patch.object(rn, "MAX_ARCHIVE_MEMBERS", 2):
-            with self.assertRaisesRegex(rn.RefreshError, "member count limit"):
-                rn.archive_members("many", "1.0.0", crate("many", "1.0.0", {"a.txt": b"1", "b.txt": b"2"}))
+        with (
+            mock.patch.object(rn, "MAX_ARCHIVE_MEMBERS", 2),
+            self.assertRaisesRegex(rn.RefreshError, "member count limit"),
+        ):
+            rn.archive_members("many", "1.0.0", crate("many", "1.0.0", {"a.txt": b"1", "b.txt": b"2"}))
 
     def test_an_inconsistent_notices_file_refuses(self) -> None:
         (self.repo.root / rn.NOTICES).write_bytes(b"changed")
@@ -336,6 +370,8 @@ class Refresh(unittest.TestCase):
 
     def test_the_same_toolchain_changes_nothing(self) -> None:
         self.repo.inventory["entries"].pop()
+        # This case needs a consistent inventory after dropping the obsolete package.
+        self.repo.inventory["counts"] = rn.active_counts(self.repo.inventory)
         lock = (self.repo.root / "Cargo.lock")
         self.repo.write()
         self.repo.inventory["source_lock_sha256"] = sha(lock.read_bytes())

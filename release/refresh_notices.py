@@ -56,7 +56,7 @@ REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 INVENTORY = "release/NOTICE_INVENTORY.json"
 NOTICES = "release/THIRD_PARTY_NOTICES.txt"
 CBOM = "release/CBOM.cdx.json"
-NOTICE_RE = re.compile(r"^(licen[cs]e|copying|notice|notices|copyright|unlicense|authors)([-._].*)?$", re.I)
+NOTICE_RE = re.compile(r"^(licen[cs]e|copying|notice|notices|copyright|unlicense|authors)([-._].*)?$", re.IGNORECASE)
 SOURCE_EXTS = (".rs", ".c", ".h", ".cc", ".S", ".s")
 COMPILER_NOTICE_GLOBS = (
     "share/doc/*/LICENSE*",
@@ -113,7 +113,7 @@ def comment_blocks(text: str) -> list[tuple[int, str]]:
     index = 0
     while index < len(lines):
         stripped = lines[index].lstrip()
-        if stripped.startswith("//") or stripped.startswith("/*"):
+        if stripped.startswith(("//", "/*")):
             start = offset
             block: list[str] = []
             line_comment = stripped.startswith("//")
@@ -463,6 +463,32 @@ def step_key(inventory: Json, today: str) -> str:
     return key
 
 
+def active_counts(inventory: Json) -> dict[str, int]:
+    """Count referenced sections, excluding superseded bytes preserved for audit."""
+    entries = inventory["entries"]
+    notices = [notice for entry in entries for notice in entry["source_notices"]]
+    headers = sum(n.get("kind") == "original_source_header" for n in notices)
+    supplements = sum(n.get("published_crate_member") is False for n in notices)
+    canonical = sum(n.get("source_kind") == "canonical_license_text" for n in notices)
+    compiler = inventory["compiler"]["source_notices"]
+    toolchain = sum(n["filename"].startswith("share/doc/") for n in compiler)
+    providers = sum(n.get("kind") == "provider_license_readable_text" for n in compiler)
+    other = sum(len(entry["source_notices"]) for entry in inventory.get("non_crate_sources", []))
+    return {
+        "locked_registry_packages": len(entries),
+        "available_crate_sources": sum(entry.get("source_available", True) for entry in entries),
+        "crate_source_notice_files": len(notices) - headers - supplements - canonical,
+        "supplemental_repository_notice_files": supplements,
+        "canonical_license_texts": canonical,
+        "additional_original_source_headers": headers,
+        "source_notice_sections_including_headers": len(notices),
+        "compiler_notice_files": toolchain,
+        "provider_notice_files": providers,
+        "non_crate_notice_sections": other,
+        "total_embedded_source_sections": len(notices) + toolchain + providers + other,
+    }
+
+
 def refresh(
     root: Path,
     *,
@@ -483,14 +509,9 @@ def refresh(
     toolchain_sha = sha256((root / "rust-toolchain.toml").read_bytes())
     aggregate = Aggregate(bytearray(original))
     changes = Changes()
-    compiler_files_before = sum(
-        1 for notice in inventory["compiler"]["source_notices"] if notice["filename"].startswith("share/doc/")
-    )
-
     entries: list[Json] = inventory["entries"]
     current = {(entry["name"], entry["version"]) for entry in entries}
     kept: list[Json] = []
-    files_removed = headers_removed = 0
     for entry in entries:
         package = (entry["name"], entry["version"])
         if package in lock:
@@ -502,10 +523,6 @@ def refresh(
             continue
         changes.removed.append(f"{package[0]}:{package[1]}")
         for notice in entry["source_notices"]:
-            if notice.get("kind") == "original_source_header":
-                headers_removed += 1
-            else:
-                files_removed += 1
             changes.retained.append({
                 "package": f"{package[0]}:{package[1]}",
                 "filename": notice["filename"],
@@ -541,31 +558,13 @@ def refresh(
         if "source" not in package
     ]
     workspace_key = "workspace_packages_excluded_from_third_party_inventory"
+    counts = active_counts(inventory)
     if (not changes.any() and inventory["source_lock_sha256"] == lock_sha
-            and inventory["toolchain_file_sha256"] == toolchain_sha and inventory.get(workspace_key) == workspace):
+            and inventory["toolchain_file_sha256"] == toolchain_sha and inventory.get(workspace_key) == workspace
+            and inventory["counts"] == counts):
         return changes, files
     inventory[workspace_key] = workspace
-
-    counts = inventory["counts"]
-    files_added = sum(
-        1 for entry in kept if f"{entry['name']}:{entry['version']}" in changes.added
-        for notice in entry["source_notices"] if notice["kind"] != "original_source_header"
-    )
-    headers_added = sum(
-        1 for entry in kept if f"{entry['name']}:{entry['version']}" in changes.added
-        for notice in entry["source_notices"] if notice["kind"] == "original_source_header"
-    )
-    compiler_files_after = sum(
-        1 for notice in inventory["compiler"]["source_notices"] if notice["filename"].startswith("share/doc/")
-    )
-    compiler_delta = compiler_files_after - compiler_files_before
-    counts["locked_registry_packages"] = len(kept)
-    counts["available_crate_sources"] = len(kept)
-    counts["crate_source_notice_files"] += files_added - files_removed
-    counts["additional_original_source_headers"] += headers_added - headers_removed
-    counts["source_notice_sections_including_headers"] += files_added + headers_added - len(changes.retained)
-    counts["total_embedded_source_sections"] += files_added + headers_added - len(changes.retained) + compiler_delta
-    counts["compiler_notice_files"] = compiler_files_after
+    inventory["counts"] = counts
     inventory["scope"] = re.sub(r"All \d+ exact-lock", f"All {len(kept)} exact-lock", inventory["scope"])
     blockers: list[Json] = inventory.setdefault("release_blockers", [])
     for missing in changes.without_notices:
