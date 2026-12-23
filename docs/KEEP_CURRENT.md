@@ -21,6 +21,7 @@ A Cargo update changes `Cargo.lock`, so `release/NOTICE_INVENTORY.json`, `releas
 
 - It appends the license, notice, copyright and authors files and the copyright-bearing source comments of each newly locked crate from its exact archive, checked against the `Cargo.lock` SHA-256. Earlier bytes and offsets never change.
 - A crate published without a license file is supplemented from a same-family crate published from the same VCS commit under the same license expression. If there is none, the tool adds a release blocker, so the checker fails until a person supplements the notice.
+- Current totals are counted from active notice records on each check. Archive files, extracted headers, supplemental files, canonical texts, provider notices, compiler notices and other sources are separate. After a manual supplement, run the refresh and check again. A stale count alone can require a refresh.
 - Entries for crates that left the lock are removed; their bytes stay in the notices file and are listed in the step record.
 - When the installed `rustc` differs from the recorded compiler, the toolchain's own notice files are re-read from the sysroot.
 - CBOM libraries whose version left the lock move to the single new locked version. Anything ambiguous stops the tool for a person to decide.
