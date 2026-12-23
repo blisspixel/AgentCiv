@@ -1634,7 +1634,7 @@ def main() -> int:
     reading.add_argument("--save", type=Path)
     syncing = commands.add_parser("sync", help="validate saved history and fetch only new events")
     syncing.add_argument("--config", required=True, type=Path)
-    syncing.add_argument("--previous", type=Path)
+    syncing.add_argument("--previous", type=Path, help="view saved by sync for this member and room. Omit for a fresh sync.")
     syncing.add_argument("--save", type=Path)
     for reader_command in (reading, syncing):
         choice = reader_command.add_mutually_exclusive_group()

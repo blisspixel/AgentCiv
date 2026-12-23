@@ -1266,6 +1266,36 @@ class LocalEncounterProcessTests(unittest.TestCase):
         cls.reader_binary = binaries["agentciv-reader"]
         cls.host_binary = binaries["agentciv-host"]
 
+    def test_sync_cli_recovery_from_a_full_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary).resolve() / "room"
+            origin = str(operator.initialize(state, WORLD, [A], [], free_port())["origin"])
+            config = state / "client-01.json"
+            owned = operator._start(operator._host_argv(state / "host.json", "python", self.host_binary), origin)
+            try:
+                operator._wait_ready(owned)
+
+                def run(command: str, *args: str, expected: int = 0) -> JsonObject:
+                    argv = ["local_encounter.py", command, "--config", str(config),
+                            "--reader-binary", str(self.reader_binary), *args]
+                    with patch.object(sys, "argv", argv), patch("builtins.print") as printed:
+                        self.assertEqual(operator.main(), expected)
+                    return obj(json.loads(printed.call_args.args[0]))
+
+                path = str(run("read")["view_path"])
+                before = Path(path).read_bytes()
+                failed = run("sync", "--previous", path, expected=1)
+                self.assertEqual(failed["code"], "invalid_resume_state")
+                self.assertIn("saved by sync", str(failed["next_step"]))
+                self.assertIn("without --previous", str(failed["next_step"]))
+                self.assertNotIn(path, str(failed))
+                fresh = run("sync")
+                resumed = run("sync", "--previous", str(fresh["view_path"]))
+                self.assertEqual(resumed["outcome"], "synced")
+                self.assertEqual(Path(path).read_bytes(), before)
+            finally:
+                operator._stop_owned(owned)
+
     def test_native_sync_is_a_write_basis_on_both_hosts(self) -> None:
         for host in ("python", "rust"):
             with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:

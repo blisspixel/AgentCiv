@@ -111,7 +111,7 @@ SAFE_NEXT_STEPS: dict[str, str] = {
     "cursor_expired": "Save a fresh full view with read; the saved cursor has expired.",
     "prefix_validation_unsupported": "Use read for a full view; this host does not support incremental prefix validation.",
     "prefix_validation_failed": "Save a fresh full view with read and stop for review before writing; the prefix check could not be completed.",
-    "invalid_resume_state": "Pass the unedited previous view that read or sync saved for this member and room.",
+    "invalid_resume_state": "Pass an unedited view saved by sync for this member and room, or start a fresh sync without --previous. A full read has no resume cursor.",
     "forbidden": "Use the configuration of a member whose grant allows this, or ask the room's operator; a refused grant is not a participant's decision.",
     "authentication_required": "Check that the client configuration belongs to the room now listening on its origin; the host did not accept its credential.",
     # Writing.

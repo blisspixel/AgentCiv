@@ -415,7 +415,7 @@ Two other outcomes are not failures. `rejected` carries the host's own problem c
 - `cursor_expired`: save a fresh full view with read; the saved cursor has expired.
 - `prefix_validation_unsupported`: use read for a full view; this host does not support incremental prefix validation.
 - `prefix_validation_failed`: save a fresh full view with read and stop for review before writing; the prefix check could not be completed.
-- `invalid_resume_state`: pass the unedited previous view that read or sync saved for this member and room.
+- `invalid_resume_state`: pass an unedited view saved by sync for this member and room, or start a fresh sync without --previous. A full read has no resume cursor.
 - `forbidden`: use the configuration of a member whose grant allows this, or ask the room's operator; a refused grant is not a participant's decision.
 - `authentication_required`: check that the client configuration belongs to the room now listening on its origin; the host did not accept its credential.
 
