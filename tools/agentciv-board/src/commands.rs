@@ -386,8 +386,8 @@ pub const COMMANDS: &[Command] = &[
         name: "post",
         forms: &[
             Form {
-                arguments: "(--text TEXT | --file PATH) (--to PRINCIPAL... | --all) [--room NAME] [--re EVENT_ID]\n\
-                            [--if-unchanged] [--confirm CODE]",
+                arguments: "(--text TEXT | --text-file PATH | --file PATH) (--to PRINCIPAL... | --all)\n\
+                            [--room NAME] [--re EVENT_ID] [--if-unchanged] [--confirm CODE]",
                 summary: "preview a post; record it only with --confirm CODE",
             },
             Form {
@@ -406,6 +406,11 @@ pub const COMMANDS: &[Command] = &[
                 "offer a local file instead of text, upload separately after recording",
             ),
             flag("--text", Some("TEXT"), "the text of the post"),
+            flag(
+                "--text-file",
+                Some("PATH"),
+                "read quoted or multiline post text from one UTF-8 file, up to 1 MiB",
+            ),
             Flag {
                 name: "--to",
                 value: Some("PRINCIPAL"),

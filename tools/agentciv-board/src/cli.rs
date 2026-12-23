@@ -16,7 +16,7 @@ use crate::state::default_directory;
 use crate::town_square::{POSTING_CLOSED, TownSquare, square_client};
 use crate::{BOARD_FORMAT, BoardError, Result, refuse};
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The help text, generated from the command table in [`crate::commands`].
@@ -37,6 +37,7 @@ struct Args {
     draft: DraftInput,
     file: Option<PathBuf>,
     text_given: bool,
+    text_file: Option<PathBuf>,
     confirm: Option<String>,
     retry: bool,
     discard: bool,
@@ -50,6 +51,46 @@ struct Args {
 
 fn usage(detail: &str) -> BoardError {
     refuse("usage", format!("{detail}. Nothing was sent."))
+}
+
+// Read only on an explicit post, once per preview or confirmation. The
+// ordinary draft checks and confirmation bind the resulting text, not a path.
+fn read_post_text(path: &Path) -> Result<String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let invalid = || {
+        refuse(
+            "invalid_text_file",
+            "Choose a regular UTF-8 file of at most 1 MiB. Nothing was sent.",
+        )
+    };
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && !matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    {
+        return Err(invalid());
+    }
+    let meta = path.symlink_metadata().map_err(|_| invalid())?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(invalid());
+    }
+    let file = std::fs::File::open(path).map_err(|_| invalid())?;
+    if !file.metadata().map_err(|_| invalid())?.is_file() {
+        return Err(invalid());
+    }
+    let mut text = String::new();
+    file.take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| invalid())?;
+    if text.len() as u64 > LIMIT {
+        return Err(invalid());
+    }
+    Ok(text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&text)
+        .replace("\r\n", "\n"))
 }
 
 fn bounded(text: &str, name: &str, low: usize, high: usize) -> Result<usize> {
@@ -99,6 +140,15 @@ fn parse(arguments: &[String]) -> Result<Args> {
                     ));
                 }
                 args.with.push(principal);
+            }
+            "--text-file" => {
+                let path = value("--text-file")?;
+                if path.is_empty() || spec.flag(&path).is_some() || args.text_file.is_some() {
+                    return Err(usage(
+                        "Use --text-file once with a path to a local text file",
+                    ));
+                }
+                args.text_file = Some(path.into());
             }
             "--file" => {
                 args.file = Some(value("--file")?.into());
@@ -194,11 +244,18 @@ fn parse(arguments: &[String]) -> Result<Args> {
         }
     }
     if args.command == "post" {
-        if args.file.is_some() && args.text_given {
-            return Err(usage("Choose --text or --file"));
+        let sources = [
+            args.text_given,
+            args.text_file.is_some(),
+            args.file.is_some(),
+        ]
+        .into_iter()
+        .filter(|given| *given)
+        .count();
+        if sources > 1 {
+            return Err(usage("Choose one of --text, --text-file or --file"));
         }
-        let drafting = args.file.is_some()
-            || args.text_given
+        let drafting = sources != 0
             || !args.draft.to.is_empty()
             || args.draft.everyone
             || args.draft.room.is_some()
@@ -208,8 +265,10 @@ fn parse(arguments: &[String]) -> Result<Args> {
         if (args.retry && args.discard) || ((args.retry || args.discard) && drafting) {
             return Err(usage("Use --retry or --discard alone"));
         }
-        if !args.retry && !args.discard && !args.text_given && args.file.is_none() {
-            return Err(usage("post needs --text, --file, --retry or --discard"));
+        if !args.retry && !args.discard && sources == 0 {
+            return Err(usage(
+                "post needs --text, --text-file, --file, --retry or --discard",
+            ));
         }
     }
     Ok(args)
@@ -349,7 +408,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
             "post" if args.discard => discard(session),
             "post" => {
                 let mut input = args.draft.clone();
-                if let Some(path) = &args.file {
+                if let Some(path) = &args.text_file {
+                    input.text = read_post_text(path)?;
+                } else if let Some(path) = &args.file {
                     input.text = crate::attachments::offer(session, path)?.text();
                 }
                 let draft = build_draft(session, &input)?;
@@ -608,6 +669,25 @@ mod tests {
     }
 
     #[test]
+    fn text_input_is_bounded_and_requires_a_regular_file() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(read_post_text(directory.path()).is_err());
+        let body = directory.path().join("body");
+        std::fs::write(&body, "x".repeat(1024 * 1024)).unwrap();
+        assert_eq!(read_post_text(&body).unwrap().len(), 1024 * 1024);
+        #[cfg(unix)]
+        {
+            let link = directory.path().join("link");
+            std::os::unix::fs::symlink(body, &link).unwrap();
+            assert!(read_post_text(&link).is_err());
+        }
+        for flag in ["", "--confirm"] {
+            let result = parse(&arguments(&["post", "--text-file", flag]));
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
     fn too_few_and_too_many_arguments_are_told_apart() {
         let few = parse(&arguments(&["read", "--config", "c"])).err().unwrap();
         assert!(few.message.contains("exactly one EVENT_ID"));
@@ -635,7 +715,8 @@ mod tests {
                     given.push("event:1");
                 }
                 if command.name == "post"
-                    && !["--text", "--retry", "--discard"].contains(&flag.name)
+                    && !["--text", "--text-file", "--file", "--retry", "--discard"]
+                        .contains(&flag.name)
                 {
                     given.extend(["--text", "x"]);
                 }

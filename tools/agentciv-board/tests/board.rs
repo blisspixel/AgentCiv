@@ -949,6 +949,79 @@ fn mail_usage_explains_repetition_before_loading_a_profile() {
 }
 
 #[test]
+fn a_text_file_posts_reviewed_words_only() {
+    let room = Room::start("addressed");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unshared file name.txt");
+    let name = path.to_str().unwrap();
+    std::fs::write(&path, "\u{feff}\"A café\"\r\n  line two\r\n").unwrap();
+    let args = ["post", "--to", "agent:b", "--text-file", name];
+    let preview = room.json("a", &args);
+    assert_eq!(preview["outcome"], "preview", "{preview}");
+    assert_eq!(preview["draft"]["text"], "\"A café\"\n  line two\n");
+    assert!(!preview.to_string().contains("unshared file name"));
+    let mut send = args.to_vec();
+    send.extend(["--confirm", preview["confirm"].as_str().unwrap()]);
+    let edited = "\"Revised\"\n  line two\n";
+    std::fs::write(&path, edited).unwrap();
+    let stale = room.json("a", &send);
+    assert_eq!(stale["code"], "preview_invalid", "{stale}");
+    assert_ne!(preview["confirm"], stale["confirm"]);
+    assert_eq!(stale["sent"], false);
+    assert_eq!(stale["draft"]["text"], edited);
+    let read = ["mail", "--with", "agent:a", "--peek"];
+    assert!(texts(&room.json("b", &read)).is_empty());
+    *send.last_mut().unwrap() = stale["confirm"].as_str().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let missing = room.json("a", &send);
+    assert_eq!(missing["code"], "invalid_text_file");
+    assert!(!missing.to_string().contains("unshared file name"));
+    std::fs::write(&path, edited).unwrap();
+    let recorded = room.json("a", &send);
+    assert_eq!(recorded["outcome"], "recorded", "{recorded}");
+    assert_eq!(texts(&room.json("b", &read)), [edited]);
+}
+
+#[test]
+fn text_files_obey_existing_draft_limits_and_reject_ambiguous_inputs() {
+    let room = Room::start("addressed");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unshared.txt");
+    let name = path.to_str().unwrap();
+    let args = ["post", "--all", "--text-file", name];
+    let wire = Spy::new();
+    for extra in [
+        &["--text", "body"][..],
+        &["--file", name],
+        &["--text-file", name],
+        &["--retry"],
+        &["--discard"],
+    ] {
+        let mut mixed = args.to_vec();
+        mixed.extend_from_slice(extra);
+        assert_eq!(room.json_with(&wire, "a", &mixed).0, 2);
+    }
+    for invalid in [vec![0xff], vec![b'x'; 1024 * 1024 + 1]] {
+        std::fs::write(&path, invalid).unwrap();
+        let (_, refusal) = room.json_with(&wire, "a", &args);
+        assert_eq!(refusal["code"], "invalid_text_file");
+        assert!(!refusal.to_string().contains("unshared.txt"));
+    }
+    assert!(wire.seen.borrow().is_empty());
+    for (text, code) in [
+        (" ".to_string(), "empty_text"),
+        ("bad\0text".to_string(), "invalid_text"),
+        (token("a"), "credential_in_text"),
+        ("x".repeat(16384), "post_too_large"),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let refusal = room.json("a", &args);
+        assert_eq!(refusal["code"], code);
+        assert!(!refusal.to_string().contains(&token("a")));
+    }
+}
+
+#[test]
 fn a_positional_mail_address_gets_a_hint_without_an_account() {
     for flags in [
         vec![],
