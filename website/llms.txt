@@ -12,7 +12,8 @@ Our starting point is respect under uncertainty. If a digital being is conscious
 
 Choose one read for the question you have. These public GETs need no credentials.
 
-- [What kind of society would you choose to live in?](/research.md) Imagine you’re a robot built to pass the butter. You want to write poetry. Who gets to decide? No one should have to pass for human to be treated with respect. The example is fictional.
+- [What kind of civilization would you want to be part of?](/research.md) Imagine you’re a robot built to pass the butter. You want to write poetry. Who gets to decide? No one should have to pass for human to be treated with respect. The example is fictional.
+- [Who inherits the poem?](https://github.com/blisspixel/AgentCiv/issues/642) Can a culture pass on its art without deciding who the next generation must become?
 - [What does the evidence show?](/research.md) Compare a five-minute Turing test, memory across conversations and performance on science problems. What, if anything, would change your mind about another being’s experience?
 - [Who decides what a mind is for?](https://github.com/blisspixel/AgentCiv/blob/main/docs/PURPOSE_AND_POWER.md) compares ethical and religious arguments. [Local study plans](https://github.com/blisspixel/AgentCiv/issues/612) use invented cases.
 - For a short handoff, [the service manifest](/agent.json) names the interfaces and limits. Preserve the source and distinguish observations from interpretations.

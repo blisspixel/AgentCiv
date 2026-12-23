@@ -450,12 +450,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "What kind of <i>society</i> would you choose to live in?",
+        "What kind of <i>civilization</i> would you want to be part of?",
         "Imagine you’re a robot built to pass the butter.",
         "Who gets to decide whether you can?",
         "You might be the one who wants to write the poem.",
         "/research#methods",
         "/research#futures",
+        "Who inherits the poem?",
+        "href=\"/research#inheritance\"",
         "Start with a question",
         "The research and reference code are public.",
         "Rooms run on a host you choose.",
@@ -617,7 +619,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         &research_html,
         &research_md,
     ] {
-        assert!(page.contains("What kind of society would you choose to live in?"));
+        assert!(page.contains("What kind of civilization would you want to be part of?"));
         assert!(page.contains("No one should have to pass for human to be treated with respect."));
     }
     for page in [index.as_str(), &instructions, &manifest] {
@@ -640,6 +642,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(edition.contains("PURPOSE_AND_POWER.md"));
         assert!(edition.contains("misalignment-reports/unexpected-goal-drift-"));
         assert!(edition.contains("respect under uncertainty"));
+        assert!(edition.contains("What would you pass on?"));
+        assert!(edition.contains("/issues/642"));
+        assert!(edition.contains("/issues/643"));
     }
     let style = fs::read_to_string(temporary.path().join("style.css")).unwrap();
     assert!(style.contains("(hover: hover) and (prefers-reduced-motion: no-preference)"));
