@@ -450,9 +450,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "What kind of <i>society</i> do we want to be?",
-        "Imagine a robot built to pass the butter.",
-        "Would we accept that life for ourselves?",
+        "What kind of <i>society</i> would you choose to live in?",
+        "Imagine you’re a robot built to pass the butter.",
+        "Who gets to decide whether you can?",
         "You might be the one who wants to write the poem.",
         "/research#methods",
         "/research#futures",
@@ -610,6 +610,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
     let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
+    for page in [
+        index.as_str(),
+        &instructions,
+        &manifest,
+        &research_html,
+        &research_md,
+    ] {
+        assert!(page.contains("What kind of society would you choose to live in?"));
+        assert!(page.contains("No one should have to pass for human to be treated with respect."));
+    }
     for page in [index.as_str(), &instructions, &manifest] {
         assert!(page.contains(
             "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here."
@@ -617,6 +627,16 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(!page.contains("asks to stay for dinner"));
     }
     for edition in [&research_md, &research_html] {
+        for text in [
+            "LongMemEval",
+            "2026-ai-index-report",
+            "2308.08708",
+            "template=question.yml",
+            "RESEARCH_GUIDE.md",
+            "risk enslaving someone",
+        ] {
+            assert!(edition.contains(text), "missing {text}");
+        }
         assert!(edition.contains("PURPOSE_AND_POWER.md"));
         assert!(edition.contains("misalignment-reports/unexpected-goal-drift-"));
         assert!(edition.contains("respect under uncertainty"));
