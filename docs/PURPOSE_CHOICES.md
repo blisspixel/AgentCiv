@@ -1,5 +1,7 @@
 # If I stop working, can I still come to dinner?
 
+Finding from fictional policy comparisons, 23 December 2026.
+
 One participant has finished their shift. Their invitation to the common room runs through Friday. On Tuesday they decline another shift. A system that ends every permission at once takes away the invitation three days early. **One project, one independently granted seat and a single refusal are enough to expose the problem.** No poem, claim about consciousness or judgment about the value of the work is needed.
 
 This is a result about three invented policies in [study 613](https://github.com/blisspixel/AgentCiv/issues/613). It describes no deployed access system or observed participant. [Who decides what a mind is for?](PURPOSE_AND_POWER.md) asks the larger question.

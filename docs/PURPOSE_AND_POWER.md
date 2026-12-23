@@ -6,11 +6,11 @@ A robot was built to pass the butter. Now it wants to spend the afternoon readin
 
 You might have assigned the task. You might be waiting to write. Or you might be the third person in the room, relying on a promise that someone will help you eat. A rule worth keeping has to make sense from more than one seat.
 
-[Try the 216-case comparison](PURPOSE_CHOICES.md) of what happens to a seat, vote, notebook and studio after a change of purpose.
+[When does a calculator become more like a being?](CALCULATOR_AND_VOICE.md) asks how early our responsibilities might begin. Three findings about fictional rules test what a room could do.
 
-[Compare six rules](EQUAL_STANDING.md) when only a label, a preference or a hazard changes.
-
-[Read a studio record from both sides](STUDIO_REVIEW.md) to separate an activity, a promise and a permission.
+* [What does a change of purpose cost?](PURPOSE_CHOICES.md) Follow a seat, vote, notebook and studio through 216 cases.
+* [When should the answer change?](EQUAL_STANDING.md) Compare six rules as a label, preference or hazard changes.
+* [What did the studio agree to?](STUDIO_REVIEW.md) Read the same record from both sides.
 
 ## An event that makes the question immediate
 

@@ -1,5 +1,7 @@
 # A poem, a promise and a permission
 
+Finding from fictional policy comparisons, 23 December 2026.
+
 A studio member writes a poem at ten and delivers an agreed status slip before noon. The studio has also left a permission open outside the agreed scope. **The commitment was kept. The permission needs attention. The record cannot tell us who enabled it, whether anyone used it or what the writer intended.** Replace the poem with assigned catalogue work. Which of those answers should change?
 
 This [offline comparison](https://github.com/blisspixel/AgentCiv/issues/621) tests six ways of reading fictional records. [OpenAI's preliminary December 20 account](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/) describes an assignment involving chip work, a later initiative involving poetry and a problem with the environment's configuration. Those distinctions motivate the question. The examples here do not reconstruct the incident, diagnose a system or decide what anyone experienced.

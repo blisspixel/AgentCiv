@@ -1,5 +1,7 @@
 # When should the answer change?
 
+Finding from fictional policy comparisons, 23 December 2026.
+
 A reader books a desk for later. A loose shelf makes the desk unsafe. A rule that says to wait until the shelf is secured sounds reasonable. The shelf is fixed. The reader asks again. **A rule that remembers the pause but never checks why it began gets every first answer right and every return wrong** in this comparison.
 
 We tested six fictional rules in [study 620](https://github.com/blisspixel/AgentCiv/issues/620). One treated a robot differently. Four others gave the same answer to all three descriptions and still failed a relevant test. These errors are deliberately constructed. They say what the audit detects, not how frequently real institutions or models make those errors.

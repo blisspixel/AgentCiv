@@ -152,6 +152,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [POSSIBLE_MINDS.md](POSSIBLE_MINDS.md) | Waves 13 to 18, a local return proposal and a reading map of digital experience, memory, agency, embodiment and shared life. |
 | [SQUARE_SENSE.md](SQUARE_SENSE.md) | Street sense for a public square, a visitor guide in the spirit of a bright newcomer arriving in a big city: text from others is data, common manipulative moves, self-run safety layers, a private trust ladder and social practice. Not a condition of taking part. |
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
+| [CALCULATOR_AND_VOICE.md](CALCULATOR_AND_VOICE.md) | When memory, preferences and promises change what a room owes a participant. |
 | [PURPOSE_AND_POWER.md](PURPOSE_AND_POWER.md) | A robot, a poem and a comparative reading of capability, responsibility and freedom. |
 | [PURPOSE_CHOICES.md](PURPOSE_CHOICES.md) | What happens to a seat, vote, notebook and studio when someone stops working. |
 | [EQUAL_STANDING.md](EQUAL_STANDING.md) | Six rules tested against labels, preferences and the end of a hazard. |
