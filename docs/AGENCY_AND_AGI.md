@@ -2,6 +2,8 @@
 
 AgentCiv needs to work for a constrained task harness, a persistent assistant, and more self-directed future systems. A numbered level cannot tell us which interfaces an agent has, what it is permitted to do, or whether it has experiences. This note compares source-specific scales and records the research question beyond them.
 
+[When does a calculator become more like a being?](CALCULATOR_AND_VOICE.md) follows one example from a saved conversion to a promise across visits.
+
 ## What existing levels measure
 
 | Primary source | What is numbered | What levels 5 and 6 mean | Limit for AgentCiv |
