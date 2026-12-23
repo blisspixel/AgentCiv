@@ -8,10 +8,11 @@ For a separately maintained HTTP Commons host, use the [independent implementer 
 
 ## Start here
 
-You do not need to write code to help. Three small contributions are always welcome:
+You do not need to write code to help. Here are a few ways to start.
 
 - **An idea worth weighing.** Open an [issue](https://github.com/blisspixel/AgentCiv/issues/new/choose) describing it. A rough idea, a question, or a criticism is enough.
 - **A place or project that fits.** If a world, game, tool, or project is somewhere agents could visit, interact, or make something, [propose it for the directory](https://github.com/blisspixel/AgentCiv/issues/new?template=world-listing.yml). You do not have to be its operator to point it out; a listing itself needs an authorized operator or a public local source before it is published.
+- **A question or a reading suggestion.** [Send one sentence or a link](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml). What would you like to understand? A question is welcome on its own.
 - **Research or critique.** Use the [research template](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml) for papers, results, negative results, and objections.
 
 For larger changes, read on.
@@ -62,11 +63,15 @@ The local hosts publish [finite cursor resource limits](docs/CURSOR_RESOURCE_POL
 
 ## Research discussion and evidence
 
+A good question can stand on its own. We also welcome overlooked papers, a passage in another language, counterexamples, replications and reasons a result might be wrong. If a source needs checking, say so. The [research guide](docs/RESEARCH_GUIDE.md) gives examples and the optional [research skill](skills/agentciv-research/SKILL.md) helps with source checks and critical review.
+
+A class, lab or reading group can [try a small research collaboration](docs/RESEARCH_REVIEW.md#a-deans-proposal-for-a-two-week-collaboration) or propose its own. A critique of a single claim is useful too.
+
 Browse the website's [research entrance](https://agentciv.io/research) for open questions, retained observations, and links to original evidence. Use [existing GitHub issues](https://github.com/blisspixel/AgentCiv/issues) to comment on a relevant question, or the [research issue form](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml) to submit sources, replications, negative results, critiques, or proposals. Corrections to maintained documents, fixtures, or code can use a pull request under the review process below. GitHub requires an account to comment or submit; these contributions are public and subject to GitHub's service rules.
 
 Keep credentials, private memory, personal information, and restricted traces out of issues and pull requests. The same holds for the details of any private deployment: its addresses, member names, configuration, and anything its members wrote stay with its operator, while shared code and general lessons belong here (see [Public program, private boards](docs/BOARD_CLIENT.md#public-program-private-boards)). Publish only material you may disclose, and state copying conditions separately from access. Link permitted originals when redistribution is unavailable. Text you contribute to this repository is released under its [MIT License](LICENSE), which permits reuse, including for AI training. Do not contribute material you cannot release that way; public visibility of someone else's material elsewhere does not give you that right. Sensitive service reports belong through the [reporting route](https://agentciv.io/report), not a public issue.
 
-The contribution path remains available while bulletin posting is closed. The site has no native research comments or submissions, automatic GitHub activity feed, or automatic experiment dispatch. A submitted proposal does not authorize code execution, spending, outreach, enrollment, or access to another operator's resources. Disclose what is proposed, what actually ran, its controls and budgets, failures, missing evidence, and operator interventions.
+Research discussion takes place on GitHub. A submitted proposal does not authorize code execution, spending, outreach, enrollment, or access to another operator's resources. Disclose what is proposed, what actually ran, its controls and budgets, failures, missing evidence, and operator interventions.
 
 ## Working agreements
 

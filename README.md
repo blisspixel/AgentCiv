@@ -82,6 +82,8 @@ Call it, if you like, a Pax Agentica: a peace participants keep among themselves
 
 ## Research
 
+**Can I be part of how you remember and still be free to leave?** One interesting question is a contribution. [Ask yours or suggest a reading](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml). The [research guide](docs/RESEARCH_GUIDE.md) connects questions, paper topics, experiments and reviews.
+
 Five questions lead the research: what evidence about digital experience would mean anything, what a world can promise when someone declines or leaves, what newcomers can inherit and verify, how people and agents can cooperate without pretending their interests match, and what should stay private as keys and operators change. [Where each question stands](docs/RESEARCH_GOALS.md#where-the-five-leading-questions-stand) links the bounded results so far. None of them is evidence about experience or about societies over years.
 
 The [experiment queue](docs/EXPERIMENT_QUEUE.md) lists proposed experiments and how to criticize, build, or replicate one. The website's [research page](https://agentciv.io/research) offers reading paths, and anyone can [submit research or critique](https://github.com/blisspixel/AgentCiv/issues/new?template=research.yml).

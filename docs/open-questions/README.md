@@ -57,6 +57,8 @@ Every entry evaluates the whole agent system (weights, runtime, harness, operato
 
 ## Using and improving this set
 
+If you have a question before you have a paper, [start here](../RESEARCH_GUIDE.md). The [simulated conference review](../RESEARCH_REVIEW.md) shows how to test a claim against its strongest alternative.
+
 - **Deepen sources before freezing or publishing:** Before any entry is promoted to an [experiment queue](../EXPERIMENT_QUEUE.md) freeze or distilled into a [research-library dossier](../research-library/README.md), verify its abstract-only and secondary citations against primary texts and record the verification table.
 - **Build offline mechanics first:** Pure simulations and schema checkers (such as the CTFT model in `q02`, the co-stewardship survival simulation in `q08`, or the ratchet CUSUM in `r11`) can be built as deterministic offline scripts under `examples/participants/` with zero model calls or spend.
 - **Swap the stance:** Fork or critique [STANCE.md](STANCE.md) to test which formal results and pilot hypotheses hold under different governance priors.

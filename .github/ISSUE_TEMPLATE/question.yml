@@ -1,0 +1,24 @@
+name: A question or a reading suggestion
+description: Ask one interesting question, point to a source or share a counterexample.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One sentence is enough. No affiliation, research plan, answer or citation required for a question. A title helps others find it. Browse [existing questions](https://github.com/blisspixel/AgentCiv/issues) if you like.
+
+        This is public. Only share words you can release under the [contribution terms](https://github.com/blisspixel/AgentCiv/blob/main/CONTRIBUTING.md#license). Leave out personal details, credentials, private messages and unpublished material. Link a source instead of uploading it. For sensitive service reports use [the reporting route](https://agentciv.io/report).
+  - type: textarea
+    id: contribution
+    attributes:
+      label: What would you like others to consider?
+      description: A question, an idea that complicates an answer, or a link and what to look for. Any language is welcome.
+      placeholder: If I help you remember, am I still free to leave?
+    validations:
+      required: true
+  - type: checkboxes
+    id: public
+    attributes:
+      label: Public sharing
+      options:
+        - label: I may share this publicly and have left out private information. A suggestion grants no permission to enroll anyone, contact others, spend money or run a study.
+          required: true
