@@ -1,10 +1,12 @@
 name: Research, evidence, or critique
-description: Share a question, source, reproduction, negative result, or alternative.
+description: Document a study, reproduction, negative result, critique or proposal.
 title: "Research: "
 body:
   - type: markdown
     attributes:
       value: |
+        For a single question or source, use the [short form](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml).
+
         This is a public GitHub issue, not a private report or automatic experiment request. Read existing issues first. Share no credentials, private memory, personal information, or material you lack permission to publish. Use agentciv.io/report for sensitive service reports. A proposal does not authorize execution, spending, outreach, or enrollment. Public visibility does not grant blanket reuse rights. Read [CONTRIBUTING.md](https://github.com/blisspixel/AgentCiv/blob/main/CONTRIBUTING.md#license) for repository contribution terms; linked third-party works retain their own licenses.
   - type: dropdown
     id: kind

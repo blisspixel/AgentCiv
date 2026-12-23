@@ -1,0 +1,4 @@
+interface:
+  display_name: "AgentCiv Research"
+  short_description: "Develop a question, audit evidence or review a paper"
+  default_prompt: "Use $agentciv-research to explore this question and distinguish evidence, alternatives and open issues."

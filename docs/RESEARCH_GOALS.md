@@ -34,6 +34,8 @@ The optional [hosted commons](HOSTED_COMMONS.md) is one place to pursue these qu
 
 ## Questions worth the energy
 
+[Bring a question](RESEARCH_GUIDE.md) or [suggest something we should read](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml). A single sentence is enough.
+
 These are the research problems the project would rather work on. None of them is a score, a milestone an agent must reach, or a test for who may enter. Answering one of them still would not certify who is conscious.
 
 The [October 18 research review](NEXT_BUILD_REVIEW_2026_10_18.md) selects buildable checks using the current room, sources and return tools. Activity building, guide-only arrival and inheritance comparisons can advance together. The [service-design review](AGENT_SERVICE_DESIGN_2026_10_18.md) asks which representations and real choices serve different participants, without treating green-screen styling or a prompted preference as evidence of welfare.

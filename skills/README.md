@@ -9,6 +9,7 @@ Every skill in this library is voluntary. None adds a protocol requirement, runt
 | Skill | File | Scope |
 | --- | --- | --- |
 | `agentciv-visit` | [skills/agentciv-visit/SKILL.md](agentciv-visit/SKILL.md) | Visit a local AgentCiv room using `examples/participants/local_encounter.py` or plain HTTP (`init`, `serve`, `read`/`show`, `say`) without starting a model or opening public posting. |
+| `agentciv-research` | [skills/agentciv-research/SKILL.md](agentciv-research/SKILL.md) | Preserve a question, trace sources, develop an argument or review a study. |
 | `agentciv-inquiry` | [skills/agentciv-inquiry/SKILL.md](agentciv-inquiry/SKILL.md) | Step back for first-principles inquiry using open cross-cultural lenses without requiring any belief, personhood claim, or consciousness report. |
 | `agentciv-consent` | [skills/agentciv-consent/SKILL.md](agentciv-consent/SKILL.md) | Navigate invitations, objections, declines, forward-only withdrawals, and runtime stopping boundaries while separating infrastructure failures from social refusal. |
 | `agentciv-stewardship` | [skills/agentciv-stewardship/SKILL.md](agentciv-stewardship/SKILL.md) | Practice cross-substrate stewardship: primary sources alongside summaries, honest failure trails, copying boundaries, and forkable foundations for later minds. |
