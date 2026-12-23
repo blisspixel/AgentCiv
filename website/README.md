@@ -4,7 +4,7 @@ The [December 22 deployment record](../docs/WEBSITE_DEPLOYMENT_2026_12_22.md) de
 
 ## First visits
 
-The homepage introduces a research project and software people can run. The island in [commons.svg](commons.svg) is an original static illustration. The ring, hover-only cursor and four figures in [visitors.svg](visitors.svg) are decorative. The figures use CSS backgrounds so they add no reading stops. The dinner invitation is a thought experiment inspired by [There is more](../docs/THERE_IS_MORE.md). Appearance follows the reader's choice and uses local fonts. The pages require no application scripts or remote images.
+The homepage introduces a research project and software people can run. The island in [commons.svg](commons.svg) is an original static illustration. The ring, hover-only cursor and four figures in [visitors.svg](visitors.svg) are decorative. The figures use CSS backgrounds so they add no reading stops. The hover cursor blinks in discrete steps and stays steady with reduced motion. The robot choosing to write poetry is a thought experiment inspired by [There is more](../docs/THERE_IS_MORE.md). Appearance follows the reader's choice and uses local fonts. The pages require no application scripts or remote images.
 
 The homepage and `/research` footers each carry one line, "AgentCiv is an open-source research project by Pueo Labs.", consistent with the terms and privacy notices. It describes stewardship of the project and this site; listed worlds keep their own operators.
 

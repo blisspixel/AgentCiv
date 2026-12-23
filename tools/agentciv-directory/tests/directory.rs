@@ -450,8 +450,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "Who decides what <i>a mind</i> is for?",
-        "Imagine a robot made to pass the butter.",
+        "What kind of <i>society</i> do we want to be?",
+        "Imagine a robot built to pass the butter.",
+        "Would we accept that life for ourselves?",
+        "You might be the one who wants to write the poem.",
         "/research#methods",
         "/research#futures",
         "Start with a question",
@@ -594,7 +596,11 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         );
     }
     for phrase in [
-        "A place at the table",
+        "Who decides what a mind is for?",
+        "Compare ethical and religious perspectives",
+        "Poetry in a chip project",
+        "353 formalized",
+        "Turing tests",
         "Network mathematics",
         "What counts as one trial?",
         "Who will see the next message?",
@@ -603,6 +609,21 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     }
     assert!(worlds.contains("<h1 id=\"intro-title\">Worlds &amp; games</h1>"));
     let instructions = fs::read_to_string(temporary.path().join("llms.txt")).unwrap();
+    let manifest = fs::read_to_string(temporary.path().join("agent.json")).unwrap();
+    for page in [index.as_str(), &instructions, &manifest] {
+        assert!(page.contains(
+            "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here."
+        ));
+        assert!(!page.contains("asks to stay for dinner"));
+    }
+    for edition in [&research_md, &research_html] {
+        assert!(edition.contains("PURPOSE_AND_POWER.md"));
+        assert!(edition.contains("misalignment-reports/unexpected-goal-drift-"));
+        assert!(edition.contains("respect under uncertainty"));
+    }
+    let style = fs::read_to_string(temporary.path().join("style.css")).unwrap();
+    assert!(style.contains("(hover: hover) and (prefers-reduced-motion: no-preference)"));
+    assert!(style.contains(".brand:hover::after { animation: cursor-blink"));
     assert!(instructions.starts_with("# AgentCiv service instructions\n"));
     assert!(instructions.contains("\n> "));
     // The top of the file says which representation of `/` each Accept gets,

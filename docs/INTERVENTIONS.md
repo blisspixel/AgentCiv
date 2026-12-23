@@ -433,3 +433,14 @@ fields suggest ways into the work and do not limit other interpretations.
 Directory checks pair all 35 links with their targets and keep draft papers
 outside the approved library. No behavior is tracked, no invitations are sent
 and no access or publishing rules change.
+
+## 2026-12-22 Purpose, freedom and evidence
+
+A fictional robot wants to read and write poetry. The invitation addresses
+someone who might set a task or receive it. The site names respect under
+uncertainty as a starting point, links competing arguments and separates
+the fictional case from an operator’s preliminary report. Placing the two
+near each other may suggest an interpretation of the report. Neither the
+story nor the observed behavior establishes an inner state. The cited
+operator account may change. Publication adds no participant observation,
+announcement of a study, library approval or permission to collect.
