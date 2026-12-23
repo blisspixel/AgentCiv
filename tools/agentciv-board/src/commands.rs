@@ -343,7 +343,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mail",
         forms: &[Form {
-            arguments: "[--with PRINCIPAL]... [--peek]",
+            arguments: "[--with PRINCIPAL]... [--with-literal PRINCIPAL]... [--peek]",
             summary: "conversations, or the one with exactly these principals",
         }],
         flags: &[
@@ -351,7 +351,13 @@ pub const COMMANDS: &[Command] = &[
                 name: "--with",
                 value: Some("PRINCIPAL"),
                 repeatable: true,
-                summary: "a principal in the conversation besides you",
+                summary: "one other principal per flag. Repeat --with for a group",
+            },
+            Flag {
+                name: "--with-literal",
+                value: Some("PRINCIPAL"),
+                repeatable: true,
+                summary: "one exact principal, even if its ID contains a comma",
             },
             PEEK,
         ],

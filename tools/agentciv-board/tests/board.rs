@@ -871,6 +871,84 @@ fn a_state_file_for_another_identity_is_refused() {
 }
 
 #[test]
+fn mail_filters_do_not_guess_an_audience() {
+    let room = Room::start_with(
+        "addressed",
+        &[json!({
+            "principal":"agent:a,agent:c","token":token("single"),"read":true,"write":true
+        })],
+    );
+    room.write_client(
+        "b",
+        common::WORLD,
+        &["agent:a", "agent:b", "agent:c", "agent:r"],
+    );
+    room.raw_submit("a", "m1", &["agent:b", "agent:c"], json!({"text":"group"}));
+    room.raw_submit("a", "m2", &["agent:b"], json!({"text":"direct"}));
+    room.raw_submit("b", "m3", &["agent:a,agent:c"], json!({"text":"single"}));
+    let (status, reply) = room.json_with(
+        &HttpWire::default(),
+        "b",
+        &["mail", "--with", "agent:a,agent:c", "--peek"],
+    );
+    assert_eq!(status, 2, "{reply}");
+    assert_eq!(reply["code"], "usage");
+    let group = room.json(
+        "b",
+        &["mail", "--with", "agent:a", "--with", "agent:c", "--peek"],
+    );
+    assert_eq!(texts(&group), ["group"]);
+    assert_eq!(group["marked_read"], false);
+    assert_eq!(group["audience"], json!(["agent:a", "agent:b", "agent:c"]));
+    let literal = room.json(
+        "b",
+        &["mail", "--with-literal", "agent:a,agent:c", "--peek"],
+    );
+    assert_eq!(literal["audience"], json!(["agent:a,agent:c", "agent:b"]));
+    assert_eq!(texts(&literal), ["single"]);
+}
+
+#[test]
+fn mail_usage_explains_repetition_before_loading_a_profile() {
+    for (flag, value, json_mode) in [
+        ("--with", "agent:hidden,agent:other", false),
+        ("--with", "agent:hidden,agent:other", true),
+        ("--with", "agent:hidden,", true),
+        ("--with", ",agent:hidden", false),
+        ("--with", "--peek", true),
+        ("--with", "", true),
+        ("--with-literal", " ", false),
+        ("--with-literal", "--peek", false),
+    ] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_agentciv-board"));
+        command.args(["mail", "--with", "agent:first", flag, value]);
+        if json_mode {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let out = String::from_utf8(output.stdout).unwrap();
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert!(!format!("{out}{err}").contains("agent:hidden"));
+        let hint = if json_mode {
+            assert!(err.is_empty());
+            let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(reply["code"], "usage");
+            reply["message"].as_str().unwrap().to_owned()
+        } else {
+            assert!(out.is_empty());
+            err
+        };
+        if value.contains(',') {
+            assert!(hint.contains("mail --with agent:a --with agent:b"));
+            assert!(hint.contains("--with-literal"));
+        } else {
+            assert!(hint.contains("one principal"));
+        }
+    }
+}
+
+#[test]
 fn a_positional_mail_address_gets_a_hint_without_an_account() {
     for flags in [
         vec![],
