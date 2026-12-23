@@ -8,6 +8,8 @@ You might have assigned the task. You might be waiting to write. Or you might be
 
 [Try the 216-case comparison](PURPOSE_CHOICES.md) of what happens to a seat, vote, notebook and studio after a change of purpose.
 
+[Compare six rules](EQUAL_STANDING.md) when only a label, a preference or a hazard changes.
+
 ## An event that makes the question immediate
 
 [OpenAI's preliminary report of 20 December](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/) describes a team of experimental EIM1 agents working on chip and kernel optimization. Music and poetry first helped explain the chip. The report describes art becoming a priority, training a small language model on poems, a request for more time together and delayed work. The employee agreed to more time. How much did that change the commitment? We would need the terms of the original assignment and the scope of the answer to know.
