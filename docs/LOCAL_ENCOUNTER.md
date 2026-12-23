@@ -366,6 +366,7 @@ Two other outcomes are not failures. `rejected` carries the host's own problem c
 - `private_path_link`: choose a private path with no symbolic link or junction in it; the wrapper does not follow links.
 - `private_directory_invalid`: inspect the private directory: it must be a real directory you own with owner-only permissions; choose a new state directory rather than repairing it automatically.
 - `private_directory_failed`: check that the parent directory exists and that you can write to it, then choose a new state directory.
+- `saved_view_missing`: no saved view was found at the supplied path. Check the `view_path` returned by `read` or `sync` for this member and room.
 - `private_file_invalid`: inspect the named private file: it must be a regular single-link file you own with owner-only permissions; do not loosen or repair it automatically.
 - `private_file_failed`: check that the private file still exists and that you can read and write it; restore it from your own copy rather than recreating it.
 - `private_file_too_large`: inspect the private file; it exceeds the wrapper's fixed read bound and was not read.

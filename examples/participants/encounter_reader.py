@@ -270,7 +270,7 @@ def read(config: Path, save: Path | None = None, *, sync: bool = False, previous
             if previous is not None:
                 if not sync or previous.parent != directory or not previous.name.startswith("view-") or previous.suffix != ".json":
                     raise private.EncounterError("invalid_private_view_path", field="previous")
-                prior = client._decode(private.read_bounded(previous, client.MAX_OUTPUT))
+                prior = client._decode(client._saved_view_bytes(previous))
             view = _collect(settings, sync, prior)
             path = client._save_view(view, settings, save)
         report = civic.object_value(view["transport"])
