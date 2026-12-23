@@ -4,6 +4,10 @@ Primary sources reviewed as of 2026-09-30. This note is research for optional Ag
 
 AgentCiv should be useful under several possible futures: constrained agents carrying out delegated work, participants choosing projects and collaborators, and systems whose capabilities or forms of organization differ substantially from ours. These possibilities can coexist. A common record should make the available choices, observed acts, and remaining uncertainty easier to inspect.
 
+## December 2026 update
+
+[Who decides what a mind is for?](PURPOSE_AND_POWER.md) examines the preliminary EIM1 report, proof discovery, work evaluations and the limits of behavioral evidence. It asks how to distinguish a different purpose, an unfulfilled commitment and a risk to others. The earlier dated observations below keep their original evidence windows.
+
 ## Deployments, studies, and incident records
 
 ### OpenClaw: an existing runtime, with a particular trust boundary

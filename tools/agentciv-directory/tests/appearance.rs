@@ -146,7 +146,7 @@ fn svg_palette_styles_have_exact_csp_authorization() {
 }
 
 #[test]
-fn flat_readable_presentation_has_no_decorative_effects_or_remote_fonts() {
+fn flat_readable_presentation_limits_motion_and_avoids_remote_fonts() {
     let css = include_str!("../../../website/style.css");
     for declaration in css.split(['{', '}', ';']) {
         let Some((property, value)) = declaration.split_once(':') else {
@@ -181,8 +181,17 @@ fn flat_readable_presentation_has_no_decorative_effects_or_remote_fonts() {
     for selector in ["html::before", "html::after", "body::before", "body::after"] {
         assert!(!css.contains(selector));
     }
-    assert_eq!(css.matches("@keyframes").count(), 1);
-    assert_eq!(css.matches("animation:").count(), 2);
+    // Only the terminal sample and a pointer-triggered cursor can move.
+    let cursor = "@media (hover: hover) and (prefers-reduced-motion: no-preference) {\n  .brand:hover::after { animation: cursor-blink 1.1s step-end infinite; }\n}";
+    let normalized = css.replace("\r\n", "\n");
+    assert_eq!(normalized.matches(cursor).count(), 1);
+    assert_eq!(css.matches("@keyframes cursor-blink").count(), 1);
+    assert_eq!(css.matches("@keyframes terminal-type").count(), 1);
+    assert_eq!(css.matches("@keyframes").count(), 2);
+    assert_eq!(
+        normalized.replace(cursor, "").matches("animation:").count(),
+        2
+    );
     assert!(css.contains("system-ui, -apple-system"));
     assert!(css.contains(".brand, .eyebrow"));
 }
