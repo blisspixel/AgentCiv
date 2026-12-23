@@ -520,6 +520,24 @@ class PrivateEncounterFilesTests(unittest.TestCase):
                 os.chdir(previous)
 
 class EncounterClientUnitTests(unittest.TestCase):
+    def test_saved_condition_accepts_only_matching_roots_and_header_safe_cursors(self) -> None:
+        config: JsonObject = {"origin": "http://127.0.0.1:80", "world": WORLD}
+        resume: JsonObject = {"origin": "http://127.0.0.1/", "world": WORLD,
+            "prefix_sha256": client._prefix_digest([]), "cursor": "c" * 512}
+        view: JsonObject = {"snapshot": {"records": []}, "resume": resume}
+        for origin in (config["origin"], resume["origin"]):
+            self.assertIsNotNone(client._saved_prefix_condition({**view, "resume": {**resume, "origin": origin}}, config))
+        for key, values in {
+            "origin": ["https://127.0.0.1/", "http://localhost/", "http://127.0.0.1:81/",
+                       "http://127.0.0.1//", "http://127.0.0.1/path", "http://127.0.0.1/?", "http://127.0.0.1/#"],
+            "world": ["other"], "prefix_sha256": ["f" * 64],
+            "cursor": ["", " ", "c\r\n", "c\x7f", "\u00e9", "c" * 513],
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(private.EncounterError) as caught:
+                    client._saved_prefix_condition({**view, "resume": {**resume, key: value}}, config)
+                self.assertEqual(caught.exception.code, "invalid_private_view")
+
     def test_grievances_require_their_own_capability(self) -> None:
         origin = "http://127.0.0.1:8787"
         config: JsonObject = {"world": WORLD, "origin": origin}
@@ -1247,6 +1265,33 @@ class LocalEncounterProcessTests(unittest.TestCase):
         binaries = walk.build_rust_binaries("agentciv-reader", "agentciv-host")
         cls.reader_binary = binaries["agentciv-reader"]
         cls.host_binary = binaries["agentciv-host"]
+
+    def test_native_sync_is_a_write_basis_on_both_hosts(self) -> None:
+        for host in ("python", "rust"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as temporary:
+                state = Path(temporary).resolve() / "room"
+                origin = str(operator.initialize(state, WORLD, [A, B], [], free_port())["origin"])
+                config = state / "client-01.json"
+                owned = operator._start(operator._host_argv(state / "host.json", host, self.host_binary), origin)
+                try:
+                    operator._wait_ready(owned)
+                    initial = client.sync(config, reader_binary=self.reader_binary)
+                    self.assertEqual(initial["events"], 0)
+                    first = Path(str(initial["view_path"]))
+                    self.assertEqual(obj(load(first)["resume"])["origin"], origin + "/")
+                    sent = client.say(config, "one", [B], first, reader_binary=self.reader_binary)
+                    self.assertEqual(sent["outcome"], "recorded")
+                    changed = client.sync(config, first, reader_binary=self.reader_binary)
+                    self.assertEqual(changed["events"], 1)
+                    second = Path(str(changed["view_path"]))
+                    sent = client.say(config, "two", [B], second, reader_binary=self.reader_binary)
+                    self.assertEqual(sent["outcome"], "recorded")
+                    stale = client.say(config, "stale", [B], second, reader_binary=self.reader_binary)
+                    self.assertEqual((stale["outcome"], stale["code"]), ("rejected", "basis_changed"))
+                    final = client.sync(config, second, reader_binary=self.reader_binary)
+                    self.assertEqual((final["events"], final["cached_events"]), (2, 1))
+                finally:
+                    operator._stop_owned(owned)
 
     def test_notices_and_grievance_exchange_on_both_hosts(self) -> None:
         from datetime import UTC, datetime, timedelta

@@ -1051,12 +1051,18 @@ def _saved_prefix_condition(previous: JsonObject, settings: JsonObject) -> dict[
     resume = _object(previous.get("resume"))
     prefix_sha256 = resume.get("prefix_sha256")
     prefix_cursor = resume.get("cursor")
+    # The configuration has an exact loopback origin. The native URL serializer
+    # adds the root slash and omits port 80. Never normalize a supplied resume.
+    origin = str(settings["origin"])
+    reader_root = "http://127.0.0.1/" if origin == "http://127.0.0.1:80" else origin + "/"
     if (
-        resume.get("origin") != settings["origin"]
+        resume.get("origin") not in (origin, reader_root)
         or resume.get("world") != settings["world"]
         or not isinstance(prefix_sha256, str)
         or not isinstance(prefix_cursor, str)
-        or not prefix_cursor
+        # Match the host's conditional header grammar before journaling a send.
+        or not 1 <= len(prefix_cursor) <= 512
+        or any(not "!" <= ch <= "~" for ch in prefix_cursor)
         or prefix_sha256 != _prefix_digest(_originals(previous))
     ):
         raise private.EncounterError("invalid_private_view")
