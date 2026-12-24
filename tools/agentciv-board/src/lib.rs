@@ -24,6 +24,7 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod confusables;
+pub mod demo;
 pub mod drafts;
 pub mod history;
 pub mod http;

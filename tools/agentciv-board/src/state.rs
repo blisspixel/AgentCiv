@@ -177,6 +177,9 @@ pub struct State {
     pub path: PathBuf,
     #[serde(skip)]
     observed: Cell<Option<[u8; 32]>>,
+    /// When set, nothing is read from or written to disk (used by the built-in offline demo).
+    #[serde(skip)]
+    pub in_memory: bool,
     /// When set, no post and no reading position is written to disk: only ids already
     /// seen and read, and the key record. Town Square uses this unless the visitor asks
     /// to keep text.
@@ -351,8 +354,16 @@ impl State {
             pacing: BTreeMap::new(),
             path,
             observed: Cell::new(None),
+            in_memory: false,
             ephemeral: false,
         }
+    }
+
+    /// Start a pure in-memory reading state that never reads from or writes to disk.
+    pub fn in_memory(client: &ClientFile) -> Self {
+        let mut state = Self::fresh(PathBuf::new(), client);
+        state.in_memory = true;
+        state
     }
 
     /// Load the state for this client, or start an empty one. A file that names another
@@ -456,6 +467,9 @@ impl State {
     /// Write the whole state in one atomic replace. The cursor therefore moves only
     /// together with the page it ends.
     pub fn save(&self) -> Result<(), BoardError> {
+        if self.in_memory {
+            return Ok(());
+        }
         let failed = || unusable("it could not be written");
         let mut value = serde_json::to_value(self).map_err(|_| failed())?;
         if !self.drafts.is_empty() {

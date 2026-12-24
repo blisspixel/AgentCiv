@@ -666,7 +666,20 @@ fn welcome_square(lines: &mut Vec<String>, result: &Value) {
 /// Render one command result. Every string in `result` was made plain before it got here.
 pub fn render(result: &Value) -> String {
     let mut lines = Vec::new();
-    let command = text(&result["command"]);
+    let offline_demo = result["offline_demo"] == true;
+    if offline_demo {
+        let mut banner =
+            String::from("== FICTIONAL OFFLINE DEMO  no account  no network  nothing saved ");
+        while columns(&banner) < WIDTH {
+            banner.push('=');
+        }
+        lines.push(shorten(&banner, WIDTH));
+    }
+    let command = if offline_demo && result["command"] == "demo" {
+        text(&result["subcommand"])
+    } else {
+        text(&result["command"])
+    };
     if result["outcome"] == "failed" {
         for (index, row) in wrap(text(&result["message"]), WIDTH - 4)
             .into_iter()
@@ -684,6 +697,34 @@ pub fn render(result: &Value) -> String {
         return lines.join("\n") + "\n";
     }
     match command {
+        "overview" if offline_demo => {
+            heading(&mut lines, "Fictional Demo", result);
+            para(&mut lines, &format!("Room: {}", text(&result["title"])));
+            para(&mut lines, text(&result["demo_notice"]));
+            para(
+                &mut lines,
+                &format!("Simulated roster: {}", names(&result["roster"])),
+            );
+            counts(&mut lines, &result["rooms"], "No demo rooms.");
+            counts(
+                &mut lines,
+                &result["conversations"],
+                "No direct or group demo notes.",
+            );
+            lines.push(String::new());
+            para(&mut lines, "Try next (still strictly offline):");
+            for cmd in result["suggested_commands"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                para(&mut lines, text(cmd));
+            }
+        }
+        "leave" => {
+            heading(&mut lines, "Leave", result);
+            para(&mut lines, text(&result["message"]));
+        }
         "commands" => return crate::commands::usage(),
         "digest" => digest(&mut lines, result),
         "welcome" if square(result) => welcome_square(&mut lines, result),
@@ -814,17 +855,25 @@ pub fn render(result: &Value) -> String {
             }
             para(
                 &mut lines,
-                &format!(
-                    "Your private reading state: {}",
-                    text(&result["state_file"])
-                ),
+                &if result["state_file"].is_null() {
+                    "Your reading state: in-memory only (nothing written to disk).".to_owned()
+                } else {
+                    format!(
+                        "Your private reading state: {}",
+                        text(&result["state_file"])
+                    )
+                },
             );
             if result["connection"].is_object() {
                 connection_line(&mut lines, &result["connection"], true);
             }
             para(
                 &mut lines,
-                "Only the public discovery document was fetched. No credential was sent.",
+                if result["offline_demo"] == true {
+                    text(&result["demo_notice"])
+                } else {
+                    "Only the public discovery document was fetched. No credential was sent."
+                },
             );
         }
         "file" => {
@@ -1022,6 +1071,10 @@ pub fn render(result: &Value) -> String {
                 waited
             ),
         );
+    }
+    if offline_demo {
+        lines.push(String::new());
+        para(&mut lines, text(&result["next_steps"]));
     }
     lines.join("\n") + "\n"
 }

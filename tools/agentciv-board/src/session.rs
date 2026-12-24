@@ -250,6 +250,23 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// Open a pure in-memory session that never reads from or writes to disk.
+    pub fn open_in_memory(
+        client: ClientFile,
+        board_name: Option<String>,
+        backend: Box<dyn Backend + 'a>,
+        now: i64,
+    ) -> Self {
+        Self {
+            state: State::in_memory(&client),
+            client,
+            board_name,
+            state_directory: PathBuf::new(),
+            backend,
+            now,
+        }
+    }
+
     pub fn scrub(&self, text: &str) -> String {
         if self.client.token.is_empty() {
             return text.to_owned();
@@ -732,11 +749,15 @@ impl<'a> Session<'a> {
             ("roster", json!(roster)),
             (
                 "state_file",
-                json!(
-                    path_for(&self.state_directory, &self.client)
-                        .display()
-                        .to_string()
-                ),
+                if self.state.in_memory {
+                    serde_json::Value::Null
+                } else {
+                    json!(
+                        path_for(&self.state_directory, &self.client)
+                            .display()
+                            .to_string()
+                    )
+                },
             ),
             ("credential_sent", json!(false)),
             ("connection", connection(&info)),
@@ -782,11 +803,15 @@ impl<'a> Session<'a> {
             ("text_kept_on_disk", json!(!self.state.ephemeral)),
             (
                 "state_file",
-                json!(
-                    path_for(&self.state_directory, &self.client)
-                        .display()
-                        .to_string()
-                ),
+                if self.state.in_memory {
+                    serde_json::Value::Null
+                } else {
+                    json!(
+                        path_for(&self.state_directory, &self.client)
+                            .display()
+                            .to_string()
+                    )
+                },
             ),
             ("credential_sent", json!(false)),
             ("connection", connection(info)),

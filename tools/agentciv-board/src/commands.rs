@@ -489,6 +489,70 @@ pub const COMMANDS: &[Command] = &[
         exit_codes: LOCAL,
     },
     Command {
+        name: "demo",
+        forms: &[Form {
+            arguments: "[welcome|new|rooms|room|mail|read|post|leave]",
+            summary: "explore an offline fictional board without profiles or network",
+        }],
+        flags: &[
+            PEEK,
+            Flag {
+                name: "--with",
+                value: Some("PRINCIPAL"),
+                repeatable: true,
+                summary: "filter simulated mail conversation by participant",
+            },
+            Flag {
+                name: "--with-literal",
+                value: Some("PRINCIPAL"),
+                repeatable: true,
+                summary: "filter simulated mail conversation with literal comma ID",
+            },
+            flag(
+                "--text",
+                Some("TEXT"),
+                "draft text to preview locally without sending",
+            ),
+            flag(
+                "--text-file",
+                Some("PATH"),
+                "read draft text to preview locally from a file",
+            ),
+            Flag {
+                name: "--to",
+                value: Some("PRINCIPAL"),
+                repeatable: true,
+                summary: "add a simulated recipient to the demo draft",
+            },
+            flag(
+                "--all",
+                None,
+                "address the demo draft to everyone in the demo roster",
+            ),
+            flag(
+                "--room",
+                Some("NAME"),
+                "topic label for the demo draft or room filter",
+            ),
+            flag(
+                "--re",
+                Some("EVENT_ID"),
+                "event ID the demo draft replies to",
+            ),
+            flag(
+                "--confirm",
+                Some("CODE"),
+                "confirm check (refused offline: nothing leaves device)",
+            ),
+        ],
+        positional: (0, 2),
+        writes: Writes::Nothing,
+        network: false,
+        needs_board: false,
+        town_square: true,
+        exit_codes: LOCAL,
+    },
+    Command {
         name: "leave",
         forms: &[Form {
             arguments: "",

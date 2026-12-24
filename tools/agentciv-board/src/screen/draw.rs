@@ -570,9 +570,13 @@ fn board_lines<'a>(
     let mut lines = Vec::new();
     for (index, board) in app.boards.iter().enumerate() {
         let current = if index == app.current { "*" } else { " " };
-        let word = match board.kind {
-            BoardKind::Public => "public",
-            BoardKind::Private => "private",
+        let word = if board.fictional_demo {
+            "demo"
+        } else {
+            match board.kind {
+                BoardKind::Public => "public",
+                BoardKind::Private => "private",
+            }
         };
         let count = if board.loaded && board.error.is_none() {
             format!("{} new", board.unread())
@@ -611,10 +615,14 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             )
         }),
     ];
-    let connection = match (&board.connection, &board.error) {
-        (Some(facts), None) => facts.long(),
-        (_, Some(_)) => "not reached on the last read".to_owned(),
-        (None, None) => "not read yet".to_owned(),
+    let connection = if board.fictional_demo {
+        "offline fictional demo fixture (no network, no files written)".to_owned()
+    } else {
+        match (&board.connection, &board.error) {
+            (Some(facts), None) => facts.long(),
+            (_, Some(_)) => "not reached on the last read".to_owned(),
+            (None, None) => "not read yet".to_owned(),
+        }
     };
     let warn = board
         .connection
@@ -653,12 +661,17 @@ fn board_details<'a>(board: &BoardView, styles: &Styles) -> Vec<Line<'a>> {
             ),
         ]));
     }
-    lines.push(Line::from(match board.kind {
-        BoardKind::Public => "Readers:    anyone; it is public".to_owned(),
-        BoardKind::Private => format!(
-            "Readers:    members with a credential; the operator can read everything; {}",
-            board.history_label()
-        ),
+    lines.push(Line::from(if board.fictional_demo {
+        "Readers:    fictional offline demo; addressed visibility model; nothing saved or sent"
+            .to_owned()
+    } else {
+        match board.kind {
+            BoardKind::Public => "Readers:    anyone; it is public".to_owned(),
+            BoardKind::Private => format!(
+                "Readers:    members with a credential; the operator can read everything; {}",
+                board.history_label()
+            ),
+        }
     }));
     lines.push(Line::from(match &board.posting {
         Posting::Open => "Posting:    preview, then a typed code".to_owned(),

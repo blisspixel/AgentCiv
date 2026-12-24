@@ -35,6 +35,7 @@ pub struct Identity {
 
 fn client(profile: &BoardProfile) -> Result<ClientFile> {
     match &profile.target {
+        Target::Demo => Ok(agentciv_board::demo::demo_client()),
         Target::Square(origin) => Ok(square_client(origin)),
         Target::ClientFile(path)
             if path.is_absolute()
@@ -67,6 +68,7 @@ impl Identity {
             account: c.principal.clone(),
             members: c.members.clone(),
             credential: match profile.target {
+                Target::Demo => "None (offline demo)",
                 Target::Square(_) => "Anonymous",
                 _ if c.signing_key.is_some() => "Signing key",
                 _ => "Bearer token",
@@ -120,6 +122,74 @@ pub enum Update {
     Outcome(String),
 }
 
+pub fn open_demo() -> Result<(Identity, Terms, Box<BoardView>, Seen)> {
+    let profile = BoardProfile::built_in_demo();
+    let mut s = agentciv_board::demo::open_session();
+    let info = s.info().map_err(|_| "Cannot open offline demo board.")?;
+    let _ = s.sync().map_err(|e| e.code)?;
+    let id = Identity::from(&profile, &s.client)?;
+    let terms = policy(&info, None, false);
+    let mut seen = Seen::load(&s.state, s.state.posts.values(), true, false);
+    let mut view = describe(&profile, &s, Some(&info));
+    decorate_posts(&mut view, &mut seen);
+    Ok((id, terms, Box::new(view), seen))
+}
+
+pub fn preview_demo(input: DraftInput) -> Result<Preview> {
+    let mut s = agentciv_board::demo::synced_session().map_err(|_| "Cannot open demo.")?;
+    validate_demo_input(&s, &input)?;
+    let draft = post::build_draft(&s, &input).map_err(|e| e.code)?;
+    let r = post::preview(&mut s, &draft).map_err(|e| e.code)?;
+    Ok(Preview {
+        input,
+        view: r["draft"].clone(),
+        id: r["message_id"].as_str().ok_or(CHANGED)?.into(),
+        code: r["confirm"].as_str().ok_or(CHANGED)?.into(),
+    })
+}
+
+fn validate_demo_input(s: &Session<'_>, input: &DraftInput) -> Result<()> {
+    if let Some(parent) = &input.re {
+        let post = s.state.posts.get(parent).ok_or(CHANGED)?;
+        let mut audience = post.audience();
+        let mut readers = input.to.clone();
+        audience.sort();
+        audience.dedup();
+        readers.sort();
+        readers.dedup();
+        if !post.is_message()
+            || post.text.is_none()
+            || audience != readers
+            || input.everyone
+            || !readers.contains(&s.client.principal)
+            || post.topic != input.room
+        {
+            return Err(CHANGED);
+        }
+    }
+    if input.everyone
+        || (input.re.is_none()
+            && (!input.to.contains(&s.client.principal)
+                || input.to.iter().any(|reader| {
+                    reader != &s.client.principal && !s.client.members.contains(reader)
+                })))
+    {
+        return Err(CHANGED);
+    }
+    Ok(())
+}
+
+fn decorate_posts(view: &mut BoardView, seen: &mut Seen) {
+    for post in &mut view.posts {
+        seen.apply(post);
+        if let Some(topic) = &post.room
+            && post.area_kind != "room"
+        {
+            post.area_label = format!("{} / {}", post.area_label, topic);
+        }
+    }
+}
+
 pub fn run(
     root: &Path,
     identity: &Identity,
@@ -127,6 +197,21 @@ pub fn run(
     action: Action,
     wire: &dyn Wire,
 ) -> Result<Update> {
+    if matches!(identity.profile.target, Target::Demo) {
+        return match action {
+            Action::Check => open_demo().map(|(_, terms, _, _)| Update::Policy(terms)),
+            Action::Read => open_demo().map(|(_, _, view, seen)| Update::Board(view, seen)),
+            Action::Preview(input) => preview_demo(input).map(Update::Review),
+            Action::Confirm(previous, typed) if !typed.is_empty() && previous.code == typed => {
+                let _ = preview_demo(previous.input)?;
+                Ok(Update::Outcome(
+                    "Offline demo check finished locally. Nothing was sent and no real server recorded it."
+                        .into(),
+                ))
+            }
+            _ => Err("Offline demo runs locally without saved drafts, files, or network actions."),
+        };
+    }
     let c = client(&identity.profile)?;
     if Identity::from(&identity.profile, &c)? != *identity {
         return Err(CHANGED);
@@ -303,14 +388,7 @@ fn perform(
             describe(&id.profile, s, Some(info))
         };
         if !s.state.ephemeral {
-            for post in &mut view.posts {
-                seen.apply(post);
-                if let Some(topic) = &post.room
-                    && post.area_kind != "room"
-                {
-                    post.area_label = format!("{} / {}", post.area_label, topic);
-                }
-            }
+            decorate_posts(&mut view, &mut seen);
         }
         return Ok(Update::Board(Box::new(view), seen));
     }

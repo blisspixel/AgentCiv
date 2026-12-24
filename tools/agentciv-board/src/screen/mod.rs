@@ -23,12 +23,13 @@ use model::{App, BoardView, Effect, Event, Overlay, View, parity_lines};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--board NAME | --only-board NAME] [--theme NAME]\n\
-       [--color auto|truecolor|256|16|none] [--layout 1|2|3] [--poll SECONDS]\n\
+pub const SCREEN_USAGE: &str = "screen: agentciv-board [--state-dir DIR] [--board NAME | --only-board NAME | --demo]\n\
+       [--theme NAME] [--color auto|truecolor|256|16|none] [--layout 1|2|3] [--poll SECONDS]\n\
        [--require-pq-tls] [--reduced-motion] [--screen-reader]\n\
 \n\
   By default the screen reads every board in boards.json and the built-in Town Square.\n\
   --board chooses the starting view. --only-board opens and polls just one listed board.\n\
+  --demo opens an offline fictional board with no account, no network and nothing saved.\n\
   Polling stops when the screen closes.\n\
   --screen-reader prints the line command for every screen action instead.\n\
   Without a terminal it prints this help and exits with status 2. It never prompts.\n";
@@ -42,6 +43,7 @@ pub struct Options {
     pub state_directory: Option<PathBuf>,
     pub board: Option<String>,
     pub only_board: Option<String>,
+    pub demo: bool,
     pub theme: Option<String>,
     pub color: Option<String>,
     pub layout: Option<u8>,
@@ -104,11 +106,15 @@ pub fn parse_options(arguments: &[String]) -> Result<Options, String> {
                         })?,
                 );
             }
+            "--demo" => options.demo = true,
             "--require-pq-tls" => options.require_pq_tls = true,
             "--reduced-motion" => options.reduced_motion = true,
             "--screen-reader" => options.screen_reader = true,
             _ => return Err("That option is not known for the screen".to_owned()),
         }
+    }
+    if options.demo && (options.board.is_some() || options.only_board.is_some()) {
+        return Err("--demo cannot be combined with --board or --only-board".to_owned());
     }
     if options.only_board.is_some() && options.board.is_some() {
         return Err("Choose either --board or --only-board".to_owned());
@@ -126,6 +132,36 @@ pub fn prepare(
     directory: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> (App, Vec<BoardProfile>) {
+    if options.demo {
+        let profiles = vec![BoardProfile::built_in_demo()];
+        let keymap = KeyMap::new(Preset::Both);
+        let themes = theme::built_in();
+        let views = profiles
+            .iter()
+            .map(|profile| {
+                let mut view = BoardView::waiting(&profile.name, worker::kind_of(profile));
+                view.fictional_demo = true;
+                view
+            })
+            .collect();
+        let mut app = App::new(views, keymap, themes, store::Store::default());
+        app.color =
+            theme::detect(options.color.as_deref(), env).unwrap_or(theme::ColorMode::Ansi16);
+        app.reduced_motion = options.reduced_motion;
+        app.poll_seconds = options.poll_seconds.unwrap_or(DEFAULT_POLL_SECONDS);
+        if let Some(layout) = options.layout {
+            app.layout = layout;
+        }
+        if let Some(name) = &options.theme
+            && let Some(index) = app.theme_named(name)
+        {
+            app.forced_theme = Some(index);
+        }
+        app.current = 0;
+        app.view = View::Areas { selected: 0 };
+        app.status = "FICTIONAL OFFLINE DEMO: No account, no network, nothing saved. ? lists keys; q leaves quietly.".to_owned();
+        return (app, profiles);
+    }
     let mut notices = Vec::new();
     let selected = match &options.only_board {
         Some(name) => crate::profiles::configured(directory, name).map(|board| vec![board]),
@@ -517,7 +553,10 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
                                 }
                             }
                             Effect::LocalProfile { save } => {
-                                if let Err(problem) =
+                                if options.demo {
+                                    app.status =
+                                        "Offline demo: nothing is saved to disk.".to_owned();
+                                } else if let Err(problem) =
                                     personal::local_profile(&mut app, directory, save)
                                 {
                                     if let Some(Overlay::Personal(form)) = &mut app.overlay {
@@ -528,24 +567,45 @@ fn run_terminal(options: &Options, directory: &Path) -> std::io::Result<()> {
                                 }
                             }
                             Effect::SaveStore => {
-                                if let Err(why) = app.store.save() {
+                                if !options.demo
+                                    && let Err(why) = app.store.save()
+                                {
                                     app.status = why;
                                 }
                             }
                             Effect::ExportTheme { name, text } => {
-                                app.status = match export_theme(directory, &name, &text) {
-                                    Ok(_) => format!(
-                                        "Wrote themes/{name}.json; edit it, then pick it with T."
-                                    ),
-                                    Err(why) => why,
-                                };
+                                if options.demo {
+                                    app.status =
+                                        "Offline demo: themes are not written to disk.".to_owned();
+                                } else {
+                                    app.status = match export_theme(directory, &name, &text) {
+                                        Ok(_) => format!(
+                                            "Wrote themes/{name}.json; edit it, then pick it with T."
+                                        ),
+                                        Err(why) => why,
+                                    };
+                                }
                             }
                             Effect::Launch { binding, activity } => {
-                                app.status =
-                                    crate::activities::launch(directory, &binding, &activity)
-                                        .into();
+                                if options.demo {
+                                    app.status = "Offline demo: nothing is launched.".to_owned();
+                                } else {
+                                    app.status =
+                                        crate::activities::launch(directory, &binding, &activity)
+                                            .into();
+                                }
                             }
                             Effect::ExternalEditor(text) => {
+                                if options.demo {
+                                    more.extend(model::step(
+                                        &mut app,
+                                        Event::EditorDone(Err(
+                                            "Offline demo keeps editing in memory without temporary files."
+                                                .to_owned(),
+                                        )),
+                                    ));
+                                    continue;
+                                }
                                 paused.store(true, Ordering::SeqCst);
                                 for _ in 0..40 {
                                     if idle.load(Ordering::SeqCst) {

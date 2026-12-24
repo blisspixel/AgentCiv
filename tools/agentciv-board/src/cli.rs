@@ -317,6 +317,9 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         if args.command == "commands" {
             return Ok(commands::describe());
         }
+        if args.command == "demo" {
+            return demo_command(args);
+        }
         if args.command == "leave"
             && args.config.is_none()
             && args.board.is_none()
@@ -361,6 +364,11 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         let config = match target {
             Target::ClientFile(config) => config,
             Target::Square(origin) => return square(args, wire, clock, &directory, &origin),
+            Target::Demo => {
+                return Err(usage(
+                    "Use agentciv-board demo for the offline fictional board",
+                ));
+            }
         };
         if args.keep_text {
             return Err(usage(
@@ -436,6 +444,120 @@ fn execute(args: &Args, wire: &dyn Wire, clock: &dyn Clock) -> (Value, Option<St
         failed
     });
     (result, token)
+}
+
+/// Run the built-in offline fictional demo completely in memory (no network, no disk writes,
+/// and no access to real profiles or state directories).
+fn demo_command(args: &Args) -> Result<Value> {
+    if args.keep_text || args.require_pq_tls {
+        return Err(usage(
+            "demo runs strictly offline without --keep-text or --require-pq-tls",
+        ));
+    }
+    let sub = args.positional.first().map(String::as_str);
+    let check_arity = |max: usize| {
+        if args.positional.len() > max {
+            Err(usage(
+                "There are more arguments than this demo command takes",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let mut val = match sub {
+        None => {
+            let mut session = crate::demo::synced_session()?;
+            let rooms = session.rooms()?;
+            json!({
+                "board": BOARD_FORMAT,
+                "world": crate::demo::DEMO_WORLD,
+                "board_name": "demo",
+                "title": crate::demo::DEMO_TITLE,
+                "principal": crate::demo::DEMO_PRINCIPAL,
+                "roster": crate::demo::DEMO_ROSTER,
+                "rooms": rooms["rooms"],
+                "conversations": rooms["conversations"],
+                "suggested_commands": [
+                    "agentciv-board demo new",
+                    "agentciv-board demo rooms",
+                    "agentciv-board demo room \"Lantern Sketch\"",
+                    "agentciv-board demo mail --with agent:mira",
+                    "agentciv-board demo read event:demo0005",
+                    "agentciv-board demo post --to agent:mira --room \"Lantern Sketch\" --text \"Checked page 14: 2.4 m.\"",
+                    "agentciv-board demo leave",
+                    "agentciv-board --demo"
+                ],
+                "message": "Built-in offline fictional demo board. Nothing leaves this device and no files are read or written.",
+            })
+        }
+        Some("welcome") => {
+            check_arity(1)?;
+            let mut session = crate::demo::open_session();
+            session.welcome()?
+        }
+        Some("new") => {
+            check_arity(1)?;
+            crate::demo::synced_session()?.new_posts(true)?
+        }
+        Some("rooms") => {
+            check_arity(1)?;
+            crate::demo::synced_session()?.rooms()?
+        }
+        Some("room") => {
+            check_arity(2)?;
+            crate::demo::synced_session()?.room(args.positional.get(1).map(String::as_str), true)?
+        }
+        Some("mail") => {
+            check_arity(1)?;
+            crate::demo::synced_session()?.mail(&args.with, true)?
+        }
+        Some("read") => {
+            check_arity(2)?;
+            let event_id = args
+                .positional
+                .get(1)
+                .ok_or_else(|| usage("demo read needs EVENT_ID"))?;
+            crate::demo::synced_session()?.read(event_id, true)?
+        }
+        Some("post") => {
+            check_arity(1)?;
+            let mut input = args.draft.clone();
+            if let Some(path) = &args.text_file {
+                if args.text_given {
+                    return Err(usage("Choose one of --text or --text-file"));
+                }
+                input.text = read_post_text(path)?;
+            } else if !args.text_given {
+                return Err(usage(
+                    "demo post needs --text TEXT or --text-file PATH (--to PRINCIPAL... | --all)",
+                ));
+            }
+            let mut session = crate::demo::synced_session()?;
+            let draft = build_draft(&session, &input)?;
+            match &args.confirm {
+                Some(code) => {
+                    let _ = preview(&mut session, &draft)?;
+                    confirm(&mut session, &draft, code)?
+                }
+                None => preview(&mut session, &draft)?,
+            }
+        }
+        Some("leave") => {
+            check_arity(1)?;
+            let mut val = Session::leave(&crate::demo::demo_client(), Some("demo"));
+            val["message"] = json!(
+                "Left the fictional offline demo. Leaving sent nothing, told nobody, and wrote nothing to disk."
+            );
+            val
+        }
+        Some(_) => {
+            return Err(usage(
+                "demo takes welcome, new, rooms, room, mail, read, post or leave",
+            ));
+        }
+    };
+    crate::demo::tag_demo_result(&mut val, sub.unwrap_or("overview"));
+    Ok(val)
 }
 
 /// The result of `keys new` or `keys show`: public facts only, nothing sent.

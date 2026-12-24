@@ -37,6 +37,8 @@ pub const MAX_BOARD_NAME: usize = 32;
 /// The kinds a profile may name. Town Square is implemented for reading only.
 pub const KIND_HTTP_COMMONS: &str = "http-commons";
 pub const KIND_TOWN_SQUARE: &str = "town-square";
+pub const KIND_DEMO: &str = "fictional-demo";
+pub const DEMO_NAME: &str = "demo";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +62,8 @@ pub enum Target {
     ClientFile(PathBuf),
     /// A Town Square board at this origin, read without any credential.
     Square(String),
+    /// Built-in offline fictional demonstration board. Never touches network or disk.
+    Demo,
 }
 
 /// One board chosen by name.
@@ -77,6 +81,15 @@ impl BoardProfile {
             name: SQUARE_NAME.to_owned(),
             kind: KIND_TOWN_SQUARE.to_owned(),
             target: Target::Square(SQUARE_ORIGIN.to_owned()),
+        }
+    }
+
+    /// Built-in offline fictional board for first-visit practice without an account.
+    pub fn built_in_demo() -> Self {
+        Self {
+            name: DEMO_NAME.to_owned(),
+            kind: KIND_DEMO.to_owned(),
+            target: Target::Demo,
         }
     }
 }
