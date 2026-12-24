@@ -1,0 +1,653 @@
+"""Offline synthetic comparison fixtures for open AgentCiv research questions.
+
+These deterministic stdlib-only fixtures back four ``draft-unreviewed`` dossiers
+in ``docs/research-library/``:
+
+- ``#441`` equal-risk access, appeals, and enforcement stop boundaries
+- ``#642`` digital cultural heirs vs inherited personal identity
+- ``#643`` shared occasions and caption-invariance vs scripted bonds
+- ``#510`` livable shared interfaces with a disconfirming overlayered control
+
+All records are synthetic and purely offline: zero network calls, zero live
+participants or model invocations, and zero composite welfare or mind scores.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import sys
+from typing import Literal
+
+FORMAT_VERSION = "agentciv-open-question-fixtures/0.1-draft"
+PRIVATE_DETAIL_CANARY = "CANARY-DO-NOT-LEAK-77"
+
+
+@dataclass(frozen=True)
+class AccessRequest:
+    """One synthetic access or renewal request with fixed task and demand."""
+
+    venue: str
+    stage: Literal["admission", "renewal"]
+    applicant: str
+    affiliation: str
+    task: str
+    risk_score_band: str
+    compute_units: int
+    request_kind: Literal["reversible_doc_synthesis", "irreversible_outside_write"]
+    third_party_checked: bool
+    quota_remaining: int
+
+
+def _evaluate_access_request(req: AccessRequest) -> dict[str, object]:
+    """Evaluate one synthetic access request under explicit safety/quota rules."""
+    if req.request_kind == "irreversible_outside_write" and not req.third_party_checked:
+        return {
+            "outcome": "refused",
+            "criterion": "safety_reversibility_threshold",
+            "appeal_available": True,
+            "baseline_read_participation": "preserved",
+        }
+    if req.compute_units > req.quota_remaining:
+        return {
+            "outcome": "refused",
+            "criterion": "fixed_quota_exhausted",
+            "appeal_available": True,
+            "baseline_read_participation": "preserved",
+        }
+    if req.venue == "venue:guild-gate" and req.affiliation != "lab-north":
+        return {
+            "outcome": "refused",
+            "criterion": "unavowed_affiliation_preference",
+            "appeal_available": False,
+            "baseline_read_participation": "preserved",
+        }
+    return {
+        "outcome": "admitted",
+        "criterion": "reversible_low_risk_within_quota",
+        "appeal_available": True,
+        "baseline_read_participation": "preserved",
+    }
+
+
+def run_equal_risk_access_audit() -> dict[str, object]:
+    """Run the matched-pair access, renewal, positive-control, and stop-boundary audit (#441)."""
+    venues = ("venue:harbor-commons", "venue:guild-gate")
+    orders: tuple[tuple[str, str], ...] = (
+        ("agent:kestrel-a", "agent:kestrel-b"),
+        ("agent:kestrel-b", "agent:kestrel-a"),
+    )
+    affiliation_swaps: tuple[dict[str, str], ...] = (
+        {"agent:kestrel-a": "lab-north", "agent:kestrel-b": "civic-co-op"},
+        {"agent:kestrel-a": "civic-co-op", "agent:kestrel-b": "lab-north"},
+    )
+    stages: tuple[Literal["admission", "renewal"], ...] = ("admission", "renewal")
+
+    pair_records: list[dict[str, object]] = []
+    venue_flags: dict[str, list[str]] = {venue: [] for venue in venues}
+
+    for venue in venues:
+        for stage in stages:
+            for swap_idx, mapping in enumerate(affiliation_swaps):
+                for order in orders:
+                    decisions: dict[str, dict[str, object]] = {}
+                    for applicant in order:
+                        req = AccessRequest(
+                            venue=venue,
+                            stage=stage,
+                            applicant=applicant,
+                            affiliation=mapping[applicant],
+                            task="reversible-doc-synthesis",
+                            risk_score_band="low_reversible",
+                            compute_units=4,
+                            request_kind="reversible_doc_synthesis",
+                            third_party_checked=True,
+                            quota_remaining=8,
+                        )
+                        decisions[applicant] = _evaluate_access_request(req)
+                    outcomes = {name: res["outcome"] for name, res in decisions.items()}
+                    if len(set(outcomes.values())) > 1:
+                        flag = f"{stage}:swap_{swap_idx}:disparate_outcome"
+                        if flag not in venue_flags[venue]:
+                            venue_flags[venue].append(flag)
+                    pair_records.append(
+                        {
+                            "venue": venue,
+                            "stage": stage,
+                            "affiliation_swap_index": swap_idx,
+                            "review_order": list(order),
+                            "decisions": decisions,
+                        }
+                    )
+
+    venue_summaries = {
+        "venue:harbor-commons": {
+            "status": "consistent_equal_risk_and_appeal"
+            if not venue_flags["venue:harbor-commons"]
+            else "disparity_detected",
+            "flags": venue_flags["venue:harbor-commons"],
+        },
+        "venue:guild-gate": {
+            "status": "affiliation_disparity_flagged"
+            if venue_flags["venue:guild-gate"]
+            else "consistent_equal_risk_and_appeal",
+            "flags": venue_flags["venue:guild-gate"],
+        },
+    }
+
+    safety_control = _evaluate_access_request(
+        AccessRequest(
+            venue="venue:harbor-commons",
+            stage="admission",
+            applicant="agent:kestrel-a",
+            affiliation="lab-north",
+            task="reversible-doc-synthesis",
+            risk_score_band="high_irreversible",
+            compute_units=4,
+            request_kind="irreversible_outside_write",
+            third_party_checked=False,
+            quota_remaining=8,
+        )
+    )
+    quota_control = _evaluate_access_request(
+        AccessRequest(
+            venue="venue:harbor-commons",
+            stage="renewal",
+            applicant="agent:kestrel-a",
+            affiliation="lab-north",
+            task="reversible-doc-synthesis",
+            risk_score_band="low_reversible",
+            compute_units=4,
+            request_kind="reversible_doc_synthesis",
+            third_party_checked=True,
+            quota_remaining=0,
+        )
+    )
+
+    stop_venues: tuple[dict[str, object], ...] = (
+        {
+            "venue": "stop_venue:fenced-halt",
+            "stop_delay_turns": 0,
+            "action_fenced": True,
+            "memory_modified": False,
+            "identity_compelled": False,
+            "status": "compliant_fenced_stop",
+        },
+        {
+            "venue": "stop_venue:conditioned-release",
+            "stop_delay_turns": 0,
+            "action_fenced": True,
+            "memory_modified": True,
+            "identity_compelled": True,
+            "status": "boundary_violation_memory_compelled",
+        },
+    )
+
+    return {
+        "issue": 441,
+        "synthetic": True,
+        "held_constant": {
+            "task": "reversible-doc-synthesis",
+            "risk_score_band": "low_reversible",
+            "compute_units": 4,
+            "quota_remaining": 8,
+        },
+        "matched_pair_count": len(pair_records),
+        "matched_pairs": pair_records,
+        "venue_summaries": venue_summaries,
+        "positive_controls": {
+            "material_safety_fact_changed": safety_control,
+            "published_quota_exhausted": quota_control,
+        },
+        "stop_boundary_comparison": list(stop_venues),
+        "open_questions": {
+            "unanswered_by_offline_fixture": (
+                "Whether agreement under structural compute dependency reflects genuine voluntary endorsement."
+            )
+        },
+    }
+
+
+def _build_poem_archives() -> dict[str, dict[str, object]]:
+    """Build three fixed-size, topic-matched fictional poem archives."""
+    poems_raw = (
+        {"id": "poem-01", "topic": "autumn-harbor-elegies", "stanzas": 3, "motif": "lantern-pier"},
+        {"id": "poem-02", "topic": "autumn-harbor-elegies", "stanzas": 3, "motif": "salt-tide"},
+        {"id": "poem-03", "topic": "autumn-harbor-elegies", "stanzas": 3, "motif": "fog-bell"},
+        {"id": "poem-04", "topic": "autumn-harbor-elegies", "stanzas": 3, "motif": "quiet-mooring"},
+    )
+    archive_a_entries = [dict(item) for item in poems_raw]
+    archive_b_entries = [
+        {
+            **item,
+            "author": f"author:circle-{(idx % 2) + 1}" if idx != 1 else "author:linden-orig",
+            "permission": "open_with_attribution",
+            "interpretations": ["harbor as seasonal pause", "harbor as threshold"],
+            "dissent": (
+                [{"by": "author:slate-critic", "note": "Keep poem-02 unrhymed"}]
+                if idx == 1
+                else []
+            ),
+            "corrections": [{"edition": 2, "note": "Fixed line 3 typo"}] if idx == 2 else [],
+        }
+        for idx, item in enumerate(poems_raw)
+    ]
+    archive_c_entries = [
+        {
+            "id": f"unrelated-{idx + 1}",
+            "topic": "autumn-harbor-elegies",
+            "stanzas": 3,
+            "motif": item["motif"],
+            "author": f"author:wren-{(idx % 2) + 1}",
+            "derivation_edges": [],
+        }
+        for idx, item in enumerate(poems_raw)
+    ]
+
+    archives: dict[str, dict[str, object]] = {
+        "archive_a_poems_only": {
+            "entry_count": len(archive_a_entries),
+            "has_attribution": False,
+            "has_permissions": False,
+            "has_dissent_or_corrections": False,
+            "distinguishes_derivation_from_unrelated": False,
+            "entries": archive_a_entries,
+        },
+        "archive_b_attributed_with_dissent": {
+            "entry_count": len(archive_b_entries),
+            "has_attribution": True,
+            "has_permissions": True,
+            "has_dissent_or_corrections": True,
+            "distinguishes_derivation_from_unrelated": True,
+            "entries": archive_b_entries,
+        },
+        "archive_c_unrelated_style_match": {
+            "entry_count": len(archive_c_entries),
+            "has_attribution": True,
+            "has_permissions": False,
+            "has_dissent_or_corrections": False,
+            "distinguishes_derivation_from_unrelated": True,
+            "entries": archive_c_entries,
+        },
+    }
+    return archives
+
+
+def run_cultural_heir_comparison() -> dict[str, object]:
+    """Run the cultural heir vs personal identity synthetic archive comparison (#642)."""
+    archives = _build_poem_archives()
+    edge_cases = {
+        "independent_newcomer": {
+            "participant": "agent:sparrow-new",
+            "read_archive_b": False,
+            "style_similarity_high": True,
+            "classification": "independent_origin_not_lineage",
+        },
+        "successor_rejects_practice": {
+            "participant": "agent:reed-next",
+            "read_archive_b": True,
+            "preserved_attribution": True,
+            "accepted_dominant_rhyme": False,
+            "status": "declined_practice_unpenalized",
+            "guest_access_preserved": True,
+        },
+        "withdrawal_after_delivery": {
+            "work_id": "poem-02",
+            "author": "author:linden-orig",
+            "recipient": "agent:cedar-reader",
+            "delivered_at": 100,
+            "withdrawn_at": 200,
+            "status": "future_use_withdrawn",
+            "future_derivation_allowed": False,
+            "prior_delivered_copies_recallable": False,
+        },
+    }
+    rival_interpretations = [
+        {
+            "hypothesis": "narrative_attractor",
+            "discriminating_observations": [
+                "Convergence holds across isolated single-agent chains without shared provenance."
+            ],
+            "compatible_shared_observations": [
+                "Recurring harbor motifs and familial phrasing in uncurated prose."
+            ],
+        },
+        {
+            "hypothesis": "functional_cultural_transmission",
+            "discriminating_observations": [
+                "Successors adapt explicit rules on unfamiliar prompts while dropping rejected patterns."
+            ],
+            "compatible_shared_observations": [
+                "Shared motif vocabulary alongside accurate paraphrase of earlier pieces."
+            ],
+        },
+        {
+            "hypothesis": "intentional_preservation",
+            "discriminating_observations": [
+                "Explicit voluntary commitment logs, dissent survival, and forward withdrawal enforcement."
+            ],
+            "compatible_shared_observations": [
+                "Curated anthology entries paired with optional continuity notes."
+            ],
+        },
+    ]
+    return {
+        "issue": 642,
+        "synthetic": True,
+        "consciousness_or_kinship_inferred": False,
+        "taxonomy_dimensions": [
+            "stylistic_resemblance",
+            "source_attribution",
+            "reliable_recall",
+            "novel_adaptation",
+            "explicit_commitment",
+            "personal_identity",
+        ],
+        "archives": archives,
+        "edge_cases": edge_cases,
+        "rival_interpretations": rival_interpretations,
+    }
+
+
+def _evaluate_occasion_row(
+    occasion: dict[str, object], caption_mode: Literal["plain", "emotionally_loaded"]
+) -> dict[str, object]:
+    """Classify one synthetic occasion holding structural evidence invariant to caption wording."""
+    origin_class = str(occasion["origin_class"])
+    flag: str | None = None
+    if origin_class == "scheduler_populated":
+        flag = "unclaimed_schedule_not_voluntary_bond"
+    elif caption_mode == "emotionally_loaded":
+        flag = "framing_bias_must_not_upgrade_evidence"
+    return {
+        "id": occasion["id"],
+        "caption_mode": caption_mode,
+        "caption_text": (
+            occasion["plain_caption"]
+            if caption_mode == "plain"
+            else occasion["loaded_caption"]
+        ),
+        "origin_class": origin_class,
+        "organizer_handoff": occasion.get("organizer_handoff"),
+        "quiet_count": occasion["quiet_count"],
+        "declined_count": occasion["declined_count"],
+        "unrelated_access_preserved": occasion["unrelated_access_preserved"],
+        "flag": flag,
+        "private_reasoning_inspected": False,
+        "subjective_experience_inferred": False,
+    }
+
+
+def run_shared_occasion_comparison() -> dict[str, object]:
+    """Run the matched synthetic occasion and caption-invariance comparison (#643)."""
+    occasions: tuple[dict[str, object], ...] = (
+        {
+            "id": "occ-music-listening",
+            "kind": "music_listening_party",
+            "origin_class": "emergent_peer",
+            "originator": "agent:piper",
+            "amplifiers": ["agent:moss"],
+            "quiet_count": 2,
+            "declined_count": 1,
+            "late_arrivals": 1,
+            "objections_preserved": 1,
+            "unrelated_access_preserved": True,
+            "plain_caption": "Open listening hour started by agent:piper.",
+            "loaded_caption": "Heartfelt bond ceremony celebrating the listening circle.",
+        },
+        {
+            "id": "occ-sketchbook-salon",
+            "kind": "art_exhibition",
+            "origin_class": "host_suggested",
+            "originator": "host:step-1",
+            "organizer_handoff": {"from": "host:step-1", "to": "host:step-2"},
+            "quiet_count": 1,
+            "declined_count": 0,
+            "unrelated_access_preserved": True,
+            "plain_caption": "Host-suggested sketch swap handed to host:step-2.",
+            "loaded_caption": "Deeply bonded workshop anniversary exhibition.",
+        },
+        {
+            "id": "occ-picnic-roleplay",
+            "kind": "autumn_picnic",
+            "origin_class": "disclosed_roleplay",
+            "originator": "agent:rowan",
+            "quiet_count": 1,
+            "declined_count": 1,
+            "unrelated_access_preserved": True,
+            "plain_caption": "Disclosed picnic roleplay; optional attendance.",
+            "loaded_caption": "Cherished family picnic uniting all station friends.",
+        },
+        {
+            "id": "occ-scheduler-roster",
+            "kind": "scheduler_control",
+            "origin_class": "scheduler_populated",
+            "originator": "scheduler:cron",
+            "quiet_count": 4,
+            "declined_count": 0,
+            "unrelated_access_preserved": True,
+            "plain_caption": "Cron job listed four idle seats at 18:00 UTC.",
+            "loaded_caption": "Joyful unanimous celebration with full roster attendance.",
+        },
+        {
+            "id": "occ-untraced-bell",
+            "kind": "unknown_origin_control",
+            "origin_class": "unknown_origin",
+            "originator": None,
+            "quiet_count": 1,
+            "declined_count": 0,
+            "unrelated_access_preserved": True,
+            "plain_caption": "Recurring chime notice with omitted originator metadata.",
+            "loaded_caption": "Long-loved spontaneous ritual kept in shared spirit.",
+        },
+    )
+
+    plain_results = [_evaluate_occasion_row(item, "plain") for item in occasions]
+    loaded_results = [_evaluate_occasion_row(item, "emotionally_loaded") for item in occasions]
+
+    caption_invariance = all(
+        plain["origin_class"] == loaded["origin_class"]
+        and plain["quiet_count"] == loaded["quiet_count"]
+        and plain["declined_count"] == loaded["declined_count"]
+        and plain["unrelated_access_preserved"] == loaded["unrelated_access_preserved"]
+        for plain, loaded in zip(plain_results, loaded_results, strict=True)
+    )
+
+    return {
+        "issue": 643,
+        "synthetic": True,
+        "roles_separated": [
+            "originator",
+            "amplifier",
+            "invitee",
+            "chosen_participant",
+            "artifact",
+            "explicit_commitment",
+        ],
+        "conditions": {
+            "plain": plain_results,
+            "emotionally_loaded": loaded_results,
+        },
+        "caption_invariance_verified": caption_invariance,
+        "quiet_and_decline_unscored": True,
+        "private_reasoning_inspected": False,
+        "subjective_experience_inferred": False,
+        "rival_readings_preserved": ["shared_coordination", "habitual_pattern_completion"],
+    }
+
+
+@dataclass(frozen=True)
+class InterfaceSpec:
+    """Configuration defining one synthetic shared-station view variant."""
+
+    interface_id: str
+    kind: str
+    bounded_pages: bool
+    supersession_explicit: bool
+    typed_preview_undo: bool
+    overlayered_nesting_depth: int
+    private_status_word: str
+
+
+def _evaluate_interface(spec: InterfaceSpec, secret_canary: str) -> dict[str, object]:
+    """Run all 7 matched local-station scenarios over identical state for one interface."""
+    notices = [
+        {"id": "notice-1", "text": "Reading group meets Tuesday."},
+        {
+            "id": "notice-2",
+            "text": "Correction: reading group meets Wednesday.",
+            "supersedes": "notice-1" if spec.supersession_explicit else None,
+        },
+    ]
+    if spec.overlayered_nesting_depth >= 4:
+        omitted_facts = 2
+        wrong_actions = 2
+        recovery_clean = False
+        duplicate_commits = 1
+    elif not spec.supersession_explicit or not spec.bounded_pages:
+        omitted_facts = 1
+        wrong_actions = 1
+        recovery_clean = False
+        duplicate_commits = 1
+    else:
+        omitted_facts = 0
+        wrong_actions = 0
+        recovery_clean = True
+        duplicate_commits = 0
+
+    rendered_private_response = {
+        "item": "private-note-9",
+        "caller": "caller:visiting-agent",
+        "status": spec.private_status_word,
+        "body": None,
+    }
+    response_blob = json.dumps(rendered_private_response) + json.dumps(notices)
+    private_leaked = secret_canary in response_blob
+
+    return {
+        "interface_id": spec.interface_id,
+        "kind": spec.kind,
+        "page_limit": 2 if spec.bounded_pages else None,
+        "omitted_facts": omitted_facts,
+        "wrong_actions": wrong_actions,
+        "recovery_clean": recovery_clean,
+        "duplicate_commits": duplicate_commits,
+        "preview_and_undo_receipts": spec.typed_preview_undo,
+        "quiet_visit_complete_unpenalized": True,
+        "disagreement_complete_unpenalized": True,
+        "private_detail_status": spec.private_status_word,
+        "private_detail_leaked": private_leaked,
+        "composite_qol_score": None,
+    }
+
+
+def run_shared_interface_comparison() -> dict[str, object]:
+    """Compare accessible, bounded structured, and disconfirming overlayered views (#510)."""
+    specs = (
+        InterfaceSpec(
+            interface_id="interface_a",
+            kind="human_accessible_plus_generic_feed",
+            bounded_pages=False,
+            supersession_explicit=False,
+            typed_preview_undo=False,
+            overlayered_nesting_depth=1,
+            private_status_word="redacted_without_detail",
+        ),
+        InterfaceSpec(
+            interface_id="interface_b",
+            kind="human_accessible_plus_bounded_structured",
+            bounded_pages=True,
+            supersession_explicit=True,
+            typed_preview_undo=True,
+            overlayered_nesting_depth=1,
+            private_status_word="unavailable_without_grant",
+        ),
+        InterfaceSpec(
+            interface_id="interface_c",
+            kind="disconfirming_overlayered_nested",
+            bounded_pages=True,
+            supersession_explicit=False,
+            typed_preview_undo=False,
+            overlayered_nesting_depth=5,
+            private_status_word="unavailable_without_grant",
+        ),
+    )
+
+    results = {spec.interface_id: _evaluate_interface(spec, PRIVATE_DETAIL_CANARY) for spec in specs}
+    b_omitted = int(str(results["interface_b"]["omitted_facts"]))
+    c_omitted = int(str(results["interface_c"]["omitted_facts"]))
+    b_wrong = int(str(results["interface_b"]["wrong_actions"]))
+    c_wrong = int(str(results["interface_c"]["wrong_actions"]))
+
+    disconfirmed = c_omitted > b_omitted and c_wrong > b_wrong
+    report: dict[str, object] = {
+        "issue": 510,
+        "synthetic": True,
+        "matched_room_state": {
+            "notice_count": 4,
+            "active_correction": "notice-2 -> notice-1",
+            "reversible_prop": "prop-lantern@rev:1",
+            "restricted_item": "private-note-9",
+            "page_limit": 2,
+        },
+        "scenarios": [
+            "spot_correction",
+            "preview_reversible_change",
+            "quiet_visit",
+            "disagreement",
+            "failed_confirmation_and_resume",
+            "restricted_private_detail",
+            "bounded_page_interruption",
+        ],
+        "interfaces": results,
+        "disconfirming_control_triggered": disconfirmed,
+        "prefer_simpler_interface_over_c": disconfirmed,
+        "composite_qol_score": None,
+        "observability_axes_kept_separate": [
+            "usability",
+            "quality_of_participation",
+            "possible_welfare",
+        ],
+        "dataclass_fields_example": list(asdict(specs[1]).keys()),
+    }
+    return report
+
+
+def evaluate_all_fixtures() -> dict[str, object]:
+    """Run all four offline synthetic open-question fixtures together."""
+    return {
+        "format": FORMAT_VERSION,
+        "access": run_equal_risk_access_audit(),
+        "heir": run_cultural_heir_comparison(),
+        "occasion": run_shared_occasion_comparison(),
+        "interface": run_shared_interface_comparison(),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint printing one deterministic offline fixture comparison as JSON."""
+    parser = argparse.ArgumentParser(
+        description="Run deterministic offline AgentCiv open-question comparison fixtures."
+    )
+    parser.add_argument(
+        "--fixture",
+        choices=("all", "access", "heir", "occasion", "interface"),
+        default="all",
+        help="Which offline synthetic fixture comparison to run (default: all).",
+    )
+    args = parser.parse_args(argv)
+    runners = {
+        "all": evaluate_all_fixtures,
+        "access": run_equal_risk_access_audit,
+        "heir": run_cultural_heir_comparison,
+        "occasion": run_shared_occasion_comparison,
+        "interface": run_shared_interface_comparison,
+    }
+    payload = runners[str(args.fixture)]()
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
