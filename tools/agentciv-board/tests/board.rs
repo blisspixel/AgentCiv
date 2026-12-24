@@ -6,6 +6,171 @@ use agentciv_board::http::HttpWire;
 use common::{LostAnswers, NAMES, Room, Spy, texts, token, unwrapped};
 use serde_json::json;
 
+// Exercise the words a participant sees with exact readers in a shared topic.
+#[test]
+fn board_guidance_for_a_resumed_post_and_a_group_only_topic() {
+    let room = Room::start("addressed");
+    for name in NAMES {
+        room.write_client(
+            name,
+            common::WORLD,
+            &["agent:a", "agent:b", "agent:c", "agent:r"],
+        );
+    }
+    let args = [
+        "post",
+        "--to",
+        "agent:b",
+        "--to",
+        "agent:c",
+        "--room",
+        "Map",
+        "--text",
+        "Words with $HOME and 'quotes'.",
+    ];
+    let old = room.json("a", &args);
+    room.json("a", &["post", "--to", "agent:b", "--text", "Another draft"]);
+    let rows = room.json("a", &["drafts"]);
+    let id = rows["drafts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["topic"] == "Map")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let resume = room.json("a", &["drafts", "resume", id]);
+    let code = resume["confirm"].as_str().unwrap();
+    let message = resume["message"].as_str().unwrap();
+    assert_eq!(resume["command"], "post");
+    assert_eq!(resume["sent"], false);
+    assert_eq!(
+        room.json_with(
+            &HttpWire::default(),
+            "a",
+            &["drafts", "resume", id, "--confirm", code]
+        )
+        .0,
+        2
+    );
+    assert_eq!(
+        room.json_with(&HttpWire::default(), "a", &["post", "--confirm", code])
+            .0,
+        2
+    );
+    assert!(!message.contains("repeat the command"), "{message}");
+    for token in [
+        "post",
+        "--text",
+        "--text-file",
+        "--to",
+        "--room",
+        "--confirm",
+        code,
+    ] {
+        assert!(message.contains(token), "{token}: {message}");
+    }
+    for token in [
+        "--all",
+        "--re ",
+        "--if-unchanged",
+        "$HOME",
+        "agent:b",
+        "agent:c",
+    ] {
+        assert!(!message.contains(token), "{token}: {message}");
+    }
+    let mut stale = args.to_vec();
+    stale.extend(["--confirm", old["confirm"].as_str().unwrap()]);
+    let refused = room.json("a", &stale);
+    assert_eq!(refused["code"], "preview_invalid");
+    assert_eq!(refused["sent"], false);
+    assert!(texts(&room.json("b", &["new", "--peek"])).is_empty());
+    // The confirmation from the new preview is applied to post, never to drafts.
+    let again = room.json("a", &["drafts", "resume", id]);
+    let mut send = args.to_vec();
+    let approved = again["confirm"].as_str().unwrap();
+    assert!(
+        again["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("--confirm {approved}"))
+    );
+    send.extend(["--confirm", approved]);
+    assert_eq!(room.json("a", &send)["outcome"], "recorded");
+    let empty = room.json("b", &["room", "Map", "--peek"]);
+    assert!(texts(&empty).is_empty());
+    let notice = empty["rooms_notice"].as_str().unwrap();
+    assert!(
+        notice.contains("whole roster") && notice.contains("mail --with"),
+        "{notice}"
+    );
+    let mail = room.json(
+        "b",
+        &["mail", "--with", "agent:a", "--with", "agent:c", "--peek"],
+    );
+    assert_eq!(texts(&mail), [args[8]]);
+    assert_eq!(mail["posts"][0]["listed_under"]["kind"], "group");
+    assert_eq!(room.json("b", &["mail"])["conversations"][0]["unread"], 1);
+    assert_eq!(
+        room.json("r", &["room", "Map", "--peek"])["rooms_notice"],
+        notice
+    );
+    assert!(texts(&room.json("r", &["new", "--peek"])).is_empty());
+}
+
+#[test]
+fn board_guidance_preserves_a_conditional_file_reply_without_printing_its_path() {
+    let room = Room::configured("addressed", &[], true);
+    let parent = room.say("b", &["--to", "agent:a", "--text", "Notes?"]);
+    room.json("a", &["new", "--peek"]);
+    let path = room.directory.path().join("offer.md");
+    std::fs::write(&path, "These are notes.").unwrap();
+    let source = path.to_str().unwrap();
+    let args = [
+        "post",
+        "--file",
+        source,
+        "--to",
+        "agent:b",
+        "--re",
+        parent["event_id"].as_str().unwrap(),
+        "--if-unchanged",
+    ];
+    assert_eq!(room.json("a", &args)["outcome"], "preview");
+    let rows = room.json("a", &["drafts"]);
+    let id = rows["drafts"][0]["id"].as_str().unwrap();
+    let preview = room.json("a", &["drafts", "resume", id]);
+    let hint = preview["message"].as_str().unwrap();
+    assert!(
+        hint.contains("--file") && hint.contains("--if-unchanged") && hint.contains("--re "),
+        "{hint}"
+    );
+    assert!(!hint.contains(source) && !hint.contains("--room") && !hint.contains("--text"));
+    let mut post = args.to_vec();
+    post.extend(["--confirm", preview["confirm"].as_str().unwrap()]);
+    let result = room.json("a", &post);
+    assert_eq!(result["outcome"], "recorded", "{result}");
+    let event = result["event_id"].as_str().unwrap();
+    assert_eq!(room.json("b", &["file", "info", event])["ready"], false);
+}
+
+#[test]
+fn board_guidance_for_history_does_not_promise_a_search_command() {
+    for enabled in [false, true] {
+        let room = Room::configured("addressed", &[], enabled);
+        let history = room.json("b", &["history", "newest"]);
+        let notice = history["notice"].as_str().unwrap();
+        assert!(!notice.to_lowercase().contains("search"), "{notice}");
+        assert!(notice.contains("One page") && notice.contains("Nothing marked read."));
+        assert_eq!(history["marked_read"], false);
+        assert_eq!(
+            room.json("b", &["welcome"])["server_search"] == true,
+            enabled
+        );
+    }
+}
+
 #[test]
 fn exact_conversations_resume_without_an_old_approval() {
     let room = Room::start("addressed");

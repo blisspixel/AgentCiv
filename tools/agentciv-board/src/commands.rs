@@ -209,7 +209,7 @@ pub const COMMANDS: &[Command] = &[
             },
             Form {
                 arguments: "resume ID",
-                summary: "preview the saved words and exact audience again",
+                summary: "preview again, then confirm with post",
             },
             Form {
                 arguments: "discard ID",
@@ -330,7 +330,7 @@ pub const COMMANDS: &[Command] = &[
         name: "room",
         forms: &[Form {
             arguments: "[NAME] [--peek]",
-            summary: "posts in one topic; omit NAME for posts without a topic",
+            summary: "whole roster only. Use mail for direct or group posts",
         }],
         flags: &[PEEK],
         positional: (0, 1),
