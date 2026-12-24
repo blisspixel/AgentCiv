@@ -459,9 +459,33 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
     result["request_bytes"] = json!(pending.request_utf8.len());
     result["confirm"] = json!(code);
     result["sent"] = json!(false);
-    result["message"] = json!(format!(
-        "Nothing was sent. To record this exact post, repeat the command with --confirm {code}."
-    ));
+    result["message"] = if fresh {
+        // A draft stores the reviewed content, not a command line or the original path.
+        // Never turn its fields into executable shell text.
+        let body = if agentciv_attachments::Offer::parse(&draft.text).is_some() {
+            "the original file using --file"
+        } else {
+            "the exact text using --text or --text-file"
+        };
+        let mut fields = String::new();
+        if draft.room.is_some() {
+            fields.push_str(" Keep the same --room label.");
+        }
+        if draft.re.is_some() {
+            fields.push_str(" Keep the same --re event ID.");
+        }
+        if draft.if_unchanged {
+            fields.push_str(" Include --if-unchanged.");
+        }
+        json!(format!(
+            "Nothing was sent. Review this fresh preview. To send, run post with {body} and \
+             repeat --to for each reader in the order shown.{fields} Add --confirm {code} to post."
+        ))
+    } else {
+        json!(format!(
+            "Nothing was sent. To record this exact post, repeat the command with --confirm {code}."
+        ))
+    };
     Ok(result)
 }
 
@@ -729,7 +753,7 @@ pub fn confirm(session: &mut Session, draft: &Draft, code: &str) -> Result<Value
     result["message"] = json!(format!(
         "Nothing was sent. Only one pending preview is kept per board and account in this state directory. \
          A newer preview replaces the code. Other conversations keep their drafts. A changed draft or reading position can also invalidate it. \
-         Review the new preview below, even if the code looks the same. To record it, repeat the command with --confirm {fresh}."
+         Review the new preview below, even if the code looks the same. To record it, repeat post and replace the previous confirmation with --confirm {fresh}."
     ));
     Ok(result)
 }

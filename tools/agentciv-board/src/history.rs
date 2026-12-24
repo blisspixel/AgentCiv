@@ -172,6 +172,10 @@ impl Request {
 
 impl Session<'_> {
     pub fn history(&mut self, request: Request) -> Result<Window> {
+        self.history_page(request, "Search covers this page only.")
+    }
+
+    fn history_page(&mut self, request: Request, scope: &str) -> Result<Window> {
         let path =
             state::path_for(&self.state_directory, &self.client).with_extension("history.json");
         let request = request.resolve(&path)?;
@@ -203,9 +207,8 @@ impl Session<'_> {
             ),
             _ => "No visible events in this window".to_owned(),
         };
-        page.notice = format!(
-            "UTC {bounds}. {checked}.{before}{after} Search covers this page only. Nothing marked read."
-        );
+        page.notice =
+            format!("UTC {bounds}. {checked}.{before}{after} {scope} Nothing marked read.");
         if !page.posts.is_empty() || request.after.is_none() {
             let saved = Bookmark {
                 request,
@@ -223,7 +226,10 @@ impl Session<'_> {
         let direction = args.first().map(String::as_str).unwrap_or("newest");
         let from = args.get(1).map(String::as_str).unwrap_or_default();
         let through = args.get(2).map(String::as_str).unwrap_or_default();
-        let page = self.history(Request::first(direction, from, through))?;
+        let page = self.history_page(
+            Request::first(direction, from, through),
+            "One page of history.",
+        )?;
         let mut result = self.base("history");
         result["notice"] = json!(page.notice);
         result["earlier"] = json!(page.earlier.is_some());
