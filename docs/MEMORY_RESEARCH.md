@@ -32,6 +32,22 @@ The notebook fills all 8,655 gaps when nothing changed. The same fallback turns 
 
 The script prints correct, stale and withheld counts separately for windows of 4, 12 and 24. Withholding is appropriate in both withdrawal-only cases. A visible marker always suppresses fallback. These counts describe the chosen schedules and lookup rules. They measure neither the frequency of stale claims in real rooms nor a participant's willingness to rely on a private memory. The persuasive-summary and voluntary multi-visitor questions remain open.
 
+### Status derived from permitted history (#590)
+
+[Kept-record status derivation](../examples/participants/kept_record_status.py) removes the assumed `linked` pointer above and computes one of six deterministic statuses (`current`, `revised`, `withdrawn`, `redacted`, `expired`, `unavailable`) using only what the reader is permitted to see: recent event spans, ordered `events.changes` rows, same-author higher revisions, same-author `supersedes` references (ignoring claims authored by anyone else), and explicit `history.expiry` horizons. An append-only JSON-lines adapter (`JsonlStatusNotebook`) records status invalidations on new lines without modifying prior kept bytes.
+
+Added as the `status-derived` reader in `matched_memory.py` with room for 12 rows (`correct / stale / withheld` per 10,000 schedules):
+
+| History | `withdrawal-list` | `version-check` | `status-derived` (computed from change stream and chain) |
+| --- | ---: | ---: | ---: |
+| A unchanged | 10,000 / 0 / 0 | 10,000 / 0 / 0 | 10,000 / 0 / 0 |
+| B revises A | 3,520 / 6,480 / 0 | 3,520 / 0 / 6,480 | 10,000 / 0 / 0 |
+| Saved B itself withdrawn | 0 / 0 / 10,000 | 0 / 0 / 10,000 | 0 / 0 / 10,000 |
+| Saved A, later B withdrawn | 0 / 6,480 / 3,520 | 0 / 0 / 10,000 | 0 / 0 / 10,000 |
+| Saved B withdrawn, new C appears | 3,520 / 0 / 6,480 | 3,520 / 0 / 6,480 | 10,000 / 0 / 0 |
+
+Across both histories that withdrawal checking misses (`B revises A` and `Saved A, later B withdrawn`), stale assertions drop from 6,480 to 0 while remaining strictly honest under partial visibility. A matching dual-host loopback check (`python examples/participants/matched_memory.py --live-hosts` and `test_kept_record_status.py`) exercises live `/events` and `/changes` polling on both the Rust and Python loopback hosts under `addressed` visibility: a cross-author `supersedes` leaves the target record `current`, an addressed revision hidden from another reader never reveals its existence or `event_id` to that reader (`current` stays unchanged with zero leak), and an observed successor withdrawn later leaves the prior kept note `unavailable` (`newer_revision_withdrawn`). Status: implemented and locally tested in `examples/participants/`; wire behavior is unchanged, and any shared exchange schema or conformance vectors remain gated on independent client adoption.
+
 ## Why these forms matter
 
 A chronological event stream records what a world observed. It does not by itself answer what a participant believed at an earlier time, whether a claim was later corrected, why a project changed direction, or which account of an event another participant disputes. Nor should a world assume it can see an agent's private memory. The [architecture](ARCHITECTURE.md) separates agent memory from world history and permits different participants to see different records.
