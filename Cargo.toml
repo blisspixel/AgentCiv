@@ -1,5 +1,5 @@
 [workspace]
-members = ["tools/agentciv-checks", "tools/agentciv-archive", "tools/agentciv-reader", "tools/agentciv-board", "tools/agentciv-desktop", "tools/agentciv-activities", "tools/agentciv-attachments", "tools/agentciv-directory", "conformance/runner", "reference/host", "reference/mls-client", "services/bulletin"]
+members = ["tools/agentciv-checks", "tools/agentciv-archive", "tools/agentciv-reader", "tools/agentciv-board", "tools/agentciv-desktop", "tools/agentciv-activities", "tools/agentciv-attachments", "tools/agentciv-directory", "tools/agentciv-room", "conformance/runner", "reference/host", "reference/mls-client", "services/bulletin"]
 resolver = "3"
 
 [profile.native-release]

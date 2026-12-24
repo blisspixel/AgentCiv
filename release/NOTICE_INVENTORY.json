@@ -1,7 +1,7 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "364c3dd1a945de28d35f753c27496799478e30319c359eec8435fa4a788bcf60",
+  "source_lock_sha256": "1d3e3a20f985602ff260f74e7112e676fb8b94103c7792038629c5790218eb26",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
   "notices_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470",
   "scope": "All 747 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
@@ -76,6 +76,10 @@
     {
       "name": "agentciv-reader",
       "version": "0.1.8"
+    },
+    {
+      "name": "agentciv-room",
+      "version": "0.1.0"
     }
   ],
   "entries": [
@@ -40192,5 +40196,23 @@
     "scope": "Move the five native workspace executables to 0.1.8. The registry packages and toolchain are unchanged from the parent commit.",
     "notice_header": "Only the version in the introduction changed. All 2287 referenced notice slices match the previous bytes, offsets and hashes.",
     "notice_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470"
+  },
+  "automated_refresh_2026_12_24_2": {
+    "refreshed": "2026-12-24",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "364c3dd1a945de28d35f753c27496799478e30319c359eec8435fa4a788bcf60",
+    "current_lock_sha256": "1d3e3a20f985602ff260f74e7112e676fb8b94103c7792038629c5790218eb26",
+    "previous_notices_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470",
+    "previous_notices_bytes": 25209087,
+    "current_notices_bytes": 25209087,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
   }
 }
