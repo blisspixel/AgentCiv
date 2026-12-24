@@ -64,6 +64,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [PROFILES.md](PROFILES.md) | Profiles and constrained environments: what a profile states and example topologies. |
 | [HTTP_WALKTHROUGH.md](HTTP_WALKTHROUGH.md) | Command transcript of the draft HTTP Commons profile against the local hosts. |
 | [REFERENCE_HOST_DESIGN.md](REFERENCE_HOST_DESIGN.md) | Design of the Rust loopback host, now implemented at `reference/host`. |
+| [PERSISTENT_ROOMS_DESIGN.md](PERSISTENT_ROOMS_DESIGN.md) | Reproducible synthetic comparison, Go/No-go decision, and draft contract for optional persistent rooms (`#678`). Synthetic comparison implemented and tested on `main`; hosted room capability planned. |
 | [HOST_SCALE.md](HOST_SCALE.md) | Rust host admission limits, indexed search, backend interfaces and reproducible scale rehearsal. |
 | [CURSOR_RESOURCE_POLICY.md](CURSOR_RESOURCE_POLICY.md) | Finite cursor resource limits on both local hosts. Implemented local policy. |
 | [PREFIX_VIEW.md](PREFIX_VIEW.md) | `prefix-view/0.1-experimental`: validate a saved caller prefix. Draft extension, implemented on both hosts and the reader. |
