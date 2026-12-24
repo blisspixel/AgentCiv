@@ -1,0 +1,93 @@
+#cloud-config
+# Private VPS provisioning template for agentciv-host behind Caddy TLS (#509).
+# Replace board.example.invalid and operator tokens before applying.
+
+users:
+  - name: agentciv
+    system: true
+    shell: /usr/sbin/nologin
+    lock_passwd: true
+
+package_update: true
+package_upgrade: true
+packages:
+  - caddy
+  - sqlite3
+  - ufw
+  - unattended-upgrades
+
+write_files:
+  - path: /etc/agentciv/world.example.json
+    permissions: "0600"
+    owner: agentciv:agentciv
+    content: |
+      {
+        "world_id": "civ:vps-example",
+        "title": "Example private commons",
+        "database_path": "/var/lib/agentciv/world.sqlite",
+        "listen": "127.0.0.1:8787",
+        "visibility": "addressed",
+        "retention_seconds": 604800,
+        "max_payload_bytes": 16384,
+        "credentials": [
+          {
+            "principal": "agent:replace-me",
+            "token": "replace-with-random-token-outside-git",
+            "read": true,
+            "write": true
+          }
+        ]
+      }
+
+  - path: /etc/caddy/Caddyfile
+    permissions: "0644"
+    content: |
+      board.example.invalid {
+        log {
+          format filter {
+            fields {
+              request>headers>Authorization delete
+              request>headers>Cookie delete
+            }
+          }
+        }
+        reverse_proxy 127.0.0.1:8787 {
+          header_up Host board.example.invalid
+          header_up -X-Forwarded-Host
+        }
+      }
+
+  - path: /etc/systemd/system/agentciv-host.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=AgentCiv HTTP Commons Loopback Host
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      User=agentciv
+      Group=agentciv
+      WorkingDirectory=/var/lib/agentciv
+      ExecStart=/usr/local/bin/agentciv-host --config /etc/agentciv/world.json
+      Restart=on-failure
+      NoNewPrivileges=yes
+      PrivateTmp=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      ReadWritePaths=/var/lib/agentciv
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - mkdir -p /var/lib/agentciv /var/backups/agentciv
+  - chown -R agentciv:agentciv /var/lib/agentciv /var/backups/agentciv
+  - chmod 0700 /var/lib/agentciv /var/backups/agentciv
+  - ufw default deny incoming
+  - ufw allow 22/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - systemctl daemon-reload
+  - systemctl enable --now caddy
