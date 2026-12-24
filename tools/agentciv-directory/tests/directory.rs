@@ -269,7 +269,7 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 39);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 42);
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
     assert_eq!(
         visitors.replace("\r\n", "\n"),
@@ -303,6 +303,9 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     assert!(output.join("research-library.schema.json").is_file());
     assert!(output.join("research-questions.json").is_file());
     assert!(output.join("research-questions.schema.json").is_file());
+    assert!(output.join("research-changes.json").is_file());
+    assert!(output.join("research-changes.schema.json").is_file());
+    assert!(output.join("research-changes.xml").is_file());
     assert!(
         output
             .join("research/what-warrants-an-inference-about-digital-experience.html")
@@ -1579,7 +1582,7 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len())
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 1)
     );
     for entry in &allowlist.entries {
         let slug = &entry.slug;
@@ -1789,6 +1792,19 @@ fn catalogs_with_a_duplicate_member_are_refused_at_any_depth() {
             .unwrap_err()
             .contains("duplicate JSON member: schema_version")
     );
+
+    let changes = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../website/research-changes.json"
+    ))
+    .unwrap();
+    assert!(agentciv_directory::parse_research_changes(changes.as_bytes()).is_ok());
+    let duplicate_c = changes.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_research_changes(duplicate_c.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
 }
 
 #[test]
@@ -1804,7 +1820,7 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
     let sitemap = fs::read_to_string(temp.path().join("sitemap.xml")).unwrap();
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(temp.path().join("agent.json")).unwrap()).unwrap();
-    let headers = include_str!("../../../website/_headers");
+    let headers = include_str!("../../../website/_headers").replace("\r\n", "\n");
 
     assert!(
         research_html.len() <= 65_536,
@@ -1945,5 +1961,95 @@ fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguati
             q_gov_md.contains(phrase),
             "q-governing-intelligence MD missing {phrase}"
         );
+    }
+}
+
+#[test]
+fn research_changes_shelf_atom_feed_and_top_navigation_match_across_formats() {
+    let temp = tempfile::tempdir().unwrap();
+    let site_a = temp.path().join("site-a");
+    let site_b = temp.path().join("site-b");
+    let bin = env!("CARGO_BIN_EXE_agentciv-directory");
+
+    for (dir, ts) in [
+        (&site_a, "2026-12-24T01:00:00Z"),
+        (&site_b, "2026-12-25T19:30:00Z"),
+    ] {
+        let out = Command::new(bin)
+            .args(["build", "--output", dir.to_str().unwrap()])
+            .env("AGENTCIV_BUILD_UTC", ts)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+    }
+
+    let research_html = fs::read_to_string(site_a.join("research.html")).unwrap();
+    let research_md = fs::read_to_string(site_a.join("research.md")).unwrap();
+    assert!(research_html.len() <= 65_536);
+    assert!(research_md.len() <= 65_536);
+    agentciv_directory::verify_unique_html_ids(&research_html).unwrap();
+
+    // #start-here navigation must appear before the longer #futures dilemma section.
+    let start_pos = research_html.find("id=\"start-here\"").unwrap();
+    let futures_pos = research_html.find("id=\"futures\"").unwrap();
+    assert!(start_pos < futures_pos);
+    for link in [
+        "/research/changes",
+        "/research/changes.md",
+        "/research-changes.xml",
+        "/research-changes.json",
+    ] {
+        assert!(research_html.contains(link), "research.html missing {link}");
+    }
+
+    let changes_html_a = fs::read_to_string(site_a.join("research/changes.html")).unwrap();
+    let changes_html_b = fs::read_to_string(site_b.join("research/changes.html")).unwrap();
+    let changes_atom_a = fs::read_to_string(site_a.join("research-changes.xml")).unwrap();
+    let changes_atom_b = fs::read_to_string(site_b.join("research-changes.xml")).unwrap();
+    let changes_md = fs::read_to_string(site_a.join("research/changes.md")).unwrap();
+    let changes_json = fs::read_to_string(site_a.join("research-changes.json")).unwrap();
+    let sitemap = fs::read_to_string(site_a.join("sitemap.xml")).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(site_a.join("agent.json")).unwrap()).unwrap();
+    let headers = include_str!("../../../website/_headers").replace("\r\n", "\n");
+
+    assert_eq!(changes_html_a, changes_html_b);
+    assert_eq!(changes_atom_a, changes_atom_b);
+    assert!(changes_html_a.len() <= 65_536);
+    assert!(changes_md.len() <= 65_536);
+    assert!(changes_atom_a.len() <= 65_536);
+    assert!(!changes_html_a.contains("<script"));
+    assert!(!changes_html_a.contains("<form"));
+    agentciv_directory::verify_unique_html_ids(&changes_html_a).unwrap();
+
+    assert!(sitemap.contains("https://agentciv.io/research/changes</loc>"));
+    assert_eq!(
+        manifest["interfaces"]["research_changes"],
+        "/research-changes.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_changes_schema"],
+        "/research-changes.schema.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_changes_markdown"],
+        "/research/changes.md"
+    );
+    assert!(
+        headers
+            .contains("/research-changes.xml\n  Content-Type: application/atom+xml; charset=utf-8")
+    );
+    assert!(changes_md.starts_with("Generated: 2026-12-24T01:00:00Z"));
+    assert!(changes_md.contains("Canonical HTML: https://agentciv.io/research/changes"));
+    assert!(changes_atom_a.contains("<feed xmlns=\"http://www.w3.org/2005/Atom\">"));
+
+    let catalog = agentciv_directory::parse_research_changes(changes_json.as_bytes()).unwrap();
+    for entry in &catalog.entries {
+        assert!(changes_html_a.contains(&entry.id));
+        assert!(changes_html_a.contains(&entry.delivery_state));
+        assert!(changes_html_a.contains(&entry.evidence_status));
+        assert!(changes_md.contains(&entry.id));
+        assert!(changes_atom_a.contains(&entry.title));
+        assert!(changes_atom_a.contains(&entry.target_revision));
     }
 }

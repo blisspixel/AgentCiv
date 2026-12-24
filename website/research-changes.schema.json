@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-changes.schema.json",
+  "title": "AgentCiv dated public research changes catalog, version 1",
+  "description": "Bounded chronological shelf of substantive reviewed public research, correction, experiment, project availability, and access state changes, separate from raw Git commits and live social posts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "purpose", "scope_note", "entries"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 500},
+    "scope_note": {"type": "string", "minLength": 1, "maxLength": 600},
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "published",
+          "modified",
+          "change_kind",
+          "delivery_state",
+          "evidence_status",
+          "target_id",
+          "target_revision",
+          "title",
+          "summary",
+          "canonical_url",
+          "source_url",
+          "caveat"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 89,
+            "pattern": "^aciv:chg:[a-z0-9][a-z0-9-]{1,79}$"
+          },
+          "published": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "modified": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "change_kind": {
+            "type": "string",
+            "enum": [
+              "dossier_published",
+              "dossier_updated",
+              "question_record_added",
+              "correction",
+              "retraction_marker",
+              "experiment_record",
+              "project_availability",
+              "access_state_change"
+            ]
+          },
+          "delivery_state": {
+            "type": "string",
+            "enum": ["merged_in_main", "ci_verified", "released", "deployed_live"]
+          },
+          "evidence_status": {
+            "type": "string",
+            "enum": [
+              "reviewed_synthesis",
+              "bounded_local_observation",
+              "synthetic_fixture_demo",
+              "proposed_unexecuted",
+              "policy_or_access_notice"
+            ]
+          },
+          "target_id": {"type": "string", "minLength": 1, "maxLength": 160},
+          "target_revision": {"type": "string", "minLength": 1, "maxLength": 160},
+          "title": {"type": "string", "minLength": 1, "maxLength": 180},
+          "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+          "canonical_url": {"type": "string", "minLength": 1, "maxLength": 300},
+          "source_url": {"type": "string", "minLength": 1, "maxLength": 300},
+          "caveat": {"type": "string", "minLength": 1, "maxLength": 400},
+          "supersedes_id": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 89,
+            "pattern": "^aciv:chg:[a-z0-9][a-z0-9-]{1,79}$"
+          },
+          "retraction_note": {"type": "string", "minLength": 1, "maxLength": 400}
+        }
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use crate::{Directory, build_with_resources};
+use crate::{CatalogInputs, Directory, build_with_resources};
 
 // Deliberately exact: configuration changes need explicit review here as well as
 // in the source service configuration. Unknown bindings cannot silently pass.
@@ -78,22 +78,18 @@ pub fn package(
     source_config: &str,
     output: &Path,
 ) -> Result<(), String> {
-    package_with_resources(
-        directory,
-        include_bytes!("../../../website/resources.json"),
-        include_bytes!("../../../website/research-library.json"),
-        include_bytes!("../../../website/research-questions.json"),
-        worker_directory,
-        source_config,
-        output,
-    )
+    let inputs = CatalogInputs {
+        resources: include_bytes!("../../../website/resources.json"),
+        research_library: include_bytes!("../../../website/research-library.json"),
+        research_questions: include_bytes!("../../../website/research-questions.json"),
+        research_changes: include_bytes!("../../../website/research-changes.json"),
+    };
+    package_with_resources(directory, &inputs, worker_directory, source_config, output)
 }
 
 pub(crate) fn package_with_resources(
     directory: &Directory,
-    resources_bytes: &[u8],
-    research_library_bytes: &[u8],
-    research_questions_bytes: &[u8],
+    inputs: &CatalogInputs<'_>,
     worker_directory: &Path,
     source_config: &str,
     output: &Path,
@@ -119,13 +115,7 @@ pub(crate) fn package_with_resources(
     let service = output.join("services/bulletin");
     fs::create_dir_all(service.join("build"))
         .map_err(|_| "package directory could not be created")?;
-    build_with_resources(
-        directory,
-        resources_bytes,
-        research_library_bytes,
-        research_questions_bytes,
-        &output.join("website/dist"),
-    )?;
+    build_with_resources(directory, inputs, &output.join("website/dist"))?;
     for (path, bytes) in [
         (service.join("wrangler.toml"), config.as_bytes()),
         (service.join("build/index.js"), javascript.as_slice()),

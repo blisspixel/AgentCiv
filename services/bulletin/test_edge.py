@@ -233,6 +233,8 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("/resources.json", [result.path for result in observations])
         self.assertIn("/research-library.json", [result.path for result in observations])
         self.assertIn("/research-questions.json", [result.path for result in observations])
+        self.assertIn("/research-changes.json", [result.path for result in observations])
+        self.assertIn("/research/changes.md", [result.path for result in observations])
         self.assertIn("HEAD", [result.method for result in observations])
         self.assertTrue(all(result.passed for result in observations), observations)
 
@@ -1063,8 +1065,42 @@ class EdgeTests(EdgeRuntime):
 
         r_status, _, r_html = self.request("GET", "/research", accept="text/html")
         self.assertEqual(r_status, 200)
+        self.assertIn('id="start-here"', r_html)
+        self.assertLess(r_html.index('id="start-here"'), r_html.index('id="futures"'))
         self.assertIn(f'href="/research/{slug}"', r_html)
+        self.assertIn('href="/research/changes"', r_html)
         self.assertNotIn(unlisted, r_html)
+
+        c_status, c_headers, c_catalog = self.request("GET", "/research-changes.json")
+        self.assertEqual(c_status, 200)
+        self.assertEqual(c_headers.get("Cache-Control"), "public, max-age=300")
+        self.assertEqual(c_headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertGreaterEqual(len(c_catalog["entries"]), 6)
+        cs_status, cs_headers, _ = self.request("GET", "/research-changes.schema.json")
+        self.assertEqual(cs_status, 200)
+        self.assertEqual(cs_headers.get("Cache-Control"), "public, max-age=300")
+        ca_status, ca_headers, ca_xml = self.request("GET", "/research-changes.xml")
+        self.assertEqual(ca_status, 200)
+        self.assertEqual(ca_headers.get("Content-Type"), "application/atom+xml; charset=utf-8")
+        self.assertEqual(ca_headers.get("Cache-Control"), "public, max-age=300")
+        self.assertEqual(ca_headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertIn('<feed xmlns="http://www.w3.org/2005/Atom">', ca_xml)
+        self.assertIn("aciv:q:continuity", ca_xml)
+
+        ch_status, ch_headers, ch_body = self.request("GET", "/research/changes", accept="text/html")
+        cm_status, cm_headers, cm_body = self.request("GET", "/research/changes.md")
+        self.assertEqual((ch_status, cm_status), (200, 200))
+        self.assertEqual(ch_headers.get("Vary"), "Cookie")
+        self.assertEqual(
+            ch_headers.get("Link"),
+            '</research/changes.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+        )
+        self.assertIn("Appearance:", ch_body)
+        self.assertIn("aciv:chg:2026-12-24-canonical-questions-pilot", ch_body)
+        self.assertEqual(cm_headers.get("Content-Type"), "text/markdown; charset=utf-8")
+        self.assertTrue(cm_body.startswith("Generated: "))
+        self.assertIn("Canonical HTML: https://agentciv.io/research/changes", cm_body)
+        self.assertIn("aciv:chg:2026-12-24-canonical-questions-pilot", cm_body)
         rm_status, _, r_md = self.request("GET", "/research.md")
         self.assertEqual(rm_status, 200)
         for token in ("aciv:q:continuity", "aciv:q:governing-intelligence", "methods:Q08", "working-paper:q08"):

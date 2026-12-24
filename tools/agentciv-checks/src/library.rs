@@ -21,6 +21,7 @@ const LIBRARY: &str = "docs/research-library";
 const INDEX: &str = "README.md";
 const ALLOWLIST: &str = "website/research-library.json";
 const QUESTIONS: &str = "website/research-questions.json";
+const CHANGES: &str = "website/research-changes.json";
 /// Marker line for material that must stay out of the public library.
 pub const WITHHELD_MARKER: &str = "agentciv-withheld:";
 const STATUSES: [&str; 3] = ["`draft-unreviewed`", "`reviewed`", "`published`"];
@@ -322,6 +323,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
 
     // Validate website/research-questions.json and ensure it links only allowlisted dossiers.
     let questions_path = root.join(QUESTIONS);
+    let mut parsed_questions = None;
     match fs::symlink_metadata(&questions_path) {
         Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
             match agentciv_directory::parse_research_questions(&fs::read(&questions_path)?) {
@@ -333,6 +335,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
                     {
                         issues.push(format!("{QUESTIONS}: {error}"));
                     }
+                    parsed_questions = Some(questions);
                 }
                 Err(error) => issues.push(format!("{QUESTIONS}: {error}")),
             }
@@ -341,6 +344,29 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
             "{QUESTIONS}: expected a regular file (symlinks and directories are refused)"
         )),
         Err(_) => issues.push(format!("{QUESTIONS}: missing research questions catalog")),
+    }
+
+    // Validate website/research-changes.json and ensure it links only allowlisted routes.
+    let changes_path = root.join(CHANGES);
+    match fs::symlink_metadata(&changes_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_research_changes(&fs::read(&changes_path)?) {
+                Ok(changes) => {
+                    if let (Some(catalog), Some(questions)) = (&parsed_allowlist, &parsed_questions)
+                        && let Err(error) = agentciv_directory::verify_changes_against_allowlist(
+                            &changes, catalog, questions,
+                        )
+                    {
+                        issues.push(format!("{CHANGES}: {error}"));
+                    }
+                }
+                Err(error) => issues.push(format!("{CHANGES}: {error}")),
+            }
+        }
+        Ok(_) => issues.push(format!(
+            "{CHANGES}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{CHANGES}: missing research changes catalog")),
     }
 
     for path in site_files(root, &mut issues)? {
@@ -387,6 +413,11 @@ mod tests {
         fs::write(
             directory.path().join(QUESTIONS),
             r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test questions.","id_policy":"Qualified.","questions":[],"ambiguous_aliases":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(CHANGES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test changes.","scope_note":"Test scope.","entries":[{"id":"aciv:chg:2026-12-24-test","published":"2026-12-24","modified":"2026-12-24","change_kind":"access_state_change","delivery_state":"merged_in_main","evidence_status":"policy_or_access_notice","target_id":"site:test","target_revision":"test-r1","title":"Test change","summary":"Test summary.","canonical_url":"https://agentciv.io/","source_url":"https://github.com/blisspixel/AgentCiv","caveat":"Test caveat."}]}"#,
         )
         .unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
@@ -628,6 +659,43 @@ mod tests {
             found
                 .iter()
                 .any(|i| i.contains("references unlisted dossier URL")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn research_changes_referencing_unpublished_dossier_fails() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(CHANGES),
+            r#"{
+              "schema_version": 1,
+              "updated": "2026-12-24",
+              "purpose": "Test",
+              "scope_note": "Test scope",
+              "entries": [{
+                "id": "aciv:chg:2026-12-24-leak",
+                "published": "2026-12-24",
+                "modified": "2026-12-24",
+                "change_kind": "dossier_published",
+                "delivery_state": "merged_in_main",
+                "evidence_status": "reviewed_synthesis",
+                "target_id": "dossier:leaving",
+                "target_revision": "r1",
+                "title": "Leak test",
+                "summary": "Should fail allowlist",
+                "canonical_url": "/research/leaving",
+                "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/website/research-library.json",
+                "caveat": "Draft leak fixture."
+              }]
+            }"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(
+            found
+                .iter()
+                .any(|i| i.contains("references unlisted dossier")),
             "{found:?}"
         );
     }
