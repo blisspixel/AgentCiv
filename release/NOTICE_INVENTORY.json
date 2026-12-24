@@ -1,9 +1,9 @@
 {
   "inventory_version": "1",
   "status": "reviewed_complete",
-  "source_lock_sha256": "23cb28534d266d783617fa76139cea36aab34380d49a7aa498ff6843dd7d0f92",
+  "source_lock_sha256": "364c3dd1a945de28d35f753c27496799478e30319c359eec8435fa4a788bcf60",
   "toolchain_file_sha256": "eebc2915d8e33304fa5af082b11f093f710871b20e6c092252c0d9965617728c",
-  "notices_sha256": "b0bec0c9e7cbb4220cd2fcb26cf50c2daea40724548a1b56250e2beb078c932d",
+  "notices_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470",
   "scope": "All 747 exact-lock registry packages, including build-only and target-specific dependencies; original source notices and preserved copyright/license comment blocks; pinned Rust 1.100.1 toolchain notices; separately preserved Microsoft build-product/runtime license sources; IETF RFC 8032 and RFC 10073 code components embedded in agentciv-host, and a Unicode confusables.txt data subset embedded in agentciv-board (non_crate_sources). Project MIT does not relicense third-party components.",
   "source_method": {
     "full_metadata_command": "cargo metadata --offline --locked --format-version 1",
@@ -35,7 +35,7 @@
     },
     {
       "name": "agentciv-archive",
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     {
       "name": "agentciv-attachments",
@@ -43,7 +43,7 @@
     },
     {
       "name": "agentciv-board",
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     {
       "name": "agentciv-bulletin",
@@ -55,7 +55,7 @@
     },
     {
       "name": "agentciv-conformance",
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     {
       "name": "agentciv-desktop",
@@ -67,7 +67,7 @@
     },
     {
       "name": "agentciv-host",
-      "version": "0.1.7"
+      "version": "0.1.8"
     },
     {
       "name": "agentciv-mls-client",
@@ -75,7 +75,7 @@
     },
     {
       "name": "agentciv-reader",
-      "version": "0.1.7"
+      "version": "0.1.8"
     }
   ],
   "entries": [
@@ -34032,7 +34032,7 @@
     ]
   },
   "release_blockers": [],
-  "source_review_date": "2026-12-23",
+  "source_review_date": "2026-12-24",
   "maintenance_lock_review_v0_1_1": {
     "record": "release/MAINTENANCE_LOCK_V0_1_1.json",
     "previous_lock_sha256": "c04074fcac1e4943a7d64cb6f713721358fed0c65ad2a897308a1bc894ae49c8",
@@ -40169,5 +40169,28 @@
     "previous_notices_sha256": "19ca728f6c52be91ed518daab2abe4a0629f7cb9ba9da74d841b24bb1fad9edc",
     "added": 2,
     "method": "Verified both original license files against the upstream Git tree recorded in the mls-rs 0.58.2 archive. Recounted the active sections."
+  },
+  "automated_refresh_2026_12_24": {
+    "refreshed": "2026-12-24",
+    "method": "release/refresh_notices.py",
+    "previous_lock_sha256": "23cb28534d266d783617fa76139cea36aab34380d49a7aa498ff6843dd7d0f92",
+    "current_lock_sha256": "364c3dd1a945de28d35f753c27496799478e30319c359eec8435fa4a788bcf60",
+    "previous_notices_sha256": "b0bec0c9e7cbb4220cd2fcb26cf50c2daea40724548a1b56250e2beb078c932d",
+    "previous_notices_bytes": 25209087,
+    "current_notices_bytes": 25209087,
+    "new_or_updated_packages": [],
+    "removed_or_superseded_packages": [],
+    "retained_superseded_sections": [],
+    "packages_without_selected_notice_files": [],
+    "native_windows_membership_changed": [],
+    "compiler_change": null,
+    "cbom_library_moves": [],
+    "append_method": "New sections were appended after every earlier byte of THIRD_PARTY_NOTICES.txt; all earlier bytes, byte offsets and slice hashes are unchanged. Removed packages' sections remain in the file at the byte ranges listed in retained_superseded_sections and no entry references them.",
+    "review_scope": "Automated record of original bytes from exact locked archives and the installed toolchain. It is not a license review; cargo deny check advisories and the repository checker run on the result in CI."
+  },
+  "native_candidate_0_1_8": {
+    "scope": "Move the five native workspace executables to 0.1.8. The registry packages and toolchain are unchanged from the parent commit.",
+    "notice_header": "Only the version in the introduction changed. All 2287 referenced notice slices match the previous bytes, offsets and hashes.",
+    "notice_sha256": "b4fc231579afcf6d4868555bf6b3baca32156d4831d12bd6119bca68d1320470"
   }
 }
