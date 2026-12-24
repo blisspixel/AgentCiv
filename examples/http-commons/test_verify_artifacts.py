@@ -545,3 +545,22 @@ class OfflineVerifiersVectorTests(unittest.TestCase):
                 self.assertEqual(va.main(["verify-seal", "--json"]), 2)
                 self.assertEqual(va.main(["verify-peer-list", str(bad_json), "--now"]), 2)
                 self.assertEqual(va.main(["unknown-cmd", "--json"]), 2)
+
+    def test_stdlib_schema_fallback_when_jsonschema_unavailable(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(va, "_validator_for", return_value=None):
+            valid_bundle = _load_json(FIXTURES / "valid" / "archive-bundle.json")
+            va.validate_against_schema("archive-bundle.schema.json", valid_bundle, "invalid_bundle")
+            for name in ("false-completeness.json", "unexpected-grant.json", "unsupported-version.json", "wrong-record-type.json"):
+                bad = _load_json(FIXTURES / "invalid" / "archive-bundle" / name)
+                with self.assertRaises(va.VerificationError):
+                    va.validate_against_schema("archive-bundle.schema.json", bad, "invalid_bundle")
+            self.assertFalse(va._check_format("date", "2026-02-30"))
+            self.assertFalse(va._check_format("date-time", "not-a-timestamp"))
+            self.assertTrue(va._check_format("uuid", "12345678-1234-1234-1234-123456789abc"))
+            self.assertTrue(va._matches_type(["integer", "string"], 7))
+            self.assertFalse(va._matches_type("integer", True))
+            self.assertFalse(va._stdlib_is_valid({"uniqueItems": True, "type": "array"}, {}, [1, 1]))
+            self.assertTrue(va._stdlib_is_valid({"uniqueItems": True, "type": "array"}, {}, [1, True]))
+            self.assertFalse(va._stdlib_is_valid({"if": {"type": "string"}, "then": {"minLength": 5}}, {}, "hi"))

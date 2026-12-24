@@ -21,8 +21,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 import hashlib
 from http.client import HTTPMessage
+import importlib
 import ipaddress
 import json
+import math
 from pathlib import Path
 import re
 import struct
@@ -155,23 +157,182 @@ def format_utc_seconds(unix_seconds: int) -> str:
     return datetime.fromtimestamp(unix_seconds, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_SCHEMA_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def _load_schema_by_ref(ref: str, current_root: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not _SCHEMA_CACHE:
+        for path in sorted(SCHEMAS_DIR.glob("*.json")):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            _SCHEMA_CACHE[path.name] = doc
+            schema_id = doc.get("$id")
+            if isinstance(schema_id, str):
+                _SCHEMA_CACHE[schema_id] = doc
+    if ref.startswith("#"):
+        base_doc = current_root
+        pointer = ref[1:]
+    else:
+        uri, _, frag = ref.partition("#")
+        if uri not in _SCHEMA_CACHE:
+            tail = uri.rsplit("/", 1)[-1]
+            base_doc = _SCHEMA_CACHE[tail]
+        else:
+            base_doc = _SCHEMA_CACHE[uri]
+        pointer = frag
+    node: Any = base_doc
+    if pointer.startswith("/"):
+        for raw_part in pointer[1:].split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
+            node = node[part]
+    assert isinstance(node, dict)
+    return node, base_doc
+
+
+def _ecma_regex(pattern: str) -> re.Pattern[str]:
+    converted = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), pattern)
+    return re.compile(converted)
+
+
+def _check_format(fmt: str, value: str) -> bool:
+    if fmt == "date":
+        return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)) and _safe_date(value)
+    if fmt == "date-time":
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value):
+            return False
+        try:
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return True
+        except ValueError:
+            return False
+    if fmt == "uuid":
+        return bool(re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", value))
+    if fmt == "uri":
+        parsed = urllib.parse.urlsplit(value)
+        return bool(parsed.scheme)
+    return True
+
+
+def _safe_date(value: str) -> bool:
+    try:
+        date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _matches_type(type_spec: str | list[str], value: Any) -> bool:
+    if isinstance(type_spec, list):
+        return any(_matches_type(item, value) for item in type_spec)
+    if type_spec == "object":
+        return isinstance(value, dict)
+    if type_spec == "array":
+        return isinstance(value, list)
+    if type_spec == "string":
+        return isinstance(value, str)
+    if type_spec == "boolean":
+        return isinstance(value, bool)
+    if type_spec == "null":
+        return value is None
+    if type_spec == "integer":
+        return type(value) is int
+    if type_spec == "number":
+        return type(value) in (int, float) and not math.isnan(value)
+    return True
+
+
+def _stdlib_is_valid(schema: dict[str, Any], root: dict[str, Any], value: Any) -> bool:
+    if "$ref" in schema:
+        target, new_root = _load_schema_by_ref(str(schema["$ref"]), root)
+        if not _stdlib_is_valid(target, new_root, value):
+            return False
+    if "const" in schema:
+        const_val = schema["const"]
+        if type(value) is not type(const_val) or value != const_val:
+            return False
+    if "enum" in schema:
+        if not any(type(value) is type(opt) and value == opt for opt in schema["enum"]):
+            return False
+    if "type" in schema and not _matches_type(schema["type"], value):
+        return False
+    if "allOf" in schema and not all(_stdlib_is_valid(sub, root, value) for sub in schema["allOf"]):
+        return False
+    if "anyOf" in schema and not any(_stdlib_is_valid(sub, root, value) for sub in schema["anyOf"]):
+        return False
+    if "oneOf" in schema and sum(1 for sub in schema["oneOf"] if _stdlib_is_valid(sub, root, value)) != 1:
+        return False
+    if "not" in schema and _stdlib_is_valid(schema["not"], root, value):
+        return False
+    if "if" in schema:
+        branch = schema.get("then") if _stdlib_is_valid(schema["if"], root, value) else schema.get("else")
+        if isinstance(branch, dict) and not _stdlib_is_valid(branch, root, value):
+            return False
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < int(schema["minLength"]):
+            return False
+        if "maxLength" in schema and len(value) > int(schema["maxLength"]):
+            return False
+        if "pattern" in schema and _ecma_regex(str(schema["pattern"])).search(value) is None:
+            return False
+        if "format" in schema and not _check_format(str(schema["format"]), value):
+            return False
+    if type(value) in (int, float):
+        if "minimum" in schema and value < schema["minimum"]:
+            return False
+        if "maximum" in schema and value > schema["maximum"]:
+            return False
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < int(schema["minItems"]):
+            return False
+        if "maxItems" in schema and len(value) > int(schema["maxItems"]):
+            return False
+        if schema.get("uniqueItems"):
+            seen = {(type(x).__name__, json.dumps(x, sort_keys=True)) for x in value}
+            if len(seen) != len(value):
+                return False
+        if isinstance(schema.get("items"), dict) and not all(_stdlib_is_valid(schema["items"], root, item) for item in value):
+            return False
+        if isinstance(schema.get("contains"), dict) and not any(_stdlib_is_valid(schema["contains"], root, item) for item in value):
+            return False
+    if isinstance(value, dict):
+        if "maxProperties" in schema and len(value) > int(schema["maxProperties"]):
+            return False
+        req = schema.get("required")
+        if isinstance(req, list) and any(k not in value for k in req):
+            return False
+        if isinstance(schema.get("propertyNames"), dict):
+            pn = schema["propertyNames"]
+            if any(not _stdlib_is_valid(pn, root, str(k)) for k in value):
+                return False
+        props = schema.get("properties", {})
+        addl = schema.get("additionalProperties", True)
+        for k, v in value.items():
+            if isinstance(props, dict) and k in props:
+                if not _stdlib_is_valid(props[k], root, v):
+                    return False
+            elif addl is False:
+                return False
+            elif isinstance(addl, dict) and not _stdlib_is_valid(addl, root, v):
+                return False
+    return True
+
+
 def _validator_for(schema_name: str) -> Any:
     global _SCHEMA_REGISTRY
     if schema_name in _SCHEMA_VALIDATORS:
         return _SCHEMA_VALIDATORS[schema_name]
     try:
-        import jsonschema
-        import referencing
-        import referencing.jsonschema
+        jsonschema = importlib.import_module("jsonschema")
+        referencing = importlib.import_module("referencing")
+        referencing_jsonschema = importlib.import_module("referencing.jsonschema")
     except ImportError:
         return None
     if _SCHEMA_REGISTRY is None:
-        resources: list[tuple[str, referencing.Resource[Any]]] = []
+        resources: list[tuple[str, Any]] = []
         for path in sorted(SCHEMAS_DIR.glob("*.json")):
             doc = json.loads(path.read_text(encoding="utf-8"))
             schema_id = doc.get("$id")
             if isinstance(schema_id, str):
-                resources.append((schema_id, referencing.Resource.from_contents(doc, default_specification=referencing.jsonschema.DRAFT202012)))
+                resources.append((schema_id, referencing.Resource.from_contents(doc, default_specification=referencing_jsonschema.DRAFT202012)))
         _SCHEMA_REGISTRY = referencing.Registry().with_resources(resources)
     schema_doc = json.loads((SCHEMAS_DIR / schema_name).read_text(encoding="utf-8"))
     validator = jsonschema.Draft202012Validator(
@@ -186,6 +347,9 @@ def _validator_for(schema_name: str) -> Any:
 def validate_against_schema(schema_name: str, instance: Any, error_code: str) -> None:
     validator = _validator_for(schema_name)
     if validator is None:
+        schema_doc, root_doc = _load_schema_by_ref(schema_name, {})
+        if not _stdlib_is_valid(schema_doc, root_doc, instance):
+            raise VerificationError(error_code, schema_name)
         return
     if not validator.is_valid(instance):
         errors = sorted(validator.iter_errors(instance), key=lambda e: list(e.path))
