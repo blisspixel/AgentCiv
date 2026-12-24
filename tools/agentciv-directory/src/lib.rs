@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+mod changes;
 mod corpus;
 mod library_pages;
 mod markdown;
@@ -15,6 +16,10 @@ mod package;
 mod pages;
 mod problems;
 mod questions;
+pub use changes::{
+    ChangeEntry, ResearchChangesCatalog, parse_research_changes, render_changes_atom,
+    render_changes_html, render_changes_markdown, verify_changes_against_allowlist,
+};
 pub use corpus::{CorpusFileEntry, CorpusHashReport, compute_corpus_hash};
 pub use library_pages::{ResearchDossier, ResearchLibrary, parse_research_library};
 pub use package::{checked_prebuilt_config, package};
@@ -765,36 +770,50 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) struct CatalogInputs<'a> {
+    pub resources: &'a [u8],
+    pub research_library: &'a [u8],
+    pub research_questions: &'a [u8],
+    pub research_changes: &'a [u8],
+}
+
 pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
-    build_with_resources(
-        directory,
-        include_bytes!("../../../website/resources.json"),
-        include_bytes!("../../../website/research-library.json"),
-        include_bytes!("../../../website/research-questions.json"),
-        output,
-    )
+    let inputs = CatalogInputs {
+        resources: include_bytes!("../../../website/resources.json"),
+        research_library: include_bytes!("../../../website/research-library.json"),
+        research_questions: include_bytes!("../../../website/research-questions.json"),
+        research_changes: include_bytes!("../../../website/research-changes.json"),
+    };
+    build_with_resources(directory, &inputs, output)
 }
 
 pub(crate) fn build_with_resources(
     directory: &Directory,
-    resources_bytes: &[u8],
-    research_library_bytes: &[u8],
-    research_questions_bytes: &[u8],
+    inputs: &CatalogInputs<'_>,
     output: &Path,
 ) -> Result<(), String> {
     let resources =
-        std::str::from_utf8(resources_bytes).map_err(|_| "resources catalog must be UTF-8")?;
-    let library = parse_resources(resources_bytes)?;
-    let research_library_json = std::str::from_utf8(research_library_bytes)
+        std::str::from_utf8(inputs.resources).map_err(|_| "resources catalog must be UTF-8")?;
+    let library = parse_resources(inputs.resources)?;
+    let research_library_json = std::str::from_utf8(inputs.research_library)
         .map_err(|_| "research library allowlist must be UTF-8")?;
-    let research_library = library_pages::parse_research_library(research_library_bytes)?;
-    let research_questions_json = std::str::from_utf8(research_questions_bytes)
+    let research_library = library_pages::parse_research_library(inputs.research_library)?;
+    let research_questions_json = std::str::from_utf8(inputs.research_questions)
         .map_err(|_| "research questions catalog must be UTF-8")?;
-    let research_questions = questions::parse_research_questions(research_questions_bytes)?;
+    let research_questions = questions::parse_research_questions(inputs.research_questions)?;
+    let research_changes_json = std::str::from_utf8(inputs.research_changes)
+        .map_err(|_| "research changes catalog must be UTF-8")?;
+    let research_changes = changes::parse_research_changes(inputs.research_changes)?;
     questions::verify_questions_against_allowlist(&research_questions, &research_library)?;
+    changes::verify_changes_against_allowlist(
+        &research_changes,
+        &research_library,
+        &research_questions,
+    )?;
     library_pages::verify_compiled_allowlist(&research_library)?;
     library_pages::check_output_routes(output, &research_library, &research_questions)?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
+    let research_changes_atom = changes::render_changes_atom(&research_changes);
     ensure_real_dir(output)?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;
     let html = render_home(directory);
@@ -884,6 +903,12 @@ pub(crate) fn build_with_resources(
             "<url><loc>https://agentciv.io/research/{route_slug}</loc><lastmod>{lastmod}</lastmod></url>"
         ));
     }
+    if !research_changes.entries.is_empty() {
+        sitemap.push_str(&format!(
+            "<url><loc>https://agentciv.io/research/{}</loc><lastmod>{lastmod}</lastmod></url>",
+            changes::CHANGES_ROUTE_SLUG
+        ));
+    }
     for doc in problems::ALL {
         sitemap.push_str(&format!(
             "<url><loc>https://agentciv.io/problems/{}</loc><lastmod>{lastmod}</lastmod></url>",
@@ -915,6 +940,12 @@ pub(crate) fn build_with_resources(
             "research-questions.schema.json",
             questions::RESEARCH_QUESTIONS_SCHEMA,
         ),
+        ("research-changes.json", research_changes_json),
+        (
+            "research-changes.schema.json",
+            changes::RESEARCH_CHANGES_SCHEMA,
+        ),
+        ("research-changes.xml", research_changes_atom.as_str()),
         ("agent.json", include_str!("../../../website/agent.json")),
         (
             "bulletin-submit.schema.json",
@@ -949,7 +980,10 @@ pub(crate) fn build_with_resources(
         &output.join("preview.png"),
         include_bytes!("../../../website/preview.png"),
     )?;
-    if !research_library.entries.is_empty() || !research_questions.questions.is_empty() {
+    if !research_library.entries.is_empty()
+        || !research_questions.questions.is_empty()
+        || !research_changes.entries.is_empty()
+    {
         ensure_real_dir(&output.join("research"))?;
         for entry in &research_library.entries {
             let source = library_pages::compiled_source(&entry.source)?;
@@ -981,6 +1015,22 @@ pub(crate) fn build_with_resources(
                 format!(
                     "{metadata}{}",
                     questions::render_question_markdown(q, &research_questions)
+                )
+                .replace("\r\n", "\n")
+                .as_bytes(),
+            )?;
+        }
+        if !research_changes.entries.is_empty() {
+            let changes_html = changes::render_changes_html(&research_changes)?;
+            write_file_atomic(
+                &output.join(format!("research/{}.html", changes::CHANGES_ROUTE_SLUG)),
+                changes_html.replace("\r\n", "\n").as_bytes(),
+            )?;
+            write_file_atomic(
+                &output.join(format!("research/{}.md", changes::CHANGES_ROUTE_SLUG)),
+                format!(
+                    "{metadata}{}",
+                    changes::render_changes_markdown(&research_changes)
                 )
                 .replace("\r\n", "\n")
                 .as_bytes(),
@@ -1155,6 +1205,17 @@ fn read_research_questions(
     Ok((bytes, catalog))
 }
 
+fn read_research_changes(
+    reader: impl Read,
+    library: &ResearchLibrary,
+    questions: &ResearchQuestionsCatalog,
+) -> Result<(Vec<u8>, ResearchChangesCatalog), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let catalog = parse_research_changes(&bytes)?;
+    verify_changes_against_allowlist(&catalog, library, questions)?;
+    Ok((bytes, catalog))
+}
+
 fn read_config(reader: impl Read) -> Result<String, String> {
     let bytes = read_bounded(reader, MAX_CONFIG_BYTES)
         .map_err(|_| "bulletin source configuration could not be read".to_owned())?;
@@ -1209,40 +1270,43 @@ pub fn run(args: &[String]) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     let (research_questions_bytes, research_questions) =
         read_research_questions(questions_file, &research_library)?;
+    let changes_file = fs::File::open(format!("{ROOT}/research-changes.json"))
+        .map_err(|error| error.to_string())?;
+    let (research_changes_bytes, research_changes) =
+        read_research_changes(changes_file, &research_library, &research_questions)?;
     let service = Path::new(ROOT).join("../services/bulletin");
     let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
     let source_config = read_config(config_file)?;
     checked_prebuilt_config(&source_config)?;
     if let Some(output) = output {
+        let inputs = CatalogInputs {
+            resources: &resources_bytes,
+            research_library: &research_library_bytes,
+            research_questions: &research_questions_bytes,
+            research_changes: &research_changes_bytes,
+        };
         if command == "package" {
             package::package_with_resources(
                 &directory,
-                &resources_bytes,
-                &research_library_bytes,
-                &research_questions_bytes,
+                &inputs,
                 &service.join("build"),
                 &source_config,
                 Path::new(output),
             )?;
             Ok(format!("Prebuilt website and Worker packaged in {output}"))
         } else {
-            build_with_resources(
-                &directory,
-                &resources_bytes,
-                &research_library_bytes,
-                &research_questions_bytes,
-                Path::new(output),
-            )?;
+            build_with_resources(&directory, &inputs, Path::new(output))?;
             Ok(format!("Static directory built in {output}"))
         }
     } else {
         Ok(format!(
-            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, and {} canonical question records passed validation",
+            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, and {} research change entries passed validation",
             directory.entries.len(),
             library.guides.len(),
             research_library.entries.len(),
-            research_questions.questions.len()
+            research_questions.questions.len(),
+            research_changes.entries.len()
         ))
     }
 }

@@ -178,7 +178,7 @@ pub enum ReferenceResolution<'a> {
     NotFound,
 }
 
-fn validate_record_url(value: &str) -> Result<(), String> {
+pub(crate) fn validate_record_url(value: &str) -> Result<(), String> {
     if value.contains('\\')
         || value
             .chars()
@@ -215,7 +215,7 @@ fn validate_record_url(value: &str) -> Result<(), String> {
     https_url(value)
 }
 
-fn check_text(label: &str, value: &str, max_chars: usize) -> Result<(), String> {
+pub(crate) fn check_text(label: &str, value: &str, max_chars: usize) -> Result<(), String> {
     if !valid_plain_text(value, max_chars) {
         return Err(format!(
             "{label}: must be nonempty plain text within {max_chars} chars"
@@ -448,7 +448,10 @@ pub fn parse_research_questions(bytes: &[u8]) -> Result<ResearchQuestionsCatalog
     Ok(catalog)
 }
 
-fn check_url_against_allowlist(raw: &str, allowed_sources: &BTreeSet<&str>) -> Result<(), String> {
+pub(crate) fn check_url_against_allowlist(
+    raw: &str,
+    allowed_sources: &BTreeSet<&str>,
+) -> Result<(), String> {
     let parsed = if raw.starts_with('/') {
         Url::parse(&format!("https://agentciv.io{raw}"))
     } else {
@@ -864,7 +867,7 @@ pub fn render_question_html(
     Ok(html)
 }
 
-fn md_inline(value: &str) -> String {
+pub(crate) fn md_inline(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('`', "\\`")
@@ -873,7 +876,7 @@ fn md_inline(value: &str) -> String {
         .replace('*', "\\*")
 }
 
-fn md_url(value: &str) -> String {
+pub(crate) fn md_url(value: &str) -> String {
     value.replace('(', "%28").replace(')', "%29")
 }
 

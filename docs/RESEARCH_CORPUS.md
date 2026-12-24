@@ -37,3 +37,10 @@ A closed implementation issue or passing software check never means an open scie
 1. Start or comment in a GitHub issue (`question.yml` or `research.yml`, or an existing question issue such as [#498](https://github.com/blisspixel/AgentCiv/issues/498) or [#668](https://github.com/blisspixel/AgentCiv/issues/668)). Issue comments remain open discussion, never automatic evidence.
 2. Promote substantive arguments, primary-source locators, study designs, or corrections into a pull request updating [website/research-questions.json](../website/research-questions.json) (and the relevant dossier or source note), naming the contributor, date, consent/copying scope, and strongest counterargument.
 3. Preserve serious dissent even when a synthesis disagrees. Do not require a contributor to endorse a conclusion or open a GitHub account to read public HTML, Markdown, or JSON outputs.
+
+## 5. Dated public changes shelf and Atom feed
+
+- **Purpose:** Returning human and agent readers can inspect substantive reviewed public updates without scanning full pages or raw Git commit logs.
+- **Surfaces:** Built from [website/research-changes.json](../website/research-changes.json) (validated against [website/research-changes.schema.json](../website/research-changes.schema.json)) into `/research/changes`, Markdown twin `/research/changes.md`, JSON catalog `/research-changes.json`, and Atom 1.0 (RFC 4287) feed `/research-changes.xml`.
+- **Anti-noise rebuild stability:** `render_changes_html` and `/research-changes.xml` avoid wall-clock build timestamps so rebuilds that touch only layout, spelling, or rebuild dates emit identical bytes and never synthesize new events.
+- **Delivery and evidence separation:** Each entry records `delivery_state` (`merged_in_main`, `ci_verified`, `released`, `deployed_live`) separately from `evidence_status` (`reviewed_synthesis`, `bounded_local_observation`, `synthetic_fixture_demo`, `proposed_unexecuted`, `policy_or_access_notice`), plus exact `target_id`, `target_revision`, caveats, and `retraction_note` when retracting a claim (never claiming previously delivered copies can be recalled).

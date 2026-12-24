@@ -275,7 +275,8 @@ pub(crate) fn check_output_routes(
             || questions
                 .questions
                 .iter()
-                .any(|q| crate::questions::question_route_slug(&q.anchor) == slug);
+                .any(|q| crate::questions::question_route_slug(&q.anchor) == slug)
+            || slug == crate::changes::CHANGES_ROUTE_SLUG;
         if !approved || !entry.file_type().map_err(|err| err.to_string())?.is_file() {
             return Err(format!(
                 "unexpected research route at {}. Build into a fresh output directory to preserve existing files.",
