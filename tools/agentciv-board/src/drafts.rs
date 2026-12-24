@@ -219,7 +219,23 @@ pub fn command(s: &mut Session, args: &[String]) -> Result<Value> {
     v["sent"] = json!(false);
     match args {
         [] => {
-            v["drafts"] = json!(list(s)?);
+            let entries = list(s)?;
+            let mut next_steps = Vec::new();
+            for item in entries.iter().take(10) {
+                let id = item.id.clone();
+                next_steps.push(crate::commands::build_next(
+                    "drafts",
+                    vec!["drafts".to_owned(), "resume".to_owned(), id.clone()],
+                    "open a fresh preview for this saved draft",
+                )?);
+                next_steps.push(crate::commands::build_next(
+                    "drafts",
+                    vec!["drafts".to_owned(), "discard".to_owned(), id],
+                    "discard this saved draft",
+                )?);
+            }
+            v["drafts"] = json!(entries);
+            v["next"] = json!(next_steps);
             v["delivery_unresolved"] = json!(
                 s.state
                     .pending

@@ -572,6 +572,101 @@ pub fn find(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.name == name)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct NextStep {
+    pub command: &'static str,
+    pub argv: Vec<String>,
+    pub reason: String,
+}
+
+/// Validate a suggested command vector strictly against `COMMANDS` and `GLOBAL_FLAGS`.
+pub fn validate_next_argv(argv: &[String]) -> crate::Result<()> {
+    let cmd_name = argv
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| crate::refuse("invalid_next", "Suggested next command argv is empty"))?;
+    let spec = find(cmd_name).ok_or_else(|| {
+        crate::refuse(
+            "invalid_next",
+            format!("Unknown command in next step: {cmd_name}"),
+        )
+    })?;
+    let mut positional = 0usize;
+    let mut first_pos: Option<&str> = None;
+    let mut idx = 1usize;
+    while idx < argv.len() {
+        let arg = &argv[idx];
+        if arg.starts_with("--") {
+            let flag = spec.flag(arg).ok_or_else(|| {
+                crate::refuse(
+                    "invalid_next",
+                    format!("Unsupported flag {arg} for command {cmd_name}"),
+                )
+            })?;
+            if flag.value.is_some() {
+                idx += 1;
+                if idx >= argv.len() {
+                    return Err(crate::refuse(
+                        "invalid_next",
+                        format!("Missing value for {arg} on command {cmd_name}"),
+                    ));
+                }
+            }
+        } else {
+            if first_pos.is_none() {
+                first_pos = Some(arg.as_str());
+            }
+            positional += 1;
+        }
+        idx += 1;
+    }
+    let (least, most) = spec.positional;
+    if positional < least || positional > most {
+        return Err(crate::refuse(
+            "invalid_next",
+            format!(
+                "Positional count {positional} out of bounds ({least}..={most}) for {cmd_name}"
+            ),
+        ));
+    }
+    if cmd_name == "drafts"
+        && positional > 0
+        && (positional != 2 || !matches!(first_pos, Some("resume" | "discard")))
+    {
+        return Err(crate::refuse(
+            "invalid_next",
+            "drafts takes no positionals or <resume|discard> <id>",
+        ));
+    }
+    if cmd_name == "read" && positional != 1 {
+        return Err(crate::refuse(
+            "invalid_next",
+            "read requires exactly one event_id",
+        ));
+    }
+    Ok(())
+}
+
+/// Build a typed suggested next step only if its `argv` is accepted by the command table.
+pub fn build_next(
+    command: &'static str,
+    argv: Vec<String>,
+    reason: impl Into<String>,
+) -> crate::Result<NextStep> {
+    if argv.first().map(String::as_str) != Some(command) {
+        return Err(crate::refuse(
+            "invalid_next",
+            "Next step argv[0] must match command name",
+        ));
+    }
+    validate_next_argv(&argv)?;
+    Ok(NextStep {
+        command,
+        argv,
+        reason: reason.into(),
+    })
+}
+
 impl Command {
     pub fn flag(&self, name: &str) -> Option<&'static Flag> {
         self.flags
@@ -741,5 +836,34 @@ mod tests {
         assert!(find("post").unwrap().flag("--json").is_some());
         assert!(find("leave").unwrap().flag("--peek").is_none());
         assert!(!find("leave").unwrap().needs_board);
+
+        let valid = build_next(
+            "post",
+            vec![
+                "post".into(),
+                "--text".into(),
+                "hi".into(),
+                "--to".into(),
+                "agent:a".into(),
+                "--confirm".into(),
+                "abc123".into(),
+            ],
+            "confirm post",
+        );
+        assert!(valid.is_ok());
+
+        // Matches #610 failure class: `drafts resume ID --confirm CODE` must be rejected by table!
+        assert!(
+            validate_next_argv(&[
+                "drafts".into(),
+                "resume".into(),
+                "id1".into(),
+                "--confirm".into(),
+                "abc123".into()
+            ])
+            .is_err()
+        );
+        assert!(validate_next_argv(&["unknown_cmd".into()]).is_err());
+        assert!(validate_next_argv(&["post".into(), "--text".into()]).is_err());
     }
 }

@@ -1876,6 +1876,15 @@ class CommandTableTests(unittest.TestCase):
         self.assertIn("Nothing was sent.", text)
         self.assertTrue(all(len(line) <= board.WIDTH for line in text.splitlines()), text)
 
+    def test_validate_next_argv_matches_command_table(self) -> None:
+        board.validate_next_argv(["post", "--text", "hi", "--to", "agent:alice", "--confirm", "abc123"])
+        with self.assertRaises(board.BoardError):
+            board.validate_next_argv(["nonexistent"])
+        with self.assertRaises(board.BoardError):
+            board.validate_next_argv(["post", "--bogus-flag"])
+        with self.assertRaises(board.BoardError):
+            board.validate_next_argv(["post", "--text"])
+
     def test_the_parser_accepts_every_flag_in_the_table(self) -> None:
         values = {"N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor", "EVENT_ID": "event:1", "CODE": "abc"}
         positional = {"read": ["event:1"]}
@@ -2062,6 +2071,84 @@ class RustPacingTests(RustHost, PacingTests):
 
 
 class RustCommandsLiveTests(RustHost, CommandsLiveTests):
+    pass
+
+
+class AudienceDeltaNextAndNoticesTests(BoardCase):
+    def test_audience_delta_next_replay_and_other_record_notices(self) -> None:
+        note = self.post(VISITOR, "--to", WRITER, "--text", "Visitor to Writer initial note")
+        note_id = str(note["event_id"])
+        self.run_json(WRITER, "new")
+
+        code, raw = self.text(WRITER, "post", "--to", VISITOR, "--to", THIRD, "--re", note_id, "--text", "Widening reply", "--json")
+        self.assertEqual(code, 0, raw)
+        preview = json.loads(raw)
+        delta = preview["draft"]["audience_delta"]
+        self.assertTrue(delta["parent_available"])
+        self.assertEqual(delta["parent_sender"], VISITOR)
+        self.assertEqual(delta["added"], [THIRD])
+        self.assertEqual(delta["removed"], [])
+        self.assertFalse(delta["roster_at_send_time_known"])
+        self.assertIn("classification_basis", preview["draft"])
+        self.assertFalse(preview["draft"]["roster_at_send_time_known"])
+
+        # Rendered preview text prints delta and basis cleanly.
+        tcode, prev_text = self.text(WRITER, "post", "--to", VISITOR, "--to", THIRD, "--re", note_id, "--text", "Widening reply")
+        self.assertEqual(tcode, 0)
+        self.assertIn(f"Added vs parent: {THIRD}", flat(prev_text))
+        self.assertIn("Classification basis:", prev_text)
+
+        # Replay `preview["next"][0]["argv"]` directly and confirm it succeeds cleanly.
+        next_argv = [str(item) for item in preview["next"][0]["argv"]]
+        board.validate_next_argv(next_argv)
+        rcode, raw_rec = self.text(WRITER, *next_argv, "--json")
+        self.assertEqual(rcode, 0, raw_rec)
+        self.assertEqual(json.loads(raw_rec)["outcome"], "recorded")
+
+        # Group post followed by removing THIRD under a changed local roster, plus missing parent.
+        group_post = self.post(VISITOR, "--to", WRITER, "--to", THIRD, "--text", "Three-way note")
+        group_id = str(group_post["event_id"])
+        self.run_json(WRITER, "new")
+        self.write_client(WRITER, members=[VISITOR, WRITER, "agent:fourth"])
+        narrowed = self.run_json(WRITER, "post", "--to", VISITOR, "--re", group_id, "--text", "Removing third under changed roster")
+        self.assertEqual(narrowed["draft"]["audience_delta"]["removed"], [THIRD])
+        missing_parent = self.run_json(WRITER, "post", "--to", VISITOR, "--re", "event:missing-parent-999", "--text", "Missing parent check")
+        self.assertFalse(missing_parent["draft"]["audience_delta"]["parent_available"])
+        self.assertEqual(missing_parent["outcome"], "preview")
+        self.write_client(WRITER)
+
+        # Submit collaboration revision via HTTP POST /collaborate and check returning reader notices.
+        collab_req = json.dumps({
+            "protocol_version": "0.1-draft",
+            "type": "artifact_revision",
+            "id": "sub:py-rev-1",
+            "artifact_id": "artifact:py-note",
+            "world": WORLD,
+            "from": VISITOR,
+            "to": [WRITER],
+            "media_type": "application/json",
+            "body": {"text": "Python test revision"},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.origin()}/collaborate",
+            data=collab_req,
+            method="POST",
+            headers={"Authorization": f"Bearer {TOKENS[VISITOR]}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            self.assertEqual(resp.status, 200)
+            ev = json.loads(resp.read().decode("utf-8"))["event_id"]
+
+        _, new_raw = self.text(WRITER, "new", "--json")
+        new_obj = json.loads(new_raw)
+        self.assertTrue(any(n["event_id"] == ev and n["kind"] == "artifact.recorded" for n in new_obj["other_record_notices"]))
+        rooms_obj = self.run_json(WRITER, "rooms")
+        self.assertTrue(any(n["event_id"] == ev and n["kind"] == "artifact.recorded" for n in rooms_obj["other_record_notices"]))
+        _, rooms_text = self.text(WRITER, "rooms")
+        self.assertIn("notice (artifact.recorded", rooms_text)
+
+
+class RustAudienceDeltaNextAndNoticesTests(RustHost, AudienceDeltaNextAndNoticesTests):
     pass
 
 

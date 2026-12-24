@@ -313,6 +313,55 @@ fn audience_warnings(session: &Session, draft: &Draft) -> Vec<&'static str> {
     warnings
 }
 
+/// Compare addressed principals against parent's exact audience when replying (#515).
+fn audience_delta(session: &Session, draft: &Draft) -> Option<Value> {
+    let parent_id = draft.re.as_ref()?;
+    let proposed: Vec<String> = draft.to.iter().map(|item| plain(item, false)).collect();
+    if let Some(parent) = session
+        .state
+        .posts
+        .get(parent_id)
+        .filter(|post| post.is_message() && !post.author.is_empty() && !post.to.is_empty())
+    {
+        let parent_audience: Vec<String> = parent
+            .audience()
+            .into_iter()
+            .map(|item| plain(&item, false))
+            .collect();
+        let added: Vec<String> = proposed
+            .iter()
+            .filter(|name| !parent_audience.contains(name))
+            .cloned()
+            .collect();
+        let removed: Vec<String> = parent_audience
+            .iter()
+            .filter(|name| !proposed.contains(name))
+            .cloned()
+            .collect();
+        Some(json!({
+            "parent_event_id": plain(parent_id, false),
+            "parent_available": true,
+            "parent_sender": plain(&parent.author, false),
+            "parent_audience": parent_audience,
+            "proposed_audience": proposed,
+            "added": added,
+            "removed": removed,
+            "roster_at_send_time_known": false,
+        }))
+    } else {
+        Some(json!({
+            "parent_event_id": plain(parent_id, false),
+            "parent_available": false,
+            "parent_sender": Value::Null,
+            "parent_audience": Value::Null,
+            "proposed_audience": proposed,
+            "added": Vec::<String>::new(),
+            "removed": Vec::<String>::new(),
+            "roster_at_send_time_known": false,
+        }))
+    }
+}
+
 fn draft_view(
     session: &mut Session,
     draft: &Draft,
@@ -330,12 +379,22 @@ fn draft_view(
         ..Post::default()
     };
     let Listing { kind, label, .. } = session.conversation(&probe);
+    let basis = if client.roster_known() {
+        "Matched against current local client roster; roster at send time is unknown."
+    } else {
+        "Exact addressed principals; no local roster configured."
+    };
     let unknown: Vec<String> = draft
         .to
         .iter()
         .filter(|item| client.roster_known() && !client.members.contains(item))
         .map(|item| plain(item, false))
         .collect();
+    let delta = if info.kind == crate::profiles::KIND_HTTP_COMMONS {
+        audience_delta(session, draft)
+    } else {
+        None
+    };
     Ok(json!({
         "author": plain(&client.principal, false),
         "to": draft.to.iter().map(|item| plain(item, false)).collect::<Vec<_>>(),
@@ -343,8 +402,14 @@ fn draft_view(
         "terms_revision": session.backend.terms_revision(),
         "room": draft.room.as_ref().map(|room| plain(room, false)),
         "room_note": "The room is a label only. It does not change who can read this post.",
-        "listed_under": {"kind": kind, "label": plain(&label, false)},
+        "listed_under": {
+            "kind": kind,
+            "label": plain(&label, false),
+        },
+        "classification_basis": basis,
+        "roster_at_send_time_known": false,
         "parent": draft.re.as_ref().map(|parent| session.parent(parent)),
+        "audience_delta": delta,
         "text": plain(&draft.text, true),
         "if_unchanged": draft.if_unchanged,
         "condition_note": condition.map(|_| "It is recorded only if nothing in your view changed since your last read."),
@@ -459,6 +524,38 @@ fn review(session: &mut Session, draft: &Draft, fresh: bool) -> Result<Value> {
     result["request_bytes"] = json!(pending.request_utf8.len());
     result["confirm"] = json!(code);
     result["sent"] = json!(false);
+    let mut steps = Vec::new();
+    if agentciv_attachments::Offer::parse(&draft.text).is_none() {
+        let mut argv = vec!["post".to_owned(), "--text".to_owned(), draft.text.clone()];
+        for reader in &draft.to {
+            argv.push("--to".to_owned());
+            argv.push(reader.clone());
+        }
+        if let Some(room) = &draft.room {
+            argv.push("--room".to_owned());
+            argv.push(room.clone());
+        }
+        if let Some(parent) = &draft.re {
+            argv.push("--re".to_owned());
+            argv.push(parent.clone());
+        }
+        if draft.if_unchanged {
+            argv.push("--if-unchanged".to_owned());
+        }
+        argv.push("--confirm".to_owned());
+        argv.push(code.clone());
+        steps.push(crate::commands::build_next(
+            "post",
+            argv,
+            "confirm and record this exact preview",
+        )?);
+    }
+    steps.push(crate::commands::build_next(
+        "post",
+        vec!["post".to_owned(), "--discard".to_owned()],
+        "discard the pending preview locally",
+    )?);
+    result["next"] = json!(steps);
     result["message"] = if fresh {
         // A draft stores the reviewed content, not a command line or the original path.
         // Never turn its fields into executable shell text.
@@ -558,6 +655,22 @@ fn prepared(pending: &Pending) -> Prepared {
     }
 }
 
+fn attach_uncertain_next(result: &mut Value) -> Result<()> {
+    result["next"] = json!([
+        crate::commands::build_next(
+            "post",
+            vec!["post".to_owned(), "--retry".to_owned()],
+            "retry delivering the same message id and bytes",
+        )?,
+        crate::commands::build_next(
+            "post",
+            vec!["post".to_owned(), "--discard".to_owned()],
+            "drop the pending post locally",
+        )?,
+    ]);
+    Ok(())
+}
+
 /// Send the pending post. A retry always reuses the same id, and on a board that needs no
 /// fresh proof per attempt, the same bytes.
 pub fn send_pending(session: &mut Session) -> Result<Value> {
@@ -642,6 +755,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
              the same bytes were sent {attempts} times. Run post --retry to send them again. Do not \
              write it as a new post."
         ));
+        attach_uncertain_next(&mut result)?;
         return Ok(result);
     };
     if before == "uncertain"
@@ -679,6 +793,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
                 "The host answered without a usable receipt. It is not known whether this post was \
                  recorded. Run post --retry."
             );
+            attach_uncertain_next(&mut result)?;
             Ok(result)
         }
         SubmitOutcome::IdConflict => conflict(session, &pending, result),
@@ -720,6 +835,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
                 left.map_or_else(String::new, |left| format!(" for {left} seconds")),
                 left.map_or_else(String::new, |_| " after that".to_owned()),
             ));
+            attach_uncertain_next(&mut result)?;
             Ok(result)
         }
         SubmitOutcome::Unknown { status, code } => {
@@ -728,6 +844,7 @@ pub fn send_pending(session: &mut Session) -> Result<Value> {
                 "The host answered with HTTP status {status}. It is not known whether this post was recorded. \
                  Run post --retry to send the same bytes again."
             ));
+            attach_uncertain_next(&mut result)?;
             Ok(result)
         }
     }
