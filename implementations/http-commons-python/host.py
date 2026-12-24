@@ -6366,6 +6366,202 @@ def _check_database_read_only(db_path: Path, world_id: str) -> tuple[bool, bool,
         return False, True, "database could not be opened read-only"
 
 
+SNAPSHOT_FORMAT = "agentciv-host-snapshot/0.1-draft"
+HOST_VERSION = "0.1.8"
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+COPY_BUF_BYTES = 64 * 1024
+
+
+def valid_snapshot_id(value: str) -> bool:
+    return (
+        bool(re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value))
+        and value not in {".", ".."}
+        and ".." not in value
+    )
+
+
+def _valid_world_id(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and 1 <= len(value.encode("utf-8")) <= 1024
+        and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    )
+
+
+def _ensure_private_dir(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise ValueError(f"path must be a non-symlink directory: {path}")
+    for parent in reversed(path.parents):
+        if parent.is_symlink():
+            raise ValueError(f"refusing symlink parent directory: {parent}")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        os.chmod(path, 0o700)
+
+
+def _write_private_new(path: Path, data: bytes) -> None:
+    if path.is_symlink() or path.exists():
+        raise ValueError(f"refusing to overwrite existing file {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        view = memoryview(data)
+        sent = 0
+        while sent < len(data):
+            sent += os.write(fd, view[sent:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _hash_regular_file(path: Path) -> tuple[int, str]:
+    if not path.exists() or path.is_symlink() or not path.is_file():
+        raise ValueError(f"expected regular non-symlink file: {path}")
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(COPY_BUF_BYTES):
+            digest.update(chunk)
+            total += len(chunk)
+    return total, digest.hexdigest()
+
+
+def _copy_private_verified(src: Path, dst: Path) -> tuple[int, str]:
+    if not src.exists() or src.is_symlink() or not src.is_file():
+        raise ValueError(f"source must be a regular non-symlink file: {src}")
+    if dst.is_symlink() or dst.exists():
+        raise ValueError(f"refusing to overwrite existing destination file: {dst}")
+    digest = hashlib.sha256()
+    total = 0
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(dst, flags, 0o600)
+    try:
+        with src.open("rb") as reader:
+            while chunk := reader.read(COPY_BUF_BYTES):
+                digest.update(chunk)
+                total += len(chunk)
+                view = memoryview(chunk)
+                written = 0
+                while written < len(chunk):
+                    written += os.write(fd, view[written:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return total, digest.hexdigest()
+
+
+def _events_id_column(conn: sqlite3.Connection) -> str:
+    cols = [row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()]
+    if "event_id" in cols:
+        return "event_id"
+    if "id" in cols:
+        return "id"
+    raise ValueError("events table missing id or event_id column")
+
+
+def _verify_sqlite_file(db_path: Path, expected_world: str) -> None:
+    if not db_path.exists() or db_path.is_symlink() or not db_path.is_file():
+        raise ValueError("snapshot database path must be a regular non-symlink file")
+    resolved_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    try:
+        with closing(sqlite3.connect(resolved_uri, uri=True, timeout=5.0)) as conn:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            if not row or row[0] != "ok":
+                raise ValueError(f"SQLite integrity_check failed: {row[0] if row else 'empty'}")
+            has_meta = conn.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='meta'"
+            ).fetchone()[0]
+            if has_meta:
+                world_row = conn.execute("SELECT value FROM meta WHERE key='world_id'").fetchone()
+                if world_row and world_row[0] != expected_world:
+                    raise ValueError(
+                        f"snapshot SQLite world_id mismatch: expected {expected_world}, found {world_row[0]}"
+                    )
+    except sqlite3.Error as error:
+        raise ValueError(f"snapshot SQLite database could not be opened: {error}") from error
+
+
+def _list_object_files(root: Path, *, allow_writer_lock: bool) -> set[str]:
+    names: set[str] = set()
+    for entry in root.iterdir():
+        if allow_writer_lock and entry.name == ".writer":
+            if entry.is_symlink() or not entry.is_file():
+                raise ValueError("attachment lock path .writer must be a regular non-symlink file")
+            continue
+        if entry.is_symlink() or not entry.is_file():
+            raise ValueError(f"unexpected symlink or subdirectory in attachment storage: {entry.name}")
+        names.add(entry.name)
+    return names
+
+
+def _inspect_objects_and_index(
+    db_path: Path, world_id: str, objects_dir: Path, *, allow_writer_lock: bool
+) -> list[JsonObject]:
+    if not objects_dir.exists() or objects_dir.is_symlink() or not objects_dir.is_dir():
+        raise ValueError("attachment storage directory is missing or invalid")
+    actual_objects = _list_object_files(objects_dir, allow_writer_lock=allow_writer_lock)
+    expected_objects: set[str] = set()
+    records: list[JsonObject] = []
+    if db_path.exists() and not db_path.is_symlink() and db_path.is_file():
+        resolved_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(resolved_uri, uri=True, timeout=5.0)) as conn:
+            has_idx = conn.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attachment_index'"
+            ).fetchone()[0]
+            if has_idx:
+                id_col = _events_id_column(conn)
+                rows = conn.execute(
+                    "SELECT event_id, owner, size, binding FROM attachment_index ORDER BY event_id"
+                ).fetchall()
+                for event_id, index_owner, index_size, index_binding in rows:
+                    if not isinstance(event_id, str) or not re.fullmatch(r"event:[a-f0-9]{32}", event_id):
+                        raise ValueError(f"invalid event id in attachment_index: {event_id}")
+                    ev_row = conn.execute(
+                        f"SELECT actor, event_json, message_json FROM events WHERE {id_col}=?",
+                        (event_id,),
+                    ).fetchone()
+                    if not ev_row:
+                        raise ValueError(f"attachment_index references missing event {event_id}")
+                    owner, raw, msg = ev_row
+                    record, message = json.loads(raw), json.loads(msg)
+                    if (
+                        record.get("id") != event_id
+                        or record.get("kind") != "message.recorded"
+                        or record.get("actor") != owner
+                        or record.get("world") != world_id
+                        or message.get("from") != owner
+                        or message.get("type") != "message"
+                        or record.get("body", {}).get("message") != message
+                    ):
+                        raise ValueError(f"attachment event envelope mismatch for {event_id}")
+                    try:
+                        offer = FileOffer.parse(message.get("body", {}).get("text"))
+                    except FileRefusal as error:
+                        raise ValueError(f"missing valid file offer on event {event_id}") from error
+                    if (
+                        owner != index_owner
+                        or index_size != offer.size
+                        or hashlib.sha256(raw.encode()).hexdigest() != index_binding
+                    ):
+                        raise ValueError(f"attachment index binding mismatch for {event_id}")
+                    obj_key = event_id[6:]
+                    obj_path = objects_dir / obj_key
+                    if not obj_path.exists() or obj_path.is_symlink() or not obj_path.is_file():
+                        raise ValueError(f"missing attachment object for {event_id}")
+                    if obj_path.stat().st_size != offer.size or not offer.matches(obj_path.read_bytes()):
+                        raise ValueError(f"attachment object digest or format mismatch for {event_id}")
+                    expected_objects.add(obj_key)
+                    records.append({
+                        "event_id": event_id,
+                        "key": obj_key,
+                        "sha256": offer.digest,
+                        "bytes": offer.size,
+                    })
+    if expected_objects != actual_objects:
+        raise ValueError("attachment storage objects do not match attachment_index")
+    return records
+
+
 def _check_attachments_read_only(att: AttachmentConfig, db_path: Path, world_id: str) -> str | None:
     root = att.directory
     if not root.exists() or root.is_symlink() or not root.is_dir():
@@ -6380,69 +6576,390 @@ def _check_attachments_read_only(att: AttachmentConfig, db_path: Path, world_id:
         return "could not query free space on attachment filesystem"
     if free_bytes < att.min_free_bytes:
         return f"available space ({free_bytes} bytes) is below min_free_bytes ({att.min_free_bytes})"
-    writer_path = root / ".writer"
-    if writer_path.is_symlink() or (writer_path.exists() and not writer_path.is_file()):
-        return "attachment lock path .writer must be a regular non-symlink file"
-
-    actual_objects: set[str] = set()
-    try:
-        for entry in root.iterdir():
-            if entry.name == ".writer":
-                continue
-            if entry.is_symlink() or not entry.is_file():
-                return f"unexpected symlink or subdirectory in attachment storage: {entry.name}"
-            actual_objects.add(entry.name)
-    except OSError:
-        return "attachment storage directory could not be listed"
-
-    expected_objects: set[str] = set()
-    if db_path.exists() and not db_path.is_symlink() and db_path.is_file():
+    if not db_path.exists() and not db_path.is_symlink():
         try:
-            resolved_uri = f"{db_path.resolve().as_uri()}?mode=ro"
-            with closing(sqlite3.connect(resolved_uri, uri=True, timeout=5.0)) as conn:
+            _list_object_files(root, allow_writer_lock=True)
+        except ValueError as error:
+            return str(error)
+        return None
+    try:
+        _inspect_objects_and_index(db_path, world_id, root, allow_writer_lock=True)
+    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+        return str(error)
+    return None
+
+
+def _summarize_grants(config: HostConfig) -> list[JsonObject]:
+    counts: dict[str, int] = {}
+    for reg in config.signing_keys:
+        counts[reg.principal] = counts.get(reg.principal, 0) + 1
+    return [
+        {
+            "principal": cred.principal,
+            "read": cred.read,
+            "write": cred.write,
+            "signing_key_count": counts.get(cred.principal, 0),
+        }
+        for cred in config.credentials
+    ]
+
+
+def snapshot_host(config_path: Path, out_dir: Path, snapshot_id: str | None = None) -> JsonObject:
+    """Create a consistent SQLite + attachment snapshot bundle without leaking secrets."""
+    resolved_cfg = config_path.resolve()
+    config = load_config(resolved_cfg)
+    resolved_out = out_dir.resolve()
+    _ensure_private_dir(resolved_out)
+
+    now_unix = int(time.time())
+    snap_id = f"snap-{now_unix}-{os.getpid()}" if snapshot_id is None else snapshot_id
+    if not valid_snapshot_id(snap_id):
+        raise ValueError(f"invalid snapshot_id {snap_id!r} (expected 1..=64 [A-Za-z0-9._-] without ..)")
+    final_dir = resolved_out / snap_id
+    if final_dir.is_symlink() or final_dir.exists():
+        raise ValueError(f"snapshot destination already exists: {final_dir}")
+
+    db_path = config.database_path
+    if not db_path.exists() or db_path.is_symlink() or not db_path.is_file():
+        raise ValueError(f"source database does not exist or is invalid: {db_path}")
+
+    staging_dir = resolved_out / f".staging-{snap_id}-{os.getpid()}"
+    _ensure_private_dir(staging_dir)
+    try:
+        staged_db = staging_dir / "world.sqlite"
+        _write_private_new(staged_db, b"")
+        src_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(src_uri, uri=True, timeout=10.0)) as src_conn:
+            with closing(sqlite3.connect(staged_db, timeout=10.0)) as dst_conn:
+                src_conn.backup(dst_conn)
+        if os.name == "posix":
+            os.chmod(staged_db, 0o600)
+        _verify_sqlite_file(staged_db, config.world_id)
+        db_bytes, db_sha = _hash_regular_file(staged_db)
+
+        objects: list[JsonObject] = []
+        attachments_enabled = False
+        if config.attachments is not None:
+            attachments_enabled = True
+            objects = _inspect_objects_and_index(
+                staged_db, config.world_id, config.attachments.directory, allow_writer_lock=True
+            )
+            staged_objects = staging_dir / "objects"
+            _ensure_private_dir(staged_objects)
+            for item in objects:
+                key_str = str(item["key"])
+                copied_bytes, copied_sha = _copy_private_verified(
+                    config.attachments.directory / key_str, staged_objects / key_str
+                )
+                if copied_bytes != item["bytes"] or copied_sha != item["sha256"]:
+                    raise ValueError(f"staged attachment object changed during snapshot: {item['event_id']}")
+
+        total_object_bytes = sum(int(item["bytes"]) for item in objects if isinstance(item["bytes"], int))
+        manifest: JsonObject = {
+            "format": SNAPSHOT_FORMAT,
+            "snapshot_id": snap_id,
+            "created_at": unix_to_rfc3339(now_unix),
+            "host_version": HOST_VERSION,
+            "world_id": config.world_id,
+            "visibility": config.visibility,
+            "retention_seconds": config.retention_seconds,
+            "max_payload_bytes": config.max_payload_bytes,
+            "database": {
+                "file": "world.sqlite",
+                "sha256": db_sha,
+                "bytes": db_bytes,
+            },
+            "grants": _summarize_grants(config),
+            "attachments": {
+                "enabled": attachments_enabled,
+                "count": len(objects),
+                "total_bytes": total_object_bytes,
+                "objects": objects,
+            },
+        }
+        _write_private_new(staging_dir / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+        os.replace(staging_dir, final_dir)
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+    return {
+        "outcome": "snapshot_created",
+        "snapshot_id": snap_id,
+        "snapshot_dir": str(final_dir),
+        "manifest_path": str(final_dir / "manifest.json"),
+        "world_id": config.world_id,
+        "database_bytes": db_bytes,
+        "database_sha256": db_sha,
+        "attachments_enabled": attachments_enabled,
+        "object_count": len(objects),
+        "total_object_bytes": total_object_bytes,
+    }
+
+
+def _load_snapshot_manifest(snapshot_dir: Path) -> JsonObject:
+    if not snapshot_dir.exists() or snapshot_dir.is_symlink() or not snapshot_dir.is_dir():
+        raise ValueError(f"snapshot path must be a non-symlink directory: {snapshot_dir}")
+    manifest_path = snapshot_dir / "manifest.json"
+    if not manifest_path.exists() or manifest_path.is_symlink() or not manifest_path.is_file():
+        raise ValueError(f"missing snapshot manifest: {manifest_path}")
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValueError("manifest.json exceeds maximum allowed size")
+    raw = json.loads(manifest_path.read_bytes().decode("utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("manifest.json must be a JSON object")
+    if raw.get("format") != SNAPSHOT_FORMAT:
+        raise ValueError(f"unsupported snapshot format: {raw.get('format')}")
+    snap_id = raw.get("snapshot_id")
+    if not isinstance(snap_id, str) or not valid_snapshot_id(snap_id):
+        raise ValueError("manifest contains invalid snapshot_id")
+    if not _valid_world_id(raw.get("world_id")):
+        raise ValueError("manifest contains invalid world_id")
+    db_info = raw.get("database")
+    att_info = raw.get("attachments")
+    if not isinstance(db_info, dict) or not isinstance(att_info, dict):
+        raise ValueError("manifest missing database or attachments metadata")
+    return raw
+
+
+def verify_snapshot(snapshot_dir: Path) -> JsonObject:
+    """Verify manifest, SQLite integrity/digest, and attachment object parity without mutating state."""
+    display_dir = str(snapshot_dir)
+    try:
+        manifest = _load_snapshot_manifest(snapshot_dir)
+    except (OSError, UnicodeError, ValueError, TypeError) as error:
+        return {
+            "ok": False,
+            "snapshot_dir": display_dir,
+            "snapshot_id": None,
+            "world_id": None,
+            "database_ok": False,
+            "attachments_ok": False,
+            "attachments_enabled": False,
+            "object_count": 0,
+            "issues": [str(error)],
+        }
+
+    issues: list[str] = []
+    database_ok = True
+    attachments_ok = True
+    world_id = str(manifest["world_id"])
+    snap_id = str(manifest["snapshot_id"])
+    db_info = manifest["database"]
+    assert isinstance(db_info, dict)
+    att_info = manifest["attachments"]
+    assert isinstance(att_info, dict)
+
+    if db_info.get("file") != "world.sqlite" or type(db_info.get("bytes")) is not int or not isinstance(db_info.get("sha256"), str):
+        database_ok = False
+        issues.append("invalid database entry in manifest.json")
+    db_path = snapshot_dir / "world.sqlite"
+    if database_ok:
+        try:
+            db_bytes, db_sha = _hash_regular_file(db_path)
+            if db_bytes != db_info["bytes"] or db_sha != db_info["sha256"]:
+                database_ok = False
+                issues.append("snapshot world.sqlite size or sha256 mismatch")
+            else:
+                _verify_sqlite_file(db_path, world_id)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            database_ok = False
+            issues.append(str(error))
+
+    att_enabled = bool(att_info.get("enabled"))
+    att_objects = att_info.get("objects")
+    att_count = att_info.get("count")
+    att_total = att_info.get("total_bytes")
+    objects_dir = snapshot_dir / "objects"
+
+    if not database_ok:
+        attachments_ok = False
+        issues.append("cannot validate attachment objects without a valid snapshot database")
+    elif att_enabled:
+        if type(att_count) is not int or type(att_total) is not int or not isinstance(att_objects, list):
+            attachments_ok = False
+            issues.append("invalid manifest attachments metadata")
+        else:
+            try:
+                actual = _inspect_objects_and_index(db_path, world_id, objects_dir, allow_writer_lock=False)
+                actual_total = sum(int(item["bytes"]) for item in actual if isinstance(item["bytes"], int))
+                if att_count != len(actual) or att_total != actual_total or att_objects != actual:
+                    attachments_ok = False
+                    issues.append("manifest attachment inventory differs from SQLite attachment_index and objects")
+            except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+                attachments_ok = False
+                issues.append(str(error))
+    else:
+        if objects_dir.is_symlink() or (objects_dir.exists() and not objects_dir.is_dir()):
+            attachments_ok = False
+            issues.append("objects path in non-attachment snapshot must not be symlink or file")
+        elif objects_dir.is_dir() and any(objects_dir.iterdir()):
+            attachments_ok = False
+            issues.append("objects directory must be empty when attachments are disabled")
+        if att_objects or att_count != 0 or att_total != 0:
+            attachments_ok = False
+            issues.append("manifest lists attachment objects while attachments.enabled is false")
+        try:
+            with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as conn:
                 has_idx = conn.execute(
                     "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attachment_index'"
                 ).fetchone()[0]
-                if has_idx:
-                    rows = conn.execute(
-                        "SELECT event_id, owner, size, binding FROM attachment_index"
-                    ).fetchall()
-                    for event_id, index_owner, index_size, index_binding in rows:
-                        if not isinstance(event_id, str) or not re.fullmatch(r"event:[a-f0-9]{32}", event_id):
-                            return f"invalid event id in attachment_index: {event_id}"
-                        ev_row = conn.execute(
-                            "SELECT actor, event_json, message_json FROM events WHERE event_id=?",
-                            (event_id,),
-                        ).fetchone()
-                        if not ev_row:
-                            return f"attachment_index references missing event {event_id}"
-                        owner, raw, msg = ev_row
-                        record, message = json.loads(raw), json.loads(msg)
-                        if (record.get("id") != event_id or record.get("kind") != "message.recorded"
-                                or record.get("actor") != owner or record.get("world") != world_id
-                                or message.get("from") != owner or message.get("type") != "message"
-                                or record.get("body", {}).get("message") != message):
-                            return f"attachment event envelope mismatch for {event_id}"
-                        try:
-                            offer = FileOffer.parse(message.get("body", {}).get("text"))
-                        except FileRefusal:
-                            return f"missing valid file offer on event {event_id}"
-                        if (owner != index_owner or index_size != offer.size
-                                or hashlib.sha256(raw.encode()).hexdigest() != index_binding):
-                            return f"attachment index binding mismatch for {event_id}"
-                        obj_key = event_id[6:]
-                        obj_path = root / obj_key
-                        if not obj_path.exists() or obj_path.is_symlink() or not obj_path.is_file():
-                            return f"missing attachment object for {event_id}"
-                        if obj_path.stat().st_size != offer.size or not offer.matches(obj_path.read_bytes()):
-                            return f"attachment object digest or format mismatch for {event_id}"
-                        expected_objects.add(obj_key)
-        except (OSError, sqlite3.Error, ValueError, TypeError):
-            return "failed inspecting SQLite attachment index"
+                if has_idx and conn.execute("SELECT count(*) FROM attachment_index").fetchone()[0] > 0:
+                    attachments_ok = False
+                    issues.append("snapshot database contains attachment_index rows while attachments.enabled is false")
+        except sqlite3.Error:
+            attachments_ok = False
+            issues.append("could not check attachment_index in snapshot database")
 
-    if expected_objects != actual_objects:
-        return "attachment storage objects do not match attachment_index"
-    return None
+    ok = database_ok and attachments_ok and not issues
+    return {
+        "ok": ok,
+        "snapshot_dir": display_dir,
+        "snapshot_id": snap_id,
+        "world_id": world_id,
+        "database_ok": database_ok,
+        "attachments_ok": attachments_ok,
+        "attachments_enabled": att_enabled,
+        "object_count": att_count if isinstance(att_count, int) else 0,
+        "issues": issues,
+    }
+
+
+def _check_revoked_grants(manifest_grants: object, current: HostConfig) -> list[str]:
+    if not isinstance(manifest_grants, list):
+        return []
+    current_map = {cred.principal: (cred.read, cred.write) for cred in current.credentials}
+    revoked: list[str] = []
+    for entry in manifest_grants:
+        if not isinstance(entry, dict) or not isinstance(entry.get("principal"), str):
+            continue
+        principal = entry["principal"]
+        prev_read = bool(entry.get("read"))
+        prev_write = bool(entry.get("write"))
+        cur = current_map.get(principal)
+        if cur is None:
+            revoked.append(f"{principal}:removed")
+        else:
+            cur_read, cur_write = cur
+            if (prev_read and not cur_read) or (prev_write and not cur_write):
+                revoked.append(f"{principal}:reduced(read={str(cur_read).lower()},write={str(cur_write).lower()})")
+    return revoked
+
+
+def restore_snapshot(
+    snapshot_dir: Path,
+    config_path: Path,
+    out_state: Path,
+    *,
+    allow_chat_only_on_attachment_mismatch: bool = False,
+) -> JsonObject:
+    """Restore a verified snapshot into a fresh state directory preserving current grants from `config_path`."""
+    resolved_snap = snapshot_dir.resolve()
+    verify = verify_snapshot(resolved_snap)
+    issues_list = [str(x) for x in verify["issues"]] if isinstance(verify["issues"], list) else []
+    if not verify["database_ok"]:
+        raise ValueError(f"refusing restore: snapshot database failed verification: {'; '.join(issues_list)}")
+    if not verify["attachments_ok"] and not allow_chat_only_on_attachment_mismatch:
+        raise ValueError(
+            "refusing restore: snapshot attachments failed verification "
+            "(pass --allow-chat-only-on-attachment-mismatch to restore verified chat only): "
+            + "; ".join(issues_list)
+        )
+
+    manifest = _load_snapshot_manifest(resolved_snap)
+    resolved_cfg = config_path.resolve()
+    current_cfg = load_config(resolved_cfg)
+    world_id = str(manifest["world_id"])
+    if current_cfg.world_id != world_id:
+        raise ValueError(f"world_id mismatch: authoritative config has {current_cfg.world_id}, snapshot has {world_id}")
+
+    src_db = resolved_snap / "world.sqlite"
+    with closing(sqlite3.connect(f"{src_db.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as conn:
+        if _events_id_column(conn) != "event_id":
+            raise ValueError("snapshot database uses Rust id schema; restore with agentciv-host restore")
+
+    resolved_out = out_state.resolve()
+    if resolved_out.is_symlink() or (resolved_out.exists() and not resolved_out.is_dir()):
+        raise ValueError(f"out-state path must be a non-symlink directory: {resolved_out}")
+    if resolved_out.exists() and any(resolved_out.iterdir()):
+        raise ValueError(f"out-state directory must be empty: {resolved_out}")
+    _ensure_private_dir(resolved_out)
+
+    raw_cfg = json.loads(resolved_cfg.read_text(encoding="utf-8"))
+    if not isinstance(raw_cfg, dict):
+        raise ValueError("authoritative configuration must be a JSON object")
+
+    dst_db = resolved_out / "world.sqlite"
+    db_info = manifest["database"]
+    assert isinstance(db_info, dict)
+    copied_db_bytes, copied_db_sha = _copy_private_verified(src_db, dst_db)
+    if copied_db_bytes != db_info["bytes"] or copied_db_sha != db_info["sha256"]:
+        raise ValueError("restored SQLite file hash check failed")
+    raw_cfg["database_path"] = str(dst_db)
+
+    restore_issues: list[str] = []
+    restored_objects = 0
+    if current_cfg.attachments is None:
+        raw_cfg.pop("attachments", None)
+        attachments_state = "disabled"
+    elif not verify["attachments_ok"]:
+        raw_cfg.pop("attachments", None)
+        restore_issues.extend(issues_list)
+        restore_issues.append(
+            "attachments disabled in restored host.json due to snapshot attachment mismatch "
+            "(--allow-chat-only-on-attachment-mismatch)"
+        )
+        attachments_state = "degraded"
+    else:
+        att_info = manifest["attachments"]
+        assert isinstance(att_info, dict)
+        objects_list = att_info.get("objects")
+        assert isinstance(objects_list, list)
+        if not att_info.get("enabled"):
+            with closing(sqlite3.connect(f"{dst_db.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as conn:
+                has_idx = conn.execute(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attachment_index'"
+                ).fetchone()[0]
+                if has_idx and conn.execute("SELECT count(*) FROM attachment_index").fetchone()[0] > 0:
+                    raise ValueError("snapshot lacks objects while database indexes attachments")
+        dst_att_dir = resolved_out / "attachments"
+        _ensure_private_dir(dst_att_dir)
+        src_objects = resolved_snap / "objects"
+        for item in objects_list:
+            if not isinstance(item, dict):
+                raise ValueError("invalid object entry in manifest")
+            obj_key = str(item["key"])
+            c_bytes, c_sha = _copy_private_verified(src_objects / obj_key, dst_att_dir / obj_key)
+            if c_bytes != item["bytes"] or c_sha != item["sha256"]:
+                raise ValueError(f"restored attachment object hash mismatch: {item['event_id']}")
+        restored_objects = len(objects_list)
+        att_cfg_obj = raw_cfg.get("attachments")
+        if isinstance(att_cfg_obj, dict):
+            att_cfg_obj["directory"] = str(dst_att_dir)
+        attachments_state = "ready"
+
+    restored_cfg_path = resolved_out / "host.json"
+    _write_private_new(restored_cfg_path, (json.dumps(raw_cfg, indent=2) + "\n").encode("utf-8"))
+    load_config(restored_cfg_path)
+    readiness = check_readiness(restored_cfg_path)
+    if not readiness["chat_ready"]:
+        raise ValueError(f"restored room failed readiness check: {readiness['issues']}")
+    if attachments_state == "ready" and readiness["attachments_state"] != "ready":
+        raise ValueError(f"restored attachments failed readiness check: {readiness['issues']}")
+
+    revoked = _check_revoked_grants(manifest.get("grants"), current_cfg)
+    return {
+        "outcome": "restored",
+        "snapshot_id": str(manifest["snapshot_id"]),
+        "world_id": world_id,
+        "out_state": str(resolved_out),
+        "config_path": str(restored_cfg_path),
+        "database_path": str(dst_db),
+        "attachments_state": attachments_state,
+        "restored_objects": restored_objects,
+        "revoked_since_snapshot": revoked,
+        "issues": restore_issues,
+    }
 
 
 def check_readiness(config_path: Path) -> JsonObject:
@@ -6546,10 +7063,96 @@ def _run_check(argv: list[str]) -> int:
     return 0 if report["ok"] else 1
 
 
+def _run_snapshot(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="host.py snapshot", description="Create a paired SQLite and attachment snapshot")
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--snapshot-id", default=None)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        report = snapshot_host(args.config, args.out, args.snapshot_id)
+    except (ConfigError, OSError, sqlite3.Error, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"snapshot {report['snapshot_id']} ({report['world_id']}) -> {report['snapshot_dir']}")
+        print(f"database: {report['database_bytes']} bytes ({report['database_sha256']})")
+        print(
+            f"attachments: enabled={str(report['attachments_enabled']).lower()}, "
+            f"objects={report['object_count']}, bytes={report['total_object_bytes']}"
+        )
+    return 0
+
+
+def _run_verify_snapshot(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="host.py verify-snapshot", description="Verify a snapshot bundle")
+    parser.add_argument("--snapshot", required=True, type=Path)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    report = verify_snapshot(args.snapshot)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        status_word = "ok" if report["ok"] else "error"
+        print(
+            f"status: {status_word} (database_ok={str(report['database_ok']).lower()}, "
+            f"attachments_ok={str(report['attachments_ok']).lower()}, objects={report['object_count']})"
+        )
+        issues_val = report["issues"]
+        if isinstance(issues_val, list):
+            for issue in issues_val:
+                print(f"issue: {issue}")
+    return 0 if report["ok"] else 1
+
+
+def _run_restore(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="host.py restore", description="Restore a verified snapshot")
+    parser.add_argument("--snapshot", required=True, type=Path)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--out-state", required=True, type=Path)
+    parser.add_argument("--allow-chat-only-on-attachment-mismatch", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        report = restore_snapshot(
+            args.snapshot,
+            args.config,
+            args.out_state,
+            allow_chat_only_on_attachment_mismatch=args.allow_chat_only_on_attachment_mismatch,
+        )
+    except (ConfigError, OSError, sqlite3.Error, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"restored {report['snapshot_id']} ({report['world_id']}) into {report['out_state']}")
+        print(f"config: {report['config_path']}")
+        print(f"attachments: {report['attachments_state']} (objects={report['restored_objects']})")
+        revoked_val = report["revoked_since_snapshot"]
+        if isinstance(revoked_val, list):
+            for item in revoked_val:
+                print(f"grant change preserved from config: {item}")
+        issues_val = report["issues"]
+        if isinstance(issues_val, list):
+            for issue in issues_val:
+                print(f"issue: {issue}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "check":
         return _run_check(argv[1:])
+    if argv and argv[0] == "snapshot":
+        return _run_snapshot(argv[1:])
+    if argv and argv[0] == "verify-snapshot":
+        return _run_verify_snapshot(argv[1:])
+    if argv and argv[0] == "restore":
+        return _run_restore(argv[1:])
     parser = argparse.ArgumentParser(description="Serve one loopback HTTP Commons world")
     parser.add_argument("--config", required=True, type=Path)
     args = parser.parse_args(argv)

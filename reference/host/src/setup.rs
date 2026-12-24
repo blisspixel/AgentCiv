@@ -234,7 +234,7 @@ fn generate_opaque_token() -> Result<String, String> {
         .map_err(|_| "failed to generate opaque credential token".to_owned())
 }
 
-fn absolutize(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn absolutize(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
@@ -244,7 +244,7 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn ensure_private_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_private_dir(path: &Path) -> Result<(), String> {
     let mut missing = Vec::new();
     let mut probe = path;
     let ancestor = loop {
@@ -304,7 +304,7 @@ fn ensure_private_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_private_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_private_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Ok(meta) = fs::symlink_metadata(path)
         && (meta.file_type().is_symlink()
             || meta.file_type().is_dir()

@@ -4,6 +4,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use agentciv_host::backup::{
+    RestoreArgs, SnapshotArgs, restore as run_backup_restore, snapshot as run_backup_snapshot,
+    verify_snapshot as run_backup_verify,
+};
 use agentciv_host::listener::{BoundedListener, DEFAULT_LIMITS};
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, PROFILE_ID, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
@@ -19,6 +23,9 @@ const USAGE: &str = "usage: agentciv-host --config CONFIG\n\
        agentciv-host init --state DIR --world ID --member PRINCIPAL [OPTIONS]\n\
        agentciv-host invite --state DIR --member PRINCIPAL [OPTIONS]\n\
        agentciv-host check --config CONFIG [--json]\n\
+       agentciv-host snapshot --config CONFIG --out DIR [--snapshot-id ID] [--json]\n\
+       agentciv-host verify-snapshot --snapshot DIR [--json]\n\
+       agentciv-host restore --snapshot DIR --config CONFIG --out-state DIR [OPTIONS]\n\
        agentciv-host mls-relay --db PATH [OPTIONS]\n\
 A configuration file (--config) is produced by `agentciv-host init` or the local room wrapper (docs/LOCAL_ENCOUNTER.md).";
 
@@ -56,6 +63,32 @@ Validate configuration, database readiness, and optional attachment storage stat
 Options:\n\
   --config CONFIG              Required host configuration JSON file\n\
   --json                       Print structured JSON report\n\
+  --help, -h                   Show this help message";
+
+const SNAPSHOT_USAGE: &str = "usage: agentciv-host snapshot --config CONFIG --out DIR [OPTIONS]\n\
+Create a paired SQLite and attachment object snapshot without copying secrets.\n\
+Options:\n\
+  --config CONFIG              Required host configuration JSON file\n\
+  --out DIR                    Required private destination parent directory\n\
+  --snapshot-id ID             Optional ASCII snapshot identifier ([A-Za-z0-9._-], <=64)\n\
+  --json                       Print structured JSON summary\n\
+  --help, -h                   Show this help message";
+
+const VERIFY_SNAPSHOT_USAGE: &str = "usage: agentciv-host verify-snapshot --snapshot DIR [--json]\n\
+Verify snapshot manifest, SQLite integrity/hash, and attachment object parity.\n\
+Options:\n\
+  --snapshot DIR               Required snapshot directory containing manifest.json\n\
+  --json                       Print structured JSON verification report\n\
+  --help, -h                   Show this help message";
+
+const RESTORE_USAGE: &str = "usage: agentciv-host restore --snapshot DIR --config CONFIG --out-state DIR [OPTIONS]\n\
+Restore a verified snapshot into a fresh state directory while preserving current grants from --config.\n\
+Options:\n\
+  --snapshot DIR               Required verified snapshot directory\n\
+  --config CONFIG              Required authoritative current host configuration JSON file\n\
+  --out-state DIR              Required absent or empty private state directory\n\
+  --allow-chat-only-on-attachment-mismatch  Restore verified chat with attachments disabled on object mismatch\n\
+  --json                       Print structured JSON summary (never prints bearer tokens)\n\
   --help, -h                   Show this help message";
 
 const MLS_RELAY_USAGE: &str = "usage: agentciv-host mls-relay --db PATH [OPTIONS]\n\
@@ -501,6 +534,247 @@ where
     }
 }
 
+fn parse_snapshot_args<I>(mut args: I) -> Result<SubcommandParse<SnapshotArgs>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut config: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut snapshot_id: Option<String> = None;
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--config" => {
+                if config.is_some() {
+                    return Err("duplicate --config flag".to_owned());
+                }
+                config = Some(PathBuf::from(next_flag_value("--config", &mut args)?));
+            }
+            "--out" => {
+                if out.is_some() {
+                    return Err("duplicate --out flag".to_owned());
+                }
+                out = Some(PathBuf::from(next_flag_value("--out", &mut args)?));
+            }
+            "--snapshot-id" => {
+                if snapshot_id.is_some() {
+                    return Err("duplicate --snapshot-id flag".to_owned());
+                }
+                snapshot_id = Some(next_flag_value("--snapshot-id", &mut args)?);
+            }
+            "--json" => json = true,
+            other => return Err(format!("unknown argument for snapshot: {other}")),
+        }
+    }
+    Ok(SubcommandParse::Run(SnapshotArgs {
+        config: config.ok_or_else(|| "missing required --config CONFIG".to_owned())?,
+        out: out.ok_or_else(|| "missing required --out DIR".to_owned())?,
+        snapshot_id,
+        json,
+    }))
+}
+
+fn parse_verify_snapshot_args<I>(mut args: I) -> Result<SubcommandParse<(PathBuf, bool)>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut snapshot: Option<PathBuf> = None;
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--snapshot" => {
+                if snapshot.is_some() {
+                    return Err("duplicate --snapshot flag".to_owned());
+                }
+                snapshot = Some(PathBuf::from(next_flag_value("--snapshot", &mut args)?));
+            }
+            "--json" => json = true,
+            other => return Err(format!("unknown argument for verify-snapshot: {other}")),
+        }
+    }
+    Ok(SubcommandParse::Run((
+        snapshot.ok_or_else(|| "missing required --snapshot DIR".to_owned())?,
+        json,
+    )))
+}
+
+fn parse_restore_args<I>(mut args: I) -> Result<SubcommandParse<RestoreArgs>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut snapshot: Option<PathBuf> = None;
+    let mut config: Option<PathBuf> = None;
+    let mut out_state: Option<PathBuf> = None;
+    let mut allow_chat_only = false;
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--snapshot" => {
+                if snapshot.is_some() {
+                    return Err("duplicate --snapshot flag".to_owned());
+                }
+                snapshot = Some(PathBuf::from(next_flag_value("--snapshot", &mut args)?));
+            }
+            "--config" => {
+                if config.is_some() {
+                    return Err("duplicate --config flag".to_owned());
+                }
+                config = Some(PathBuf::from(next_flag_value("--config", &mut args)?));
+            }
+            "--out-state" => {
+                if out_state.is_some() {
+                    return Err("duplicate --out-state flag".to_owned());
+                }
+                out_state = Some(PathBuf::from(next_flag_value("--out-state", &mut args)?));
+            }
+            "--allow-chat-only-on-attachment-mismatch" => allow_chat_only = true,
+            "--json" => json = true,
+            other => return Err(format!("unknown argument for restore: {other}")),
+        }
+    }
+    Ok(SubcommandParse::Run(RestoreArgs {
+        snapshot: snapshot.ok_or_else(|| "missing required --snapshot DIR".to_owned())?,
+        config: config.ok_or_else(|| "missing required --config CONFIG".to_owned())?,
+        out_state: out_state.ok_or_else(|| "missing required --out-state DIR".to_owned())?,
+        allow_chat_only_on_attachment_mismatch: allow_chat_only,
+        json,
+    }))
+}
+
+fn run_snapshot<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let parsed = match parse_snapshot_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{SNAPSHOT_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{SNAPSHOT_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match run_backup_snapshot(&parsed) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if parsed.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("snapshot report JSON")
+        );
+    } else {
+        println!(
+            "snapshot {} ({}) -> {}",
+            report.snapshot_id, report.world_id, report.snapshot_dir
+        );
+        println!(
+            "database: {} bytes ({})",
+            report.database_bytes, report.database_sha256
+        );
+        println!(
+            "attachments: enabled={}, objects={}, bytes={}",
+            report.attachments_enabled, report.object_count, report.total_object_bytes
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_verify_snapshot<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let (snapshot_dir, as_json) = match parse_verify_snapshot_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{VERIFY_SNAPSHOT_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{VERIFY_SNAPSHOT_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = run_backup_verify(&snapshot_dir);
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("verify-snapshot report JSON")
+        );
+    } else {
+        println!(
+            "status: {} (database_ok={}, attachments_ok={}, objects={})",
+            if report.ok { "ok" } else { "error" },
+            report.database_ok,
+            report.attachments_ok,
+            report.object_count
+        );
+        for issue in &report.issues {
+            println!("issue: {issue}");
+        }
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_restore<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let parsed = match parse_restore_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{RESTORE_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{RESTORE_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match run_backup_restore(&parsed) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if parsed.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("restore report JSON")
+        );
+    } else {
+        println!(
+            "restored {} ({}) into {}",
+            report.snapshot_id, report.world_id, report.out_state
+        );
+        println!("config: {}", report.config_path);
+        println!(
+            "attachments: {} (objects={})",
+            report.attachments_state, report.restored_objects
+        );
+        for item in &report.revoked_since_snapshot {
+            println!("grant change preserved from config: {item}");
+        }
+        for issue in &report.issues {
+            println!("issue: {issue}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn run_mls_relay<I>(args: I) -> ExitCode
 where
     I: Iterator<Item = String>,
@@ -620,6 +894,9 @@ fn main() -> ExitCode {
         Some("init") => return run_init(args),
         Some("invite") => return run_invite(args),
         Some("check") => return run_check(args),
+        Some("snapshot") => return run_snapshot(args),
+        Some("verify-snapshot") => return run_verify_snapshot(args),
+        Some("restore") => return run_restore(args),
         Some("mls-relay") => return run_mls_relay(args),
         _ => {}
     }
@@ -629,7 +906,7 @@ fn main() -> ExitCode {
         match flag.as_deref() {
             Some("--help" | "-h") => {
                 println!(
-                    "{USAGE}\nOptions: --help, --version\nSubcommands: init, invite, check, mls-relay"
+                    "{USAGE}\nOptions: --help, --version\nSubcommands: init, invite, check, snapshot, verify-snapshot, restore, mls-relay"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -831,5 +1108,51 @@ mod tests {
         assert_eq!(cfg, PathBuf::from("/tmp/c.json"));
         assert!(as_json);
         assert!(parse_check_args(to_strings(&[])).is_err());
+
+        let snap_parsed = parse_snapshot_args(to_strings(&[
+            "--config",
+            "/tmp/c.json",
+            "--out",
+            "/tmp/backups",
+            "--snapshot-id",
+            "snap-1",
+            "--json",
+        ]))
+        .unwrap();
+        let SubcommandParse::Run(snap_args) = snap_parsed else {
+            panic!("expected run");
+        };
+        assert_eq!(snap_args.snapshot_id.as_deref(), Some("snap-1"));
+        assert!(snap_args.json);
+        assert!(parse_snapshot_args(to_strings(&["--config", "/tmp/c.json"])).is_err());
+        assert!(parse_snapshot_args(to_strings(&["--unknown"])).is_err());
+
+        let ver_parsed =
+            parse_verify_snapshot_args(to_strings(&["--snapshot", "/tmp/snap-1", "--json"]))
+                .unwrap();
+        let SubcommandParse::Run((ver_dir, ver_json)) = ver_parsed else {
+            panic!("expected run");
+        };
+        assert_eq!(ver_dir, PathBuf::from("/tmp/snap-1"));
+        assert!(ver_json);
+        assert!(parse_verify_snapshot_args(to_strings(&[])).is_err());
+
+        let rest_parsed = parse_restore_args(to_strings(&[
+            "--snapshot",
+            "/tmp/snap-1",
+            "--config",
+            "/tmp/c.json",
+            "--out-state",
+            "/tmp/restored",
+            "--allow-chat-only-on-attachment-mismatch",
+            "--json",
+        ]))
+        .unwrap();
+        let SubcommandParse::Run(rest_args) = rest_parsed else {
+            panic!("expected run");
+        };
+        assert!(rest_args.allow_chat_only_on_attachment_mismatch);
+        assert!(rest_args.json);
+        assert!(parse_restore_args(to_strings(&["--snapshot", "/tmp/s"])).is_err());
     }
 }
