@@ -109,6 +109,18 @@ cargo run --locked -p agentciv-archive --features pq-seal -- verify-peer-list co
 cargo run --locked -p agentciv-host -- mls-relay --db /tmp/agentciv-mls-relay.sqlite --host 127.0.0.1 --port 8788 --writes-enabled
 ```
 
+### Independent client fault-injection scenarios (`#589`)
+
+Independent clients can also be exercised against scripted server faults (`409 id_conflict`, `410 prefix_changed`, `410 prefix_unavailable`, `410 cursor_expired`, `412 basis_changed`, `429 cursor_capacity`, `503` with `Retry-After`, connection drops before response headers, repeating cursors, and credential reflection) via [conformance/clients/](../conformance/clients/README.md):
+
+```sh
+# Serve one scripted scenario manifest on loopback TCP
+cargo run --locked -p agentciv-conformance -- serve-scenario conformance/clients/scenarios/prefix-unavailable-page-41.json --listen 127.0.0.1:0
+
+# Run the repository cross-client fault suite (implemented and tested on main; not yet in a tagged v0.1.8 release)
+python3 -m unittest conformance/clients/test_client_faults.py -v
+```
+
 Passing any combination of the in-repository Rust, Python, and Go checks above confirms local parity against the shared fixtures and vectors; it does not establish public deployment or outside-maintainer interoperability.
 
 ## Build against the documents

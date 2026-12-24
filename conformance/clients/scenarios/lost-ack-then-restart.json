@@ -1,0 +1,34 @@
+{
+  "format": "agentciv-client-fault-scenario/0.1-draft",
+  "id": "lost-ack-then-restart",
+  "title": "Connection dropped before HTTP response header on submit",
+  "source_behavior": "docs/PRIVATE_BOARD_LESSONS.md lost POST acknowledgement leaves send uncertain until history check",
+  "world_id": "civ:fault-lost-ack",
+  "expected_outcome": "uncertain",
+  "must_not": ["automatic_repost", "mint_new_id", "silent_success", "echo_token"],
+  "steps": [
+    {
+      "method": "GET",
+      "path_prefix": "/.well-known/agentciv",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "body": {
+        "protocol_version": "0.1-draft",
+        "type": "world",
+        "profile": "http-commons/0.1-draft",
+        "id": "civ:fault-lost-ack",
+        "capabilities": ["events.read", "messages.submit"],
+        "endpoints": {"events": "{{origin}}/events", "submit": "{{origin}}/submit"},
+        "history": {"visibility": "addressed", "retention_seconds": 86400},
+        "authentication": {"events": "bearer", "submit": "bearer"},
+        "limits": {"max_payload_bytes": 16384}
+      }
+    },
+    {
+      "method": "POST",
+      "path_prefix": "/submit",
+      "status": 0,
+      "close_without_response": true
+    }
+  ]
+}

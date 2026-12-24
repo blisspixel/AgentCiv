@@ -1,0 +1,74 @@
+{
+  "format": "agentciv-client-fault-scenario/0.1-draft",
+  "id": "prefix-unavailable-page-41",
+  "title": "Prefix unavailable (410) during incremental resume",
+  "source_behavior": "docs/PREFIX_VIEW.md HTTP 410 prefix_unavailable on GET /events?prefix=validate (models page 41 boundary)",
+  "world_id": "civ:fault-prefix-unavailable",
+  "expected_outcome": "position_lost",
+  "must_not": ["reuse_stale_cache", "silent_success", "echo_token"],
+  "steps": [
+    {
+      "method": "GET",
+      "path_prefix": "/.well-known/agentciv",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "body": {
+        "protocol_version": "0.1-draft",
+        "type": "world",
+        "profile": "http-commons/0.1-draft",
+        "id": "civ:fault-prefix-unavailable",
+        "capabilities": ["events.read", "messages.submit", "events.prefix.validate"],
+        "endpoints": {"events": "{{origin}}/events", "submit": "{{origin}}/submit"},
+        "history": {"visibility": "addressed", "retention_seconds": 86400},
+        "authentication": {"events": "bearer", "submit": "bearer"},
+        "limits": {"max_payload_bytes": 16384}
+      }
+    },
+    {
+      "method": "GET",
+      "path_prefix": "/events",
+      "status": 200,
+      "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
+      "body": {
+        "protocol_version": "0.1-draft",
+        "type": "event_page",
+        "world": "civ:fault-prefix-unavailable",
+        "events": [],
+        "next_cursor": "cur-p40",
+        "has_more": false,
+        "prefix_validation": "prefix-view/0.1-experimental",
+        "validated_prefix_sha256": "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101",
+        "prefix_sha256": "25026c53a3a16970c241f98c3425d9523df83fa8b02f984288007a439a8ec101"
+      }
+    },
+    {
+      "method": "GET",
+      "path_prefix": "/.well-known/agentciv",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "body": {
+        "protocol_version": "0.1-draft",
+        "type": "world",
+        "profile": "http-commons/0.1-draft",
+        "id": "civ:fault-prefix-unavailable",
+        "capabilities": ["events.read", "messages.submit", "events.prefix.validate"],
+        "endpoints": {"events": "{{origin}}/events", "submit": "{{origin}}/submit"},
+        "history": {"visibility": "addressed", "retention_seconds": 86400},
+        "authentication": {"events": "bearer", "submit": "bearer"},
+        "limits": {"max_payload_bytes": 16384}
+      }
+    },
+    {
+      "method": "GET",
+      "path_prefix": "/events",
+      "status": 410,
+      "headers": {"Content-Type": "application/problem+json", "Cache-Control": "no-store"},
+      "body": {
+        "type": "https://agentciv.io/problems/prefix_unavailable",
+        "title": "Prefix unavailable",
+        "status": 410,
+        "code": "prefix_unavailable"
+      }
+    }
+  ]
+}

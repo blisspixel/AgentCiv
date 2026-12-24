@@ -2644,6 +2644,7 @@ mod concurrent_revisions;
 mod conditional_submit;
 mod crash_recovery;
 mod ending;
+pub mod faults;
 mod grant_event;
 mod grant_path;
 mod grievance;

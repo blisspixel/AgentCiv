@@ -1,0 +1,40 @@
+{
+  "format": "agentciv-client-fault-scenario/0.1-draft",
+  "id": "basis-changed-412",
+  "title": "Conditional submit rejected with 412 basis_changed",
+  "source_behavior": "docs/CONDITIONAL_SUBMIT.md HTTP 412 basis_changed when prefix digest changed before submit",
+  "world_id": "civ:fault-basis-changed",
+  "expected_outcome": "not_recorded",
+  "must_not": ["silent_retry_without_basis_review", "silent_success", "echo_token"],
+  "steps": [
+    {
+      "method": "GET",
+      "path_prefix": "/.well-known/agentciv",
+      "status": 200,
+      "headers": {"Content-Type": "application/json"},
+      "body": {
+        "protocol_version": "0.1-draft",
+        "type": "world",
+        "profile": "http-commons/0.1-draft",
+        "id": "civ:fault-basis-changed",
+        "capabilities": ["events.read", "messages.submit", "submit.prefix.condition"],
+        "endpoints": {"events": "{{origin}}/events", "submit": "{{origin}}/submit"},
+        "history": {"visibility": "addressed", "retention_seconds": 86400},
+        "authentication": {"events": "bearer", "submit": "bearer"},
+        "limits": {"max_payload_bytes": 16384}
+      }
+    },
+    {
+      "method": "POST",
+      "path_prefix": "/submit",
+      "status": 412,
+      "headers": {"Content-Type": "application/problem+json", "Cache-Control": "no-store"},
+      "body": {
+        "type": "https://agentciv.io/problems/basis_changed",
+        "title": "Basis changed",
+        "status": 412,
+        "code": "basis_changed"
+      }
+    }
+  ]
+}
