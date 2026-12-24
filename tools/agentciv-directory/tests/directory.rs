@@ -269,7 +269,7 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 42);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 46);
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
     assert_eq!(
         visitors.replace("\r\n", "\n"),
@@ -306,6 +306,10 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     assert!(output.join("research-changes.json").is_file());
     assert!(output.join("research-changes.schema.json").is_file());
     assert!(output.join("research-changes.xml").is_file());
+    assert!(output.join("research-sources.json").is_file());
+    assert!(output.join("research-sources.schema.json").is_file());
+    assert!(output.join("research-studies.json").is_file());
+    assert!(output.join("research-studies.schema.json").is_file());
     assert!(
         output
             .join("research/what-warrants-an-inference-about-digital-experience.html")
@@ -1582,7 +1586,7 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
     .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 1)
+        2 * (allowlist.entries.len() + questions_catalog.questions.len() + 3)
     );
     for entry in &allowlist.entries {
         let slug = &entry.slug;
@@ -1802,6 +1806,32 @@ fn catalogs_with_a_duplicate_member_are_refused_at_any_depth() {
     let duplicate_c = changes.replacen("{", "{\"schema_version\":1,", 1);
     assert!(
         agentciv_directory::parse_research_changes(duplicate_c.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
+
+    let sources = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../website/research-sources.json"
+    ))
+    .unwrap();
+    assert!(agentciv_directory::parse_research_sources(sources.as_bytes()).is_ok());
+    let duplicate_src = sources.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_research_sources(duplicate_src.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
+
+    let studies = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../website/research-studies.json"
+    ))
+    .unwrap();
+    assert!(agentciv_directory::parse_research_studies(studies.as_bytes()).is_ok());
+    let duplicate_st = studies.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_research_studies(duplicate_st.as_bytes())
             .unwrap_err()
             .contains("duplicate JSON member: schema_version")
     );
@@ -2051,5 +2081,91 @@ fn research_changes_shelf_atom_feed_and_top_navigation_match_across_formats() {
         assert!(changes_md.contains(&entry.id));
         assert!(changes_atom_a.contains(&entry.title));
         assert!(changes_atom_a.contains(&entry.target_revision));
+    }
+}
+
+#[test]
+fn research_sources_and_studies_render_matching_html_markdown_and_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    build(&directory, temp.path()).unwrap();
+
+    let research_html = fs::read_to_string(temp.path().join("research.html")).unwrap();
+    let research_md = fs::read_to_string(temp.path().join("research.md")).unwrap();
+    assert!(research_html.len() <= 65_536);
+    assert!(research_md.len() <= 65_536);
+    assert!(research_html.contains("/research/sources"));
+    assert!(research_html.contains("/research/studies"));
+
+    let sources_html = fs::read_to_string(temp.path().join("research/sources.html")).unwrap();
+    let sources_md = fs::read_to_string(temp.path().join("research/sources.md")).unwrap();
+    let sources_json = fs::read_to_string(temp.path().join("research-sources.json")).unwrap();
+    let studies_html = fs::read_to_string(temp.path().join("research/studies.html")).unwrap();
+    let studies_md = fs::read_to_string(temp.path().join("research/studies.md")).unwrap();
+    let studies_json = fs::read_to_string(temp.path().join("research-studies.json")).unwrap();
+    let sitemap = fs::read_to_string(temp.path().join("sitemap.xml")).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(temp.path().join("agent.json")).unwrap()).unwrap();
+    let headers = include_str!("../../../website/_headers").replace("\r\n", "\n");
+
+    for (slug, html, md) in [
+        ("sources", &sources_html, &sources_md),
+        ("studies", &studies_html, &studies_md),
+    ] {
+        assert!(html.len() <= 65_536, "{slug}.html exceeded 64 KiB");
+        assert!(md.len() <= 65_536, "{slug}.md exceeded 64 KiB");
+        agentciv_directory::verify_unique_html_ids(html).unwrap();
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<form"));
+        assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(md.starts_with("Generated: "));
+        assert!(md.contains(&format!(
+            "Canonical HTML: https://agentciv.io/research/{slug}"
+        )));
+        assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
+    }
+
+    assert_eq!(
+        manifest["interfaces"]["research_sources"],
+        "/research-sources.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_sources_schema"],
+        "/research-sources.schema.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_studies"],
+        "/research-studies.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_studies_schema"],
+        "/research-studies.schema.json"
+    );
+    for route in [
+        "/research-sources.json",
+        "/research-sources.schema.json",
+        "/research-studies.json",
+        "/research-studies.schema.json",
+    ] {
+        assert!(headers.contains(route), "headers missing {route}");
+    }
+
+    let sources = agentciv_directory::parse_research_sources(sources_json.as_bytes()).unwrap();
+    assert_eq!(sources.sources.len(), 5);
+    assert!(!sources_html.contains("review=draft-agent"));
+    for src in &sources.sources {
+        assert!(sources_html.contains(&src.id));
+        assert!(sources_md.contains(&src.id));
+        assert!(sources_html.contains(&src.identifier));
+        assert!(sources_md.contains(&src.identifier));
+    }
+
+    let studies = agentciv_directory::parse_research_studies(studies_json.as_bytes()).unwrap();
+    assert_eq!(studies.studies.len(), 11);
+    for s in &studies.studies {
+        assert!(studies_html.contains(&s.id));
+        assert!(studies_md.contains(&s.id));
+        assert!(studies_html.contains(&s.authorization_state));
+        assert!(studies_md.contains(&s.authorization_state));
     }
 }

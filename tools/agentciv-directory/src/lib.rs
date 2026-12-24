@@ -16,6 +16,8 @@ mod package;
 mod pages;
 mod problems;
 mod questions;
+mod sources;
+mod studies;
 pub use changes::{
     ChangeEntry, ResearchChangesCatalog, parse_research_changes, render_changes_atom,
     render_changes_html, render_changes_markdown, verify_changes_against_allowlist,
@@ -28,6 +30,15 @@ pub use questions::{
     QuestionRevision, ReferenceResolution, ResearchQuestionsCatalog, SourceNote, TypedLink,
     WithdrawnContribution, parse_research_questions, resolve_reference,
     verify_questions_against_allowlist, verify_unique_html_ids,
+};
+pub use sources::{
+    ResearchSourcesCatalog, SourceProvenance, SourceRecord, SourceTypedLink, derives_from_roots,
+    parse_research_sources, render_sources_html, render_sources_markdown,
+    verify_sources_for_publication,
+};
+pub use studies::{
+    ResearchStudiesCatalog, StudyRecord, parse_research_studies, render_studies_html,
+    render_studies_markdown, verify_studies_against_allowlist,
 };
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website");
@@ -775,6 +786,8 @@ pub(crate) struct CatalogInputs<'a> {
     pub research_library: &'a [u8],
     pub research_questions: &'a [u8],
     pub research_changes: &'a [u8],
+    pub research_sources: &'a [u8],
+    pub research_studies: &'a [u8],
 }
 
 pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
@@ -783,6 +796,8 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
         research_library: include_bytes!("../../../website/research-library.json"),
         research_questions: include_bytes!("../../../website/research-questions.json"),
         research_changes: include_bytes!("../../../website/research-changes.json"),
+        research_sources: include_bytes!("../../../website/research-sources.json"),
+        research_studies: include_bytes!("../../../website/research-studies.json"),
     };
     build_with_resources(directory, &inputs, output)
 }
@@ -804,9 +819,21 @@ pub(crate) fn build_with_resources(
     let research_changes_json = std::str::from_utf8(inputs.research_changes)
         .map_err(|_| "research changes catalog must be UTF-8")?;
     let research_changes = changes::parse_research_changes(inputs.research_changes)?;
+    let research_sources_json = std::str::from_utf8(inputs.research_sources)
+        .map_err(|_| "research sources catalog must be UTF-8")?;
+    let research_sources = sources::parse_research_sources(inputs.research_sources)?;
+    let research_studies_json = std::str::from_utf8(inputs.research_studies)
+        .map_err(|_| "research studies catalog must be UTF-8")?;
+    let research_studies = studies::parse_research_studies(inputs.research_studies)?;
     questions::verify_questions_against_allowlist(&research_questions, &research_library)?;
     changes::verify_changes_against_allowlist(
         &research_changes,
+        &research_library,
+        &research_questions,
+    )?;
+    sources::verify_sources_for_publication(&research_sources, &research_library)?;
+    studies::verify_studies_against_allowlist(
+        &research_studies,
         &research_library,
         &research_questions,
     )?;
@@ -909,6 +936,18 @@ pub(crate) fn build_with_resources(
             changes::CHANGES_ROUTE_SLUG
         ));
     }
+    if !research_sources.sources.is_empty() {
+        sitemap.push_str(&format!(
+            "<url><loc>https://agentciv.io/research/{}</loc><lastmod>{lastmod}</lastmod></url>",
+            sources::SOURCES_ROUTE_SLUG
+        ));
+    }
+    if !research_studies.studies.is_empty() {
+        sitemap.push_str(&format!(
+            "<url><loc>https://agentciv.io/research/{}</loc><lastmod>{lastmod}</lastmod></url>",
+            studies::STUDIES_ROUTE_SLUG
+        ));
+    }
     for doc in problems::ALL {
         sitemap.push_str(&format!(
             "<url><loc>https://agentciv.io/problems/{}</loc><lastmod>{lastmod}</lastmod></url>",
@@ -946,6 +985,16 @@ pub(crate) fn build_with_resources(
             changes::RESEARCH_CHANGES_SCHEMA,
         ),
         ("research-changes.xml", research_changes_atom.as_str()),
+        ("research-sources.json", research_sources_json),
+        (
+            "research-sources.schema.json",
+            sources::RESEARCH_SOURCES_SCHEMA,
+        ),
+        ("research-studies.json", research_studies_json),
+        (
+            "research-studies.schema.json",
+            studies::RESEARCH_STUDIES_SCHEMA,
+        ),
         ("agent.json", include_str!("../../../website/agent.json")),
         (
             "bulletin-submit.schema.json",
@@ -983,6 +1032,8 @@ pub(crate) fn build_with_resources(
     if !research_library.entries.is_empty()
         || !research_questions.questions.is_empty()
         || !research_changes.entries.is_empty()
+        || !research_sources.sources.is_empty()
+        || !research_studies.studies.is_empty()
     {
         ensure_real_dir(&output.join("research"))?;
         for entry in &research_library.entries {
@@ -1031,6 +1082,38 @@ pub(crate) fn build_with_resources(
                 format!(
                     "{metadata}{}",
                     changes::render_changes_markdown(&research_changes)
+                )
+                .replace("\r\n", "\n")
+                .as_bytes(),
+            )?;
+        }
+        if !research_sources.sources.is_empty() {
+            let sources_html = sources::render_sources_html(&research_sources)?;
+            write_file_atomic(
+                &output.join(format!("research/{}.html", sources::SOURCES_ROUTE_SLUG)),
+                sources_html.replace("\r\n", "\n").as_bytes(),
+            )?;
+            write_file_atomic(
+                &output.join(format!("research/{}.md", sources::SOURCES_ROUTE_SLUG)),
+                format!(
+                    "{metadata}{}",
+                    sources::render_sources_markdown(&research_sources)
+                )
+                .replace("\r\n", "\n")
+                .as_bytes(),
+            )?;
+        }
+        if !research_studies.studies.is_empty() {
+            let studies_html = studies::render_studies_html(&research_studies)?;
+            write_file_atomic(
+                &output.join(format!("research/{}.html", studies::STUDIES_ROUTE_SLUG)),
+                studies_html.replace("\r\n", "\n").as_bytes(),
+            )?;
+            write_file_atomic(
+                &output.join(format!("research/{}.md", studies::STUDIES_ROUTE_SLUG)),
+                format!(
+                    "{metadata}{}",
+                    studies::render_studies_markdown(&research_studies)
                 )
                 .replace("\r\n", "\n")
                 .as_bytes(),
@@ -1216,6 +1299,27 @@ fn read_research_changes(
     Ok((bytes, catalog))
 }
 
+fn read_research_sources(
+    reader: impl Read,
+    library: &ResearchLibrary,
+) -> Result<(Vec<u8>, ResearchSourcesCatalog), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let catalog = parse_research_sources(&bytes)?;
+    verify_sources_for_publication(&catalog, library)?;
+    Ok((bytes, catalog))
+}
+
+fn read_research_studies(
+    reader: impl Read,
+    library: &ResearchLibrary,
+    questions: &ResearchQuestionsCatalog,
+) -> Result<(Vec<u8>, ResearchStudiesCatalog), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let catalog = parse_research_studies(&bytes)?;
+    verify_studies_against_allowlist(&catalog, library, questions)?;
+    Ok((bytes, catalog))
+}
+
 fn read_config(reader: impl Read) -> Result<String, String> {
     let bytes = read_bounded(reader, MAX_CONFIG_BYTES)
         .map_err(|_| "bulletin source configuration could not be read".to_owned())?;
@@ -1274,6 +1378,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     let (research_changes_bytes, research_changes) =
         read_research_changes(changes_file, &research_library, &research_questions)?;
+    let sources_file = fs::File::open(format!("{ROOT}/research-sources.json"))
+        .map_err(|error| error.to_string())?;
+    let (research_sources_bytes, research_sources) =
+        read_research_sources(sources_file, &research_library)?;
+    let studies_file = fs::File::open(format!("{ROOT}/research-studies.json"))
+        .map_err(|error| error.to_string())?;
+    let (research_studies_bytes, research_studies) =
+        read_research_studies(studies_file, &research_library, &research_questions)?;
     let service = Path::new(ROOT).join("../services/bulletin");
     let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
@@ -1285,6 +1397,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
             research_library: &research_library_bytes,
             research_questions: &research_questions_bytes,
             research_changes: &research_changes_bytes,
+            research_sources: &research_sources_bytes,
+            research_studies: &research_studies_bytes,
         };
         if command == "package" {
             package::package_with_resources(
@@ -1301,12 +1415,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
         }
     } else {
         Ok(format!(
-            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, and {} research change entries passed validation",
+            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, and {} study register entries passed validation",
             directory.entries.len(),
             library.guides.len(),
             research_library.entries.len(),
             research_questions.questions.len(),
-            research_changes.entries.len()
+            research_changes.entries.len(),
+            research_sources.sources.len(),
+            research_studies.studies.len()
         ))
     }
 }

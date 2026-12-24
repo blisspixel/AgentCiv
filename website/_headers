@@ -38,6 +38,18 @@
   Content-Type: application/atom+xml; charset=utf-8
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+/research-sources.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-sources.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-studies.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-studies.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
 
 /agent.json
   Access-Control-Allow-Origin: *

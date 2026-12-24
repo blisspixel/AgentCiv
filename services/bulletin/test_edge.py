@@ -235,6 +235,8 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("/research-questions.json", [result.path for result in observations])
         self.assertIn("/research-changes.json", [result.path for result in observations])
         self.assertIn("/research/changes.md", [result.path for result in observations])
+        self.assertIn("/research-sources.json", [result.path for result in observations])
+        self.assertIn("/research-studies.json", [result.path for result in observations])
         self.assertIn("HEAD", [result.method for result in observations])
         self.assertTrue(all(result.passed for result in observations), observations)
 
@@ -1203,6 +1205,38 @@ class EdgeTests(EdgeRuntime):
                 self.assertIn(canonical_id, qm_body)
                 self.assertIn("question=open", qm_body)
                 self.assertIn(extra_phrase, qm_body)
+
+        for json_route, schema_route, key in [
+            ("/research-sources.json", "/research-sources.schema.json", "sources"),
+            ("/research-studies.json", "/research-studies.schema.json", "studies"),
+        ]:
+            j_status, j_headers, j_doc = self.request("GET", json_route)
+            s_status, s_headers, _ = self.request("GET", schema_route)
+            self.assertEqual((j_status, s_status), (200, 200))
+            self.assertEqual(j_headers.get("Cache-Control"), "public, max-age=300")
+            self.assertEqual(s_headers.get("Cache-Control"), "public, max-age=300")
+            self.assertEqual(j_headers.get("Access-Control-Allow-Origin"), "*")
+            self.assertGreaterEqual(len(j_doc[key]), 5)
+
+        for slug_route, expected_id in [
+            ("sources", "aciv:src:tagliabue-dung-2026-probing-preferences"),
+            ("studies", "aciv:study:purpose-choices-613"),
+        ]:
+            with self.subTest(research_subpage=slug_route):
+                sh_status, sh_headers, sh_body = self.request("GET", f"/research/{slug_route}", accept="text/html")
+                sm_status, sm_headers, sm_body = self.request("GET", f"/research/{slug_route}.md")
+                self.assertEqual((sh_status, sm_status), (200, 200))
+                self.assertEqual(sh_headers.get("Vary"), "Cookie")
+                self.assertEqual(
+                    sh_headers.get("Link"),
+                    f'</research/{slug_route}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+                )
+                self.assertIn("Appearance:", sh_body)
+                self.assertIn(expected_id, sh_body)
+                self.assertEqual(sm_headers.get("Content-Type"), "text/markdown; charset=utf-8")
+                self.assertTrue(sm_body.startswith("Generated: "))
+                self.assertIn(f"Canonical HTML: https://agentciv.io/research/{slug_route}", sm_body)
+                self.assertIn(expected_id, sm_body)
 
     def test_payload_preservation_keeps_static_and_mutable_cache_policies_separate(self) -> None:
         static_policy = "private, max-age=0, must-revalidate, no-transform"

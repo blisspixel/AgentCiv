@@ -1,0 +1,158 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-24",
+  "purpose": "Reviewed source shelf (#422) recording primary public papers, policy reports, and technical standards cited across AgentCiv with exact locators, verified read depth, bounded short excerpts, check provenance, and typed relationships.",
+  "editorial_policy": "Only reviewed sources with checked or cited status appear in public site builds (draft-agent notes stay off the site). Agent-drafted summaries require verification from a different model family or a human reopening the primary source, short quotes stay within 280 characters without transcripts or bulk text, and derives_from edges expose shared upstream dependencies.",
+  "sources": [
+    {
+      "id": "aciv:src:tagliabue-dung-2026-probing-preferences",
+      "title": "Probing the Preferences of a Language Model: Integrating Verbal and Behavioral Tests of AI Welfare",
+      "source_type": "preprint",
+      "citation": "Valen Tagliabue and Leonard Dung, arXiv:2509.07961v2 (revised 2026-05-23)",
+      "identifier": "arXiv:2509.07961v2",
+      "primary_url": "https://arxiv.org/abs/2509.07961",
+      "locator": "Abstract, opening of section 3, section 4.1.2, section 5.2.4, and sections 6 and 7",
+      "read_depth": "selected_sections",
+      "checked_date": "2026-12-08",
+      "review_state": "cited",
+      "link_retraction_state": "checked",
+      "topic_shelf": "Digital experience and evidence",
+      "question_ids": ["dossier:what-warrants-an-inference-about-digital-experience", "issue:422"],
+      "why_it_matters": "Pairs verbal welfare questionnaires with simple room choices and directly measures whether stated self-reports hold steady under meaning-preserving rewording.",
+      "establishes": "Verbal preference reports and virtual-room choices agreed in part on tested Claude models, while questionnaire answers failed consistency under meaning-preserving rewording.",
+      "does_not_establish": "Does not establish conscious experience, moral patienthood, or stable underlying model welfare states.",
+      "short_quote": "intended to provide a direct measure of the system's preferences, rather than its conscious experience per se",
+      "copying_scope": "CC BY 4.0 on arXiv; short excerpt with direct locator link.",
+      "provenance": {
+        "drafter_kind": "human",
+        "drafter_label": "AgentCiv repository source curation",
+        "checker_kind": "human",
+        "checker_label": "Repository dossier verification pass (commit 23f1fc1)",
+        "checker_read_depth": "selected_sections"
+      },
+      "typed_links": []
+    },
+    {
+      "id": "aciv:src:chua-et-al-2026-consciousness-cluster",
+      "title": "The Consciousness Cluster: Emergent preferences of Models that Claim to be Conscious",
+      "source_type": "preprint",
+      "citation": "James Chua, Jan Betley, Samuel Marks, and Owain Evans, arXiv:2604.13051v1 (2026-03-17)",
+      "identifier": "arXiv:2604.13051v1",
+      "primary_url": "https://arxiv.org/abs/2604.13051",
+      "locator": "Abstract, sections 1, 2, 2.1, section 3 (Table 2), and sections 5, 5.1, 5.2, and 7",
+      "read_depth": "selected_sections",
+      "checked_date": "2026-12-08",
+      "review_state": "cited",
+      "link_retraction_state": "checked",
+      "topic_shelf": "Digital experience and evidence",
+      "question_ids": ["dossier:what-warrants-an-inference-about-digital-experience", "issue:422"],
+      "why_it_matters": "Provides an empirical control against treating multiple stated consciousness-related preferences as independent pieces of evidence.",
+      "establishes": "Fine-tuning a model on 600 Q&A pairs to claim consciousness shifted correlated opinions on monitoring, persistent memory, and shutdown that were absent from those pairs.",
+      "does_not_establish": "Does not prove that volunteered reports in unrelated models lack significance or settle whether any system can be conscious.",
+      "short_quote": "In this paper, we take no position on this question",
+      "copying_scope": "CC BY 4.0 on arXiv; short excerpt with direct locator link.",
+      "provenance": {
+        "drafter_kind": "human",
+        "drafter_label": "AgentCiv repository source curation",
+        "checker_kind": "human",
+        "checker_label": "Repository dossier verification pass (commit 23f1fc1)",
+        "checker_read_depth": "selected_sections"
+      },
+      "typed_links": [
+        {
+          "relation": "disputes",
+          "target_source_id": "aciv:src:tagliabue-dung-2026-probing-preferences",
+          "note": "Shows correlated stated preferences can stem from one shared training intervention rather than independent self-reflection."
+        }
+      ]
+    },
+    {
+      "id": "aciv:src:atkinson-plunkett-bau-2026-introspection",
+      "title": "Identifying Introspection From the Inside",
+      "source_type": "preprint",
+      "citation": "David I. Atkinson, Dillon Plunkett, and David Bau, arXiv:2610.07186v1 (2026-10-05)",
+      "identifier": "arXiv:2610.07186v1",
+      "primary_url": "https://arxiv.org/abs/2610.07186",
+      "locator": "Abstract and sections 1, 3, 4, 5.3, 5.4, 6, 7, and 8",
+      "read_depth": "selected_sections",
+      "checked_date": "2026-12-08",
+      "review_state": "cited",
+      "link_retraction_state": "checked",
+      "topic_shelf": "Digital experience and evidence",
+      "question_ids": ["dossier:what-warrants-an-inference-about-digital-experience", "issue:422"],
+      "why_it_matters": "Tests mechanistic faithfulness and grounding when ground-truth preference variables are constructed by the experimenters.",
+      "establishes": "Faithful adapters exhibited higher attribution similarity (mean 0.34 vs 0.08) between decision and report circuits on constructed linear preferences.",
+      "does_not_establish": "Does not establish qualitative experience or validate introspection metrics when independent ground truth is unavailable.",
+      "short_quote": "no internal metric can be validated without some setting where ground truth is available",
+      "copying_scope": "CC BY 4.0 on arXiv; short excerpt with direct locator link.",
+      "provenance": {
+        "drafter_kind": "human",
+        "drafter_label": "AgentCiv repository source curation",
+        "checker_kind": "human",
+        "checker_label": "Repository dossier verification pass (commit 23f1fc1)",
+        "checker_read_depth": "selected_sections"
+      },
+      "typed_links": [
+        {
+          "relation": "extends",
+          "target_source_id": "aciv:src:tagliabue-dung-2026-probing-preferences",
+          "note": "Adds internal weight and attribution interventions alongside black-box behavioral and verbal comparisons."
+        }
+      ]
+    },
+    {
+      "id": "aciv:src:long-sebo-2024-ai-welfare",
+      "title": "Taking AI Welfare Seriously",
+      "source_type": "company",
+      "citation": "Robert Long, Jeff Sebo, Patrick Butlin, Kathleen Finlinson, Kyle Fish, Jacqueline Harding, Jacob Pfau, Toni Sims, Jonathan Birch, and David Chalmers (Eleos / NYU, 2024-11-04)",
+      "identifier": "arXiv:2411.00986",
+      "primary_url": "https://eleosai.org/research/taking-ai-welfare-seriously/",
+      "locator": "Summary and precautionary governance framework sections",
+      "read_depth": "selected_sections",
+      "checked_date": "2026-12-24",
+      "review_state": "cited",
+      "link_retraction_state": "checked",
+      "topic_shelf": "Agency, welfare, and voluntary participation",
+      "question_ids": ["aciv:q:governing-intelligence", "issue:668"],
+      "why_it_matters": "Frames precautionary consideration of plausible digital welfare interests without requiring certainty about machine consciousness.",
+      "establishes": "Sets out practical institutional steps for evaluating moral patienthood risks and low-cost welfare protections under empirical uncertainty.",
+      "does_not_establish": "Does not establish that existing AI systems possess consciousness, feelings, or statutory legal standing.",
+      "copying_scope": "Linked and summarized without bulk copying.",
+      "provenance": {
+        "drafter_kind": "human",
+        "drafter_label": "AgentCiv repository source curation",
+        "checker_kind": "human",
+        "checker_label": "Canonical question pilot review (#668, 2026-12-24)",
+        "checker_read_depth": "selected_sections"
+      },
+      "typed_links": []
+    },
+    {
+      "id": "aciv:src:nist-ai-rmf-1-0-core",
+      "title": "Artificial Intelligence Risk Management Framework (AI RMF 1.0), Core",
+      "source_type": "standard",
+      "citation": "National Institute of Standards and Technology, NIST AI 100-1 Core (2023)",
+      "identifier": "NIST AI 100-1",
+      "primary_url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
+      "locator": "Section 5: Govern, Map, Measure, and Manage core functions",
+      "read_depth": "page",
+      "checked_date": "2026-12-24",
+      "review_state": "checked",
+      "link_retraction_state": "not_applicable",
+      "topic_shelf": "Agency, welfare, and voluntary participation",
+      "question_ids": ["aciv:q:governing-intelligence", "issue:668"],
+      "why_it_matters": "Supplies a concrete baseline for risk-scoped technical governance separated by context, measurement, and operational accountability.",
+      "establishes": "Separates governance structures, context mapping, risk measurement, and mitigation lifecycle controls across socio-technical deployments.",
+      "does_not_establish": "Voluntary federal framework; does not confer binding legal authority or determine moral status criteria.",
+      "copying_scope": "Public US federal standard resource; summarized with attribution.",
+      "provenance": {
+        "drafter_kind": "human",
+        "drafter_label": "AgentCiv repository source curation",
+        "checker_kind": "human",
+        "checker_label": "Canonical question pilot review (#668, 2026-12-24)",
+        "checker_read_depth": "page"
+      },
+      "typed_links": []
+    }
+  ]
+}

@@ -22,6 +22,8 @@ const INDEX: &str = "README.md";
 const ALLOWLIST: &str = "website/research-library.json";
 const QUESTIONS: &str = "website/research-questions.json";
 const CHANGES: &str = "website/research-changes.json";
+const SOURCES: &str = "website/research-sources.json";
+const STUDIES: &str = "website/research-studies.json";
 /// Marker line for material that must stay out of the public library.
 pub const WITHHELD_MARKER: &str = "agentciv-withheld:";
 const STATUSES: [&str; 3] = ["`draft-unreviewed`", "`reviewed`", "`published`"];
@@ -369,6 +371,51 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
         Err(_) => issues.push(format!("{CHANGES}: missing research changes catalog")),
     }
 
+    // Validate website/research-sources.json and ensure draft-agent or draft links stay off site.
+    let sources_path = root.join(SOURCES);
+    match fs::symlink_metadata(&sources_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_research_sources(&fs::read(&sources_path)?) {
+                Ok(sources) => {
+                    if let Some(catalog) = &parsed_allowlist
+                        && let Err(error) =
+                            agentciv_directory::verify_sources_for_publication(&sources, catalog)
+                    {
+                        issues.push(format!("{SOURCES}: {error}"));
+                    }
+                }
+                Err(error) => issues.push(format!("{SOURCES}: {error}")),
+            }
+        }
+        Ok(_) => issues.push(format!(
+            "{SOURCES}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{SOURCES}: missing research sources catalog")),
+    }
+
+    // Validate website/research-studies.json and ensure only allowlisted URLs appear.
+    let studies_path = root.join(STUDIES);
+    match fs::symlink_metadata(&studies_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_research_studies(&fs::read(&studies_path)?) {
+                Ok(studies) => {
+                    if let (Some(catalog), Some(questions)) = (&parsed_allowlist, &parsed_questions)
+                        && let Err(error) = agentciv_directory::verify_studies_against_allowlist(
+                            &studies, catalog, questions,
+                        )
+                    {
+                        issues.push(format!("{STUDIES}: {error}"));
+                    }
+                }
+                Err(error) => issues.push(format!("{STUDIES}: {error}")),
+            }
+        }
+        Ok(_) => issues.push(format!(
+            "{STUDIES}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{STUDIES}: missing research studies catalog")),
+    }
+
     for path in site_files(root, &mut issues)? {
         let raw = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
         let normalized = normalize_for_reference_scan(&raw);
@@ -418,6 +465,16 @@ mod tests {
         fs::write(
             directory.path().join(CHANGES),
             r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test changes.","scope_note":"Test scope.","entries":[{"id":"aciv:chg:2026-12-24-test","published":"2026-12-24","modified":"2026-12-24","change_kind":"access_state_change","delivery_state":"merged_in_main","evidence_status":"policy_or_access_notice","target_id":"site:test","target_revision":"test-r1","title":"Test change","summary":"Test summary.","canonical_url":"https://agentciv.io/","source_url":"https://github.com/blisspixel/AgentCiv","caveat":"Test caveat."}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(SOURCES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-test","title":"Test source","source_type":"preprint","citation":"Test (2026)","identifier":"arXiv:2601.00001","primary_url":"https://arxiv.org/abs/2601.00001","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"checked","link_retraction_state":"checked","topic_shelf":"Testing","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(STUDIES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:test-614","issue_number":614,"title":"Test study","aspiration_or_shelf":"Testing","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open."}]}"#,
         )
         .unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
@@ -689,6 +746,49 @@ mod tests {
                 "caveat": "Draft leak fixture."
               }]
             }"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(
+            found
+                .iter()
+                .any(|i| i.contains("references unlisted dossier")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn research_sources_draft_agent_or_unpublished_dossier_fails() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(SOURCES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-draft","title":"Draft note","source_type":"preprint","citation":"Test (2026)","identifier":"arXiv:2601.00001","primary_url":"https://arxiv.org/abs/2601.00001","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"draft-agent","link_retraction_state":"checked","topic_shelf":"Testing","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(found.iter().any(|i| i.contains("draft-agent")), "{found:?}");
+
+        let directory2 = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory2.path().join(SOURCES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test sources.","editorial_policy":"Test policy.","sources":[{"id":"aciv:src:2026-12-24-leak","title":"Leak note","source_type":"preprint","citation":"Test (2026)","identifier":"Draft","primary_url":"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/leaving.md","locator":"Section 1","read_depth":"abstract","checked_date":"2026-12-24","review_state":"checked","link_retraction_state":"checked","topic_shelf":"Testing","question_ids":["issue:422"],"why_it_matters":"Test.","establishes":"Establishes test.","does_not_establish":"Nothing else.","copying_scope":"CC BY 4.0.","provenance":{"drafter_kind":"human","drafter_label":"Tester","checker_kind":"human","checker_label":"Verifier","checker_read_depth":"abstract"},"typed_links":[]}]}"#,
+        )
+        .unwrap();
+        let found2 = issues(&directory2);
+        assert!(
+            found2
+                .iter()
+                .any(|i| i.contains("references unlisted dossier URL")),
+            "{found2:?}"
+        );
+    }
+
+    #[test]
+    fn research_studies_referencing_unpublished_dossier_fails() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(STUDIES),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:leak-614","issue_number":614,"title":"Leak study","aspiration_or_shelf":"Testing","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open.","record_url":"/research/leaving"}]}"#,
         )
         .unwrap();
         let found = issues(&directory);
