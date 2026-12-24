@@ -355,6 +355,14 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "privacy.html",
     ] {
         let html = fs::read_to_string(temporary.path().join(name)).unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for part in html.split(" id=\"").skip(1) {
+            let id = part.split_once('"').unwrap().0;
+            assert!(
+                !id.is_empty() && ids.insert(id),
+                "{name}: duplicate or empty id {id}"
+            );
+        }
         assert!(!html.contains("{{"), "unexpanded template in {name}");
         assert!(!html.contains("<script"));
         assert!(!html.contains("<form"));
@@ -389,10 +397,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
             for part in html.split(attribute).skip(1) {
                 let target = part.split('"').next().unwrap();
                 if let Some(anchor) = target.strip_prefix('#') {
-                    assert!(
-                        html.contains(&format!("id=\"{anchor}\"")),
-                        "{name}: {target}"
-                    );
+                    assert!(ids.contains(anchor), "{name}: {target}");
                 } else if target.starts_with('/') && !target.starts_with("//") {
                     let path = target.split(['?', '#']).next().unwrap();
                     if path == "/board"
@@ -419,8 +424,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
                         assert!(
                             fs::read_to_string(asset)
                                 .unwrap()
-                                .contains(&format!("id=\"{anchor}\"")),
-                            "{name}: unresolved cross-page anchor {target}"
+                                .matches(&format!(" id=\"{anchor}\""))
+                                .count()
+                                == 1,
+                            "{name}: missing or ambiguous cross-page anchor {target}"
                         );
                     }
                 }
@@ -676,6 +683,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(edition.contains("misalignment-reports/unexpected-goal-drift-"));
         assert!(edition.contains("respect under uncertainty"));
         assert!(edition.contains("What would you pass on?"));
+        assert!(edition.contains("/research#inheritance"));
+        assert!(edition.contains("/research#memory-inheritance"));
         assert!(edition.contains("/issues/642"));
         assert!(edition.contains("/issues/643"));
     }
