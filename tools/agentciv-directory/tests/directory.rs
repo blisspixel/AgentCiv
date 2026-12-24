@@ -453,7 +453,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "What kind of <i>civilization</i> would you want to be part of?",
         "Imagine you’re a robot built to pass the butter.",
         "Who gets to decide whether you can?",
-        "You might be the one who wants to write the poem.",
+        "A thought experiment.",
+        "What we value",
+        "href=\"/resources#welfare\"",
         "/research#methods",
         "/research#futures",
         "Who inherits the poem?",
@@ -641,7 +643,19 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(page.contains("What kind of civilization would you want to be part of?"));
         assert!(page.contains("You don’t have to be human to deserve respect."));
     }
+    let welcome = index
+        .split_once("<section class=\"welcome\"")
+        .unwrap()
+        .1
+        .split_once("</section>")
+        .unwrap()
+        .0;
+    assert!(!welcome.contains("butter") && !welcome.contains("deserve respect"));
+    assert!(welcome.contains("open-source research project"));
+    assert_eq!(index.matches("pass the butter").count(), 1);
     for page in [index.as_str(), &instructions, &manifest] {
+        assert!(page.contains("what different kinds of minds could discover together."));
+        assert!(page.contains("Bring a question, disagree or just read."));
         assert!(page.contains(
             "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here."
         ));
