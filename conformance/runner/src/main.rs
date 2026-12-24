@@ -1,7 +1,7 @@
 use std::env;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--peers-expiry-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance --signing-public-keys";
+const USAGE: &str = "usage: agentciv-conformance --discovery URL [--principal ID] [--reader ID] [--peer ID] [--retention-window-test] [--peers-expiry-test] [--lifecycle prepare|verify|policy|rotate|revoke|restore|remove|race-prepare|race-verify|crash-prepare|crash-verify --checkpoint PATH]\n       agentciv-conformance serve-scenario MANIFEST [--listen 127.0.0.1:0] [--report FILE] [--timeout-seconds N]\n       agentciv-conformance --signing-public-keys";
 const CREDENTIAL_HELP: &str = "Environment variables. Values are read only from the environment and never printed.\nCredentials (bearer tokens):\n  AGENTCIV_CONFORMANCE_TOKEN             token of --principal, the writer (required with --principal)\n  AGENTCIV_CONFORMANCE_READER_TOKEN      token of --reader, a read-only principal (required with --reader)\n  AGENTCIV_CONFORMANCE_PEER_TOKEN        token of --peer, a second writer (required with --peer)\n  AGENTCIV_CONFORMANCE_OLD_READER_TOKEN  replaced reader token (required by --lifecycle rotate)\nWhen the host advertises collaboration.submit, pass --peer and its token; without them the cases that need a second writer are reported as required skips, not tested, and the run does not pass.\nSigning seeds (optional):\n  AGENTCIV_CONFORMANCE_ED25519_SEED\n  AGENTCIV_CONFORMANCE_ML_DSA_SEED\n  AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED\n  AGENTCIV_CONFORMANCE_HYBRID_SEED";
 const SIGNING_HELP: &str = "Signed-request cases: set AGENTCIV_CONFORMANCE_ED25519_SEED (64 hex characters) to the seed of an Ed25519 key registered to --principal, and optionally AGENTCIV_CONFORMANCE_ML_DSA_SEED for an ML-DSA-65 key registered to the same principal. AGENTCIV_CONFORMANCE_EXPIRED_ED25519_SEED optionally names an Ed25519 key registered to that principal with a past not_after, for signature.key_expired. AGENTCIV_CONFORMANCE_HYBRID_SEED optionally names an RFC 10073 ed25519+ml-dsa-65 key (128 hex characters: the ML-DSA-65 seed, then the Ed25519 secret) registered to that principal, for the signature.hybrid_* cases. --signing-public-keys prints their public keys in the host credential form.";
 
@@ -89,6 +89,9 @@ fn main() -> ExitCode {
         [flag] if flag == "--version" || flag == "-V" => {
             println!("agentciv-conformance {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
+        }
+        [cmd, rest @ ..] if cmd == "serve-scenario" => {
+            return run_serve_scenario(rest);
         }
         _ => {}
     }
@@ -261,6 +264,78 @@ fn emit_report(report: &agentciv_conformance::Report) -> ExitCode {
         );
     }
     if report.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run_serve_scenario(args: &[String]) -> ExitCode {
+    let Some(manifest_arg) = args.first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let mut listen: std::net::SocketAddr = "127.0.0.1:0".parse().expect("loopback socket");
+    let mut report: Option<&std::path::Path> = None;
+    let mut timeout_seconds: u64 = 30;
+    let mut index = 1usize;
+    while index < args.len() {
+        let Some(value) = args.get(index + 1) else {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        };
+        match args[index].as_str() {
+            "--listen" => {
+                let Ok(parsed) = value.parse() else {
+                    eprintln!("invalid --listen socket address");
+                    return ExitCode::FAILURE;
+                };
+                listen = parsed;
+            }
+            "--report" => {
+                report = Some(std::path::Path::new(value));
+            }
+            "--timeout-seconds" => {
+                let Ok(parsed) = value.parse::<u64>() else {
+                    eprintln!("invalid --timeout-seconds value");
+                    return ExitCode::FAILURE;
+                };
+                timeout_seconds = parsed;
+            }
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+        index += 2;
+    }
+
+    let scenario =
+        match agentciv_conformance::faults::load_scenario(std::path::Path::new(manifest_arg)) {
+            Ok(loaded) => loaded,
+            Err(detail) => {
+                eprintln!("{detail}");
+                return ExitCode::FAILURE;
+            }
+        };
+    let transcript = match agentciv_conformance::faults::serve_scenario(
+        &scenario,
+        listen,
+        std::time::Duration::from_secs(timeout_seconds),
+        report,
+    ) {
+        Ok(transcript) => transcript,
+        Err(detail) => {
+            eprintln!("{detail}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if report.is_none()
+        && let Ok(encoded) = serde_json::to_string(&transcript.to_json_value())
+    {
+        println!("{encoded}");
+    }
+    if transcript.completed {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

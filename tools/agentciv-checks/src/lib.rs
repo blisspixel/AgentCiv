@@ -245,6 +245,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "oversight-notice.schema.json"
                         | "autonomy-case.schema.json"
                         | "grant-credential.schema.json"
+                        | "client-fault-scenario.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -1384,6 +1385,7 @@ mod tests {
                 "peer-referral-revocation.schema.json" => Some("revocation_version"),
                 "oversight-notice.schema.json" => Some("format"),
                 "autonomy-case.schema.json" => Some("format"),
+                "client-fault-scenario.schema.json" => Some("format"),
                 "grant-credential.schema.json" => Some("credential_version"),
                 _ => None,
             } {
