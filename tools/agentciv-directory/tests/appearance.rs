@@ -199,7 +199,22 @@ fn flat_readable_presentation_limits_motion_and_avoids_remote_fonts() {
         let rule = selector.rsplit('}').next().unwrap();
         assert!(rule.contains(":hover") && rule.contains(":focus-within"));
     }
-    assert!(motion.contains(".island input:checked + svg .flock"));
+    // Night mode, focus and hover all trigger the same short gestures.
+    let trigger = ".island:is(:hover, :focus-within, :has(input:checked)):not(:active)";
+    for target in [
+        ".wing",
+        ":is(.robot-head, .traveler-head)",
+        ".sailboat",
+        ".eyes",
+    ] {
+        assert!(motion.contains(&format!("{trigger} {target} {{")));
+    }
+    assert_eq!(motion.matches("animation: greet ").count(), 2);
+    assert!(motion.contains(".wing { transform-origin: 4px 1px; animation: wingbeat "));
+    for selector in [".flock", ".gull", ".bird", ".bird-body"] {
+        assert!(!motion.contains(&format!("{selector} {{ transform:")));
+    }
+    assert!(!motion.contains("transition: transform"));
     assert_eq!(
         normalized.matches("transition:").count(),
         motion.matches("transition:").count()

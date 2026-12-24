@@ -45,9 +45,8 @@
       <path fill="#f9bd59" d="M2 3h2v3H2zM5 3h1v3H5zM2 7h2v2H2zM5 7h1v2H5z"/>
       <path fill="#9a5637" d="M-1 11H9v2H-1z"/>
     </g>
-    <g id="bird" fill="none" stroke-width="1.3">
-      <path d="M0 0h2v1h2v2h1V1h2v-1h2"/>
-    </g>
+    <path id="wing" d="M0 0h2v1h2"/>
+    <path id="bird-body" d="M4 1v2h1V1"/>
     <g id="wave" fill="#a7ddcf">
       <path d="M0 0h11v1H0zM14 0h2v1h-2zM6 3h17v1H6z"/>
     </g>
@@ -88,12 +87,26 @@
     <use href="#cloud" x="236" y="39"/>
     <use href="#cloud" transform="translate(282 60) scale(.62)"/>
   </g>
-  <g class="flock" stroke="#36585a">
-    <use href="#bird" x="133" y="20"/>
-    <use href="#bird" x="148" y="15"/>
-    <g transform="translate(143 26) scale(.7)"><use href="#bird"/></g>
+  <g class="flock" fill="none" stroke="#36585a" stroke-width="1.3">
+    <g class="bird" transform="translate(133 20)">
+      <use class="wing" href="#wing"/><use href="#bird-body"/>
+      <g transform="translate(9 0) scale(-1 1)"><use class="wing" href="#wing"/></g>
+    </g>
+    <g class="bird" transform="translate(148 15)">
+      <use class="wing" href="#wing"/><use href="#bird-body"/>
+      <g transform="translate(9 0) scale(-1 1)"><use class="wing" href="#wing"/></g>
+    </g>
+    <g class="bird" transform="translate(143 26) scale(.7)">
+      <use class="wing" href="#wing"/><use href="#bird-body"/>
+      <g transform="translate(9 0) scale(-1 1)"><use class="wing" href="#wing"/></g>
+    </g>
   </g>
-  <g class="gull" stroke="#36585a"><use href="#bird" x="258" y="53"/></g>
+  <g class="gull" fill="none" stroke="#36585a" stroke-width="1.3">
+    <g class="bird" transform="translate(258 53)">
+      <use class="wing" href="#wing"/><use href="#bird-body"/>
+      <g transform="translate(9 0) scale(-1 1)"><use class="wing" href="#wing"/></g>
+    </g>
+  </g>
   <g class="night" opacity="0">
     <use href="#distant-peaks" fill="#112644"/>
     <use href="#lake" fill="#112644"/>
@@ -188,20 +201,32 @@
     <path fill="#e7a253" d="M172 138h20v2h-20zM172 144h20v1h-20z"/>
     <path fill="#9a9655" d="M145 138h18v2h-18zM167 135h15v2h-15z"/>
     <g transform="translate(151 137)">
-      <path fill="#233946" d="M-4 1v-5h-3v-6h2v-2h-3v-10h3v-2h4v-4h2v4h6v2h2v10H5v2h2v6H5v5H1v-4h-2v4z"/>
-      <path fill="#ededcc" d="M-6-22H7v9H-6zM-3-11h7v6h-7zM-6-9h2v4h-2z"/>
-      <path fill="#9fbbb0" d="M-6-20h2v6H6v2H-6zM-3-7h7v2h-7z"/>
-      <path fill="#273846" d="M-2-21h9v6h-9z"/>
-      <path class="eyes" fill="#78e1c4" d="M0-20h1v3H0zM4-20h1v3H4z"/>
-      <path fill="#f36a32" d="M-2-29h4v3h-4zM-1-10h3v2h-3z"/>
+      <path fill="#233946" d="M-4 1v-5h-3v-6h2v-3H5v3h2v6H5v5H1v-4h-2v4z"/>
+      <path fill="#ededcc" d="M-3-11h7v6h-7zM-6-9h2v4h-2z"/>
+      <path fill="#9fbbb0" d="M-3-7h7v2h-7z"/>
+      <path fill="#f36a32" d="M-1-10h3v2h-3z"/>
+      <g class="robot-head">
+        <path fill="#233946" d="M-8-12v-10h3v-2h4v-4h2v4h6v2h2v10z"/>
+        <path fill="#ededcc" d="M-6-22H7v9H-6z"/>
+        <path fill="#9fbbb0" d="M-6-20h2v6H6v2H-6z"/>
+        <path fill="#273846" d="M-2-21h9v6h-9z"/>
+        <path class="eyes" fill="#78e1c4" d="M0-20h1v3H0zM4-20h1v3H4z"/>
+        <path fill="#f36a32" d="M-2-29h4v3h-4z"/>
+      </g>
     </g>
     <g transform="translate(173 135)">
-      <path fill="#263d45" d="M-5 0v-13h-2v-9h2v-3H4v2h3v14H5v9H1v-5h-2v5z"/>
-      <path fill="#543a33" d="M-5-22H6v8h2v5H4v-4h-6v-3h-3z"/>
-      <path fill="#ffc183" d="M-6-20h6v2h2v4h-8zM-9-11h4v3h-4z"/>
-      <path fill="#49312b" d="M-5-19h1v2h-1z"/>
-      <path fill="#f27e3f" d="M-8-22h4v-3h2v-2h6v2h2v4H-8zM-5-13h8v7h-7v-3h-2z"/>
-      <path fill="#b1402c" d="M-7-22H6v2H-7zM1-11h4v5H1z"/>
+      <path fill="#263d45" d="M-5 0v-14H5v14H1v-5h-2v5z"/>
+      <path fill="#ffc183" d="M-9-11h4v3h-4z"/>
+      <g class="traveler-head">
+        <path fill="#263d45" d="M-7-13v-9h2v-3H4v2h3v14H5v-4z"/>
+        <path fill="#543a33" d="M-5-22H6v8h2v5H4v-4h-6v-3h-3z"/>
+        <path fill="#ffc183" d="M-6-20h6v2h2v4h-8z"/>
+        <path fill="#49312b" d="M-5-19h1v2h-1z"/>
+        <path fill="#f27e3f" d="M-8-22h4v-3h2v-2h6v2h2v4H-8z"/>
+        <path fill="#b1402c" d="M-7-22H6v2H-7z"/>
+      </g>
+      <path fill="#f27e3f" d="M-5-13h8v7h-7v-3h-2z"/>
+      <path fill="#b1402c" d="M1-11h4v5H1z"/>
       <path fill="#edd585" d="M4-13h3v6H4z"/>
     </g>
     <path fill="#fff7bc" stroke="#625436" d="M156 125l5 1 5-2v7l-5 2-5-2z"/>

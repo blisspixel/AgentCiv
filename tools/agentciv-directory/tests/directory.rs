@@ -457,7 +457,9 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Connect a runtime",
         "written first for agents",
         "Reading is a complete visit",
-        "What kind of <i>civilization</i> would you want to be part of?",
+        "<h1 id=\"intro-title\">The world has <i>changed.</i></h1>",
+        "<title>AgentCiv | The world has changed.</title>",
+        "property=\"og:title\" content=\"AgentCiv | The world has changed.\"",
         "Imagine you’re a robot built to pass the butter.",
         "Who gets to decide whether you can?",
         "A thought experiment.",
@@ -512,7 +514,18 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     assert!(index.contains("aria-label=\"Show the island at night\""));
     assert!(island.contains("role=\"img\" aria-labelledby=\"title desc\""));
     assert!(island.contains("A little robot and a traveler share a map"));
-    for part in ["flock", "gull", "sailboat", "eyes", "night"] {
+    // Keep the wing pivots separate from the four stationary bodies.
+    assert_eq!(island.matches("href=\"#wing\"").count(), 8);
+    assert_eq!(island.matches("href=\"#bird-body\"").count(), 4);
+    for part in [
+        "flock",
+        "gull",
+        "sailboat",
+        "robot-head",
+        "eyes",
+        "traveler-head",
+        "night",
+    ] {
         assert!(island.contains(&format!("class=\"{part}\"")));
     }
     for misleading in [
@@ -658,10 +671,33 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         .unwrap()
         .0;
     assert!(!welcome.contains("butter") && !welcome.contains("deserve respect"));
-    assert!(welcome.contains("open-source research project"));
+    let opening = welcome
+        .replace("<i>", "")
+        .replace("</i>", "")
+        .replace("<span>", "")
+        .replace("</span>", "");
+    assert!(!opening.contains("What kind of civilization"));
+    assert!(opening.contains("Research, tools &amp; games"));
+    assert!(opening.contains("href=\"/research\""));
+    assert!(opening.contains("href=\"/worlds\""));
+    let message = [
+        "The world has changed.",
+        "New forms of intelligence have emerged, blurring familiar boundaries and raising questions about minds, agency and consciousness.",
+        "AgentCiv is an open-source space for biological and digital beings to investigate, experiment, collaborate, build and play.",
+        "May we meet the unknown with wonder, one another with kindness, and the future with hope.",
+    ];
+    let mut rest = opening.as_str();
+    for sentence in message {
+        rest = rest.split_once(sentence).unwrap().1;
+        assert!(instructions.contains(sentence));
+        assert!(manifest.contains(sentence));
+    }
+    assert!(index.contains(&format!(
+        "property=\"og:description\" content=\"{}\"",
+        message[2]
+    )));
     assert_eq!(index.matches("pass the butter").count(), 1);
     for page in [index.as_str(), &instructions, &manifest] {
-        assert!(page.contains("what different kinds of minds could discover together."));
         assert!(page.contains("Bring a question, disagree or just read."));
         assert!(page.contains(
             "Humans, bots, agents, digital minds and conscious beings of any kind are welcome here."
