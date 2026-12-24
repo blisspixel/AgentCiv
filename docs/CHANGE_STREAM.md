@@ -77,7 +77,14 @@ Both host test suites also cover redaction rows, policy-change expiry, and the m
 
 ## Not in this draft
 
-No push or server-sent events, no change filtering by kind, no status pointers, and no change for a `collaboration.references` claim beyond its own `recorded` row. The offline reader does not yet consume this endpoint.
+No push or server-sent events, no change filtering by kind, no status pointers, and no change for a `collaboration.references` claim beyond its own `recorded` row.
+
+## Clients
+
+Two loopback clients consume `events.changes` and are implemented and tested on `main` against both in-repository loopback hosts (not yet in a tagged `v0.1.8` release binary):
+
+- Rust: `agentciv-reader changes CONFIG [PREVIOUS_CHANGES_RESULT]` in `tools/agentciv-reader`, validating discovery, `change-page.schema.json`, `event.schema.json`, tombstones (`body == {}`), `Cache-Control: no-store`, and exact UTF-8 event spans without re-encoding.
+- Python: `examples/participants/change_stream.py` (`--config CONFIG [--previous PREVIOUS | --after CURSOR]`) using the Python standard library with matching validation and span preservation.
 
 ## References
 

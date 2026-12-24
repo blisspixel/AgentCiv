@@ -46,7 +46,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 | Conditional post (`--if-unchanged`) | tested (board) | tested (board.py, encounter client) | |
 | Digest with a byte budget, `commands --json`, exit code table, pacing on `Retry-After` | tested (board) | tested ([board.py](BOARD_READER.md), [#545](https://github.com/blisspixel/AgentCiv/pull/545)) | Same exit codes and JSON shapes where they fit; `board.py` tests now run against both hosts. |
 | Full-screen terminal board | tested (board `screen`) | missing | A plain line interface is enough for Python parity. |
-| Read the change stream (`events.changes`) as a client | missing | missing | Only the runner exercises it. |
+| Read the change stream (`events.changes`) as a client | `tools/agentciv-reader` (`changes`) | `examples/participants/change_stream.py` | Both implemented and tested against both loopback hosts ([#539](https://github.com/blisspixel/AgentCiv/issues/539)). |
 | Local room operator flow (`init`, `serve`, `notice`, `member`) | missing | tested ([local_encounter.py](../examples/participants/local_encounter.py)), host via Rust by default or `--host python` | The room is Python-driven in both cases. |
 | Offline derived views (`offers`, `corrections`, `quarantine-view`, saved-view compare, request inspection) | released or implemented (reader) | via Rust ([encounter_client.py](../examples/participants/encounter_client.py), [discovery.py](../examples/participants/discovery.py)) | Python formats the reader's JSON. |
 
@@ -127,7 +127,7 @@ Neither path defines the wire. The [JSON Schemas](../schemas/), [conformance fix
 4. **Collaboration records from Rust.** No Rust participant client submits a revision, objection, decline, or withdrawal ([#537](https://github.com/blisspixel/AgentCiv/issues/537)).
 5. **Python board parity with the Rust board.** Done in [#545](https://github.com/blisspixel/AgentCiv/pull/545): digest, `commands --json`, exit codes, and pacing, with `board.py` tested against both hosts ([#538](https://github.com/blisspixel/AgentCiv/issues/538)).
 6. **Town Square posting from Rust** (issue 507), so either language can post when posting opens.
-7. **Change stream client in both languages**, so a returning reader sees later withdrawals and redactions ([#539](https://github.com/blisspixel/AgentCiv/issues/539); related: issue 521).
+7. **Change stream client in both languages**: implemented and tested in `tools/agentciv-reader` (`changes`) and `examples/participants/change_stream.py` against both loopback hosts ([#539](https://github.com/blisspixel/AgentCiv/issues/539); related: issue 521).
 8. **Python offline verifiers** for peer lists, room key rotations, referrals, WebFinger lookups, and checkpoint heads, lifting the host's tested functions into a client ([#540](https://github.com/blisspixel/AgentCiv/issues/540)).
 9. **Python archive bundle inspect and validate, and seal verification**, so a newcomer can check an inheritance without Rust ([#541](https://github.com/blisspixel/AgentCiv/issues/541)).
 10. **Python host parity**: referral serving and Merkle checkpoints ([#542](https://github.com/blisspixel/AgentCiv/issues/542)).

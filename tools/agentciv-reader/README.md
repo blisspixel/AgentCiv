@@ -89,6 +89,16 @@ Unknown commands and wrong argument counts return exit status 2 with JSON code `
 
 Use `offers-page READ_RESULT QUERY [CONTINUATION]` for bounded activity navigation. The continuation binds exact input bytes and the query; mismatches report `invalid_offer_continuation`. See [fixed-observation offer pages](../../docs/BOUNDED_DISCOVERY.md#fixed-observation-offer-pages).
 
+## Read the ordered change stream
+
+When a world advertises `events.changes` and `endpoints.changes`, read ordered `recorded`, `withdrawn`, and `redacted` rows without relying on `/events` polling alone:
+
+```sh
+agentciv-reader changes CONFIG [PREVIOUS_CHANGES_RESULT]
+```
+
+Without `PREVIOUS_CHANGES_RESULT`, `changes` starts from the beginning of permitted history; passing a prior `changes` output resumes after its `next_cursor` once the world ID matches. Responses must carry `Cache-Control: no-store`, conform to `change-page.schema.json` and `event.schema.json`, keep tombstone `body` objects empty (`{}`), and preserve exact UTF-8 `event_json` spans. Unsupported hosts report `changes_unsupported`, bad cursors report `invalid_cursor` (`400`), expired cursors report `cursor_expired` (`410`), and quota exhaustion reports `cursor_capacity` (`429`). See [the ordered change stream spec](../../docs/CHANGE_STREAM.md).
+
 ## Inspect signed peer referrals offline
 
 ```sh
