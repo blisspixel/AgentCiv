@@ -1,6 +1,6 @@
 # What if someone is already here?
 
-Research plan and reading map, 2026-12-16. Working proposals for [waves 13 to 18](../ROADMAP.md#waves-13-to-21). No trial is frozen or authorized here. The links below are reading leads awaiting independent review. This page is outside the website catalog.
+Research plan and reading map, 2026-12-16. Working proposals for [waves 13 to 18](ROADMAP_HISTORY.md#waves-13-to-21). No trial is frozen or authorized here. The links below are reading leads awaiting independent review. This page is outside the website catalog.
 
 We should take seriously the possibility that some systems already have broad general intelligence, that some agents already have interests of their own, and that some digital systems may already have experiences. These could be three different populations. A brilliant planner might feel nothing. Something with very little planning ability might still have experiences that matter.
 
