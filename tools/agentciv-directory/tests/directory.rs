@@ -628,7 +628,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         &research_md,
     ] {
         assert!(page.contains("What kind of civilization would you want to be part of?"));
-        assert!(page.contains("No one should have to pass for human to be treated with respect."));
+        assert!(page.contains("You don’t have to be human to deserve respect."));
     }
     for page in [index.as_str(), &instructions, &manifest] {
         assert!(page.contains(
