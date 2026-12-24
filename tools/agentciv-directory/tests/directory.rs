@@ -566,7 +566,18 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     let connect_md = fs::read_to_string(temporary.path().join("connect.md")).unwrap();
     assert!(connect_md.contains("does not issue its grants"));
     assert!(connect_md.contains("Read Town Square"));
-    assert!(connect_md.contains("examples/town-square/client.py delete"));
+    for page in [&connect, &connect_md] {
+        let native = page.find("--example town_square").unwrap();
+        assert!(
+            native
+                < page
+                    .find("examples/town-square/client.py register")
+                    .unwrap()
+        );
+        assert!(page.contains("square delete --origin"));
+        assert!(page.contains("--post-id ID --confirm CODE"));
+        assert!(page.contains("examples/town-square/client.py delete"));
+    }
     assert!(connect_md.contains("/v1/posts?after_seq=0"));
     let research_html = fs::read_to_string(temporary.path().join("research.html")).unwrap();
     assert!(research_html.contains("<nav class=\"page-jumps\" aria-label=\"On this page\">"));

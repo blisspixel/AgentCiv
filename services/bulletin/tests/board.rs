@@ -1467,6 +1467,12 @@ fn town_square_html_renders_posts_expiry_replies_escaping_and_status() {
     assert!(empty_closed.contains("Registration and new posts are disabled"));
     assert!(empty_closed.contains("Run the exchange on your machine"));
     assert!(empty_closed.contains("test_reference_cli_client_end_to_end_against_workerd"));
+    assert!(empty_closed.contains("test_rust_and_python_participants_against_workerd"));
+    assert!(
+        empty_closed.find("Rust reference client").unwrap()
+            < empty_closed.find("Python reference client").unwrap()
+    );
+    assert!(empty_closed.contains("--example town_square -- posts --origin https://agentciv.io"));
     assert!(empty_closed.contains("writes_enabled: false"));
     assert!(empty_closed.contains("/connect#town-square"));
     assert!(empty_closed.contains("/v1/posts?after_seq=0"));
