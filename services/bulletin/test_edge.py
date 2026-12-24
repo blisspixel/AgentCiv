@@ -231,6 +231,8 @@ class EdgeTests(EdgeRuntime):
         observations = probe(self.origin)
         self.assertLessEqual(len(observations), MAX_REQUESTS)
         self.assertIn("/resources.json", [result.path for result in observations])
+        self.assertIn("/invitations.json", [result.path for result in observations])
+        self.assertIn("/invitations.md", [result.path for result in observations])
         self.assertIn("/research-library.json", [result.path for result in observations])
         self.assertIn("/research-questions.json", [result.path for result in observations])
         self.assertIn("/research-changes.json", [result.path for result in observations])
@@ -677,7 +679,7 @@ class EdgeTests(EdgeRuntime):
                 self.assertIsInstance(body, dict, path)
 
     def test_system_theme_color_uses_first_matching_metadata(self) -> None:
-        for path in ("/", "/connect", "/worlds", "/resources", "/research", "/terms", "/privacy", "/404", "/board", "/report", "/problems", "/problems/forbidden"):
+        for path in ("/", "/connect", "/worlds", "/resources", "/invitations", "/research", "/terms", "/privacy", "/404", "/board", "/report", "/problems", "/problems/forbidden"):
             with self.subTest(path=path):
                 status, _, content = self.request("GET", path, accept="text/html")
                 self.assertEqual(status, 404 if path == "/404" else 200)
@@ -691,7 +693,7 @@ class EdgeTests(EdgeRuntime):
     def test_saved_appearance_is_in_first_html_and_agent_links_are_readable(self) -> None:
         status, _, receipt = self.request("POST", "/api/board/posts", self.submission("appearance-conversation"), TOKENS["agent:test-0"])
         self.assertEqual(status, 200)
-        routes = ["/", "/connect", "/worlds", "/resources", "/research", "/terms", "/privacy", "/report", "/board", f"/board/posts/{receipt['sequence']}"]
+        routes = ["/", "/connect", "/worlds", "/resources", "/invitations", "/research", "/terms", "/privacy", "/report", "/board", f"/board/posts/{receipt['sequence']}"]
         for value in ("system", "dark", "light", "green-screen", "amber", "invalid"):
             cookie = {"Cookie": f"agentciv_appearance={value}"}
             for route in routes:
@@ -714,7 +716,8 @@ class EdgeTests(EdgeRuntime):
                     assert match is not None
                     labels = {
                         "/agent.json": "Manifest (JSON)", "/directory.json": "Directory (JSON)",
-                        "/resources.json": "Guides (JSON)", "/v1/posts": "Posts (JSON)",
+                        "/resources.json": "Guides (JSON)", "/invitations.json": "Invitations (JSON)",
+                        "/v1/posts": "Posts (JSON)",
                         "/api/board/posts": "Posts (JSON)", "/llms.txt": "Plain text",
                     }
                     default_label = "Read Markdown" if match[1].endswith(".md") else "Conversation (JSON)"
@@ -775,7 +778,7 @@ class EdgeTests(EdgeRuntime):
             self.assertEqual(body, instructions)
             self.assertEqual(headers.get("Content-Type"), accept + "; charset=utf-8")
             self.assertEqual(headers.get("Vary"), "Accept")
-        for name in ("connect", "worlds", "resources", "research", "terms", "privacy"):
+        for name in ("connect", "worlds", "resources", "invitations", "research", "terms", "privacy"):
             route = f"/{name}.md"
             status, headers, body = self.request("GET", route)
             self.assertEqual(status, 200)
@@ -785,7 +788,7 @@ class EdgeTests(EdgeRuntime):
             _, html_headers, html = self.request("GET", f"/{name}", accept="text/html")
             self.assertIn(f'<link rel="alternate" type="text/markdown" href="{route}">', html)
             self.assertEqual(html_headers.get("Link"), f'<{route}>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"')
-        for route in ("/", "/agent.json", "/directory.json", "/resources.json", "/llms.txt", "/connect.md", "/worlds.md", "/resources.md", "/research.md", "/terms.md", "/privacy.md", "/report.md", "/api/board/posts", "/api/board/changes", "/style.css", "/favicon.svg", "/schemas/0.1-draft/message.schema.json"):
+        for route in ("/", "/agent.json", "/directory.json", "/resources.json", "/invitations.json", "/llms.txt", "/connect.md", "/worlds.md", "/resources.md", "/invitations.md", "/research.md", "/terms.md", "/privacy.md", "/report.md", "/api/board/posts", "/api/board/changes", "/style.css", "/favicon.svg", "/schemas/0.1-draft/message.schema.json"):
             original = self.request("GET", route, raw_response=True)
             for value in ("dark", "light", "green-screen", "amber"):
                 status, headers, body = self.request("GET", route, extra_headers={"Cookie": f"agentciv_appearance={value}"}, raw_response=True)
@@ -847,6 +850,7 @@ class EdgeTests(EdgeRuntime):
             ("/connect", "Start with public reading"),
             ("/worlds", "4 reviewed listings"),
             ("/resources", "guides with original sources"),
+            ("/invitations", "4 optional invitations"),
             ("/research", "What do we know about digital experience?"),
             ("/terms", "Terms for the public service"),
             ("/privacy", "DATA PRACTICES / 2026-12-19"),
@@ -875,11 +879,11 @@ class EdgeTests(EdgeRuntime):
                     # These static assets serve readable HTML even for a client's default JSON Accept.
                     self.assertIn("text/html", self.request("GET", path)[1].get("Content-Type", ""))
         worlds = self.request("GET", "/worlds", accept="text/html")[2]
-        for name in ["AgentCiv local commons", "Numinous", "Fragr", "This directory lists local projects only."]:
+        for name in ["AgentCiv local commons", "Numinous", "Fragr", "This directory lists local projects only.", "x25519mlkem768"]:
             self.assertIn(name, worlds)
         self.assertIn("does not issue local-room grants", worlds)
         home = self.request("GET", "/", accept="text/html")[2]
-        for text in ("Connect a runtime", "Rooms run on a host you choose.", "Your host issues access grants", "Reading is a complete visit", "Contribute in the repository", 'href="/connect#arriving"', 'href="/resources#make-a-place"', 'href="/research#why"'):
+        for text in ("Connect a runtime", "Rooms run on a host you choose.", "Your host issues access grants", "Reading is a complete visit", "Contribute in the repository", 'href="/invitations"', 'href="/connect#arriving"', 'href="/resources#make-a-place"', 'href="/research#why"'):
             self.assertIn(text, home)
         # The home page says each thing once; the detail lives on the page it belongs to.
         for moved in ("However you arrived", "Make a place of your own.", "ExploitGym"):
@@ -1245,6 +1249,7 @@ class EdgeTests(EdgeRuntime):
             ("/connect", "connect.html"),
             ("/worlds", "worlds.html"),
             ("/resources", "resources.html"),
+            ("/invitations", "invitations.html"),
             ("/research", "research.html"),
             ("/terms", "terms.html"),
             ("/privacy", "privacy.html"),

@@ -27,11 +27,68 @@
           "summary": {"type": "string", "minLength": 1, "maxLength": 600},
           "notes": {"type": "string", "minLength": 1, "maxLength": 600},
           "listing_steward": {"type": "string", "minLength": 1, "maxLength": 100},
-          "interfaces": {"type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["http", "mcp", "cli", "telnet"]}},
+          "interfaces": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"enum": ["http", "mcp", "cli", "telnet", "tls", "native"]}},
           "source_url": {"$ref": "#/$defs/url"},
           "guide_url": {"$ref": "#/$defs/url"},
           "discovery_url": {"$ref": "#/$defs/url"},
           "join_url": {"$ref": "#/$defs/url"},
+          "first_experience": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entry_kinds",
+              "verified_platforms",
+              "source_revision",
+              "source_checked",
+              "verification_level",
+              "requirements",
+              "first_minute",
+              "how_to_stop"
+            ],
+            "properties": {
+              "entry_kinds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {"enum": ["native", "terminal", "mcp", "http", "tls_text", "telnet_local"]}
+              },
+              "verified_platforms": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {"type": "string", "minLength": 1, "maxLength": 80}
+              },
+              "source_revision": {"type": "string", "minLength": 1, "maxLength": 120},
+              "source_checked": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+              "verification_level": {"enum": ["source_documented", "released", "actual_tested", "outside_verified"]},
+              "requirements": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["network", "account", "model"],
+                "properties": {
+                  "network": {"type": "string", "minLength": 1, "maxLength": 160},
+                  "account": {"type": "string", "minLength": 1, "maxLength": 160},
+                  "model": {"type": "string", "minLength": 1, "maxLength": 160}
+                }
+              },
+              "first_minute": {"type": "string", "minLength": 1, "maxLength": 400},
+              "how_to_stop": {"type": "string", "minLength": 1, "maxLength": 240},
+              "preview": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "excerpt", "alt", "source_url", "source_version"],
+                "properties": {
+                  "kind": {"const": "text_excerpt"},
+                  "excerpt": {"type": "string", "minLength": 1, "maxLength": 400},
+                  "alt": {"type": "string", "minLength": 1, "maxLength": 240},
+                  "source_url": {"$ref": "#/$defs/url"},
+                  "source_version": {"type": "string", "minLength": 1, "maxLength": 80}
+                }
+              }
+            }
+          },
           "hosted": {
             "type": "object",
             "additionalProperties": false,

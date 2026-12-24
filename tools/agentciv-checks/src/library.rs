@@ -24,6 +24,7 @@ const QUESTIONS: &str = "website/research-questions.json";
 const CHANGES: &str = "website/research-changes.json";
 const SOURCES: &str = "website/research-sources.json";
 const STUDIES: &str = "website/research-studies.json";
+const INVITATIONS: &str = "website/invitations.json";
 /// Marker line for material that must stay out of the public library.
 pub const WITHHELD_MARKER: &str = "agentciv-withheld:";
 const STATUSES: [&str; 3] = ["`draft-unreviewed`", "`reviewed`", "`published`"];
@@ -416,6 +417,31 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
         Err(_) => issues.push(format!("{STUDIES}: missing research studies catalog")),
     }
 
+    // Validate website/invitations.json and ensure research links point only to published dossiers.
+    let invitations_path = root.join(INVITATIONS);
+    match fs::symlink_metadata(&invitations_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_invitations(&fs::read(&invitations_path)?) {
+                Ok(invitations) => {
+                    if let (Some(catalog), Some(questions)) = (&parsed_allowlist, &parsed_questions)
+                        && let Err(error) = agentciv_directory::verify_invitations_against_allowlist(
+                            &invitations,
+                            catalog,
+                            questions,
+                        )
+                    {
+                        issues.push(format!("{INVITATIONS}: {error}"));
+                    }
+                }
+                Err(error) => issues.push(format!("{INVITATIONS}: {error}")),
+            }
+        }
+        Ok(_) => issues.push(format!(
+            "{INVITATIONS}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{INVITATIONS}: missing invitations catalog")),
+    }
+
     for path in site_files(root, &mut issues)? {
         let raw = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
         let normalized = normalize_for_reference_scan(&raw);
@@ -475,6 +501,11 @@ mod tests {
         fs::write(
             directory.path().join(STUDIES),
             r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:test-614","issue_number":614,"title":"Test study","aspiration_or_shelf":"Testing","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open."}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(INVITATIONS),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test invitations.","notice":"Test notice.","invitations":[{"id":"test-prompt","title":"Test","minutes":1,"kind":"notice","fictional_example":true,"requires_install":false,"stores_answers":false,"needs":"No tools","prompt":"Think quietly.","why_interesting":"Test.","solo":"Read.","smaller":"Pause.","worked_choices":[{"label":"Read","choice":"Quiet read.","reflection":"Valid."}],"evidence_and_limits":"Fixture.","explore_further":[{"title":"Directory","url":"/worlds","kind":"research"}]}]}"#,
         )
         .unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
@@ -789,6 +820,23 @@ mod tests {
         fs::write(
             directory.path().join(STUDIES),
             r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test studies.","ethics_and_limits":"Test limits.","studies":[{"id":"aciv:study:leak-614","issue_number":614,"title":"Leak study","aspiration_or_shelf":"Testing","question_ids":["issue:614"],"study_kind":"proposed_design","authorization_state":"unauthorized_proposal","execution_state":"proposed","uses_model_inference":false,"disclosure_required":false,"case_count_note":"100 cases","main_comparison":"Comparison.","observed_or_expected_outcome":"Proposed.","remaining_uncertainty":"Open.","record_url":"/research/leaving"}]}"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(
+            found
+                .iter()
+                .any(|i| i.contains("references unlisted dossier")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn invitations_referencing_unpublished_dossier_fails() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(INVITATIONS),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test invitations.","notice":"Test notice.","invitations":[{"id":"test-prompt","title":"Test","minutes":1,"kind":"notice","fictional_example":true,"requires_install":false,"stores_answers":false,"needs":"No tools","prompt":"Think quietly.","why_interesting":"Test.","solo":"Read.","smaller":"Pause.","worked_choices":[{"label":"Read","choice":"Quiet read.","reflection":"Valid."}],"evidence_and_limits":"Fixture.","explore_further":[{"title":"Leak","url":"/research/leaving","kind":"research"}]}]}"#,
         )
         .unwrap();
         let found = issues(&directory);

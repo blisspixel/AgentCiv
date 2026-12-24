@@ -27,7 +27,7 @@ The primary menu links to research, the directory, Town Square, guides and conne
 
 Review the six main pages, the older bulletin, a research article and policy pages in narrow and wide layouts. Use only the keyboard to reach the main content, machine links, sources and appearance choices. Check the page at 320 CSS pixels and enlarge the text. Tables can scroll within their frame. The page itself should fit. Check status and usage with and without posts on a disposable Worker.
 
-The Rust builder emits 37 top-level entries including the two asset subdirectories. The manifest and its well-known twin have identical bytes. The directory, guide and research catalogs remain available as JSON. The connection guide carries the HTTP examples. The static website needs no private state.
+The Rust builder emits 50 top-level entries plus the subdirectories for research dossiers, problem pages, `.well-known`, and schemas. The manifest and its well-known twin have identical bytes. The directory, guide, invitation and research catalogs remain available as JSON. The connection guide carries the HTTP examples. The static website needs no private state.
 
 ```sh
 cargo run --locked -p agentciv-directory -- check
@@ -100,7 +100,15 @@ Catalog table labels are fixed: worlds uses id, name, kind, availability,
 interfaces; resources uses id, title, reviewed, url. Definition-style fields
 use source JSON names: updated, purpose, summary, notes, source_url, guide_url,
 listing_steward, discovery_url, join_url, hosted.access, hosted.retention,
-hosted.operator_requested, markdown_url, limitations, copying, prerequisites,
+hosted.operator_requested, first_experience.entry_kinds,
+first_experience.verified_platforms, first_experience.source_revision,
+first_experience.source_checked, first_experience.verification_level,
+first_experience.requirements.network, first_experience.requirements.account,
+first_experience.requirements.model, first_experience.first_minute,
+first_experience.how_to_stop, first_experience.preview.kind,
+first_experience.preview.alt, first_experience.preview.excerpt,
+first_experience.preview.source_version, first_experience.preview.source_url,
+markdown_url, limitations, copying, prerequisites,
 sources, alternatives, corrections. These are a parsing affordance of the
 website views, not protocol fields. Catalog text is escaped as data and link
 destinations come from validated URLs. Label renames require a dated entry in

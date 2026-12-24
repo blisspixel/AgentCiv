@@ -21,8 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import AbstractHTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
-MAX_INTERFACES = 32
-MAX_PATHS = 38
+MAX_INTERFACES = 36
+MAX_PATHS = 42
 # Two bootstrap /agent.json fetches plus, per client, every path, one HEAD, and four Accept checks.
 MAX_REQUESTS = 2 + 2 * (MAX_PATHS + 5)
 MAX_SECONDS = 120

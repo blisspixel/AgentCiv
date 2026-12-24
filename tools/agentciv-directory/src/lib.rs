@@ -10,6 +10,7 @@ use url::Url;
 
 mod changes;
 mod corpus;
+mod invitations;
 mod library_pages;
 mod markdown;
 mod package;
@@ -23,6 +24,11 @@ pub use changes::{
     render_changes_html, render_changes_markdown, verify_changes_against_allowlist,
 };
 pub use corpus::{CorpusFileEntry, CorpusHashReport, compute_corpus_hash};
+pub use invitations::{
+    ExploreLink, INVITATIONS_ROUTE_SLUG, Invitation, InvitationsCatalog, WorkedChoice,
+    parse_invitations, render_invitations_html, render_invitations_markdown,
+    verify_invitations_against_allowlist,
+};
 pub use library_pages::{ResearchDossier, ResearchLibrary, parse_research_library};
 pub use package::{checked_prebuilt_config, package};
 pub use questions::{
@@ -81,7 +87,86 @@ struct Listing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     join_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_experience: Option<FirstExperience>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     hosted: Option<Hosted>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct FirstExperience {
+    entry_kinds: Vec<EntryKind>,
+    verified_platforms: Vec<String>,
+    source_revision: String,
+    source_checked: String,
+    verification_level: VerificationLevel,
+    requirements: Requirements,
+    first_minute: String,
+    how_to_stop: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<Preview>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Requirements {
+    network: String,
+    account: String,
+    model: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Preview {
+    kind: String,
+    excerpt: String,
+    alt: String,
+    source_url: String,
+    source_version: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum EntryKind {
+    Native,
+    Terminal,
+    Mcp,
+    Http,
+    TlsText,
+    TelnetLocal,
+}
+
+impl EntryKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Terminal => "terminal",
+            Self::Mcp => "MCP",
+            Self::Http => "HTTP",
+            Self::TlsText => "TLS 1.3 text",
+            Self::TelnetLocal => "local Telnet",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VerificationLevel {
+    SourceDocumented,
+    Released,
+    ActualTested,
+    OutsideVerified,
+}
+
+impl VerificationLevel {
+    fn label(self) -> &'static str {
+        match self {
+            Self::SourceDocumented => "Source-documented",
+            Self::Released => "Released",
+            Self::ActualTested => "Actual tested",
+            Self::OutsideVerified => "Outside verified",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -148,6 +233,8 @@ enum Interface {
     Mcp,
     Cli,
     Telnet,
+    Tls,
+    Native,
 }
 
 impl Kind {
@@ -167,6 +254,8 @@ impl Interface {
             Self::Mcp => "MCP",
             Self::Cli => "CLI",
             Self::Telnet => "Telnet",
+            Self::Tls => "TLS",
+            Self::Native => "Native",
         }
     }
 }
@@ -280,6 +369,38 @@ fn date(value: &str) -> bool {
     year > 0 && (1..=12).contains(&month) && (1..=days[(month - 1) as usize]).contains(&day)
 }
 
+fn days_since_epoch(value: &str) -> Option<i64> {
+    if !date(value) {
+        return None;
+    }
+    let mut parts = value.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+const EXECUTABLE_EXTENSIONS: &[&str] = &[
+    ".exe",
+    ".msi",
+    ".sh",
+    ".ps1",
+    ".bat",
+    ".cmd",
+    ".dmg",
+    ".pkg",
+    ".appimage",
+    ".deb",
+    ".rpm",
+    ".bin",
+    ".run",
+];
+
 /// Walks one JSON value and refuses an object that names a member twice.
 /// `serde_json` keeps the last duplicate silently, so a catalog could otherwise
 /// pass review with one value and build with another.
@@ -355,9 +476,8 @@ pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
         .validate(&value)
         .map_err(|error| error.to_string())?;
     let directory: Directory = serde_json::from_value(value).map_err(|error| error.to_string())?;
-    if !date(&directory.updated) {
-        return Err("updated must be a real YYYY-MM-DD calendar date".into());
-    }
+    let updated_day = days_since_epoch(&directory.updated)
+        .ok_or_else(|| "updated must be a real YYYY-MM-DD calendar date".to_owned())?;
     let mut ids = HashSet::new();
     for entry in &directory.entries {
         if !ids.insert(&entry.id) {
@@ -399,8 +519,81 @@ pub fn parse(bytes: &[u8]) -> Result<Directory, String> {
                 entry.id
             ));
         }
+        if let Some(fe) = &entry.first_experience {
+            validate_first_experience(&entry.id, &entry.source_url, updated_day, fe)?;
+        }
     }
     Ok(directory)
+}
+
+fn validate_first_experience(
+    id: &str,
+    entry_source_url: &str,
+    updated_day: i64,
+    fe: &FirstExperience,
+) -> Result<(), String> {
+    let checked_day = days_since_epoch(&fe.source_checked).ok_or_else(|| {
+        format!("{id}: first_experience.source_checked must be a real YYYY-MM-DD calendar date")
+    })?;
+    if checked_day > updated_day {
+        return Err(format!(
+            "{id}: first_experience.source_checked ({}) cannot be after catalog updated date",
+            fe.source_checked
+        ));
+    }
+    if updated_day - checked_day > 365 {
+        return Err(format!(
+            "{id}: first_experience.source_checked ({}) is older than 365 days and needs review",
+            fe.source_checked
+        ));
+    }
+    for text in [
+        &fe.source_revision,
+        &fe.requirements.network,
+        &fe.requirements.account,
+        &fe.requirements.model,
+        &fe.first_minute,
+        &fe.how_to_stop,
+    ]
+    .into_iter()
+    .chain(&fe.verified_platforms)
+    {
+        plain(id, text)?;
+    }
+    if let Some(preview) = &fe.preview {
+        plain(id, &preview.alt)?;
+        plain(id, &preview.source_version)?;
+        if preview.excerpt.trim().is_empty()
+            || preview.excerpt.chars().any(|c| c.is_control() && c != '\n')
+        {
+            return Err(format!(
+                "{id}: first_experience.preview.excerpt must be nonempty text without forbidden control characters"
+            ));
+        }
+        https_url(&preview.source_url)?;
+        let entry_host = Url::parse(entry_source_url)
+            .map_err(|_| format!("{id}: invalid source_url"))?
+            .host_str()
+            .map(str::to_ascii_lowercase);
+        let preview_parsed = Url::parse(&preview.source_url)
+            .map_err(|_| format!("{id}: invalid preview source_url"))?;
+        let preview_host = preview_parsed.host_str().map(str::to_ascii_lowercase);
+        if entry_host.is_none() || entry_host != preview_host {
+            return Err(format!(
+                "{id}: first_experience.preview.source_url must share the repository host of source_url"
+            ));
+        }
+        let lower_path = preview_parsed.path().to_ascii_lowercase();
+        if EXECUTABLE_EXTENSIONS
+            .iter()
+            .any(|ext| lower_path.ends_with(ext))
+        {
+            return Err(format!(
+                "{id}: first_experience.preview.source_url cannot point to an executable or installer"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn plain(id: &str, text: &str) -> Result<(), String> {
@@ -512,6 +705,45 @@ pub fn render_with_maintainer_handles(directory: &Directory, handles: &[String])
     render_directory(directory, WORLDS_TEMPLATE, handles)
 }
 
+fn render_first_experience(fe: &FirstExperience) -> String {
+    let kinds = fe
+        .entry_kinds
+        .iter()
+        .map(|kind| kind.label())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let platforms = fe
+        .verified_platforms
+        .iter()
+        .map(|p| escape(p))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let preview = fe.preview.as_ref().map_or_else(String::new, |p| {
+        format!(
+            "<div class=\"world-preview\"><p><strong>Actual preview</strong> ({}, <a href=\"{}\">{}</a>): {}</p><pre><code>{}</code></pre></div>",
+            escape(&p.kind),
+            escape(&p.source_url),
+            escape(&p.source_version),
+            escape(&p.alt),
+            escape(&p.excerpt),
+        )
+    });
+    format!(
+        "<details class=\"world-details\"><summary>First minute, requirements and verified source</summary><div class=\"world-facts\"><p><strong>Entry kinds:</strong> {}</p><p><strong>First minute:</strong> {}</p><p><strong>How to stop:</strong> {}</p><p><strong>Requirements:</strong> Network: {} | Account: {} | Model: {}</p><p><strong>Verified platforms:</strong> {}</p><p><strong>Source check:</strong> {} ({}) checked <time datetime=\"{}\">{}</time></p>{preview}</div></details>",
+        escape(&kinds),
+        escape(&fe.first_minute),
+        escape(&fe.how_to_stop),
+        escape(&fe.requirements.network),
+        escape(&fe.requirements.account),
+        escape(&fe.requirements.model),
+        platforms,
+        fe.verification_level.label(),
+        escape(&fe.source_revision),
+        escape(&fe.source_checked),
+        escape(&fe.source_checked),
+    )
+}
+
 /// The home page names each listing and links to its card on the directory page.
 pub fn render_home(directory: &Directory) -> String {
     render_directory(directory, TEMPLATE, &maintainer_handles())
@@ -619,8 +851,13 @@ fn render_directory(directory: &Directory, template: &str, handles: &[String]) -
                 })
                 .unwrap_or_default()
         };
+        let first_exp = entry
+            .first_experience
+            .as_ref()
+            .map(render_first_experience)
+            .unwrap_or_default();
         format!(
-            "<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{retention}{steward}<div class=\"world-links\">{links}</div></article>",
+            "<article class=\"world\" id=\"{}\"><div class=\"world-meta\"><span>{}</span><span>{}</span></div><h3>{}</h3><p>{}</p><p class=\"interfaces\">{}</p><p class=\"world-note\">{}</p>{retention}{steward}{first_exp}<div class=\"world-links\">{links}</div></article>",
             escape(&entry.id),
             entry.kind.label(),
             availability,
@@ -788,6 +1025,7 @@ pub(crate) struct CatalogInputs<'a> {
     pub research_changes: &'a [u8],
     pub research_sources: &'a [u8],
     pub research_studies: &'a [u8],
+    pub invitations: &'a [u8],
 }
 
 pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
@@ -798,6 +1036,7 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
         research_changes: include_bytes!("../../../website/research-changes.json"),
         research_sources: include_bytes!("../../../website/research-sources.json"),
         research_studies: include_bytes!("../../../website/research-studies.json"),
+        invitations: include_bytes!("../../../website/invitations.json"),
     };
     build_with_resources(directory, &inputs, output)
 }
@@ -825,6 +1064,9 @@ pub(crate) fn build_with_resources(
     let research_studies_json = std::str::from_utf8(inputs.research_studies)
         .map_err(|_| "research studies catalog must be UTF-8")?;
     let research_studies = studies::parse_research_studies(inputs.research_studies)?;
+    let invitations_json =
+        std::str::from_utf8(inputs.invitations).map_err(|_| "invitations catalog must be UTF-8")?;
+    let invitations_catalog = invitations::parse_invitations(inputs.invitations)?;
     questions::verify_questions_against_allowlist(&research_questions, &research_library)?;
     changes::verify_changes_against_allowlist(
         &research_changes,
@@ -834,6 +1076,11 @@ pub(crate) fn build_with_resources(
     sources::verify_sources_for_publication(&research_sources, &research_library)?;
     studies::verify_studies_against_allowlist(
         &research_studies,
+        &research_library,
+        &research_questions,
+    )?;
+    invitations::verify_invitations_against_allowlist(
+        &invitations_catalog,
         &research_library,
         &research_questions,
     )?;
@@ -847,6 +1094,8 @@ pub(crate) fn build_with_resources(
     let worlds = render(directory);
     let guides = pages::resources(&library);
     let research = library_pages::render_research_page(&research_library, &research_questions)?;
+    let invitations_html = invitations::render_invitations_html(&invitations_catalog)?;
+    let invitations_md = invitations::render_invitations_markdown(&invitations_catalog);
     let build_utc = markdown::current_build_utc()?;
     let lastmod = &build_utc[..10];
     let metadata = markdown::current_metadata_for(&build_utc)?;
@@ -899,6 +1148,10 @@ pub(crate) fn build_with_resources(
             format!("{metadata}{content}").as_bytes(),
         )?;
     }
+    write_file_atomic(
+        &output.join("invitations.md"),
+        format!("{metadata}{invitations_md}").as_bytes(),
+    )?;
     let mut sitemap = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">",
     );
@@ -907,6 +1160,7 @@ pub(crate) fn build_with_resources(
         "/connect",
         "/worlds",
         "/resources",
+        "/invitations",
         "/research",
         "/board",
         "/terms",
@@ -964,11 +1218,14 @@ pub(crate) fn build_with_resources(
         ),
         ("worlds.html", worlds.as_str()),
         ("resources.html", guides.as_str()),
+        ("invitations.html", invitations_html.as_str()),
         ("research.html", research.as_str()),
         ("directory.json", json.as_str()),
         ("directory.schema.json", SCHEMA),
         ("resources.json", resources),
         ("resources.schema.json", RESOURCE_SCHEMA),
+        ("invitations.json", invitations_json),
+        ("invitations.schema.json", invitations::INVITATIONS_SCHEMA),
         ("research-library.json", research_library_json),
         (
             "research-library.schema.json",
@@ -1320,6 +1577,17 @@ fn read_research_studies(
     Ok((bytes, catalog))
 }
 
+fn read_invitations(
+    reader: impl Read,
+    library: &ResearchLibrary,
+    questions: &ResearchQuestionsCatalog,
+) -> Result<(Vec<u8>, InvitationsCatalog), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let catalog = parse_invitations(&bytes)?;
+    verify_invitations_against_allowlist(&catalog, library, questions)?;
+    Ok((bytes, catalog))
+}
+
 fn read_config(reader: impl Read) -> Result<String, String> {
     let bytes = read_bounded(reader, MAX_CONFIG_BYTES)
         .map_err(|_| "bulletin source configuration could not be read".to_owned())?;
@@ -1386,6 +1654,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
         .map_err(|error| error.to_string())?;
     let (research_studies_bytes, research_studies) =
         read_research_studies(studies_file, &research_library, &research_questions)?;
+    let invitations_file =
+        fs::File::open(format!("{ROOT}/invitations.json")).map_err(|error| error.to_string())?;
+    let (invitations_bytes, invitations_catalog) =
+        read_invitations(invitations_file, &research_library, &research_questions)?;
     let service = Path::new(ROOT).join("../services/bulletin");
     let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
@@ -1399,6 +1671,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
             research_changes: &research_changes_bytes,
             research_sources: &research_sources_bytes,
             research_studies: &research_studies_bytes,
+            invitations: &invitations_bytes,
         };
         if command == "package" {
             package::package_with_resources(
@@ -1415,14 +1688,15 @@ pub fn run(args: &[String]) -> Result<String, String> {
         }
     } else {
         Ok(format!(
-            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, and {} study register entries passed validation",
+            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, {} canonical question records, {} research change entries, {} reviewed sources, {} study register entries, and {} optional invitations passed validation",
             directory.entries.len(),
             library.guides.len(),
             research_library.entries.len(),
             research_questions.questions.len(),
             research_changes.entries.len(),
             research_sources.sources.len(),
-            research_studies.studies.len()
+            research_studies.studies.len(),
+            invitations_catalog.invitations.len()
         ))
     }
 }

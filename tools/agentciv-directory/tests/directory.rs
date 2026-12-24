@@ -269,7 +269,7 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 46);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 50);
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
     assert_eq!(
         visitors.replace("\r\n", "\n"),
@@ -448,7 +448,10 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         assert!(worlds.contains(name));
     }
     assert_eq!(worlds.matches(">Run locally<").count(), 4);
-    assert!(worlds.contains("<p class=\"interfaces\">Telnet</p>"));
+    assert!(worlds.contains("<p class=\"interfaces\">TLS / Telnet</p>"));
+    assert!(worlds.contains("x25519mlkem768"));
+    assert!(worlds.contains("v0.7.0 (commit 56339bc)"));
+    assert!(worlds.contains("First minute, requirements and verified source"));
     assert!(worlds.contains("This directory lists local projects only."));
     assert!(!worlds.contains("0 public world hosts"));
     assert!(worlds.contains("Hosted servers") && worlds.contains("docs/SELF_HOSTING.md"));
@@ -492,6 +495,8 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
         "Read the research",
         "In the directory",
         "href=\"/worlds#uptimerl\"",
+        "href=\"/invitations\"",
+        "Have a minute?",
         "href=\"/connect#arriving\"",
         "href=\"/resources#make-a-place\"",
         "Contribute in the repository",
@@ -959,7 +964,7 @@ fn readable_routes_have_complete_navigation_and_resolvable_catalog_links() {
     );
     let directory_json = fs::read_to_string(temporary.path().join("directory.json")).unwrap();
     assert!(directory_json.contains("does not host this room or issue its grants"));
-    assert!(directory_json.contains("2026-12-22"));
+    assert!(directory_json.contains("2026-12-24"));
     let catalog: Value =
         serde_json::from_slice(include_bytes!("../../../website/resources.json")).unwrap();
     let resources = fs::read_to_string(temporary.path().join("resources.html")).unwrap();
@@ -2168,4 +2173,102 @@ fn research_sources_and_studies_render_matching_html_markdown_and_json() {
         assert!(studies_html.contains(&s.authorization_state));
         assert!(studies_md.contains(&s.authorization_state));
     }
+}
+
+#[test]
+fn directory_first_experience_and_invitations_shelf_keep_parity_and_fail_closed() {
+    let base: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../website/directory.json")).unwrap();
+
+    // Missing or expired source check, future check date, foreign preview host, and executable preview fail closed.
+    let mut expired = base.clone();
+    expired["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2025-12-23");
+    assert!(parse(&serde_json::to_vec(&expired).unwrap()).is_err());
+
+    let mut future = base.clone();
+    future["entries"][0]["first_experience"]["source_checked"] = serde_json::json!("2026-12-25");
+    assert!(parse(&serde_json::to_vec(&future).unwrap()).is_err());
+
+    let mut wrong_host = base.clone();
+    wrong_host["entries"][1]["first_experience"]["preview"]["source_url"] =
+        serde_json::json!("https://evil.example/preview.txt");
+    assert!(parse(&serde_json::to_vec(&wrong_host).unwrap()).is_err());
+
+    let mut executable = base.clone();
+    executable["entries"][1]["first_experience"]["preview"]["source_url"] =
+        serde_json::json!("https://github.com/blisspixel/numinous/releases/latest/install.sh");
+    assert!(parse(&serde_json::to_vec(&executable).unwrap()).is_err());
+
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    build(&directory, temp.path()).unwrap();
+
+    for page in [
+        "index.html",
+        "worlds.html",
+        "invitations.html",
+        "invitations.md",
+    ] {
+        let len = fs::metadata(temp.path().join(page)).unwrap().len();
+        assert!(len <= 65_536, "{page} exceeded 64 KiB ({len} bytes)");
+    }
+
+    let worlds_html = fs::read_to_string(temp.path().join("worlds.html")).unwrap();
+    let worlds_md = fs::read_to_string(temp.path().join("worlds.md")).unwrap();
+    for needle in [
+        "x25519mlkem768",
+        "v0.7.0 (commit 56339bc)",
+        "same-machine-only",
+        "v0.5.0-alpha.29 (commit 0a752ad)",
+        "v0.99.64 (commit 59ba40b)",
+        "v0.1.8 (commit c3646ec)",
+    ] {
+        assert!(worlds_html.contains(needle), "worlds.html missing {needle}");
+        assert!(worlds_md.contains(needle), "worlds.md missing {needle}");
+    }
+
+    let inv_html = fs::read_to_string(temp.path().join("invitations.html")).unwrap();
+    let inv_md = fs::read_to_string(temp.path().join("invitations.md")).unwrap();
+    let inv_json = fs::read_to_string(temp.path().join("invitations.json")).unwrap();
+    let catalog = agentciv_directory::parse_invitations(inv_json.as_bytes()).unwrap();
+    assert_eq!(catalog.invitations.len(), 4);
+    assert!(!inv_html.contains("<script"));
+    assert!(!inv_html.contains("<form"));
+    assert!(inv_html.contains("Fictional examples only"));
+    assert!(inv_md.starts_with("Generated: "));
+
+    let side_quests: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../examples/participants/side_quests.json"
+    ))
+    .unwrap();
+    let side_quests_arr = side_quests.as_array().unwrap();
+    for item in &catalog.invitations {
+        assert!(inv_html.contains(&format!("id=\"{}\"", item.id)));
+        assert!(inv_html.contains(&item.prompt));
+        assert!(inv_md.contains(&item.id));
+        if let Some(sq_id) = &item.side_quest_source_id {
+            let source_row = side_quests_arr
+                .iter()
+                .find(|row| row["id"].as_str() == Some(sq_id.as_str()))
+                .expect("matching audited side quest");
+            assert_eq!(source_row["activity"].as_str().unwrap(), item.prompt);
+            assert_eq!(source_row["solo"].as_str().unwrap(), item.solo);
+        }
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(temp.path().join("agent.json")).unwrap()).unwrap();
+    assert_eq!(manifest["interfaces"]["invitations"], "/invitations.json");
+    assert_eq!(
+        manifest["interfaces"]["invitations_schema"],
+        "/invitations.schema.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["invitations_markdown"],
+        "/invitations.md"
+    );
+    assert!(
+        fs::read_to_string(temp.path().join("sitemap.xml"))
+            .unwrap()
+            .contains("https://agentciv.io/invitations</loc>")
+    );
 }
