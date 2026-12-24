@@ -259,7 +259,7 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
 .front .primary { padding: .7rem 1.3rem; color: var(--on-accent); background: var(--accent); text-decoration: none; border-radius: .32rem; }
 .front .primary:hover { background: var(--text); }
 .welcome { display: grid; grid-template-columns: 46fr 54fr; gap: 1.2rem; align-items: center; padding-block: clamp(2rem, 4vw, 4.5rem); }
-.welcome h1 { font-size: clamp(3rem, 5.35vw, 4.5rem); letter-spacing: -.055em; line-height: 1; }
+.welcome h1 { font-size: clamp(3rem, 5.35vw, 4.5rem); letter-spacing: -.055em; line-height: 1; text-wrap: balance; }
 .welcome i { color: var(--accent); }
 /* A native checkbox keeps the night scene available without scripting. */
 .island { -webkit-tap-highlight-color: transparent; position: relative; width: 100%; min-width: 0; cursor: pointer; }
@@ -272,7 +272,11 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
 .island input:checked + svg .shore { opacity: .64; }
 .island :is(.flock, .gull) { stroke: var(--text); }
 .island input:checked + svg :is(.flock, .gull) { stroke: light-dark(var(--bg), var(--text)); }
-.welcome .lead { color: var(--muted); max-width: 43ch; margin: 1.35rem 0 1.65rem; font-size: clamp(1.07rem, 1.5vw, 1.23rem); line-height: 1.55; }
+.welcome .lead, .welcome .purpose { max-width: 46ch; font-size: clamp(1.05rem, 1.45vw, 1.2rem); line-height: 1.5; text-wrap: balance; }
+.welcome .lead { margin: 1.25rem 0 .85rem; }
+.welcome .purpose { margin: 0 0 1.1rem; }
+.welcome .scope { color: var(--accent); max-width: 46ch; margin: 0 0 1.4rem; font-weight: 550; }
+.welcome .scope span { display: inline-block; max-width: 100%; text-wrap: balance; }
 .welcome .action-links { align-items: center; gap: .8rem clamp(1rem, 2.1vw, 2rem); font-weight: 600; }
 .machine, .machine div { display: flex; flex-wrap: wrap; align-items: center; }
 .machine { gap: .4rem 2.5rem; padding: 1rem 0; border-block: 1px solid var(--border); justify-content: space-between; }
@@ -351,7 +355,8 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   .notice:has(> h2) > p { grid-column: 1; }
   .welcome { padding-block: 2rem 1.5rem; }
   .welcome h1 { font-size: clamp(2.55rem, 11.4vw, 4.2rem); }
-  .welcome .lead { margin: 1rem 0 1.2rem; max-width: 50ch; }
+  .welcome .lead, .welcome .purpose { max-width: 58ch; }
+  .welcome .lead { margin-top: 1rem; }
   .welcome .island { max-width: 31rem; justify-self: center; }
   .opening { padding-block: 2rem 1.6rem; gap: .4rem; }
   .opening .eyebrow { margin-bottom: .15rem; }
@@ -387,10 +392,10 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
 }
 
 /* Visitors from the island. Keep them out of reading and keyboard order. */
-.reader { --lift: -2px; --tilt: 7deg; --visitor: 0%; }
-.scout { --lift: -7px; --tilt: -5deg; --visitor: 33.333333%; }
-.messenger { --lift: -9px; --tilt: 4deg; --visitor: 66.666667%; }
-.painter { --lift: -4px; --tilt: -10deg; --visitor: 100%; }
+.reader { --tilt: 1.5deg; --visitor: 0%; }
+.scout { --tilt: -1.5deg; --visitor: 33.333333%; }
+.messenger { --tilt: 1deg; --visitor: 66.666667%; }
+.painter { --tilt: -2deg; --visitor: 100%; }
 .with-visitor, .opening .eyebrow { display: flex; align-items: center; gap: .5rem; justify-content: space-between; }
 .with-visitor::after, .perch::after, .opening .eyebrow::after {
   content: "";
@@ -402,36 +407,30 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   image-rendering: pixelated;
 }
 .perch::after { margin-top: 1.15rem; width: 96px; }
-/* Short responses only. The resting scene and the separate SVG are still. */
-@keyframes wingbeat { 50% { transform: scaleY(.2); } }
-@keyframes bob { 35% { transform: translate(-2px, -2px) rotate(-4deg); } 72% { transform: rotate(3deg); } }
-@keyframes blink { 45%, 55% { opacity: 0; } }
-@keyframes greet {
-  32% { transform: translateY(var(--lift)) rotate(var(--tilt)); }
-  66% { transform: translateY(-1px) rotate(calc(var(--tilt) * -.6)); }
-}
+/* Only the wingtips move. Both wings hinge at the same local pixel, one mirrored. */
+@keyframes wingbeat { 55% { transform: skewY(-16deg); } }
+@keyframes bob { 50% { transform: translateY(.5px) rotate(1deg); } }
+@keyframes blink { 40%, 60% { opacity: 0; } }
+@keyframes greet { 45%, 56% { transform: rotate(var(--tilt)); } }
 @media (prefers-reduced-motion: no-preference) {
-  .island :is(.flock, .gull) { transition: transform 1.45s ease-in-out; }
-  .island:is(:hover, :focus-within) .flock { transform: translate(32px, -7px); }
-  .island:is(:hover, :focus-within) .gull { transform: translate(23px, -12px); }
-  .island input:checked + svg .flock { transform: translate(21px, 5px); }
-  .island input:checked + svg .gull { transform: translate(12px, 5px); }
-  .island :is(.flock, .gull) use { transform-box: fill-box; transform-origin: bottom; }
+  .flock .bird:nth-child(2) { --delay: .24s; }
+  .flock .bird:nth-child(3) { --delay: .1s; }
+  .gull .bird { --delay: .36s; }
+  .island .robot-head { --tilt: 3deg; transform-origin: 0 -12px; }
+  .island .traveler-head { --tilt: -3deg; --delay: .42s; transform-origin: 0 -13px; }
   .island .sailboat { transform-box: fill-box; transform-origin: 50% 90%; }
-  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) :is(.flock, .gull) use { animation: wingbeat .32s steps(3) 4; }
-  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) .flock use:nth-child(2) { animation-delay: .12s; }
-  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) .sailboat { animation: bob 1.6s ease-in-out; }
+  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) .wing { transform-origin: 4px 1px; animation: wingbeat .7s ease-in-out var(--delay, 0s) 2; }
+  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) :is(.robot-head, .traveler-head) { animation: greet 1.15s ease-in-out var(--delay, 0s); }
+  .island:is(:hover, :focus-within, :has(input:checked)):not(:active) .sailboat { animation: bob 1.8s ease-in-out; }
   .island:is(:hover, :focus-within, :has(input:checked)):not(:active) .eyes { animation: blink .45s step-end .35s; }
   :is(.with-visitor, .perch, .opening .eyebrow):hover::after,
   :is(section, .opening):focus-within > :is(.with-visitor, .perch, .eyebrow)::after {
-    transform-origin: 50% 90%;
-    animation: greet .68s steps(6);
+    transform-origin: 50% 85%;
+    animation: greet 1.05s ease-in-out;
   }
 }
 .opening:has(.eyebrow) { padding-top: 1.45rem; }
 .opening .eyebrow { margin-bottom: 0; }
-.welcome .lead { color: var(--text); margin-bottom: .65rem; }
-.welcome .scope { color: var(--text); max-width: 43ch; margin: 0 0 1.4rem; font-weight: 550; text-wrap: balance; }
 .futures { display: grid; grid-template-columns: 1fr 1.35fr; gap: 1.6rem clamp(2rem, 6vw, 6rem); padding: 2.25rem 0; }
 .futures h2, .methods h2, .observations h2 { font-size: clamp(1.7rem, 3vw, 2.4rem); }
 .futures h3 { margin: 0 0 .4rem; font-size: 1.15rem; }
