@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-questions.schema.json",
+  "title": "AgentCiv canonical research questions catalog, version 1",
+  "description": "Structured research question records with orthogonal status axes, qualified IDs, typed links, perspectives, source notes, revision history, and explicit disambiguation for colliding legacy aliases.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "purpose", "id_policy", "questions", "ambiguous_aliases"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 500},
+    "id_policy": {"type": "string", "minLength": 1, "maxLength": 600},
+    "questions": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "anchor",
+          "legacy_aliases",
+          "title",
+          "question",
+          "why_it_matters",
+          "question_state",
+          "editorial_status",
+          "evidence_type",
+          "execution_state",
+          "availability",
+          "edition",
+          "last_source_check",
+          "disciplines",
+          "discussion",
+          "typed_links",
+          "perspectives",
+          "source_notes",
+          "revisions",
+          "withdrawn_contributions"
+        ],
+        "properties": {
+          "id": {"type": "string", "minLength": 8, "maxLength": 96, "pattern": "^aciv:q:[a-z0-9]+(?:-[a-z0-9]+)*$"},
+          "anchor": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+          "legacy_aliases": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {"type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[a-z0-9-]+:[A-Za-z0-9._-]+$"}
+          },
+          "title": {"type": "string", "minLength": 1, "maxLength": 180},
+          "question": {"type": "string", "minLength": 1, "maxLength": 360},
+          "why_it_matters": {"type": "string", "minLength": 1, "maxLength": 800},
+          "question_state": {"type": "string", "enum": ["open", "refined", "superseded", "closed_for_stated_reason"]},
+          "editorial_status": {"type": "string", "enum": ["draft", "reviewed", "published"]},
+          "evidence_type": {
+            "type": "string",
+            "enum": [
+              "none_yet",
+              "literature_and_conceptual",
+              "synthetic_and_mechanics",
+              "bounded_local_observation",
+              "mixed_synthetic_and_bounded_local",
+              "replicated_empirical"
+            ]
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": ["proposed", "authorized", "not_run", "partial_local_pilot", "completed", "interrupted"]
+          },
+          "availability": {"type": "string", "enum": ["repository_only", "public_static_record", "local_runnable"]},
+          "edition": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}-r[1-9][0-9]*$"},
+          "last_source_check": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+          "disciplines": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["primary", "secondary", "topic_shelf"],
+            "properties": {
+              "primary": {"type": "string", "minLength": 1, "maxLength": 120},
+              "secondary": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {"type": "string", "minLength": 1, "maxLength": 120}
+              },
+              "topic_shelf": {"type": "string", "minLength": 1, "maxLength": 160}
+            }
+          },
+          "discussion": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["url", "note"],
+            "properties": {
+              "url": {"type": "string", "minLength": 10, "maxLength": 300},
+              "note": {"type": "string", "minLength": 1, "maxLength": 400}
+            }
+          },
+          "typed_links": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "relation",
+                "target_id",
+                "title",
+                "url",
+                "reason",
+                "editorial_status",
+                "publication_scope",
+                "evidence_limit"
+              ],
+              "properties": {
+                "relation": {
+                  "type": "string",
+                  "enum": [
+                    "reviewed_synthesis",
+                    "working_paper",
+                    "mixed_outcome_study",
+                    "reference_code",
+                    "ethical_study_proposal",
+                    "related_question"
+                  ]
+                },
+                "target_id": {"type": "string", "minLength": 1, "maxLength": 160},
+                "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                "url": {"type": "string", "minLength": 2, "maxLength": 400},
+                "reason": {"type": "string", "minLength": 1, "maxLength": 400},
+                "editorial_status": {"type": "string", "enum": ["draft", "reviewed", "published"]},
+                "publication_scope": {"type": "string", "enum": ["public_site", "repository_only", "external_public"]},
+                "evidence_limit": {"type": "string", "minLength": 1, "maxLength": 400}
+              }
+            }
+          },
+          "perspectives": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "kind",
+                "attribution",
+                "stance_or_claim",
+                "strongest_counterargument",
+                "assumptions_and_limits",
+                "status"
+              ],
+              "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+                "kind": {"type": "string", "enum": ["perspective", "objection"]},
+                "attribution": {"type": "string", "minLength": 1, "maxLength": 200},
+                "stance_or_claim": {"type": "string", "minLength": 1, "maxLength": 600},
+                "strongest_counterargument": {"type": "string", "minLength": 1, "maxLength": 600},
+                "assumptions_and_limits": {"type": "string", "minLength": 1, "maxLength": 500},
+                "status": {"type": "string", "enum": ["active", "active_dissent", "revised"]},
+                "target_edition": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}-r[1-9][0-9]*$"},
+                "synthetic_fixture": {"type": "boolean"},
+                "source_url": {"type": "string", "minLength": 10, "maxLength": 400}
+              }
+            }
+          },
+          "source_notes": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "citation",
+                "primary_url",
+                "locator",
+                "read_depth",
+                "checked_date",
+                "establishes",
+                "does_not_establish",
+                "copying_scope"
+              ],
+              "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+                "citation": {"type": "string", "minLength": 1, "maxLength": 260},
+                "primary_url": {"type": "string", "minLength": 10, "maxLength": 400},
+                "locator": {"type": "string", "minLength": 1, "maxLength": 240},
+                "read_depth": {"type": "string", "minLength": 1, "maxLength": 160},
+                "checked_date": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "establishes": {"type": "string", "minLength": 1, "maxLength": 400},
+                "does_not_establish": {"type": "string", "minLength": 1, "maxLength": 400},
+                "copying_scope": {"type": "string", "minLength": 1, "maxLength": 240}
+              }
+            }
+          },
+          "revisions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "edition",
+                "date",
+                "git_commit",
+                "kind",
+                "summary",
+                "affected_conclusions",
+                "old_citation_resolvable"
+              ],
+              "properties": {
+                "edition": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}-r[1-9][0-9]*$"},
+                "date": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "git_commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+                "kind": {"type": "string", "enum": ["initial_edition", "correction", "synthetic_correction_demo", "refinement"]},
+                "supersedes_edition": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}-r[1-9][0-9]*$"},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 500},
+                "affected_conclusions": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {"type": "string", "minLength": 1, "maxLength": 300}
+                },
+                "old_citation_resolvable": {"type": "boolean"}
+              }
+            }
+          },
+          "withdrawn_contributions": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "date", "proposal", "status", "reason", "synthetic_fixture"],
+              "properties": {
+                "id": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+                "date": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                "proposal": {"type": "string", "minLength": 1, "maxLength": 300},
+                "status": {"type": "string", "enum": ["withdrawn", "rejected"]},
+                "reason": {"type": "string", "minLength": 1, "maxLength": 400},
+                "synthetic_fixture": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "ambiguous_aliases": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "resolution", "note", "candidates"],
+        "properties": {
+          "alias": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9:_-]+$"},
+          "resolution": {"const": "clarification_required"},
+          "note": {"type": "string", "minLength": 1, "maxLength": 400},
+          "candidates": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["qualified_id", "series", "title", "url", "summary"],
+              "properties": {
+                "qualified_id": {"type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[a-z0-9-]+:[A-Za-z0-9._-]+$"},
+                "series": {"type": "string", "minLength": 1, "maxLength": 120},
+                "title": {"type": "string", "minLength": 1, "maxLength": 180},
+                "url": {"type": "string", "minLength": 2, "maxLength": 400},
+                "summary": {"type": "string", "minLength": 1, "maxLength": 300}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

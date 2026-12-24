@@ -81,7 +81,7 @@ const SUBJECT_SHELVES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" class="brand-mark" width="40" height="40">
+pub(crate) const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" class="brand-mark" width="40" height="40">
   <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
     <rect x="5" y="5" width="54" height="54" rx="12" stroke-width="3.5"/>
     <path d="M25 21q-3 1-5 3m-3 7q0 4 2 7m6 6q3 2 6 1m8-4q3-3 4-6" stroke-width="2.5"/>
@@ -97,7 +97,7 @@ const BRAND_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
   </g>
 </svg>"##;
 
-const PRACTICE_STRIP: &str = r##"<aside class="wrap practice-strip" aria-label="Research and intervention records"><span class="strip-label">Records</span><a href="https://github.com/blisspixel/AgentCiv/blob/main/docs/INTERVENTIONS.md">Dated intervention log</a><a href="https://github.com/blisspixel/AgentCiv/blob/main/docs/PUBLICATION_AND_RESEARCH.md">Publication and research practice</a></aside>"##;
+pub(crate) const PRACTICE_STRIP: &str = r##"<aside class="wrap practice-strip" aria-label="Research and intervention records"><span class="strip-label">Records</span><a href="https://github.com/blisspixel/AgentCiv/blob/main/docs/INTERVENTIONS.md">Dated intervention log</a><a href="https://github.com/blisspixel/AgentCiv/blob/main/docs/PUBLICATION_AND_RESEARCH.md">Publication and research practice</a></aside>"##;
 
 /// Validated publication allowlist for static research dossier pages.
 #[derive(Debug, Deserialize)]
@@ -127,7 +127,7 @@ pub struct ResearchDossier {
     pub reviewed: String,
 }
 
-fn valid_slug(value: &str) -> bool {
+pub(crate) fn valid_slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 96
         && !value.starts_with('-')
@@ -138,7 +138,7 @@ fn valid_slug(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-fn valid_plain_text(value: &str, max_chars: usize) -> bool {
+pub(crate) fn valid_plain_text(value: &str, max_chars: usize) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty()
         && value.chars().count() <= max_chars
@@ -241,7 +241,11 @@ pub(crate) fn verify_compiled_allowlist(library: &ResearchLibrary) -> Result<(),
 /// A prior build may contain an article that has since left the allowlist.
 /// Old public files carry no ownership hashes. Reject a conflicting destination
 /// before writing rather than deleting a possibly edited article.
-pub(crate) fn check_output_routes(output: &Path, library: &ResearchLibrary) -> Result<(), String> {
+pub(crate) fn check_output_routes(
+    output: &Path,
+    library: &ResearchLibrary,
+    questions: &crate::questions::ResearchQuestionsCatalog,
+) -> Result<(), String> {
     let routes = output.join("research");
     for directory in [output, routes.as_path()] {
         match fs::symlink_metadata(directory) {
@@ -267,7 +271,11 @@ pub(crate) fn check_output_routes(output: &Path, library: &ResearchLibrary) -> R
         if !valid_slug(slug) {
             continue;
         }
-        let approved = library.entries.iter().any(|article| article.slug == slug);
+        let approved = library.entries.iter().any(|article| article.slug == slug)
+            || questions
+                .questions
+                .iter()
+                .any(|q| crate::questions::question_route_slug(&q.anchor) == slug);
         if !approved || !entry.file_type().map_err(|err| err.to_string())?.is_file() {
             return Err(format!(
                 "unexpected research route at {}. Build into a fresh output directory to preserve existing files.",
@@ -461,8 +469,12 @@ fn companion_links(slug: &str, allowed: &BTreeSet<&str>, markdown: bool) -> Stri
     }
 }
 
-/// Render the allowlist-driven "Research library" shelf for `/research`.
-pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, String> {
+/// Render the allowlist-driven "Research library" shelf and canonical question
+/// records pilot for `/research`.
+pub(crate) fn render_research_page(
+    library: &ResearchLibrary,
+    questions: &crate::questions::ResearchQuestionsCatalog,
+) -> Result<String, String> {
     let mut cards = String::new();
     for entry in &library.entries {
         let source = compiled_source(&entry.source)?;
@@ -512,10 +524,17 @@ pub(crate) fn render_research_page(library: &ResearchLibrary) -> Result<String, 
     let shelf = format!(
         "<section class=\"connection-step\" id=\"library\" aria-labelledby=\"library-title\"><div class=\"section-heading\"><h2 id=\"library-title\">04 / Research library</h2><a class=\"small-link\" href=\"/research-library.json\">Allowlist JSON</a></div><p>Source-pinned question dossiers reviewed inside the repository and explicitly added to the site build allowlist. Each dossier states what was observed, what named sources argue on more than one side, what was not verified, and what would change the assessment. Unlisted drafts stay in <a href=\"https://github.com/blisspixel/AgentCiv/blob/main/docs/research-library/README.md\">docs/research-library/</a> and are not built into this site.</p>{map}{topics}<div class=\"guide-grid\">{cards}</div></section>"
     );
-    Ok(pages::fill(
+    let questions_section = crate::questions::render_questions_section(questions);
+    let rendered = pages::fill(
         RESEARCH_TEMPLATE,
-        &[("RESEARCH_LIBRARY", &shelf), ("READING_MAP_JUMP", jump)],
-    ))
+        &[
+            ("RESEARCH_LIBRARY", &shelf),
+            ("READING_MAP_JUMP", jump),
+            ("CANONICAL_QUESTIONS", &questions_section),
+        ],
+    );
+    crate::questions::verify_unique_html_ids(&rendered)?;
+    Ok(rendered)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -524,7 +543,7 @@ enum LinkTarget {
     UnlistedPlainText,
 }
 
-fn valid_fragment(frag: &str) -> bool {
+pub(crate) fn valid_fragment(frag: &str) -> bool {
     !frag.is_empty()
         && frag
             .bytes()
@@ -574,7 +593,7 @@ fn normalize_url_segments(raw_path: &str) -> Option<String> {
     Some(stack.join("/"))
 }
 
-fn targets_unlisted_research_draft(url: &Url, allowed_sources: &BTreeSet<&str>) -> bool {
+pub(crate) fn targets_unlisted_research_draft(url: &Url, allowed_sources: &BTreeSet<&str>) -> bool {
     let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
         return true;
     };
@@ -1349,13 +1368,17 @@ mod tests {
         empty["entries"] = json!([]);
         let parsed_empty = parse_research_library(&serde_json::to_vec(&empty).unwrap()).unwrap();
         assert!(verify_compiled_allowlist(&parsed_empty).is_err());
+        let empty_questions = crate::questions::parse_research_questions(
+            br#"{"schema_version":1,"updated":"2026-12-24","purpose":"Empty.","id_policy":"Qualified.","questions":[],"ambiguous_aliases":[]}"#,
+        )
+        .unwrap();
         assert!(
-            !render_research_page(&parsed_empty)
+            !render_research_page(&parsed_empty, &empty_questions)
                 .unwrap()
                 .contains("#reading-map")
         );
         assert!(
-            render_research_page(&parsed_empty)
+            render_research_page(&parsed_empty, &empty_questions)
                 .unwrap()
                 .contains("No research dossiers")
         );

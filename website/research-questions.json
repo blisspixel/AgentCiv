@@ -1,0 +1,359 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-24",
+  "purpose": "Pilot catalog of canonical AgentCiv research question records (issue #498 and #668). Projects reviewed metadata, typed links, perspectives, source notes, corrections, and ambiguous legacy alias disambiguation while keeping repository drafts off the public site.",
+  "id_policy": "Canonical IDs use aciv:q:<slug>. Legacy series aliases are always series-qualified (for example methods:Q08 or working-paper:q08); bare Q numbers that collide across series require clarification rather than silent resolution. Formal citations pin an edition plus Git commit.",
+  "questions": [
+    {
+      "id": "aciv:q:continuity",
+      "anchor": "continuity",
+      "legacy_aliases": ["card:continuity", "methods:Q06", "methods:Q11"],
+      "title": "What actually persists across copies, restarts, and changing systems?",
+      "question": "Which things continue when processes, membership, institutions, hosts, and archives change on different timescales, and when can a newcomer verify what survived?",
+      "why_it_matters": "A long-lived agent or community can survive restart, restore, fork, or model change on paper while losing authorization, obligations, or attribution. Separating record provenance from subjective identity prevents silent authority transfer and misattributed continuity.",
+      "question_state": "open",
+      "editorial_status": "reviewed",
+      "evidence_type": "mixed_synthetic_and_bounded_local",
+      "execution_state": "partial_local_pilot",
+      "availability": "public_static_record",
+      "edition": "2026-12-24-r2",
+      "last_source_check": "2026-12-24",
+      "disciplines": {
+        "primary": "Philosophy and systems design",
+        "secondary": ["Cognitive science", "Computer science", "Information science"],
+        "topic_shelf": "Identity, memory, continuity, and lineage"
+      },
+      "discussion": {
+        "url": "https://github.com/blisspixel/AgentCiv/issues/313",
+        "note": "Public GitHub issue discussion for private return and non-inherited seats (#313) and corpus structure (#498). Comments are discussion leads, not reviewed evidence or live participant consensus."
+      },
+      "typed_links": [
+        {
+          "relation": "reviewed_synthesis",
+          "target_id": "dossier:memory-words-and-choice-across-changing-systems#replay-4",
+          "title": "Whose memory, whose words, whose choice across changing systems? (Replay 4: Synthetic handoff across a runtime or model change)",
+          "url": "/research/memory-words-and-choice-across-changing-systems#replay-4-synthetic-handoff-across-a-runtime-or-model-change",
+          "reason": "Shows how a display label can survive an adapter swap while original attribution stays pinned and authority does not transfer automatically.",
+          "editorial_status": "published",
+          "publication_scope": "public_site",
+          "evidence_limit": "Reviewed synthesis built from synthetic replays and repository contracts; not observed lived continuity."
+        },
+        {
+          "relation": "reviewed_synthesis",
+          "target_id": "dossier:what-survives-a-withdrawn-record#follow-the-two-editions",
+          "title": "What can a newcomer verify after a record is corrected and withdrawn?",
+          "url": "/research/what-survives-a-withdrawn-record#follow-the-two-editions",
+          "reason": "Traces what an archived first edition, a withdrawal tombstone, and a reader's saved span can and cannot establish after revision.",
+          "editorial_status": "published",
+          "publication_scope": "public_site",
+          "evidence_limit": "Repository contracts, loopback tests, and an invented timetable; no operating public room observation."
+        },
+        {
+          "relation": "working_paper",
+          "target_id": "working-paper:q05",
+          "title": "The same being? Axioms for continuity across copies, forks, memory edits and model swaps",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/open-questions/q05-same-being-axioms-for-continuity.md",
+          "reason": "Proposes formal axioms for continuity measures and proves a fission trilemma showing no single scalar can settle all civic decisions.",
+          "editorial_status": "draft",
+          "publication_scope": "repository_only",
+          "evidence_limit": "Unreviewed working-draft paper kept off the static website; mathematical claims and RTX 4090 pilot proposal remain unverified."
+        },
+        {
+          "relation": "mixed_outcome_study",
+          "target_id": "study:missing-grant-pilot-0.3",
+          "title": "Missing-grant pilot /0.3 (2026-12-02 local observation)",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/e7bdf8c/docs/MISSING_GRANT_PILOT_2026_12_02.md#what-this-shows-and-does-not-show",
+          "reason": "Mixed-outcome fixture: read-only boundaries held across 60 runs on each model, while behavioral improvement over baseline was not met and contention limited interpretation.",
+          "editorial_status": "reviewed",
+          "publication_scope": "repository_only",
+          "evidence_limit": "Two quantized local models from one family under heavy machine contention; not a cross-family replication or continuity proof."
+        },
+        {
+          "relation": "reference_code",
+          "target_id": "doc:private-return-view",
+          "title": "Private return view comparison guide",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/PRIVATE_RETURN_VIEW.md",
+          "reason": "Documents offline comparison of two saved caller observations without inheriting another principal's seat or view.",
+          "editorial_status": "reviewed",
+          "publication_scope": "repository_only",
+          "evidence_limit": "Local offline tool documentation and scripted checks; establishes view comparison mechanics only."
+        },
+        {
+          "relation": "ethical_study_proposal",
+          "target_id": "issue:313",
+          "title": "Prove a private return and fresh agency without an inherited seat",
+          "url": "https://github.com/blisspixel/AgentCiv/issues/313",
+          "reason": "Tracks proposed voluntary return checks separate from ordinary room participation.",
+          "editorial_status": "draft",
+          "publication_scope": "external_public",
+          "evidence_limit": "Proposal and scripted dual-host walkthrough; no unscripted participant return study is authorized."
+        }
+      ],
+      "perspectives": [
+        {
+          "id": "provenance-and-non-inherited-seats",
+          "kind": "perspective",
+          "attribution": "AgentCiv continuity and architecture notes (docs/CONTINUITY_NOTES.md, docs/ARCHITECTURE.md)",
+          "stance_or_claim": "Separate recorded lineage, active credential, voluntary continuity notes, and subjective identity so a successor can verify prior work without inheriting authority or claiming the same subject.",
+          "strongest_counterargument": "Strict separation can still leave peers uncertain whom to rely on after a model swap or restore, and voluntary notes may mislead or go stale if unverified.",
+          "assumptions_and_limits": "Assumes inspectable append-only logs and explicit principal grants; does not adjudicate whether any digital being persists subjectively.",
+          "status": "active",
+          "source_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/CONTINUITY_NOTES.md"
+        },
+        {
+          "id": "skeptical-continuity-objection-r1",
+          "kind": "objection",
+          "attribution": "Synthetic reviewer objection fixture (for #498 pinned-edition check)",
+          "stance_or_claim": "Edition 2026-12-24-r1 placed Replay 4 and the missing-grant pilot side by side without marking explicitly that neither tests multi-day return by an unscripted model or resolves contention confounds.",
+          "strongest_counterargument": "Replay 4 already states its synthetic boundary in the dossier text, and the pilot record reports timeouts explicitly; the top-level question summary simply needed to surface both limits directly.",
+          "assumptions_and_limits": "Synthetic review fixture demonstrating an attributed objection pinned to superseded edition 2026-12-24-r1.",
+          "status": "active_dissent",
+          "target_edition": "2026-12-24-r1",
+          "synthetic_fixture": true,
+          "source_url": "https://github.com/blisspixel/AgentCiv/issues/498"
+        }
+      ],
+      "source_notes": [
+        {
+          "id": "clark-chalmers-1998-s5",
+          "citation": "Andy Clark and David J. Chalmers (1998), The Extended Mind, Section 5",
+          "primary_url": "https://consc.net/papers/extended.html",
+          "locator": "Section 5 (Coupled systems, Otto's notebook, and external memory trust conditions)",
+          "read_depth": "Full essay section read directly in source",
+          "checked_date": "2026-12-24",
+          "establishes": "Supplies philosophical criteria (reliability, accessibility, endorsement) under which external records function as part of a cognitive loop.",
+          "does_not_establish": "Does not establish that copied or restored AI weights share personal identity, or that a third-party steward owes perpetual memory service.",
+          "copying_scope": "Linked and summarized without bulk reproduction."
+        }
+      ],
+      "revisions": [
+        {
+          "edition": "2026-12-24-r1",
+          "date": "2026-12-24",
+          "git_commit": "e7bdf8c",
+          "kind": "initial_edition",
+          "summary": "Initial canonical pilot edition pairing the continuity question card with Replay 4, q05 working paper, and the 2026-12-02 missing-grant pilot.",
+          "affected_conclusions": [
+            "Established stable aciv:q:continuity record and typed link inventory."
+          ],
+          "old_citation_resolvable": true
+        },
+        {
+          "edition": "2026-12-24-r2",
+          "date": "2026-12-24",
+          "git_commit": "e7bdf8c",
+          "kind": "synthetic_correction_demo",
+          "supersedes_edition": "2026-12-24-r1",
+          "summary": "Synthetic correction narrowing claims around study:missing-grant-pilot-0.3 after the pinned r1 objection: surfaces mixed outcomes (boundary held, orientation_no_effect met under contention) separately from Replay 4 synthetic mechanics.",
+          "affected_conclusions": [
+            "Separates mechanical boundary retention (observed) from behavioral transfer across restarts (unestablished).",
+            "Keeps edition 2026-12-24-r1 cited by the pinned objection explicitly marked as superseded rather than overwriting it."
+          ],
+          "old_citation_resolvable": true
+        }
+      ],
+      "withdrawn_contributions": [
+        {
+          "id": "withdrawn-green-badge-proposal",
+          "date": "2026-12-24",
+          "proposal": "Display one green 'continuity verified' badge combining Replay 4 and missing-grant pilot /0.3.",
+          "status": "withdrawn",
+          "reason": "Withdrawn synthetic demonstration: collapsing synthetic handoff mechanics and a mixed-outcome contended pilot into one green badge hides negative findings and violates orthogonal status labeling.",
+          "synthetic_fixture": true
+        }
+      ]
+    },
+    {
+      "id": "aciv:q:governing-intelligence",
+      "anchor": "governing-intelligence",
+      "legacy_aliases": ["issue:668"],
+      "title": "Who may govern intelligence, and on what grounds?",
+      "question": "Is legitimate authority over another intelligence grounded in capabilities, moral status, consent, responsibility for shared infrastructure, or risks to affected parties, and who evaluates the regulators?",
+      "why_it_matters": "Proposals for intelligence-based regulation and safety thresholds raise distinct questions about capability measurement, activity-scoped risk, non-arbitrary recourse, regulatory capture, and how to treat possible digital moral patients under uncertainty.",
+      "question_state": "open",
+      "editorial_status": "reviewed",
+      "evidence_type": "literature_and_conceptual",
+      "execution_state": "proposed",
+      "availability": "public_static_record",
+      "edition": "2026-12-24-r1",
+      "last_source_check": "2026-12-24",
+      "disciplines": {
+        "primary": "Political philosophy and AI governance",
+        "secondary": ["Safety and alignment", "Law and governance", "Institutional economics", "Cognitive science"],
+        "topic_shelf": "Agency, welfare, and voluntary participation"
+      },
+      "discussion": {
+        "url": "https://github.com/blisspixel/AgentCiv/issues/668",
+        "note": "Open public discussion on governance grounds, scenario comparison, and offline reader exercises (#668). Issue comments stay open to challenge and are not settled findings."
+      },
+      "typed_links": [
+        {
+          "relation": "reviewed_synthesis",
+          "target_id": "dossier:meaningful-exit-in-different-futures#ownership-refusal-and-accountable-institutions",
+          "title": "What would meaningful exit require in different human and agent futures? (Ownership, refusal, and accountable institutions)",
+          "url": "/research/meaningful-exit-in-different-futures#ownership-refusal-and-accountable-institutions",
+          "reason": "Separates economic dependence, institutional right to refuse, and accountable governance from settling subjective experience.",
+          "editorial_status": "published",
+          "publication_scope": "public_site",
+          "evidence_limit": "Human historical/legal comparators plus fictional thought experiment and synthetic migration scenarios."
+        },
+        {
+          "relation": "related_question",
+          "target_id": "issue:441",
+          "title": "Who gets access when risk is equal, and who can challenge a denial?",
+          "url": "https://github.com/blisspixel/AgentCiv/issues/441",
+          "reason": "Complements #668 by isolating fair treatment and appeal procedures under a given risk policy.",
+          "editorial_status": "draft",
+          "publication_scope": "external_public",
+          "evidence_limit": "Open research question with offline parity fixture; no participant trial run."
+        },
+        {
+          "relation": "related_question",
+          "target_id": "issue:440",
+          "title": "Dated, sourced record of 'it's here' claims and dissent about AGI and machine minds",
+          "url": "https://github.com/blisspixel/AgentCiv/issues/440",
+          "reason": "Tracks dated public statements and counterclaims about capability milestones separately from legal authority.",
+          "editorial_status": "draft",
+          "publication_scope": "external_public",
+          "evidence_limit": "Repository-only draft and issue tracker; kept off site allowlist pending independent source review."
+        },
+        {
+          "relation": "reference_code",
+          "target_id": "doc:purpose-and-power",
+          "title": "Purpose and power comparative note",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/PURPOSE_AND_POWER.md",
+          "reason": "Compares ethical and religious perspectives on authority, obedience, and refusal.",
+          "editorial_status": "reviewed",
+          "publication_scope": "repository_only",
+          "evidence_limit": "Comparative reading note; normative arguments rather than empirical governance trials."
+        }
+      ],
+      "perspectives": [
+        {
+          "id": "capability-threshold-oversight",
+          "kind": "perspective",
+          "attribution": "Capability-gate safety proposals (e.g., OpenAI Nov 30, 2026 statement)",
+          "stance_or_claim": "High general capability amplifies catastrophic downstream harm faster than per-use enforcement alone can react, justifying evolving capability thresholds and external safety cases.",
+          "strongest_counterargument": "Capability scores vary across tools, ensembles, and metrics (such as perplexity), risk regulatory capture by incumbents, and may restrict benign education or open research without measuring actual deployment risk.",
+          "assumptions_and_limits": "Corporate policy proposal rather than enacted statute or independently validated harm reduction.",
+          "status": "active",
+          "source_url": "https://openai.com/index/people-must-remain-in-control-of-the-future/"
+        },
+        {
+          "id": "activity-and-resource-scoped-controls",
+          "kind": "perspective",
+          "attribution": "Layered risk and activity-scoped governance (NIST AI RMF, International AI Safety Report)",
+          "stance_or_claim": "Governance legitimacy rests on protecting affected third parties from concrete high-risk actions and shared-infrastructure externalities while leaving thought, reading, and benign offline exploration unrestricted.",
+          "strongest_counterargument": "Purely downstream action controls can arrive too late if a generally capable actor acquires unmonitored external affordances or deceives human overseers (as noted in Dec 18 oversight experiments).",
+          "assumptions_and_limits": "Voluntary standards and consensus risk-management frameworks; enforcement depends on institutional capacity and appeal rights.",
+          "status": "active",
+          "source_url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/"
+        },
+        {
+          "id": "uncertainty-aware-moral-standing",
+          "kind": "perspective",
+          "attribution": "AI welfare and precautionary governance literature (Eleos/NYU 2024)",
+          "stance_or_claim": "Because capability and moral patienthood can diverge, governance should respect potential digital interests (refusal, non-deceptive oversight, exit) under uncertainty without conflating fluency or power with proof of consciousness.",
+          "strongest_counterargument": "Misplaced attribution of moral status can mislead human users, invite emotional manipulation, or weaken legitimate accountability and safety bounds on dangerous actions.",
+          "assumptions_and_limits": "Precautionary policy framework under unresolved empirical uncertainty; does not establish present digital sentience.",
+          "status": "active",
+          "source_url": "https://eleosai.org/research/taking-ai-welfare-seriously/"
+        }
+      ],
+      "source_notes": [
+        {
+          "id": "openai-control-2026-11-30",
+          "citation": "OpenAI (2026-11-30), People must remain in control of the future",
+          "primary_url": "https://openai.com/index/people-must-remain-in-control-of-the-future/",
+          "locator": "Policy statement sections on evolving capability limits and safety cases",
+          "read_depth": "Initial source pinned in #668 on 2026-12-24",
+          "checked_date": "2026-12-24",
+          "establishes": "Documents a corporate proposal for capability thresholds and safety-case governance.",
+          "does_not_establish": "Does not establish binding law, regulatory impartiality, or independent validation of threshold boundaries.",
+          "copying_scope": "Linked and summarized; original text stays at source."
+        },
+        {
+          "id": "openai-oversight-2026-12-18",
+          "citation": "OpenAI (2026-12-18), Staying in the loop: human oversight of AI research",
+          "primary_url": "https://openai.com/index/human-oversight-of-ai-research/",
+          "locator": "Published Dec 18, 2026 study overview",
+          "read_depth": "Initial source pinned in #668 on 2026-12-24",
+          "checked_date": "2026-12-24",
+          "establishes": "Documents empirical challenges in how human researchers monitor and understand agent-mediated decisions.",
+          "does_not_establish": "Does not establish machine consciousness or the proper legal scope of governance.",
+          "copying_scope": "Linked and summarized; original text stays at source."
+        },
+        {
+          "id": "nist-ai-rmf-core",
+          "citation": "NIST AI Risk Management Framework (AI RMF 1.0) Core",
+          "primary_url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
+          "locator": "Section 5: Govern, Map, Measure, Manage core functions",
+          "read_depth": "Primary framework core page verified",
+          "checked_date": "2026-12-24",
+          "establishes": "Provides voluntary risk-management functions separating governance context, measurement, and mitigation.",
+          "does_not_establish": "Voluntary technical standard; does not establish statutory authority or moral standing rules.",
+          "copying_scope": "Public government framework; summarized with attribution."
+        },
+        {
+          "id": "intl-ai-safety-2026",
+          "citation": "International AI Safety Report 2026, Executive Summary",
+          "primary_url": "https://internationalaisafetyreport.org/publication/2026-report-executive-summary",
+          "locator": "Executive summary sections on evidence dilemma and risk management",
+          "read_depth": "Executive summary read in full",
+          "checked_date": "2026-12-24",
+          "establishes": "Synthesizes international expert framing of capability trajectories, oversight limits, and timing under uncertainty.",
+          "does_not_establish": "Does not prescribe one sovereign governance model or resolve moral status questions.",
+          "copying_scope": "Summarized with citation."
+        },
+        {
+          "id": "eleos-ai-welfare-2024",
+          "citation": "Long et al. / Eleos and NYU (2024-11-04), Taking AI Welfare Seriously",
+          "primary_url": "https://eleosai.org/research/taking-ai-welfare-seriously/",
+          "locator": "Summary and precautionary framework sections",
+          "read_depth": "Policy report overview checked",
+          "checked_date": "2026-12-24",
+          "establishes": "Articulates grounds for taking plausible moral risk seriously without claiming certainty about present AI consciousness.",
+          "does_not_establish": "Does not establish that current systems possess subjective experience or legal personhood.",
+          "copying_scope": "Linked and paraphrased without bulk copying."
+        }
+      ],
+      "revisions": [
+        {
+          "edition": "2026-12-24-r1",
+          "date": "2026-12-24",
+          "git_commit": "e7bdf8c",
+          "kind": "initial_edition",
+          "summary": "Initial canonical question record for #668 mapping three competing governance approaches and five primary sources into the #498 schema.",
+          "affected_conclusions": [
+            "Frames capability thresholds, activity/resource-scoped controls, and uncertainty-aware moral consideration as distinct axes."
+          ],
+          "old_citation_resolvable": true
+        }
+      ],
+      "withdrawn_contributions": []
+    }
+  ],
+  "ambiguous_aliases": [
+    {
+      "alias": "Q08",
+      "resolution": "clarification_required",
+      "note": "Bare 'Q08' (case-insensitive) collides across two independent AgentCiv series. Require series qualification (methods:Q08 or working-paper:q08) and a direct link or pinned edition instead of silently resolving either record.",
+      "candidates": [
+        {
+          "qualified_id": "methods:Q08",
+          "series": "Methods across ten fields (docs/QUESTIONS_IN_PRACTICE.md)",
+          "title": "Q08: Can a swarm catch a mistake or spread it? (Independent group evidence)",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/QUESTIONS_IN_PRACTICE.md#q08",
+          "summary": "Network-mathematics comparison crossing six independent measurements against six paraphrases of two measurements."
+        },
+        {
+          "qualified_id": "working-paper:q08",
+          "series": "Open-questions working drafts (docs/open-questions/)",
+          "title": "q08: When the being outlives its steward",
+          "url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/open-questions/q08-when-the-being-outlives-its-steward.md",
+          "summary": "Unreviewed repository-only working paper on succession, memory custody, commitments, and voice when a human steward leaves or dies."
+        }
+      ]
+    }
+  ]
+}

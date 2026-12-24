@@ -290,7 +290,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(len(conv), 2)
         self.assertTrue(all(r.truncated and not r.passed for r in conv), conv)
 
-        # 3. Budget invariant holds at MAX_PATHS (24 extra interfaces + 6 PUBLIC_PATHS = 30).
+        # 3. Budget invariant holds at MAX_PATHS (32 extra interfaces + 6 PUBLIC_PATHS = 38).
         self.assertEqual(probe.MAX_REQUESTS, 2 + 2 * (probe.MAX_PATHS + 5))
         many_interfaces = {f"i{i}": f"/extra-{i}.json" for i in range(probe.MAX_INTERFACES)}
         self.responses["/agent.json"] = (

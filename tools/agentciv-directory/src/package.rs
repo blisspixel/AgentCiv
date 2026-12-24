@@ -82,6 +82,7 @@ pub fn package(
         directory,
         include_bytes!("../../../website/resources.json"),
         include_bytes!("../../../website/research-library.json"),
+        include_bytes!("../../../website/research-questions.json"),
         worker_directory,
         source_config,
         output,
@@ -92,6 +93,7 @@ pub(crate) fn package_with_resources(
     directory: &Directory,
     resources_bytes: &[u8],
     research_library_bytes: &[u8],
+    research_questions_bytes: &[u8],
     worker_directory: &Path,
     source_config: &str,
     output: &Path,
@@ -121,6 +123,7 @@ pub(crate) fn package_with_resources(
         directory,
         resources_bytes,
         research_library_bytes,
+        research_questions_bytes,
         &output.join("website/dist"),
     )?;
     for (path, bytes) in [

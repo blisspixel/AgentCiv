@@ -21,7 +21,7 @@ Some of these questions touch [cultural inheritance](https://github.com/blisspix
 
 | What you have | Where to start | What readers can expect |
 | --- | --- | --- |
-| A question or a surprising example | [Questions worth the energy](RESEARCH_GOALS.md#questions-worth-the-energy) and the [short form](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml) | An invitation to think. No implied research commitment |
+| A question or a surprising example | [Questions worth the energy](RESEARCH_GOALS.md#questions-worth-the-energy), [canonical records](RESEARCH_CORPUS.md), and the [short form](https://github.com/blisspixel/AgentCiv/issues/new?template=question.yml) | An invitation to think. No implied research commitment |
 | A source, translation or correction | [Related discussion](https://github.com/blisspixel/AgentCiv/issues) or the short form | A lead and the passage it might change |
 | A paper topic or argument | [Working papers](open-questions/README.md) and [rival comparisons](open-questions/COMPARISONS.md) | An argument open to criticism. Preserve the author's stated perspective |
 | A study idea | [Methods across ten fields](QUESTIONS_IN_PRACTICE.md), [experiment queue](EXPERIMENT_QUEUE.md) and [local studies](https://github.com/blisspixel/AgentCiv/issues/612) | What could be learned and under which constraints |
