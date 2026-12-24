@@ -221,6 +221,7 @@ pub struct BoardView {
     pub last_read_at: Option<i64>,
     pub profile_binding: Option<String>,
     pub loaded: bool,
+    pub fictional_demo: bool,
 }
 
 impl BoardView {
@@ -248,6 +249,7 @@ impl BoardView {
             last_read_at: None,
             profile_binding: None,
             loaded: false,
+            fictional_demo: false,
         }
     }
 
@@ -269,6 +271,9 @@ impl BoardView {
 
     /// The header words: always the board kind in words, never colour alone.
     pub fn header(&self) -> String {
+        if self.fictional_demo {
+            return "FICTIONAL OFFLINE DEMO - no account - no network - nothing saved".to_owned();
+        }
         match self.kind {
             BoardKind::Public => {
                 let expiry = match self.retention_seconds {
@@ -308,6 +313,9 @@ impl BoardView {
     }
 
     pub fn kind_word(&self) -> &'static str {
+        if self.fictional_demo {
+            return "DEMO";
+        }
         match self.kind {
             BoardKind::Public => "PUBLIC",
             BoardKind::Private => "PRIVATE",

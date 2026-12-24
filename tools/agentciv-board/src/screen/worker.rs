@@ -83,7 +83,7 @@ pub struct Boards<'w> {
 pub fn kind_of(profile: &BoardProfile) -> BoardKind {
     match profile.target {
         Target::Square(_) => BoardKind::Public,
-        Target::ClientFile(_) => BoardKind::Private,
+        Target::ClientFile(_) | Target::Demo => BoardKind::Private,
     }
 }
 
@@ -134,6 +134,7 @@ impl<'w> Boards<'w> {
     ) -> Box<dyn crate::backend::Backend + 'w> {
         match &profile.target {
             Target::Square(origin) => Box::new(TownSquare::paced(origin, self.paced(), now)),
+            Target::Demo => Box::new(crate::demo::DemoBackend::new()),
             Target::ClientFile(_) => Box::new(HttpCommons::paced(
                 session.client.clone(),
                 Some(profile.name.clone()),
@@ -162,6 +163,7 @@ impl<'w> Boards<'w> {
                     Ok(session)
                 })
             }
+            Target::Demo => Ok(crate::demo::open_session()),
             Target::ClientFile(path) => load_client(path).and_then(|client| {
                 let backend = HttpCommons::paced(
                     client.clone(),
@@ -668,9 +670,10 @@ fn describe_metadata(
     info: Option<&BoardInfo>,
 ) -> BoardView {
     let mut view = BoardView::waiting(&profile.name, kind_of(profile));
+    view.fictional_demo = profile.target == Target::Demo;
     view.loaded = info.is_some();
     view.principal = plain(&session.client.principal, false);
-    if view.kind == BoardKind::Private {
+    if view.kind == BoardKind::Private && !view.fictional_demo {
         view.profile_binding = Some(crate::state::identity_tag(&session.client));
     }
     view.roster = session

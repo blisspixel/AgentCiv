@@ -104,7 +104,7 @@ impl Editor {
         ui.small("A topic is a label. It never grants access.");
     }
 
-    fn draw(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn draw(&mut self, ui: &mut Ui, demo_active: bool) -> Option<Action> {
         let mut action = None;
         ui.label(format!("To   {}", self.draft.to.join(", ")));
         if let Some(topic) = &self.draft.room {
@@ -149,12 +149,27 @@ impl Editor {
                     "Preview displays tabs as four spaces. The message keeps the original tabs.",
                 );
             }
-            ui.label(format!("Type {} to confirm this exact post", p.code));
+            if demo_active {
+                ui.strong("FICTIONAL OFFLINE DEMO: Preview is local only. Typing the code finishes this exercise locally without sending or recording on any server.");
+            }
+            ui.label(format!(
+                "Type {} to {} this exact post",
+                p.code,
+                if demo_active {
+                    "finish reviewing"
+                } else {
+                    "confirm"
+                }
+            ));
             ui.text_edit_singleline(&mut self.typed);
             if ui
                 .add_enabled(
                     self.typed == p.code && !self.typed.is_empty(),
-                    egui::Button::new("Send now"),
+                    egui::Button::new(if demo_active {
+                        "Finish local check (not sent)"
+                    } else {
+                        "Send now"
+                    }),
                 )
                 .clicked()
             {
@@ -201,6 +216,7 @@ fn kind(post: &ViewPost, account: &str) -> &'static str {
 
 #[derive(Default)]
 struct Visit {
+    demo_active: bool,
     transfer: Option<files::Panel>,
     source_path: String,
     id: Option<Identity>,
@@ -256,7 +272,90 @@ impl Desktop {
         }
     }
 
+    fn new_demo(root: PathBuf) -> Self {
+        let themes = agentciv_board::screen::theme::built_in();
+        let mut desktop = Self {
+            servers: Vec::new(),
+            branding: BTreeMap::new(),
+            root,
+            themes,
+            settings: Settings::default(),
+            visit: Visit::default(),
+            page: Page::Servers,
+            pending: None,
+            status: String::new(),
+        };
+        desktop.enter_demo();
+        desktop
+    }
+
+    fn enter_demo(&mut self) {
+        self.visit = Visit::default();
+        self.pending = None;
+        match board::open_demo() {
+            Ok((id, terms, board, seen)) => {
+                self.visit.demo_active = true;
+                self.visit.id = Some(id);
+                self.visit.terms = Some(terms);
+                self.visit.board = Some(board);
+                self.visit.seen = seen;
+                self.page = Page::Messages;
+                self.status = agentciv_board::demo::DEMO_NOTICE.into();
+            }
+            Err(reason) => self.status = reason.into(),
+        }
+    }
+
+    fn leave_demo(&mut self) {
+        self.visit = Visit::default();
+        self.pending = None;
+        self.page = Page::Servers;
+        self.status =
+            "Left the fictional offline demo. Nothing was saved or sent, and nothing carried over."
+                .into();
+    }
+
     fn launch(&mut self, action: Action, ctx: &egui::Context) {
+        if self.visit.demo_active {
+            match action {
+                Action::Mark(marks) => {
+                    if let (Some(board), Some(first)) = (&mut self.visit.board, marks.first()) {
+                        self.visit.seen.marked(board, first.conversation());
+                        self.status =
+                            "Marked in memory for this demo session only. Nothing written to disk."
+                                .into();
+                    }
+                }
+                Action::Preview(input) => match board::preview_demo(input) {
+                    Ok(preview) => {
+                        if let Some(editor) = &mut self.visit.editor {
+                            editor.review = Some(preview);
+                            editor.typed.clear();
+                            self.status = "FICTIONAL OFFLINE DEMO: Preview ready in memory. Nothing sent or saved.".into();
+                        }
+                    }
+                    Err(reason) => {
+                        self.status = reason.into();
+                        if let Some(editor) = &mut self.visit.editor {
+                            editor.review = None;
+                            editor.typed.clear();
+                        }
+                    }
+                },
+                Action::Confirm(previous, typed) => {
+                    if !typed.is_empty() && previous.code == typed {
+                        self.visit.editor = None;
+                        self.status = "Offline demo check finished locally. Nothing was sent and no real server recorded it.".into();
+                    } else {
+                        self.status = "Check the confirmation code.".into();
+                    }
+                }
+                _ => {
+                    self.status = "Unavailable in offline demo mode.".into();
+                }
+            }
+            return;
+        }
         let Some(id) = self.visit.id.clone() else {
             return;
         };
@@ -373,6 +472,11 @@ impl Desktop {
     }
 
     fn account(&self, ui: &mut Ui) {
+        if self.visit.demo_active {
+            ui.strong("FICTIONAL OFFLINE DEMO: No account, no network, nothing saved to disk.");
+            ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
+            ui.separator();
+        }
         if let Some(id) = &self.visit.id {
             ui.heading(&id.profile.name);
             ui.label(&id.origin);
@@ -412,7 +516,15 @@ impl Desktop {
 
     fn servers(&mut self, ui: &mut Ui) {
         ui.heading("Choose a server");
-        ui.label("Review a profile on this device before connecting.");
+        ui.group(|ui| {
+            ui.strong("First visit? Try the offline fictional demo");
+            ui.label("Explore a fictional harbor lantern puzzle with rooms, 1:1 notes, group notes, delayed corrections, and draft audience preview without accounts, files, or network access.");
+            if ui.button("Try offline fictional demo").clicked() {
+                self.enter_demo();
+            }
+        });
+        ui.separator();
+        ui.label("Review a saved profile on this device before connecting.");
         for profile in &self.servers {
             ui.horizontal(|ui| {
                 ui.strong(&profile.name);
@@ -562,10 +674,16 @@ impl Desktop {
                         }
                     });
                 }
-                if let Some(action) = self.visit.editor.as_mut().and_then(|e| e.draw(ui)) {
+                if let Some(action) = self
+                    .visit
+                    .editor
+                    .as_mut()
+                    .and_then(|e| e.draw(ui, self.visit.demo_active))
+                {
                     self.launch(action, ui.ctx())
                 }
-                if let Some(e) = &self.visit.editor
+                if !self.visit.demo_active
+                    && let Some(e) = &self.visit.editor
                     && !e.draft.text.trim().is_empty()
                     && ui.button("Save draft and close").clicked()
                 {
@@ -579,6 +697,18 @@ impl Desktop {
                 }
             });
             return;
+        }
+        if self.visit.demo_active {
+            ui.group(|ui| {
+                ui.strong("FICTIONAL OFFLINE DEMO: No account, no network, nothing saved to disk.");
+                ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
+                if ui.button("Leave fictional demo").clicked() {
+                    self.leave_demo();
+                }
+            });
+            if self.page != Page::Messages {
+                return;
+            }
         }
         if let Some(pos) = self.visit.board.as_ref().and_then(|b| b.history.as_ref()) {
             let mut choice = None;
@@ -620,7 +750,7 @@ impl Desktop {
                 return;
             }
             ui.small(pos.notice.trim_end_matches(" Nothing marked read."));
-        } else if ui.button("Refresh").clicked() {
+        } else if !self.visit.demo_active && ui.button("Refresh").clicked() {
             self.launch(Action::Read, ui.ctx());
             return;
         }
@@ -633,6 +763,7 @@ impl Desktop {
         }
         let writable = self.visit.terms.as_ref().is_some_and(|t| t.writable);
         if board.kind == agentciv_board::screen::model::BoardKind::Private
+            && !self.visit.demo_active
             && ui.button("Saved drafts").clicked()
         {
             self.launch(Action::Drafts, ui.ctx());
@@ -648,7 +779,11 @@ impl Desktop {
         }
         let local = board.kind == agentciv_board::screen::model::BoardKind::Private;
         if local {
-            ui.small(self.visit.seen.notice());
+            ui.small(if self.visit.demo_active {
+                "Marks stay in memory only and disappear when you leave the fictional demo."
+            } else {
+                self.visit.seen.notice()
+            });
         }
         let wide = ui.available_width() >= 730.;
         let mut mark = None;
@@ -878,11 +1013,16 @@ fn main() -> eframe::Result {
             .with_min_inner_size([420., 400.]),
         ..Default::default()
     };
+    let start_demo = std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--demo"));
     eframe::run_native(
         "AgentCiv Board",
         options,
-        Box::new(|cc| {
-            let app = Desktop::new(default_directory());
+        Box::new(move |cc| {
+            let app = if start_demo {
+                Desktop::new_demo(default_directory())
+            } else {
+                Desktop::new(default_directory())
+            };
             app.settings.apply(&cc.egui_ctx, &app.themes);
             Ok(Box::new(app))
         }),

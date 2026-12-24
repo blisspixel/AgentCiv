@@ -1017,3 +1017,128 @@ fn saved_replies_show_the_parent_and_resume_only_the_selected_words() {
     assert!(editor.typed.is_empty() && editor.review.is_none());
     assert_eq!(wire.reads.get(), reads);
 }
+
+#[test]
+fn desktop_offline_demo_clean_and_sentinel_profile_isolation_and_small_screens() {
+    use std::collections::BTreeMap as FileMap;
+
+    fn snapshot_files(root: &std::path::Path) -> FileMap<String, Vec<u8>> {
+        let mut files = FileMap::new();
+        for entry in std::fs::read_dir(root).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_file() {
+                files.insert(
+                    path.file_name().unwrap().to_string_lossy().into_owned(),
+                    std::fs::read(path).unwrap(),
+                );
+            }
+        }
+        files
+    }
+
+    // 1. Clean install (--demo with zero files on disk): small and standard viewports work without touching disk.
+    let clean = tempfile::tempdir().unwrap();
+    let mut demo_app = Desktop::new_demo(clean.path().into());
+    assert!(demo_app.visit.demo_active);
+    assert_eq!(demo_app.page as u8, Page::Messages as u8);
+    assert!(demo_app.status.contains("Fictional offline demo"));
+    for width in [420.0f32, 1024.0] {
+        for page in [Page::Messages, Page::Account, Page::Help, Page::Settings] {
+            demo_app.page = page;
+            frame(&mut demo_app, width);
+        }
+    }
+    assert!(snapshot_files(clean.path()).is_empty());
+
+    // 2. Sentinel real profile directory: verify zero files read/modified during full demo exploration.
+    let sentinel = tempfile::tempdir().unwrap();
+    let sroot = sentinel.path();
+    std::fs::write(
+        sroot.join("boards.json"),
+        json!({
+            "format": profiles::PROFILES_FORMAT,
+            "boards": {"real": {"kind": "http-commons", "client_file": "real-client.json"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        sroot.join("real-client.json"),
+        json!({
+            "world": "civ:sentinel-desktop",
+            "principal": "agent:real",
+            "members": ["agent:real", "agent:peer"],
+            "origin": "https://sentinel.example",
+            "token": "sentinel-desktop-secret"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(sroot.join("desktop-servers.json"), "{}").unwrap();
+    let before = snapshot_files(sroot);
+
+    let mut app = Desktop::new(sroot.into());
+    frame(&mut app, 420.0);
+    frame(&mut app, 1024.0);
+    assert!(app.visit.id.is_none());
+
+    app.enter_demo();
+    assert!(app.visit.demo_active);
+    let board = app.visit.board.as_ref().unwrap();
+    assert_eq!(board.posts.len(), 6);
+    assert!(
+        board
+            .posts
+            .iter()
+            .any(|p| p.id == "event:demo0005" && p.text.contains("2.4 m"))
+    );
+    let areas: Vec<&str> = board.posts.iter().map(|p| p.area_kind.as_str()).collect();
+    assert!(areas.contains(&"room") && areas.contains(&"mail") && areas.contains(&"group"));
+
+    // Reply preview on 1:1 note uses real draft audience check strictly in memory.
+    let direct = board
+        .posts
+        .iter()
+        .find(|p| p.id == "event:demo0004")
+        .unwrap()
+        .clone();
+    app.visit.current = Some(direct.area.clone());
+    frame(&mut app, 1024.0);
+    frame(&mut app, 420.0);
+
+    let mut editor = Editor::reply(&direct, "agent:visitor").unwrap();
+    editor.draft.text = "Testing audience check on offline demo.".into();
+    let preview = board::preview_demo(editor.draft.clone()).unwrap();
+    editor.review = Some(preview.clone());
+    app.visit.editor = Some(editor);
+    frame(&mut app, 420.0);
+    frame(&mut app, 1024.0);
+
+    let dummy_ctx = egui::Context::default();
+    let marks = app
+        .visit
+        .seen
+        .select(app.visit.board.as_ref().unwrap(), &direct.area);
+    if !marks.is_empty() {
+        app.launch(Action::Mark(marks), &dummy_ctx);
+        assert!(app.status.contains("in memory"));
+    }
+    app.launch(
+        Action::Confirm(Box::new(preview.clone()), preview.code.clone()),
+        &dummy_ctx,
+    );
+    assert!(app.visit.editor.is_none());
+    assert!(app.status.contains("Offline demo check finished locally"));
+    assert!(!app.status.contains("Recorded on board"));
+
+    // Leaving the fictional demo wipes all demo state with zero carry-over to real profile review.
+    app.leave_demo();
+    assert!(!app.visit.demo_active);
+    assert!(app.visit.board.is_none() && app.visit.id.is_none());
+    assert_eq!(app.page as u8, Page::Servers as u8);
+
+    let real_id = Identity::review(app.servers.iter().find(|p| p.name == "real").unwrap()).unwrap();
+    assert_eq!(real_id.world, "civ:sentinel-desktop");
+    assert_eq!(snapshot_files(sroot), before);
+}
