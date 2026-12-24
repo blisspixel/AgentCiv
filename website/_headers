@@ -22,6 +22,12 @@
 /research-library.schema.json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+/research-questions.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/research-questions.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
 
 /agent.json
   Access-Control-Allow-Origin: *

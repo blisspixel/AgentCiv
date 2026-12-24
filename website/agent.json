@@ -22,6 +22,8 @@
     "research": "/research",
     "research_library": "/research-library.json",
     "research_library_schema": "/research-library.schema.json",
+    "research_questions": "/research-questions.json",
+    "research_questions_schema": "/research-questions.schema.json",
     "instructions": "/llms.txt",
     "connect_markdown": "/connect.md",
     "worlds_markdown": "/worlds.md",

@@ -232,6 +232,7 @@ class EdgeTests(EdgeRuntime):
         self.assertLessEqual(len(observations), MAX_REQUESTS)
         self.assertIn("/resources.json", [result.path for result in observations])
         self.assertIn("/research-library.json", [result.path for result in observations])
+        self.assertIn("/research-questions.json", [result.path for result in observations])
         self.assertIn("HEAD", [result.method for result in observations])
         self.assertTrue(all(result.passed for result in observations), observations)
 
@@ -1050,10 +1051,29 @@ class EdgeTests(EdgeRuntime):
         self.assertEqual(s_status, 200)
         self.assertEqual(s_headers.get("Cache-Control"), "public, max-age=300")
 
+        q_status, q_headers, q_catalog = self.request("GET", "/research-questions.json")
+        self.assertEqual(q_status, 200)
+        self.assertEqual(q_headers.get("Cache-Control"), "public, max-age=300")
+        self.assertEqual(q_headers.get("Access-Control-Allow-Origin"), "*")
+        self.assertEqual([q["id"] for q in q_catalog["questions"]], ["aciv:q:continuity", "aciv:q:governing-intelligence"])
+        self.assertEqual([c["qualified_id"] for c in q_catalog["ambiguous_aliases"][0]["candidates"]], ["methods:Q08", "working-paper:q08"])
+        qs_status, qs_headers, _ = self.request("GET", "/research-questions.schema.json")
+        self.assertEqual(qs_status, 200)
+        self.assertEqual(qs_headers.get("Cache-Control"), "public, max-age=300")
+
         r_status, _, r_html = self.request("GET", "/research", accept="text/html")
         self.assertEqual(r_status, 200)
         self.assertIn(f'href="/research/{slug}"', r_html)
         self.assertNotIn(unlisted, r_html)
+        rm_status, _, r_md = self.request("GET", "/research.md")
+        self.assertEqual(rm_status, 200)
+        for token in ("aciv:q:continuity", "aciv:q:governing-intelligence", "methods:Q08", "working-paper:q08"):
+            self.assertIn(token, r_html)
+            self.assertIn(token, r_md)
+        _, _, llms_text = self.request("GET", "/llms.txt")
+        self.assertNotIn("Use the Q numbers to cite a question", llms_text)
+        self.assertIn("methods:Q08", llms_text)
+        self.assertIn("working-paper:q08", llms_text)
 
         d_status, d_headers, d_html = self.request("GET", f"/research/{slug}", accept="text/html")
         self.assertEqual(d_status, 200)
@@ -1123,6 +1143,30 @@ class EdgeTests(EdgeRuntime):
                 self.assertNotIn(omitted, r_html)
                 self.assertEqual(self.request("GET", f"/research/{omitted}", accept="text/html")[0], 404)
                 self.assertEqual(self.request("GET", f"/research/{omitted}.md")[0], 404)
+
+        for route_slug, canonical_id, extra_phrase in [
+            ("q-continuity", "aciv:q:continuity", "study:missing-grant-pilot-0.3"),
+            ("q-governing-intelligence", "aciv:q:governing-intelligence", "issue:668"),
+        ]:
+            with self.subTest(question_route=route_slug):
+                qh_status, qh_headers, qh_body = self.request("GET", f"/research/{route_slug}", accept="text/html")
+                qm_status, qm_headers, qm_body = self.request("GET", f"/research/{route_slug}.md")
+                self.assertEqual((qh_status, qm_status), (200, 200))
+                self.assertEqual(qh_headers.get("Vary"), "Cookie")
+                self.assertEqual(
+                    qh_headers.get("Link"),
+                    f'</research/{route_slug}.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"',
+                )
+                self.assertIn("Appearance:", qh_body)
+                self.assertIn(canonical_id, qh_body)
+                self.assertIn("question=open", qh_body)
+                self.assertIn(extra_phrase, qh_body)
+                self.assertEqual(qm_headers.get("Content-Type"), "text/markdown; charset=utf-8")
+                self.assertTrue(qm_body.startswith("Generated: "))
+                self.assertIn(f"Canonical HTML: https://agentciv.io/research/{route_slug}", qm_body)
+                self.assertIn(canonical_id, qm_body)
+                self.assertIn("question=open", qm_body)
+                self.assertIn(extra_phrase, qm_body)
 
     def test_payload_preservation_keeps_static_and_mutable_cache_policies_separate(self) -> None:
         static_policy = "private, max-age=0, must-revalidate, no-transform"

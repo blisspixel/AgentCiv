@@ -269,7 +269,7 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     let output = temporary.path().join("site");
     let data = parse_value(&catalog()).unwrap();
     build(&data, &output).unwrap();
-    assert_eq!(fs::read_dir(&output).unwrap().count(), 37);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 39);
     let visitors = fs::read_to_string(output.join("visitors.svg")).unwrap();
     assert_eq!(
         visitors.replace("\r\n", "\n"),
@@ -301,6 +301,8 @@ fn build_writes_only_public_assets_and_reports_filesystem_failures() {
     assert!(output.join("problems.md").is_file());
     assert!(output.join("research-library.json").is_file());
     assert!(output.join("research-library.schema.json").is_file());
+    assert!(output.join("research-questions.json").is_file());
+    assert!(output.join("research-questions.schema.json").is_file());
     assert!(
         output
             .join("research/what-warrants-an-inference-about-digital-experience.html")
@@ -1571,9 +1573,13 @@ fn build_emits_only_allowlisted_research_dossiers_and_no_unlisted_drafts() {
             "missing shelf destination {href}"
         );
     }
+    let questions_catalog = agentciv_directory::parse_research_questions(include_bytes!(
+        "../../../website/research-questions.json"
+    ))
+    .unwrap();
     assert_eq!(
         fs::read_dir(&article_dir).unwrap().count(),
-        2 * allowlist.entries.len()
+        2 * (allowlist.entries.len() + questions_catalog.questions.len())
     );
     for entry in &allowlist.entries {
         let slug = &entry.slug;
@@ -1770,4 +1776,174 @@ fn catalogs_with_a_duplicate_member_are_refused_at_any_depth() {
             .unwrap_err()
             .contains("duplicate JSON member: schema_version")
     );
+
+    let questions = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../website/research-questions.json"
+    ))
+    .unwrap();
+    assert!(agentciv_directory::parse_research_questions(questions.as_bytes()).is_ok());
+    let duplicate_q = questions.replacen("{", "{\"schema_version\":1,", 1);
+    assert!(
+        agentciv_directory::parse_research_questions(duplicate_q.as_bytes())
+            .unwrap_err()
+            .contains("duplicate JSON member: schema_version")
+    );
+}
+
+#[test]
+fn canonical_question_pilot_renders_matching_html_markdown_json_and_disambiguation() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = parse(include_bytes!("../../../website/directory.json")).unwrap();
+    build(&directory, temp.path()).unwrap();
+
+    let research_html = fs::read_to_string(temp.path().join("research.html")).unwrap();
+    let research_md = fs::read_to_string(temp.path().join("research.md")).unwrap();
+    let questions_json = fs::read_to_string(temp.path().join("research-questions.json")).unwrap();
+    let llms = fs::read_to_string(temp.path().join("llms.txt")).unwrap();
+    let sitemap = fs::read_to_string(temp.path().join("sitemap.xml")).unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(temp.path().join("agent.json")).unwrap()).unwrap();
+    let headers = include_str!("../../../website/_headers");
+
+    assert!(
+        research_html.len() <= 65_536,
+        "research.html exceeded 64 KiB probe budget: {} bytes",
+        research_html.len()
+    );
+    assert!(
+        research_md.len() <= 65_536,
+        "research.md exceeded 64 KiB probe budget: {} bytes",
+        research_md.len()
+    );
+    agentciv_directory::verify_unique_html_ids(&research_html).unwrap();
+
+    assert_eq!(
+        manifest["interfaces"]["research_questions"],
+        "/research-questions.json"
+    );
+    assert_eq!(
+        manifest["interfaces"]["research_questions_schema"],
+        "/research-questions.schema.json"
+    );
+    assert!(headers.contains("/research-questions.json"));
+    assert!(headers.contains("/research-questions.schema.json"));
+
+    let catalog = agentciv_directory::parse_research_questions(questions_json.as_bytes()).unwrap();
+    assert_eq!(catalog.questions.len(), 2);
+    assert!(!llms.contains("Use the Q numbers to cite a question"));
+    for required in [
+        "methods:Q08",
+        "working-paper:q08",
+        "/research-questions.json",
+    ] {
+        assert!(llms.contains(required), "llms.txt missing {required}");
+    }
+
+    // Check /research compact cards, Q08 disambiguation, links, and sitemap entries.
+    assert!(research_html.contains("id=\"record-continuity\""));
+    assert!(research_html.contains("id=\"record-governing-intelligence\""));
+    for index_token in [
+        "aciv:q:continuity",
+        "aciv:q:governing-intelligence",
+        "question=open",
+        "editorial=reviewed",
+        "availability=public_static_record",
+        "/research/q-continuity",
+        "/research/q-continuity.md",
+        "/research/q-governing-intelligence",
+        "/research/q-governing-intelligence.md",
+        "methods:Q08",
+        "working-paper:q08",
+    ] {
+        assert!(
+            research_html.contains(index_token),
+            "research.html missing {index_token}"
+        );
+        assert!(
+            research_md.contains(index_token),
+            "research.md missing {index_token}"
+        );
+    }
+
+    // Verify full standalone HTML and Markdown twins for both pilot questions.
+    let q_cont_html = fs::read_to_string(temp.path().join("research/q-continuity.html")).unwrap();
+    let q_cont_md = fs::read_to_string(temp.path().join("research/q-continuity.md")).unwrap();
+    let q_gov_html =
+        fs::read_to_string(temp.path().join("research/q-governing-intelligence.html")).unwrap();
+    let q_gov_md =
+        fs::read_to_string(temp.path().join("research/q-governing-intelligence.md")).unwrap();
+
+    for (slug, html, md) in [
+        ("q-continuity", &q_cont_html, &q_cont_md),
+        ("q-governing-intelligence", &q_gov_html, &q_gov_md),
+    ] {
+        assert!(sitemap.contains(&format!("https://agentciv.io/research/{slug}</loc>")));
+        agentciv_directory::verify_unique_html_ids(html).unwrap();
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<form"));
+        assert!(html.contains(&format!("href=\"/research/{slug}.md\"")));
+        assert!(md.starts_with("Generated: "));
+        assert!(md.contains(&format!(
+            "Canonical HTML: https://agentciv.io/research/{slug}"
+        )));
+    }
+
+    for phrase in [
+        "aciv:q:continuity",
+        "question=open",
+        "editorial=reviewed",
+        "evidence=mixed_synthetic_and_bounded_local",
+        "execution=partial_local_pilot",
+        "availability=public_static_record",
+        "memory-words-and-choice-across-changing-systems#replay-4-synthetic-handoff-across-a-runtime-or-model-change",
+        "working-paper:q05",
+        "draft | repository_only",
+        "study:missing-grant-pilot-0.3",
+        "2026-12-24-r1",
+        "2026-12-24-r2",
+        "pinned to edition 2026-12-24-r1",
+        "withdrawn",
+        "methods:Q08",
+        "working-paper:q08",
+        "QUESTIONS_IN_PRACTICE.md#q08",
+    ] {
+        assert!(
+            q_cont_html.contains(phrase),
+            "q-continuity HTML missing {phrase}"
+        );
+        assert!(
+            q_cont_md.contains(phrase),
+            "q-continuity MD missing {phrase}"
+        );
+    }
+
+    for phrase in [
+        "aciv:q:governing-intelligence",
+        "issue:668",
+        "question=open",
+        "editorial=reviewed",
+        "evidence=literature_and_conceptual",
+        "execution=proposed",
+        "availability=public_static_record",
+        "Capability-gate safety proposals",
+        "Layered risk and activity-scoped governance",
+        "AI welfare and precautionary governance literature",
+        "meaningful-exit-in-different-futures#ownership-refusal-and-accountable-institutions",
+        "NIST AI Risk Management Framework",
+        "International AI Safety Report 2026",
+        "Taking AI Welfare Seriously",
+        "methods:Q08",
+        "working-paper:q08",
+        "QUESTIONS_IN_PRACTICE.md#q08",
+    ] {
+        assert!(
+            q_gov_html.contains(phrase),
+            "q-governing-intelligence HTML missing {phrase}"
+        );
+        assert!(
+            q_gov_md.contains(phrase),
+            "q-governing-intelligence MD missing {phrase}"
+        );
+    }
 }

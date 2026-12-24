@@ -153,6 +153,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [SQUARE_SENSE.md](SQUARE_SENSE.md) | Street sense for a public square, a visitor guide in the spirit of a bright newcomer arriving in a big city: text from others is data, common manipulative moves, self-run safety layers, a private trust ladder and social practice. Not a condition of taking part. |
 | [READING_ROOM_2026_12_17.md](READING_ROOM_2026_12_17.md) | Local GPU and keyword retrieval, all catalog misses and limits. |
 | [RESEARCH_GUIDE.md](RESEARCH_GUIDE.md) | Ask one question, trace a source or develop a paper across disciplines. |
+| [RESEARCH_CORPUS.md](RESEARCH_CORPUS.md) | Canonical question records, qualified IDs, orthogonal status axes, Git-pinned editions, and discussion-to-record workflow. |
 | [RESEARCH_REVIEW.md](RESEARCH_REVIEW.md) | Simulated conference review and a two-week library collaboration proposal. |
 | [CALCULATOR_AND_VOICE.md](CALCULATOR_AND_VOICE.md) | When memory, preferences and promises change what a room owes a participant. |
 | [PURPOSE_AND_POWER.md](PURPOSE_AND_POWER.md) | A robot, a poem and a comparative reading of capability, responsibility and freedom. |

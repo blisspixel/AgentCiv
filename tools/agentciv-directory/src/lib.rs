@@ -14,9 +14,16 @@ mod markdown;
 mod package;
 mod pages;
 mod problems;
+mod questions;
 pub use corpus::{CorpusFileEntry, CorpusHashReport, compute_corpus_hash};
 pub use library_pages::{ResearchDossier, ResearchLibrary, parse_research_library};
 pub use package::{checked_prebuilt_config, package};
+pub use questions::{
+    AliasCandidate, AmbiguousAlias, Disciplines, DiscussionLink, Perspective, QuestionRecord,
+    QuestionRevision, ReferenceResolution, ResearchQuestionsCatalog, SourceNote, TypedLink,
+    WithdrawnContribution, parse_research_questions, resolve_reference,
+    verify_questions_against_allowlist, verify_unique_html_ids,
+};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../website");
 const SCHEMA: &str = include_str!("../../../website/directory.schema.json");
@@ -763,6 +770,7 @@ pub fn build(directory: &Directory, output: &Path) -> Result<(), String> {
         directory,
         include_bytes!("../../../website/resources.json"),
         include_bytes!("../../../website/research-library.json"),
+        include_bytes!("../../../website/research-questions.json"),
         output,
     )
 }
@@ -771,6 +779,7 @@ pub(crate) fn build_with_resources(
     directory: &Directory,
     resources_bytes: &[u8],
     research_library_bytes: &[u8],
+    research_questions_bytes: &[u8],
     output: &Path,
 ) -> Result<(), String> {
     let resources =
@@ -779,15 +788,19 @@ pub(crate) fn build_with_resources(
     let research_library_json = std::str::from_utf8(research_library_bytes)
         .map_err(|_| "research library allowlist must be UTF-8")?;
     let research_library = library_pages::parse_research_library(research_library_bytes)?;
+    let research_questions_json = std::str::from_utf8(research_questions_bytes)
+        .map_err(|_| "research questions catalog must be UTF-8")?;
+    let research_questions = questions::parse_research_questions(research_questions_bytes)?;
+    questions::verify_questions_against_allowlist(&research_questions, &research_library)?;
     library_pages::verify_compiled_allowlist(&research_library)?;
-    library_pages::check_output_routes(output, &research_library)?;
+    library_pages::check_output_routes(output, &research_library, &research_questions)?;
     let allowed_sources = library_pages::allowed_sources_set(&research_library);
     ensure_real_dir(output)?;
     let json = serde_json::to_string_pretty(directory).map_err(|error| error.to_string())?;
     let html = render_home(directory);
     let worlds = render(directory);
     let guides = pages::resources(&library);
-    let research = library_pages::render_research_page(&research_library)?;
+    let research = library_pages::render_research_page(&research_library, &research_questions)?;
     let build_utc = markdown::current_build_utc()?;
     let lastmod = &build_utc[..10];
     let metadata = markdown::current_metadata_for(&build_utc)?;
@@ -865,6 +878,12 @@ pub(crate) fn build_with_resources(
             entry.slug
         ));
     }
+    for q in &research_questions.questions {
+        let route_slug = questions::question_route_slug(&q.anchor);
+        sitemap.push_str(&format!(
+            "<url><loc>https://agentciv.io/research/{route_slug}</loc><lastmod>{lastmod}</lastmod></url>"
+        ));
+    }
     for doc in problems::ALL {
         sitemap.push_str(&format!(
             "<url><loc>https://agentciv.io/problems/{}</loc><lastmod>{lastmod}</lastmod></url>",
@@ -890,6 +909,11 @@ pub(crate) fn build_with_resources(
         (
             "research-library.schema.json",
             library_pages::RESEARCH_LIBRARY_SCHEMA,
+        ),
+        ("research-questions.json", research_questions_json),
+        (
+            "research-questions.schema.json",
+            questions::RESEARCH_QUESTIONS_SCHEMA,
         ),
         ("agent.json", include_str!("../../../website/agent.json")),
         (
@@ -925,7 +949,7 @@ pub(crate) fn build_with_resources(
         &output.join("preview.png"),
         include_bytes!("../../../website/preview.png"),
     )?;
-    if !research_library.entries.is_empty() {
+    if !research_library.entries.is_empty() || !research_questions.questions.is_empty() {
         ensure_real_dir(&output.join("research"))?;
         for entry in &research_library.entries {
             let source = library_pages::compiled_source(&entry.source)?;
@@ -940,6 +964,23 @@ pub(crate) fn build_with_resources(
                 format!(
                     "{metadata}{}",
                     library_pages::render_dossier_markdown(entry, source, &allowed_sources)
+                )
+                .replace("\r\n", "\n")
+                .as_bytes(),
+            )?;
+        }
+        for q in &research_questions.questions {
+            let route_slug = questions::question_route_slug(&q.anchor);
+            let question_html = questions::render_question_html(q, &research_questions)?;
+            write_file_atomic(
+                &output.join(format!("research/{route_slug}.html")),
+                question_html.replace("\r\n", "\n").as_bytes(),
+            )?;
+            write_file_atomic(
+                &output.join(format!("research/{route_slug}.md")),
+                format!(
+                    "{metadata}{}",
+                    questions::render_question_markdown(q, &research_questions)
                 )
                 .replace("\r\n", "\n")
                 .as_bytes(),
@@ -1104,6 +1145,16 @@ fn read_research_library(reader: impl Read) -> Result<(Vec<u8>, ResearchLibrary)
     Ok((bytes, library))
 }
 
+fn read_research_questions(
+    reader: impl Read,
+    library: &ResearchLibrary,
+) -> Result<(Vec<u8>, ResearchQuestionsCatalog), String> {
+    let bytes = read_bounded(reader, MAX_CATALOG_BYTES)?;
+    let catalog = parse_research_questions(&bytes)?;
+    verify_questions_against_allowlist(&catalog, library)?;
+    Ok((bytes, catalog))
+}
+
 fn read_config(reader: impl Read) -> Result<String, String> {
     let bytes = read_bounded(reader, MAX_CONFIG_BYTES)
         .map_err(|_| "bulletin source configuration could not be read".to_owned())?;
@@ -1154,6 +1205,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
     let research_file = fs::File::open(format!("{ROOT}/research-library.json"))
         .map_err(|error| error.to_string())?;
     let (research_library_bytes, research_library) = read_research_library(research_file)?;
+    let questions_file = fs::File::open(format!("{ROOT}/research-questions.json"))
+        .map_err(|error| error.to_string())?;
+    let (research_questions_bytes, research_questions) =
+        read_research_questions(questions_file, &research_library)?;
     let service = Path::new(ROOT).join("../services/bulletin");
     let config_file = fs::File::open(service.join("wrangler.toml"))
         .map_err(|_| "bulletin source configuration could not be read")?;
@@ -1165,6 +1220,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 &directory,
                 &resources_bytes,
                 &research_library_bytes,
+                &research_questions_bytes,
                 &service.join("build"),
                 &source_config,
                 Path::new(output),
@@ -1175,16 +1231,18 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 &directory,
                 &resources_bytes,
                 &research_library_bytes,
+                &research_questions_bytes,
                 Path::new(output),
             )?;
             Ok(format!("Static directory built in {output}"))
         }
     } else {
         Ok(format!(
-            "{} directory listings, {} orientation guides, and {} allowlisted research dossiers passed validation",
+            "{} directory listings, {} orientation guides, {} allowlisted research dossiers, and {} canonical question records passed validation",
             directory.entries.len(),
             library.guides.len(),
-            research_library.entries.len()
+            research_library.entries.len(),
+            research_questions.questions.len()
         ))
     }
 }

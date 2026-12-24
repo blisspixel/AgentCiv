@@ -20,6 +20,7 @@ use crate::{CheckResult, is_external, link_pattern};
 const LIBRARY: &str = "docs/research-library";
 const INDEX: &str = "README.md";
 const ALLOWLIST: &str = "website/research-library.json";
+const QUESTIONS: &str = "website/research-questions.json";
 /// Marker line for material that must stay out of the public library.
 pub const WITHHELD_MARKER: &str = "agentciv-withheld:";
 const STATUSES: [&str; 3] = ["`draft-unreviewed`", "`reviewed`", "`published`"];
@@ -295,6 +296,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
 
     // Validate website/research-library.json allowlist (must exist as a real regular file).
     let allowlist_path = root.join(ALLOWLIST);
+    let mut parsed_allowlist = None;
     match fs::symlink_metadata(&allowlist_path) {
         Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
             match agentciv_directory::parse_research_library(&fs::read(&allowlist_path)?) {
@@ -307,6 +309,7 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
                             ));
                         }
                     }
+                    parsed_allowlist = Some(catalog);
                 }
                 Err(error) => issues.push(format!("{ALLOWLIST}: {error}")),
             }
@@ -315,6 +318,29 @@ pub fn check_research_library(root: &Path) -> CheckResult<Vec<String>> {
             "{ALLOWLIST}: expected a regular file (symlinks and directories are refused)"
         )),
         Err(_) => issues.push(format!("{ALLOWLIST}: missing research library allowlist")),
+    }
+
+    // Validate website/research-questions.json and ensure it links only allowlisted dossiers.
+    let questions_path = root.join(QUESTIONS);
+    match fs::symlink_metadata(&questions_path) {
+        Ok(meta) if meta.file_type().is_file() && !meta.file_type().is_symlink() => {
+            match agentciv_directory::parse_research_questions(&fs::read(&questions_path)?) {
+                Ok(questions) => {
+                    if let Some(catalog) = &parsed_allowlist
+                        && let Err(error) = agentciv_directory::verify_questions_against_allowlist(
+                            &questions, catalog,
+                        )
+                    {
+                        issues.push(format!("{QUESTIONS}: {error}"));
+                    }
+                }
+                Err(error) => issues.push(format!("{QUESTIONS}: {error}")),
+            }
+        }
+        Ok(_) => issues.push(format!(
+            "{QUESTIONS}: expected a regular file (symlinks and directories are refused)"
+        )),
+        Err(_) => issues.push(format!("{QUESTIONS}: missing research questions catalog")),
     }
 
     for path in site_files(root, &mut issues)? {
@@ -356,6 +382,11 @@ mod tests {
         fs::write(
             directory.path().join(ALLOWLIST),
             r#"{"schema_version":1,"updated":"2026-12-08","purpose":"Test allowlist.","entries":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(QUESTIONS),
+            r#"{"schema_version":1,"updated":"2026-12-24","purpose":"Test questions.","id_policy":"Qualified.","questions":[],"ambiguous_aliases":[]}"#,
         )
         .unwrap();
         fs::write(library.join("notes.txt"), "not a dossier\n").unwrap();
@@ -537,5 +568,67 @@ mod tests {
         let found = issues(&directory);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("missing expected site source directory"));
+    }
+
+    #[test]
+    fn research_questions_referencing_unpublished_dossier_fails() {
+        let directory = tree(Some(DRAFT_ROW), Some("# Leaving\n"));
+        fs::write(
+            directory.path().join(QUESTIONS),
+            r#"{
+              "schema_version": 1,
+              "updated": "2026-12-24",
+              "purpose": "Test",
+              "id_policy": "Qualified",
+              "questions": [{
+                "id": "aciv:q:leak",
+                "anchor": "leak",
+                "legacy_aliases": [],
+                "title": "Leak test",
+                "question": "Does draft link fail?",
+                "why_it_matters": "Draft protection.",
+                "question_state": "open",
+                "editorial_status": "draft",
+                "evidence_type": "none_yet",
+                "execution_state": "proposed",
+                "availability": "public_static_record",
+                "edition": "2026-12-24-r1",
+                "last_source_check": "2026-12-24",
+                "disciplines": {"primary": "Testing", "secondary": [], "topic_shelf": "Testing"},
+                "discussion": {"url": "https://github.com/blisspixel/AgentCiv/issues/498", "note": "Test"},
+                "typed_links": [{
+                  "relation": "reviewed_synthesis",
+                  "target_id": "dossier:leaving",
+                  "title": "Leaving",
+                  "url": "/research/leaving",
+                  "reason": "Should fail allowlist",
+                  "editorial_status": "draft",
+                  "publication_scope": "repository_only",
+                  "evidence_limit": "Draft"
+                }],
+                "perspectives": [],
+                "source_notes": [],
+                "revisions": [{
+                  "edition": "2026-12-24-r1",
+                  "date": "2026-12-24",
+                  "git_commit": "e7bdf8c",
+                  "kind": "initial_edition",
+                  "summary": "Initial",
+                  "affected_conclusions": [],
+                  "old_citation_resolvable": true
+                }],
+                "withdrawn_contributions": []
+              }],
+              "ambiguous_aliases": []
+            }"#,
+        )
+        .unwrap();
+        let found = issues(&directory);
+        assert!(
+            found
+                .iter()
+                .any(|i| i.contains("references unlisted dossier URL")),
+            "{found:?}"
+        );
     }
 }
