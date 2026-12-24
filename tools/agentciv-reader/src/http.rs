@@ -49,7 +49,7 @@ impl Config {
         Ok(config)
     }
 
-    fn validate(&self) -> Result<Url> {
+    pub(crate) fn validate(&self) -> Result<Url> {
         self.budgets.validate()?;
         if self.prefix_validation && self.traversal != Traversal::All {
             return Err(Error::Configuration);
@@ -112,7 +112,7 @@ pub(crate) fn loopback_url(input: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn endpoint(input: &str, origin: &Url) -> Result<Url> {
+pub(crate) fn endpoint(input: &str, origin: &Url) -> Result<Url> {
     let url = loopback_url(input)?;
     if url.origin() != origin.origin() {
         return Err(Error::InvalidEndpoint);
@@ -174,14 +174,15 @@ fn gone_error(body: &[u8]) -> Error {
     }
 }
 
-fn get(
+pub(crate) fn fetch_http(
     client: &Client,
     url: Url,
     token: Option<&str>,
     deadline: Instant,
     allowance: usize,
     restricted: bool,
-) -> Result<Vec<u8>> {
+    problem_statuses: &[u16],
+) -> Result<(u16, Vec<u8>)> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .filter(|remaining| !remaining.is_zero())
@@ -200,9 +201,10 @@ fn get(
             Error::Transport
         }
     })?;
-    let gone = match response.status().as_u16() {
+    let status = response.status().as_u16();
+    let is_problem = match status {
         200 => false,
-        410 => true,
+        s if problem_statuses.contains(&s) => true,
         401 => return Err(Error::Authentication),
         403 => return Err(Error::Forbidden),
         _ => return Err(Error::Http),
@@ -212,16 +214,17 @@ fn get(
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next());
-    let expected_type = if gone {
+    let expected_type = if is_problem {
         "application/problem+json"
     } else {
         "application/json"
     };
     if !content_type.is_some_and(|value| value.trim().eq_ignore_ascii_case(expected_type)) {
-        return Err(if gone {
-            Error::CursorExpired
-        } else {
-            Error::ContentType
+        return Err(match status {
+            410 => Error::CursorExpired,
+            400 => Error::InvalidCursor,
+            429 => Error::CursorCapacity,
+            _ => Error::ContentType,
         });
     }
     if restricted
@@ -258,7 +261,19 @@ fn get(
     if body.len() > allowance {
         return Err(Error::ResponseLimit);
     }
-    if gone {
+    Ok((status, body))
+}
+
+fn get(
+    client: &Client,
+    url: Url,
+    token: Option<&str>,
+    deadline: Instant,
+    allowance: usize,
+    restricted: bool,
+) -> Result<Vec<u8>> {
+    let (status, body) = fetch_http(client, url, token, deadline, allowance, restricted, &[410])?;
+    if status == 410 {
         Err(gone_error(&body))
     } else {
         Ok(body)

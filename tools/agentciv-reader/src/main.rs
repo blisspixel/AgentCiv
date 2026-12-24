@@ -76,6 +76,20 @@ fn run(args: &[String]) -> Result<(serde_json::Value, bool)> {
             )?;
             ok(serde_json::to_value(result).map_err(|_| Error::Output)?)
         }
+        [command, path] if command == "changes" => {
+            let result = agentciv_reader::changes::read_changes(
+                &Config::parse(&input(path, MAX_CONFIG_BYTES)?)?,
+                None,
+            )?;
+            ok(serde_json::to_value(result).map_err(|_| Error::Output)?)
+        }
+        [command, path, previous] if command == "changes" => {
+            let result = agentciv_reader::changes::resume_changes(
+                &Config::parse(&input(path, MAX_CONFIG_BYTES)?)?,
+                &input(previous, agentciv_archive::MAX_INPUT_BYTES)?,
+            )?;
+            ok(serde_json::to_value(result).map_err(|_| Error::Output)?)
+        }
         [command, path, query] if command == "offers-page" => {
             ok(agentciv_reader::offers::project_page(
                 &input(path, agentciv_archive::MAX_INPUT_BYTES)?,
@@ -193,13 +207,14 @@ fn main() -> ExitCode {
     }
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage:\n  agentciv-reader read CONFIG\n  agentciv-reader sync CONFIG PREVIOUS_READ_RESULT\n  agentciv-reader offers READ_RESULT QUERY\n  agentciv-reader offers-page READ_RESULT QUERY [CONTINUATION]\n  agentciv-reader corrections READ_RESULT\n  agentciv-reader check-request REQUEST_FILE\n  agentciv-reader inspect-referral REFERRAL_FILE\n  agentciv-reader fetch-referral REFERRAL_CONFIG\n  agentciv-reader verify-checkpoint-head HEAD POLICY\n  agentciv-reader compare-checkpoint-heads FIRST SECOND POLICY [PROOF]\n  agentciv-reader fetch-checkpoint CONFIG [PREVIOUS_HEAD]\n  agentciv-reader inspect-webfinger JRD_FILE\n  agentciv-reader quarantine-view READ_RESULT\n  agentciv-reader fetch-peers PEER_CONFIG [CACHE]\n  agentciv-reader peers PEER_CONFIG PEER_VIEW [CACHE]\n  agentciv-reader locate-room LOCATE_CONFIG\n  agentciv-reader check-memory-edits CASE WITNESS\n\nCommands:\n  read                Read bounded loopback history, preserving exact originals.\n  sync                Validate a private saved prefix and fetch new events.\n  offers              Inspect example activities offline from a complete read.\n  offers-page         Page activities offline with observation-bound cursor.\n  corrections         List visible work citing objected or superseded work.\n  check-request       Check request syntax offline; acceptance not established.\n  inspect-referral    Validate referral structure, base64, key id, and digest.\n  fetch-referral      Fetch a loopback signed referral against pinned keys.\n  verify-checkpoint-head   Verify a signed checkpoint head offline.\n  compare-checkpoint-heads Compare two signed heads for split_view evidence.\n  fetch-checkpoint    Fetch and verify a loopback signed checkpoint head.\n  inspect-webfinger   Validate RFC 7033 WebFinger JRD structure and URI hygiene.\n  quarantine-view     Wrap a saved read in CaMeL-Lite untrusted provenance tags.\n  fetch-peers         Follow signed peer lists from chosen seeds within budgets.\n  peers               Re-verify and re-filter a saved peer view offline.\n  locate-room         Ask one WebFinger host where a room's descriptor is.\n  check-memory-edits  Flag memory leaf changes lacking a signed edit record.\n\nConfig fields:\n  origin, token, world; optional traversal, budgets and prefix_validation.\n  Peer config: seeds; optional public_https (off by default), allow, block,\n  budgets and evaluate_at.\n  Locate config: resource (room origin or world id); optional\n  webfinger_origin, public_https (off by default) and budgets.\n\nCopying:\n  Reading grants no copying permission. Keep private configurations private."
+            "Usage:\n  agentciv-reader read CONFIG\n  agentciv-reader sync CONFIG PREVIOUS_READ_RESULT\n  agentciv-reader changes CONFIG [PREVIOUS_CHANGES_RESULT]\n  agentciv-reader offers READ_RESULT QUERY\n  agentciv-reader offers-page READ_RESULT QUERY [CONTINUATION]\n  agentciv-reader corrections READ_RESULT\n  agentciv-reader check-request REQUEST_FILE\n  agentciv-reader inspect-referral REFERRAL_FILE\n  agentciv-reader fetch-referral REFERRAL_CONFIG\n  agentciv-reader verify-checkpoint-head HEAD POLICY\n  agentciv-reader compare-checkpoint-heads FIRST SECOND POLICY [PROOF]\n  agentciv-reader fetch-checkpoint CONFIG [PREVIOUS_HEAD]\n  agentciv-reader inspect-webfinger JRD_FILE\n  agentciv-reader quarantine-view READ_RESULT\n  agentciv-reader fetch-peers PEER_CONFIG [CACHE]\n  agentciv-reader peers PEER_CONFIG PEER_VIEW [CACHE]\n  agentciv-reader locate-room LOCATE_CONFIG\n  agentciv-reader check-memory-edits CASE WITNESS\n\nCommands:\n  read                Read bounded loopback history, preserving exact originals.\n  sync                Validate a private saved prefix and fetch new events.\n  changes             Read bounded change stream while preserving originals.\n  offers              Inspect example activities offline from a complete read.\n  offers-page         Page activities offline with observation-bound cursor.\n  corrections         List visible work citing objected or superseded work.\n  check-request       Check request syntax offline; acceptance not established.\n  inspect-referral    Validate referral structure, base64, key id, and digest.\n  fetch-referral      Fetch a loopback signed referral against pinned keys.\n  verify-checkpoint-head   Verify a signed checkpoint head offline.\n  compare-checkpoint-heads Compare two signed heads for split_view evidence.\n  fetch-checkpoint    Fetch and verify a loopback signed checkpoint head.\n  inspect-webfinger   Validate RFC 7033 WebFinger JRD structure and URI hygiene.\n  quarantine-view     Wrap a saved read in CaMeL-Lite untrusted provenance tags.\n  fetch-peers         Follow signed peer lists from chosen seeds within budgets.\n  peers               Re-verify and re-filter a saved peer view offline.\n  locate-room         Ask one WebFinger host where a room's descriptor is.\n  check-memory-edits  Flag memory leaf changes lacking a signed edit record.\n\nConfig fields:\n  origin, token, world; optional traversal, budgets and prefix_validation.\n  Peer config: seeds; optional public_https (off by default), allow, block,\n  budgets and evaluate_at.\n  Locate config: resource (room origin or world id); optional\n  webfinger_origin, public_https (off by default) and budgets.\n\nCopying:\n  Reading grants no copying permission. Keep private configurations private."
         );
         return ExitCode::SUCCESS;
     }
     let valid_usage = matches!(args.as_slice(), [command, _] if matches!(
         command.as_str(),
         "read"
+            | "changes"
             | "corrections"
             | "check-request"
             | "inspect-referral"
@@ -212,6 +227,7 @@ fn main() -> ExitCode {
     )) || matches!(args.as_slice(), [command, _, _] if matches!(
         command.as_str(),
         "sync"
+            | "changes"
             | "offers"
             | "offers-page"
             | "fetch-peers"
@@ -230,7 +246,7 @@ fn main() -> ExitCode {
         eprintln!(
             "{}",
             serde_json::json!({"outcome":"failed", "code":"usage",
-            "usage":"agentciv-reader read CONFIG | sync CONFIG PREVIOUS_READ_RESULT | offers READ_RESULT QUERY | offers-page READ_RESULT QUERY [CONTINUATION] | corrections READ_RESULT | check-request REQUEST_FILE | inspect-referral REFERRAL_FILE | fetch-referral REFERRAL_CONFIG | verify-checkpoint-head HEAD_FILE POLICY_FILE | compare-checkpoint-heads FIRST_HEAD SECOND_HEAD POLICY_FILE [PROOF_FILE] | fetch-checkpoint CHECKPOINT_CONFIG [PREVIOUS_HEAD] | inspect-webfinger JRD_FILE | quarantine-view READ_RESULT | fetch-peers PEER_CONFIG [CACHE] | peers PEER_CONFIG PEER_VIEW [CACHE] | locate-room LOCATE_CONFIG | check-memory-edits CASE WITNESS",
+            "usage":"agentciv-reader read CONFIG | sync CONFIG PREVIOUS_READ_RESULT | changes CONFIG [PREVIOUS_CHANGES_RESULT] | offers READ_RESULT QUERY | offers-page READ_RESULT QUERY [CONTINUATION] | corrections READ_RESULT | check-request REQUEST_FILE | inspect-referral REFERRAL_FILE | fetch-referral REFERRAL_CONFIG | verify-checkpoint-head HEAD_FILE POLICY_FILE | compare-checkpoint-heads FIRST_HEAD SECOND_HEAD POLICY_FILE [PROOF_FILE] | fetch-checkpoint CHECKPOINT_CONFIG [PREVIOUS_HEAD] | inspect-webfinger JRD_FILE | quarantine-view READ_RESULT | fetch-peers PEER_CONFIG [CACHE] | peers PEER_CONFIG PEER_VIEW [CACHE] | locate-room LOCATE_CONFIG | check-memory-edits CASE WITNESS",
             "help":"agentciv-reader --help"})
         );
         return ExitCode::from(2);

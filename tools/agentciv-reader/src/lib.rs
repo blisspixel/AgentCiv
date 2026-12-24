@@ -1,6 +1,7 @@
 //! Optional bounded history reading. The existing draft schemas remain authoritative.
 //! Reading does not authorize copying, authenticate content, or execute records.
 
+pub mod changes;
 pub mod checkpoint;
 pub mod checkpoint_cli;
 pub mod corrections;
@@ -79,6 +80,10 @@ pub enum Error {
     InvalidMemoryWitness,
     MemorySnapshotRootMismatch,
     MemoryWitnessMismatch,
+    ChangesUnsupported,
+    InvalidCursor,
+    CursorCapacity,
+    InvalidChangePage,
 }
 
 impl Error {
@@ -133,6 +138,10 @@ impl Error {
             Self::InvalidMemoryWitness => "invalid_memory_witness",
             Self::MemorySnapshotRootMismatch => "memory_snapshot_root_mismatch",
             Self::MemoryWitnessMismatch => "memory_witness_mismatch",
+            Self::ChangesUnsupported => "changes_unsupported",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::CursorCapacity => "cursor_capacity",
+            Self::InvalidChangePage => "invalid_change_page",
         }
     }
 }
