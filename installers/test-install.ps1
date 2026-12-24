@@ -28,7 +28,7 @@ Describe 'Native PowerShell installer' {
             if ($Url.EndsWith('/SHA256SUMS')) {
                 $release = ($Url -split '/')[-2]
                 $lines = @()
-                foreach ($component in 'agentciv-archive', 'agentciv-reader', 'agentciv-host', 'agentciv-conformance') {
+                foreach ($component in 'agentciv-archive', 'agentciv-reader', 'agentciv-host', 'agentciv-conformance', 'agentciv-board') {
                     $body = "$component $($release.Substring(1))"
                     $bytes = [Text.Encoding]::UTF8.GetBytes($body)
                     $algorithm = [Security.Cryptography.SHA256]::Create()
@@ -81,6 +81,24 @@ Describe 'Native PowerShell installer' {
         [IO.File]::ReadAllText((Join-Path $script:installPrefix 'current')).Trim() | Should -Be 'v0.2.0'
         Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.2.0 -SkipPath
         Test-Path -LiteralPath (Join-Path $script:installPrefix 'versions/v0.2.0/agentciv-host.exe') | Should -Be $true
+    }
+    It 'supports opt-in Board installation, upgrade retention, rollback, and host-tools combination' {
+        $boardPrefix = Join-Path $script:fixtureRoot 'board-only'
+        Invoke-AgentCivInstall -InstallPrefix $boardPrefix -RequestedVersion v0.1.0 -IncludeBoard -SkipPath
+        Test-Path -LiteralPath (Join-Path $boardPrefix 'bin/agentciv-board.cmd') | Should -Be $true
+        Test-Path -LiteralPath (Join-Path $boardPrefix 'bin/agentciv-host.cmd') | Should -Be $false
+        Invoke-AgentCivInstall -InstallPrefix $boardPrefix -RequestedVersion v0.2.0 -SkipPath
+        [IO.File]::ReadAllText((Join-Path $boardPrefix 'versions/v0.2.0/agentciv-board.exe')) | Should -Be 'agentciv-board 0.2.0'
+        Invoke-AgentCivInstall -InstallPrefix $boardPrefix -Restore -SkipPath
+        [IO.File]::ReadAllText((Join-Path $boardPrefix 'current')).Trim() | Should -Be 'v0.1.0'
+        Invoke-AgentCivInstall -InstallPrefix $boardPrefix -Remove -SkipPath
+        Test-Path -LiteralPath (Join-Path $boardPrefix 'bin/agentciv-board.cmd') | Should -Be $false
+
+        $allPrefix = Join-Path $script:fixtureRoot 'all-tools'
+        Invoke-AgentCivInstall -InstallPrefix $allPrefix -RequestedVersion v0.2.0 -IncludeHostTools -IncludeBoard -SkipPath
+        Test-Path -LiteralPath (Join-Path $allPrefix 'bin/agentciv-host.cmd') | Should -Be $true
+        Test-Path -LiteralPath (Join-Path $allPrefix 'bin/agentciv-board.cmd') | Should -Be $true
+        Invoke-AgentCivInstall -InstallPrefix $allPrefix -Remove -SkipPath
     }
     It 'rejects an unowned release-compatible generation without adopting or changing files' {
         Invoke-AgentCivInstall -InstallPrefix $script:installPrefix -RequestedVersion v0.1.0 -SkipPath

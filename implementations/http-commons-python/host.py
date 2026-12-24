@@ -6341,7 +6341,215 @@ def start_server(config: HostConfig) -> CommonsServer:
     raise StorageFailure
 
 
+def _check_database_read_only(db_path: Path, world_id: str) -> tuple[bool, bool, str | None]:
+    if not db_path.exists() and not db_path.is_symlink():
+        parent = db_path.parent
+        if not parent.exists() or parent.is_symlink() or not parent.is_dir():
+            return False, False, f"database parent directory {parent} is missing or invalid"
+        if not os.access(parent, os.W_OK):
+            return False, False, f"database parent directory {parent} is not writable"
+        return True, False, None
+    if db_path.is_symlink() or not db_path.is_file():
+        return False, False, "database_path must be a regular non-symlink file"
+    try:
+        resolved_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(resolved_uri, uri=True, timeout=5.0)) as conn:
+            has_meta = conn.execute(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='meta'"
+            ).fetchone()[0]
+            if has_meta:
+                row = conn.execute("SELECT value FROM meta WHERE key='world_id'").fetchone()
+                if row and row[0] != world_id:
+                    return False, True, f"database belongs to world {row[0]}, expected {world_id}"
+        return True, True, None
+    except sqlite3.Error:
+        return False, True, "database could not be opened read-only"
+
+
+def _check_attachments_read_only(att: AttachmentConfig, db_path: Path, world_id: str) -> str | None:
+    root = att.directory
+    if not root.exists() or root.is_symlink() or not root.is_dir():
+        return "attachment storage directory is missing or invalid"
+    if os.name == "posix":
+        mode = root.stat().st_mode
+        if (mode & 0o077) != 0 or (mode & 0o700) != 0o700:
+            return "attachment storage directory must have owner-only rwx permissions (mode 0700)"
+    try:
+        free_bytes = shutil.disk_usage(root).free
+    except OSError:
+        return "could not query free space on attachment filesystem"
+    if free_bytes < att.min_free_bytes:
+        return f"available space ({free_bytes} bytes) is below min_free_bytes ({att.min_free_bytes})"
+    writer_path = root / ".writer"
+    if writer_path.is_symlink() or (writer_path.exists() and not writer_path.is_file()):
+        return "attachment lock path .writer must be a regular non-symlink file"
+
+    actual_objects: set[str] = set()
+    try:
+        for entry in root.iterdir():
+            if entry.name == ".writer":
+                continue
+            if entry.is_symlink() or not entry.is_file():
+                return f"unexpected symlink or subdirectory in attachment storage: {entry.name}"
+            actual_objects.add(entry.name)
+    except OSError:
+        return "attachment storage directory could not be listed"
+
+    expected_objects: set[str] = set()
+    if db_path.exists() and not db_path.is_symlink() and db_path.is_file():
+        try:
+            resolved_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+            with closing(sqlite3.connect(resolved_uri, uri=True, timeout=5.0)) as conn:
+                has_idx = conn.execute(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attachment_index'"
+                ).fetchone()[0]
+                if has_idx:
+                    rows = conn.execute(
+                        "SELECT event_id, owner, size, binding FROM attachment_index"
+                    ).fetchall()
+                    for event_id, index_owner, index_size, index_binding in rows:
+                        if not isinstance(event_id, str) or not re.fullmatch(r"event:[a-f0-9]{32}", event_id):
+                            return f"invalid event id in attachment_index: {event_id}"
+                        ev_row = conn.execute(
+                            "SELECT actor, event_json, message_json FROM events WHERE event_id=?",
+                            (event_id,),
+                        ).fetchone()
+                        if not ev_row:
+                            return f"attachment_index references missing event {event_id}"
+                        owner, raw, msg = ev_row
+                        record, message = json.loads(raw), json.loads(msg)
+                        if (record.get("id") != event_id or record.get("kind") != "message.recorded"
+                                or record.get("actor") != owner or record.get("world") != world_id
+                                or message.get("from") != owner or message.get("type") != "message"
+                                or record.get("body", {}).get("message") != message):
+                            return f"attachment event envelope mismatch for {event_id}"
+                        try:
+                            offer = FileOffer.parse(message.get("body", {}).get("text"))
+                        except FileRefusal:
+                            return f"missing valid file offer on event {event_id}"
+                        if (owner != index_owner or index_size != offer.size
+                                or hashlib.sha256(raw.encode()).hexdigest() != index_binding):
+                            return f"attachment index binding mismatch for {event_id}"
+                        obj_key = event_id[6:]
+                        obj_path = root / obj_key
+                        if not obj_path.exists() or obj_path.is_symlink() or not obj_path.is_file():
+                            return f"missing attachment object for {event_id}"
+                        if obj_path.stat().st_size != offer.size or not offer.matches(obj_path.read_bytes()):
+                            return f"attachment object digest or format mismatch for {event_id}"
+                        expected_objects.add(obj_key)
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            return "failed inspecting SQLite attachment index"
+
+    if expected_objects != actual_objects:
+        return "attachment storage objects do not match attachment_index"
+    return None
+
+
+def check_readiness(config_path: Path) -> JsonObject:
+    """Validate configuration, database readiness, and optional attachments without mutation or secret output."""
+    display_path = str(config_path)
+    raw_value: dict[str, object] | None = None
+    try:
+        loaded_json = json.loads(config_path.read_bytes().decode("utf-8"))
+        if isinstance(loaded_json, dict):
+            raw_value = loaded_json
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        raw_value = None
+
+    try:
+        config = load_config(config_path)
+    except ConfigError as error:
+        att_raw = None if raw_value is None else raw_value.get("attachments")
+        vis_raw = None if raw_value is None else raw_value.get("visibility")
+        world_raw = raw_value.get("world_id") if raw_value is not None else None
+        unsupported = att_raw is not None and isinstance(att_raw, dict) and vis_raw != "addressed"
+        return {
+            "ok": False,
+            "config_path": display_path,
+            "world_id": world_raw if isinstance(world_raw, str) else None,
+            "visibility": vis_raw if isinstance(vis_raw, str) else None,
+            "listen": None,
+            "origin": None,
+            "chat_ready": False,
+            "database_initialized": False,
+            "attachments_state": "unsupported" if unsupported else "refused",
+            "issues": [str(error)],
+        }
+
+    issues: list[str] = []
+    chat_ready = True
+    temp_store = Store(config, defer_sync=True)
+    for reader in (temp_store._read_charter, temp_store._read_oversight_notice, temp_store._read_autonomy_case):
+        try:
+            reader()
+        except ConfigError as error:
+            chat_ready = False
+            issues.append(str(error))
+
+    db_ok, db_init, db_issue = _check_database_read_only(config.database_path, config.world_id)
+    if not db_ok:
+        chat_ready = False
+        if db_issue:
+            issues.append(db_issue)
+
+    if config.attachments is None:
+        attachments_state = "disabled"
+    elif config.visibility != "addressed":
+        attachments_state = "unsupported"
+        issues.append("attachments require addressed visibility")
+    else:
+        att_issue = _check_attachments_read_only(config.attachments, config.database_path, config.world_id)
+        if att_issue is None:
+            attachments_state = "ready"
+        else:
+            issues.append(att_issue)
+            attachments_state = "degraded" if chat_ready else "refused"
+
+    listen_host, listen_port = config.listen
+    listen_str = f"[{listen_host}]:{listen_port}" if ":" in listen_host else f"{listen_host}:{listen_port}"
+    origin = config.public_origin or f"http://{listen_str}"
+    ok = chat_ready and attachments_state in {"disabled", "ready"}
+    return {
+        "ok": ok,
+        "config_path": display_path,
+        "world_id": config.world_id,
+        "visibility": config.visibility,
+        "listen": listen_str,
+        "origin": origin,
+        "chat_ready": chat_ready,
+        "database_initialized": db_init,
+        "attachments_state": attachments_state,
+        "issues": issues,
+    }
+
+
+def _run_check(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="host.py check", description="Validate HTTP Commons readiness")
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    report = check_readiness(args.config)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        status_word = "ok" if report["ok"] else "error"
+        print(
+            f"status: {status_word} (chat_ready={str(report['chat_ready']).lower()}, "
+            f"attachments={report['attachments_state']})"
+        )
+        if report["world_id"]:
+            print(f"world: {report['world_id']}")
+        issues_val = report["issues"]
+        if isinstance(issues_val, list):
+            for issue in issues_val:
+                print(f"issue: {issue}")
+    return 0 if report["ok"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "check":
+        return _run_check(argv[1:])
     parser = argparse.ArgumentParser(description="Serve one loopback HTTP Commons world")
     parser.add_argument("--config", required=True, type=Path)
     args = parser.parse_args(argv)

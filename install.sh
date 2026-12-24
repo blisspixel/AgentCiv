@@ -4,12 +4,14 @@ set -eu
 
 fail() { printf '%s\n' "AgentCiv: $*" >&2; exit 1; }
 usage() {
-    printf '%s\n' 'Usage: sh install.sh [--version vX.Y.Z[-preview.N] | --pre | --from-source] [--prefix PATH] [--with-host-tools] [--rollback | --uninstall]' \
+    printf '%s\n' 'Usage: sh install.sh [--version vX.Y.Z[-preview.N] | --pre | --from-source] [--prefix PATH] [--with-host-tools] [--with-board] [--rollback | --uninstall]' \
         'Default: archive and reader utilities. No admin, models, servers, or background updates.'
 }
 version=latest
 prefix=${HOME:?HOME must be set}/.local/share/agentciv
 components='agentciv-archive agentciv-reader'
+with_host_tools=no
+with_board=no
 operation=install
 from_source=no
 preview=no
@@ -17,7 +19,8 @@ while [ "$#" -gt 0 ]; do
     case "$1" in
         --version) [ "$#" -ge 2 ] || fail 'missing version'; version=$2; shift 2 ;;
         --prefix) [ "$#" -ge 2 ] || fail 'missing prefix'; prefix=$2; shift 2 ;;
-        --with-host-tools) components='agentciv-archive agentciv-reader agentciv-host agentciv-conformance'; shift ;;
+        --with-host-tools) with_host_tools=yes; shift ;;
+        --with-board) with_board=yes; shift ;;
         --from-source) from_source=yes; shift ;;
         --pre) preview=yes; shift ;;
         --rollback|--uninstall) [ "$operation" = install ] || fail 'conflicting operations'; operation=${1#--}; shift ;;
@@ -78,7 +81,7 @@ hash_file() {
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail 'sha256sum or shasum required'
 safe_owned() {
     case "$1" in *"$newline"*|*"$cr"*) return 1 ;; esac
-    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^(bin/agentciv-(archive|reader|host|conformance)|versions/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?|source-[0-9a-f]{40})/(agentciv-(archive|reader|host|conformance)|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))$'
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq '^(bin/agentciv-(archive|reader|host|conformance|board)|versions/(v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?|source-[0-9a-f]{40})/(agentciv-(archive|reader|host|conformance|board)|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))$'
 }
 verify_owned() {
     [ -f "$prefix/owned.sha256" ] && [ ! -L "$prefix/owned.sha256" ] || fail 'missing ownership manifest'
@@ -147,10 +150,12 @@ if [ -f "$prefix/previous" ]; then previous=$(cat "$prefix/previous"); fi
 [ "$current" = none ] || valid_generation "$current" || fail 'invalid current version'
 [ "$previous" = none ] || valid_generation "$previous" || fail 'invalid previous version'
 verify_owned
-for relative in owned.new previous.new current.new bin/.agentciv-archive.new bin/.agentciv-reader.new bin/.agentciv-host.new bin/.agentciv-conformance.new; do
+for relative in owned.new previous.new current.new bin/.agentciv-archive.new bin/.agentciv-reader.new bin/.agentciv-host.new bin/.agentciv-conformance.new bin/.agentciv-board.new; do
     [ ! -e "$prefix/$relative" ] && [ ! -L "$prefix/$relative" ] || fail 'staging path already exists; preserve it and resolve manually'
 done
 if [ "$operation" = install ]; then
+    if [ "$with_host_tools" = yes ]; then components="$components agentciv-host agentciv-conformance"; fi
+    if [ "$with_board" = yes ]; then components="$components agentciv-board"; fi
     for component in $components; do
         if { [ -e "$prefix/bin/$component" ] || [ -L "$prefix/bin/$component" ]; } && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi
     done
@@ -178,8 +183,18 @@ else
     if [ "$current" != none ]; then
         require_owned_path "versions/$current/components"
         if grep -Fq agentciv-host "$prefix/versions/$current/components"; then
-            components='agentciv-archive agentciv-reader agentciv-host agentciv-conformance'
+            with_host_tools=yes
         fi
+        if grep -Fq agentciv-board "$prefix/versions/$current/components"; then
+            with_board=yes
+        fi
+    fi
+    components='agentciv-archive agentciv-reader'
+    if [ "$with_host_tools" = yes ]; then
+        components="$components agentciv-host agentciv-conformance"
+    fi
+    if [ "$with_board" = yes ]; then
+        components="$components agentciv-board"
     fi
     temp=$(mktemp -d "${TMPDIR:-/tmp}/agentciv-install.XXXXXXXX") || fail 'temporary directory unavailable'
     if [ "$from_source" = yes ]; then
@@ -272,13 +287,13 @@ else
 fi
 # No content from a peer or archive is ever executed. Shims contain fixed names.
 for component in $components; do
-    case "$component" in agentciv-archive|agentciv-reader|agentciv-host|agentciv-conformance) ;; *) fail 'invalid components' ;; esac
+    case "$component" in agentciv-archive|agentciv-reader|agentciv-host|agentciv-conformance|agentciv-board) ;; *) fail 'invalid components' ;; esac
 done
 new_owned=$prefix/owned.new
 # Regenerate owned shims and their hashes, including retained optional shims.
 # One pointer activates the complete verified generation.
 awk '$2 !~ /^bin\// { print }' "$prefix/owned.sha256" > "$new_owned"
-for component in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
+for component in agentciv-archive agentciv-reader agentciv-host agentciv-conformance agentciv-board; do
     case " $components " in *" $component "*) selected=yes ;; *) selected=no ;; esac
     if [ "$selected" = no ] && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then continue; fi
     if { [ -e "$prefix/bin/$component" ] || [ -L "$prefix/bin/$component" ]; } && ! has_owned_path "bin/$component" "$prefix/owned.sha256"; then fail 'unowned command collision'; fi

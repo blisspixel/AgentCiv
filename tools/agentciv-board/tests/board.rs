@@ -1361,3 +1361,73 @@ fn separate_reply_parents_survive_edits_resume_and_discard() {
     );
     assert!(texts(&room.json("b", &["new", "--peek"])).is_empty());
 }
+
+#[test]
+fn host_init_client_profile_loads_and_reads_via_board_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("room");
+    let init_args = agentciv_host::setup::InitArgs {
+        state: state.clone(),
+        world_id: "civ:board-interop".to_owned(),
+        members: vec!["agent:alice".to_owned(), "agent:bob".to_owned()],
+        ..Default::default()
+    };
+    let report = agentciv_host::setup::init(&init_args).unwrap();
+    assert_eq!(report.clients.len(), 2);
+
+    let generated_profile = std::path::PathBuf::from(&report.clients[0].client_file);
+    let parsed = agentciv_board::client::load_client(&generated_profile).unwrap();
+    assert_eq!(parsed.world, "civ:board-interop");
+    assert_eq!(parsed.principal, "agent:alice");
+    assert_eq!(parsed.origin, "http://127.0.0.1:8787");
+    assert!(!parsed.token.is_empty());
+    assert_eq!(
+        parsed.members,
+        vec!["agent:alice".to_owned(), "agent:bob".to_owned()]
+    );
+    assert!(parsed.roster_known());
+
+    // Boot the host on an ephemeral loopback port and verify agentciv-board reads cleanly.
+    let mut cfg = agentciv_host::load_config(std::path::Path::new(&report.config_path)).unwrap();
+    cfg.listen = "127.0.0.1:0".parse().unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let host = rt.block_on(agentciv_host::start_test_host(cfg)).unwrap();
+    let live_origin = host
+        .discovery
+        .strip_suffix("/.well-known/agentciv")
+        .unwrap()
+        .to_owned();
+
+    let mut live_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&generated_profile).unwrap()).unwrap();
+    live_json["origin"] = json!(live_origin);
+    let live_profile = dir.path().join("live-client.json");
+    std::fs::write(
+        &live_profile,
+        serde_json::to_vec_pretty(&live_json).unwrap(),
+    )
+    .unwrap();
+
+    let args = common::strings(&[
+        "new",
+        "--peek",
+        "--config",
+        live_profile.to_str().unwrap(),
+        "--state-dir",
+        dir.path().join("board-state").to_str().unwrap(),
+        "--json",
+    ]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = agentciv_board::cli::run(&args, &HttpWire::default(), &mut out, &mut err);
+    let stdout = String::from_utf8_lossy(&out);
+    assert_eq!(
+        code,
+        0,
+        "stdout: {stdout}, stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
+    let body: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(body["command"], "new", "{body}");
+    assert_eq!(body["marked_read"], false, "{body}");
+    assert!(texts(&body).is_empty(), "{body}");
+}

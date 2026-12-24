@@ -4,6 +4,7 @@ param(
     [string]$Version = 'latest',
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA 'AgentCiv'),
     [switch]$WithHostTools,
+    [switch]$WithBoard,
     [switch]$NoModifyPath,
     [switch]$Rollback,
     [switch]$Uninstall
@@ -147,7 +148,7 @@ function Set-AgentCivUserPath {
 function Invoke-AgentCivInstall {
     [CmdletBinding()]
     param([string]$RequestedVersion = 'latest', [Parameter(Mandatory)][string]$InstallPrefix,
-        [switch]$IncludeHostTools, [switch]$SkipPath, [switch]$Restore, [switch]$Remove)
+        [switch]$IncludeHostTools, [switch]$IncludeBoard, [switch]$SkipPath, [switch]$Restore, [switch]$Remove)
     if ($Restore -and $Remove) { throw 'conflicting operations' }
     if (-not ($Restore -or $Remove) -and $RequestedVersion -ne 'latest') {
         $candidate = $RequestedVersion
@@ -203,7 +204,7 @@ function Invoke-AgentCivInstall {
     Test-AgentCivPath $ownershipPath
     if (-not (Test-Path -LiteralPath $ownershipPath -PathType Leaf)) { throw 'missing ownership manifest' }
     foreach ($line in [IO.File]::ReadAllLines($ownershipPath)) {
-        if ($line -cnotmatch '\A([0-9a-f]{64}) (bin/agentciv-(?:archive|reader|host|conformance)\.cmd|versions/v[0-9]+\.[0-9]+\.[0-9]+/(?:agentciv-(?:archive|reader|host|conformance)\.exe|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))\z') {
+        if ($line -cnotmatch '\A([0-9a-f]{64}) (bin/agentciv-(?:archive|reader|host|conformance|board)\.cmd|versions/v[0-9]+\.[0-9]+\.[0-9]+/(?:agentciv-(?:archive|reader|host|conformance|board)\.exe|components|LICENSE|THIRD_PARTY_NOTICES\.txt|NOTICE_INVENTORY\.json))\z') {
             throw 'invalid ownership manifest'
         }
         $digest = $Matches[1]; $relative = $Matches[2]
@@ -247,14 +248,15 @@ function Invoke-AgentCivInstall {
         Write-Output 'AgentCiv removed; unowned files and user data retained. Restart your terminal to refresh PATH.'
         return
     }
-    $components = @('agentciv-archive', 'agentciv-reader')
-    if ($IncludeHostTools) { $components += 'agentciv-host', 'agentciv-conformance' }
     if ($current -ne 'none') {
         if (-not $owned.Contains("versions/$current/components")) { throw 'existing version contains unowned files' }
-        if ([IO.File]::ReadAllText((Join-Path $root "versions/$current/components")).Contains('agentciv-host')) {
-            $components = @('agentciv-archive', 'agentciv-reader', 'agentciv-host', 'agentciv-conformance')
-        }
+        $installedComponents = [IO.File]::ReadAllText((Join-Path $root "versions/$current/components"))
+        if ($installedComponents.Contains('agentciv-host')) { $IncludeHostTools = $true }
+        if ($installedComponents.Contains('agentciv-board')) { $IncludeBoard = $true }
     }
+    $components = @('agentciv-archive', 'agentciv-reader')
+    if ($IncludeHostTools) { $components += 'agentciv-host', 'agentciv-conformance' }
+    if ($IncludeBoard) { $components += 'agentciv-board' }
         if ($Restore) {
             if ($previous -eq 'none') { throw 'no previous version' }
             $resolvedVersion = $previous
@@ -323,7 +325,7 @@ function Invoke-AgentCivInstall {
             }
         }
         foreach ($component in $components) {
-            if ($component -cnotmatch '\Aagentciv-(archive|reader|host|conformance)\z') { throw 'invalid components' }
+            if ($component -cnotmatch '\Aagentciv-(archive|reader|host|conformance|board)\z') { throw 'invalid components' }
             $relative = "bin/$component.cmd"
             $shimPath = Join-Path $root $relative
             Test-AgentCivPath $shimPath
@@ -379,5 +381,5 @@ function Invoke-AgentCivInstall {
     }
 }
 if ($MyInvocation.InvocationName -ne '.') {
-    Invoke-AgentCivInstall -RequestedVersion $Version -InstallPrefix $Prefix -IncludeHostTools:$WithHostTools -SkipPath:$NoModifyPath -Restore:$Rollback -Remove:$Uninstall
+    Invoke-AgentCivInstall -RequestedVersion $Version -InstallPrefix $Prefix -IncludeHostTools:$WithHostTools -IncludeBoard:$WithBoard -SkipPath:$NoModifyPath -Restore:$Rollback -Remove:$Uninstall
 }

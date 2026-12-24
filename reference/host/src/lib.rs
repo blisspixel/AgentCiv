@@ -12,8 +12,9 @@ pub mod mls_relay;
 pub mod mls_relay_http;
 pub mod peers;
 pub mod runtime;
+pub mod setup;
 pub mod signature;
-mod store;
+pub(crate) mod store;
 pub use store::files::Config as AttachmentConfig;
 mod validate;
 pub mod webfinger;
@@ -381,12 +382,15 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
             "invalid resource bounds or unsupported search visibility".into(),
         ));
     }
-    if config
-        .attachments
-        .as_ref()
-        .is_some_and(|a| !a.valid() || config.visibility != Visibility::Addressed)
-    {
-        return Err(HostError::Config("invalid attachment limits".into()));
+    if let Some(files) = &config.attachments {
+        if config.visibility != Visibility::Addressed {
+            return Err(HostError::Config(
+                "attachments require addressed visibility".to_owned(),
+            ));
+        }
+        if !files.valid() {
+            return Err(HostError::Config("invalid attachment limits".into()));
+        }
     }
     if !config.activities.is_empty() && !agentciv_activities::valid(&config.activities) {
         return Err(HostError::Config("invalid activities catalog".into()));

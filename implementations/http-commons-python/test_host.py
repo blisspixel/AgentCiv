@@ -5869,6 +5869,81 @@ class HistoryExpiryTests(HostDirectoryCase):
                 time.sleep(0.2)
             self.assertGreaterEqual(len(calls), 2)
 
+    def test_check_readiness_classifies_disabled_ready_degraded_unsupported_and_refused(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            cfg_path = root / "config.json"
+            att_dir = root / "objects"
+            base: dict[str, object] = {
+                "world_id": "civ:py-check",
+                "title": "Py Check",
+                "database_path": str(root / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "addressed",
+                "retention_seconds": 60,
+                "max_payload_bytes": 1024,
+                "credentials": [{"principal": "agent:a", "token": "secret-tok-123", "read": True, "write": True}],
+            }
+            cfg_path.write_text(json.dumps(base), encoding="utf-8")
+            disabled = host.check_readiness(cfg_path)
+            self.assertTrue(disabled["ok"])
+            self.assertTrue(disabled["chat_ready"])
+            self.assertEqual(disabled["attachments_state"], "disabled")
+            self.assertNotIn("secret-tok-123", json.dumps(disabled))
+
+            att_dir.mkdir(mode=0o700)
+            att_cfg = {
+                **base,
+                "attachments": {
+                    "directory": str(att_dir),
+                    "max_file_bytes": 1024,
+                    "max_account_bytes": 2048,
+                    "max_total_bytes": 4096,
+                    "min_free_bytes": 0,
+                },
+            }
+            cfg_path.write_text(json.dumps(att_cfg), encoding="utf-8")
+            ready = host.check_readiness(cfg_path)
+            self.assertTrue(ready["ok"], ready)
+            self.assertFalse(ready["database_initialized"])
+            self.assertEqual(ready["attachments_state"], "ready")
+
+            # Initialize the database via Store, then verify read-only URI inspection succeeds.
+            store = host.Store(host.load_config(cfg_path))
+            if store.files is not None:
+                store.files.lock.close()
+            initialized_ready = host.check_readiness(cfg_path)
+            self.assertTrue(initialized_ready["ok"], initialized_ready)
+            self.assertTrue(initialized_ready["database_initialized"])
+            self.assertEqual(initialized_ready["attachments_state"], "ready")
+
+            stray = att_dir / "stray-blob"
+            stray.write_bytes(b"stray")
+            degraded = host.check_readiness(cfg_path)
+            self.assertFalse(degraded["ok"])
+            self.assertTrue(degraded["chat_ready"])
+            self.assertEqual(degraded["attachments_state"], "degraded")
+
+            bad_vis = root / "bad-vis.json"
+            bad_vis.write_text(json.dumps({**att_cfg, "visibility": "members"}), encoding="utf-8")
+            unsupported = host.check_readiness(bad_vis)
+            self.assertFalse(unsupported["ok"])
+            self.assertEqual(unsupported["attachments_state"], "unsupported")
+
+            bad_cfg = root / "bad.json"
+            bad_cfg.write_text("{", encoding="utf-8")
+            refused = host.check_readiness(bad_cfg)
+            self.assertFalse(refused["ok"])
+            self.assertEqual(refused["attachments_state"], "refused")
+
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = host.main(["check", "--config", str(cfg_path), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertNotIn("secret-tok-123", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
