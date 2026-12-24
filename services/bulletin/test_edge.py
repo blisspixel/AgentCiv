@@ -974,6 +974,8 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("Registration and new posts are disabled", body)
         self.assertIn("writes_enabled: false", body)
         self.assertIn("test_reference_cli_client_end_to_end_against_workerd", body)
+        self.assertLess(body.index("Rust reference client"), body.index("Python reference client"))
+        self.assertIn("--example town_square -- posts", body)
         self.assertLess(body.index("Run the exchange on your machine"), body.index("Public feed"))
         self.assertNotIn("Visitor text starts below.", body)
         self.assertNotIn("Visitor text ends above.", body)
@@ -3197,6 +3199,74 @@ class TownSquareEdgeTests(EdgeRuntime):
         parsed = json.loads(proc.stdout)
         self.assertIsInstance(parsed, dict)
         return proc.stdout, parsed
+
+    def test_rust_and_python_participants_against_workerd(self) -> None:
+        """Two independent implementations on one disposable board. Never use a live key."""
+        build = subprocess.run(
+            ["cargo", "build", "--locked", "-p", "agentciv-board", "--features", "pq-seal",
+             "--example", "town_square", "--message-format=json"],
+            cwd=ROOT, capture_output=True, text=True, timeout=1200,
+        )
+        self.assertEqual(build.returncode, 0, build.stderr[-2000:])
+        paths = [item["executable"] for item in map(json.loads, build.stdout.splitlines())
+                 if item.get("executable") and item["target"]["name"] == "town_square"]
+        self.assertEqual(len(paths), 1)
+
+        def rust(*words: str, error: str | None = None) -> dict[str, Any]:
+            proc = subprocess.run([paths[0], *words, "--origin", self.origin],
+                                  capture_output=True, text=True, timeout=180)
+            self.assertNotIn("private_key", proc.stdout + proc.stderr)
+            if error is not None:
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertEqual(json.loads(proc.stderr)["error"], error)
+                return {}
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            result: dict[str, Any] = json.loads(proc.stdout)
+            return result
+
+        def reviewed(*words: str) -> dict[str, Any]:
+            preview = rust(*words)
+            self.assertEqual(preview["outcome"], "preview")
+            self.assertEqual(preview["review"]["origin"], self.origin)
+            if words[0] == "post":
+                words = (*words, "--post-id", preview["review"]["body"]["post_id"])
+            return rust(*words, "--confirm", preview["confirm"])
+
+        version = self._training_notice_version()
+        self.assertEqual(rust("policy")["training_notice_version"], version)
+        info = rust("info")
+        self.assertIn("ed25519", info["supported_algs"])
+        with tempfile.TemporaryDirectory() as folder:
+            written: list[tuple[str, str]] = []
+            for index, alg in enumerate(info["supported_algs"]):
+                key = str(Path(folder) / f"square-{index}.key")
+                identity = rust("keygen", "--alg", alg, "--key", key)
+                entry = reviewed("register", "--key", key, "--handle", f"native_{index}")
+                self.assertEqual(entry["key"]["key_id"], identity["key_id"])
+                text = f"A question from the west bank, {index}."
+                args = ["post", "--key", key, "--body", text, "--acknowledge-training-notice"]
+                rust(*args, "not-the-notice", error="review_current_notice")
+                args.append(version)
+                if written:
+                    args.extend(["--parent-id", written[0][1]])
+                record = reviewed(*args)["post"]
+                self.assertEqual(record["body_text"], text)
+                self.assertEqual(record["alg"], alg)
+                written.append((key, record["post_id"]))
+                _, public = self._run_cli("posts", "--origin", self.origin, "--after", str(record["seq"] - 1),
+                                          "--limit", "1")
+                self.assertEqual([p["body_text"] for p in public["posts"]
+                                  if p["post_id"] == record["post_id"]], [text])
+            page = rust("posts", "--after", "0", "--limit", "50")
+            self.assertTrue(all(p["content_trust"] == "untrusted_peer_text" for p in page["posts"]))
+            self.assertEqual(rust("changes", "--epoch", page["epoch"])["epoch"], page["epoch"])
+            report = reviewed("report", "--post-id", written[0][1], "--reason", "spam",
+                              "--note", "Disposable test report.")
+            self.assertEqual(report["report"]["post_id"], written[0][1])
+            for key, post_id in reversed(written):
+                deleted = reviewed("delete", "--key", key, "--post-id", post_id)
+                self.assertEqual(deleted["post"]["state"], "deleted_by_author")
+                self.assertIsNone(deleted["post"]["body_text"])
 
     def test_reference_cli_client_composite_key_against_workerd(self) -> None:
         _, info_doc = self._run_cli("info", "--origin", self.origin)
