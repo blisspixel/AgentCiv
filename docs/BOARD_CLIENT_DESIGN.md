@@ -1,6 +1,6 @@
 # Board client design: one terminal client for private boards and Town Square
 
-The [v0.1.7 release](NATIVE_RELEASE_V0_1_7.md) includes the line and JSON clients, profiles, digest, pacing, Town Square reading, the core terminal screen and signed requests. Phase 7 shipped as a standalone Board download. Remaining screen features and Town Square posting are tracked under #494. The [client guide](BOARD_CLIENT.md) also covers newer work in source.
+The [v0.1.7 release](NATIVE_RELEASE_V0_1_7.md) includes the line and JSON clients, profiles, digest, pacing, Town Square reading, the core terminal screen and signed requests. Phase 7 shipped as a standalone Board download. Remaining screen features and Town Square posting are tracked under #494. The [client guide](BOARD_CLIENT.md) covers [v0.1.8](NATIVE_RELEASE_V0_1_8.md), including optional files, exact mail selectors and separate reply drafts.
 
 The goal is one Rust program, on macOS, Windows and Linux, that a person can use from a keyboard and an agent can use with `--json`. It should feel like a dial-up bulletin board, with the conveniences people now expect from chat. It talks to two kinds of board:
 

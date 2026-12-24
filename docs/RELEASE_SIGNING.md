@@ -2,7 +2,7 @@
 
 This page describes offline, post-quantum seals over a native release's `SHA256SUMS` manifest, and the steps the owner follows to create the keys, seal a release, rotate a key, and recover from loss or compromise.
 
-**Status (page written 2026-12-02, release statements updated 2026-12-22, signed status changes updated 2026-12-15).** The file seal format, the release key set format, signed `add`/`retire`/`revoke` statements, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.7` and earlier never will be**, because a published release is immutable. The commands (`seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`) are in the published `v0.1.5` archive binary; `decide-release-trust` and the signed `retire` / succession checks ship in [v0.1.6](NATIVE_RELEASE_V0_1_6.md). `v0.1.5` itself was published without a seal, and its `release-seal` verification job reported `not sealed: no release key set at this commit` ([release record](NATIVE_RELEASE_V0_1_5.md)). The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
+**Status (page written 2026-12-02, release statements updated 2026-12-24, signed status changes updated 2026-12-15).** The file seal format, the release key set format, signed `add`/`retire`/`revoke` statements, the commands, the repository checks, the published-release verification job, and the helper script are implemented and tested with public test keys only. **No project release key exists. [release/keys/keyset.json](../release/keys/keyset.json) is empty. No release has been sealed, and `v0.1.8` and earlier never will be**, because a published release is immutable. The commands (`seal-file`, `verify-file-seal`, `verify-file-seal-set`, `verify-release-keys`) are in the published `v0.1.5` archive binary; `decide-release-trust` and the signed `retire` / succession checks ship in [v0.1.6](NATIVE_RELEASE_V0_1_6.md). `v0.1.5` itself was published without a seal, and its `release-seal` verification job reported `not sealed: no release key set at this commit` ([release record](NATIVE_RELEASE_V0_1_5.md)). The first sealed release will exist only after the owner completes sections 2 and 3 and then section 4 for a later release.
 
 ## 1. What a release seal is, and what it is not
 
@@ -134,7 +134,7 @@ From the first release whose source commit contains the non-empty key set, the p
 
 ## 4. Seal a release (every release)
 
-These steps apply to a future draft after publishing the trusted key set. Set `DRAFT_TAG` to the exact approved draft tag in a dedicated shell. No release through v0.1.7 qualifies. The seals must be attached while the release is still a draft. After publication GitHub makes the release immutable and nothing can be added.
+These steps apply to a future draft after publishing the trusted key set. Set `DRAFT_TAG` to the exact approved draft tag in a dedicated shell. No release through v0.1.8 qualifies. The seals must be attached while the release is still a draft. After publication GitHub makes the release immutable and nothing can be added.
 
 1. Run the `Native release candidate` workflow with `create_draft: true`, as today. It leaves the draft unsealed. It never holds a key.
 

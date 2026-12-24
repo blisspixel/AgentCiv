@@ -1,6 +1,6 @@
 # Optional files for addressed HTTP Commons rooms
 
-Draft extension `attachments.v1` (#564). Both reference hosts and the native clients implement this in source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
+Draft extension `attachments.v1` (#564). The [v0.1.8 Rust host and Board](NATIVE_RELEASE_V0_1_8.md) support this extension. The Python host and native Desktop client are available from source. It is off by default. Town Square stays text only. The host and anyone with access to its backups can read the files. Access control does not give end-to-end encryption.
 
 ## Using a file
 
