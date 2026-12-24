@@ -77,7 +77,7 @@ make_release() {
     mkdir "$scratch/releases/$release"
     : > "$scratch/releases/$release/SHA256SUMS"
     for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
-        for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance; do
+        for tool in agentciv-archive agentciv-reader agentciv-host agentciv-conformance agentciv-board; do
             asset=$tool-$release-$target
             sed -e "s/@COMPONENT@/$tool/g" -e "s/@VERSION@/${release#v}/g" > "$scratch/releases/$release/$asset" <<'BINARY'
 #!/bin/sh
@@ -406,4 +406,22 @@ grep -q 'existing version contains unowned files' "$scratch/stderr"
 cp "$scratch/trailing-owned" "$scratch/trailing-slash/owned.sha256"
 run --prefix "$scratch/trailing-slash" --uninstall
 [ ! -e "$scratch/trailing-slash" ]
+# Opt-in --with-board installs agentciv-board, retains it across updates, rolls
+# back cleanly, and combines with --with-host-tools.
+board_only=$scratch/board-only
+run --prefix "$board_only" --version v0.1.0 --with-board
+[ "$("$board_only/bin/agentciv-board" --version)" = 'agentciv-board 0.1.0' ]
+[ ! -e "$board_only/bin/agentciv-host" ]
+run --prefix "$board_only" --version v0.2.0
+[ "$("$board_only/bin/agentciv-board" --version)" = 'agentciv-board 0.2.0' ]
+run --prefix "$board_only" --rollback
+[ "$("$board_only/bin/agentciv-board" --version)" = 'agentciv-board 0.1.0' ]
+run --prefix "$board_only" --uninstall
+[ ! -e "$board_only" ]
+all_tools=$scratch/all-tools
+run --prefix "$all_tools" --version v0.2.0 --with-host-tools --with-board
+[ "$("$all_tools/bin/agentciv-host" --version)" = 'agentciv-host 0.2.0' ]
+[ "$("$all_tools/bin/agentciv-board" --version)" = 'agentciv-board 0.2.0' ]
+run --prefix "$all_tools" --uninstall
+[ ! -e "$all_tools" ]
 printf '%s\n' 'Shell installer offline behavior tests passed.'

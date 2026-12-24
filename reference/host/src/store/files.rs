@@ -4,7 +4,7 @@ use super::{Store, visible_to};
 use crate::{Credential, Visibility};
 use agentciv_attachments::{MAX_BYTES, Offer, digest, key};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -12,7 +12,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub directory: PathBuf,
@@ -417,4 +417,173 @@ impl ObjectBytes for LocalObjects {
         fs::remove_file(self.path(id)?)?;
         Ok(())
     }
+}
+
+/// Non-mutating attachment readiness check used by `agentciv-host check`.
+/// Validates storage directory permissions/symlinks, free-space floor, SQLite
+/// `attachment_index` integrity, and object digest/inventory parity without
+/// creating files or contending for `.writer`.
+pub(crate) fn verify_read_only(
+    config: &Config,
+    db_path: &std::path::Path,
+    world_id: &str,
+) -> std::result::Result<(), String> {
+    let dir_meta = fs::symlink_metadata(&config.directory)
+        .map_err(|_| "attachment storage directory is missing or unreadable".to_owned())?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+        return Err("attachment storage path must be a real non-symlink directory".to_owned());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = dir_meta.permissions().mode();
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            return Err(
+                "attachment storage directory must have owner-only rwx permissions (mode 0700)"
+                    .to_owned(),
+            );
+        }
+        let stat = rustix::fs::statvfs(&config.directory)
+            .map_err(|_| "could not query free space on attachment filesystem".to_owned())?;
+        let avail = stat.f_bavail.saturating_mul(stat.f_frsize);
+        if avail < config.min_free_bytes {
+            return Err(format!(
+                "available space ({avail} bytes) is below min_free_bytes ({})",
+                config.min_free_bytes
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if dir_meta.permissions().readonly() {
+            return Err("attachment storage directory is marked read-only".to_owned());
+        }
+        if config.min_free_bytes != 0 {
+            return Err("min_free_bytes must be 0 on non-Unix platforms".to_owned());
+        }
+    }
+    let writer_path = config.directory.join(".writer");
+    if let Ok(writer_meta) = fs::symlink_metadata(&writer_path)
+        && (writer_meta.file_type().is_symlink() || !writer_meta.file_type().is_file())
+    {
+        return Err("attachment lock path .writer must be a regular non-symlink file".to_owned());
+    }
+
+    let mut actual_objects = BTreeSet::new();
+    let dir_entries = fs::read_dir(&config.directory)
+        .map_err(|_| "attachment storage directory could not be listed".to_owned())?;
+    for entry in dir_entries {
+        let entry = entry.map_err(|_| "attachment directory entry error".to_owned())?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "non-UTF-8 filename in attachment directory".to_owned())?;
+        if name == ".writer" {
+            continue;
+        }
+        let entry_meta = fs::symlink_metadata(entry.path())
+            .map_err(|_| "could not inspect attachment directory entry".to_owned())?;
+        if entry_meta.file_type().is_symlink() || !entry_meta.file_type().is_file() {
+            return Err(format!(
+                "unexpected symlink or subdirectory in attachment storage: {name}"
+            ));
+        }
+        actual_objects.insert(name);
+    }
+
+    let mut expected_objects = BTreeSet::new();
+    if let Ok(db_meta) = fs::symlink_metadata(db_path) {
+        if db_meta.file_type().is_symlink() || !db_meta.file_type().is_file() {
+            return Err("database path must be a regular non-symlink file".to_owned());
+        }
+        let conn = rusqlite::Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| "could not open SQLite database read-only".to_owned())?;
+        let has_index: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='attachment_index'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|_| "could not inspect SQLite schema".to_owned())?;
+        if has_index > 0 {
+            let mut stmt = conn
+                .prepare("SELECT event_id, owner, size, binding FROM attachment_index")
+                .map_err(|_| "could not query attachment_index".to_owned())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|_| "could not read attachment_index rows".to_owned())?;
+            for row in rows {
+                let (id, index_owner, index_size, index_binding) =
+                    row.map_err(|_| "corrupt attachment_index row".to_owned())?;
+                let (owner, raw, msg): (String, String, String) = conn
+                    .query_row(
+                        "SELECT actor, event_json, message_json FROM events WHERE id=?1",
+                        [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|_| "failed querying events for attachment".to_owned())?
+                    .ok_or_else(|| format!("attachment_index references missing event {id}"))?;
+                let event: Value = serde_json::from_str(&raw)
+                    .map_err(|_| format!("invalid event_json for attachment {id}"))?;
+                let message = &event["body"]["message"];
+                if event["world"] != world_id
+                    || event["kind"] != "message.recorded"
+                    || event["actor"] != owner
+                    || message["from"] != owner
+                    || message["type"] != "message"
+                    || serde_json::from_str::<Value>(&msg).ok().as_ref() != Some(message)
+                {
+                    return Err(format!("attachment event envelope mismatch for {id}"));
+                }
+                let offer = message["body"]["text"]
+                    .as_str()
+                    .and_then(Offer::parse)
+                    .ok_or_else(|| format!("missing valid file offer on event {id}"))?;
+                if owner != index_owner
+                    || index_size != offer.bytes as i64
+                    || digest(raw.as_bytes()) != index_binding
+                {
+                    return Err(format!("attachment index binding mismatch for {id}"));
+                }
+                let obj_key = key(&id).ok_or_else(|| format!("invalid attachment key for {id}"))?;
+                let obj_path = config.directory.join(obj_key);
+                let obj_meta = fs::symlink_metadata(&obj_path)
+                    .map_err(|_| format!("missing attachment object for {id}"))?;
+                if obj_meta.file_type().is_symlink() || !obj_meta.file_type().is_file() {
+                    return Err(format!("invalid attachment object file for {id}"));
+                }
+                if obj_meta.len() != offer.bytes {
+                    return Err(format!("attachment object size mismatch for {id}"));
+                }
+                let f = File::open(&obj_path)
+                    .map_err(|_| format!("unreadable attachment object for {id}"))?;
+                let mut bytes = Vec::with_capacity(usize::try_from(offer.bytes).unwrap_or(0));
+                f.take(offer.bytes.saturating_add(1))
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| format!("failed reading attachment object for {id}"))?;
+                if !offer.matches(&bytes) {
+                    return Err(format!(
+                        "attachment object digest or format mismatch for {id}"
+                    ));
+                }
+                expected_objects.insert(obj_key.to_owned());
+            }
+        }
+    }
+
+    if expected_objects != actual_objects {
+        return Err("attachment storage objects do not match attachment_index".to_owned());
+    }
+    Ok(())
 }

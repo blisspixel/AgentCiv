@@ -7,13 +7,56 @@ use std::process::ExitCode;
 use agentciv_host::listener::{BoundedListener, DEFAULT_LIMITS};
 use agentciv_host::mls_relay::{DEFAULT_RETENTION_SECONDS, MlsRelayStore, PROFILE_ID, RelayConfig};
 use agentciv_host::mls_relay_http::{self, MlsRelayState};
-use agentciv_host::{load_checkpoint_signing_key, load_config, serve};
+use agentciv_host::setup::{
+    InitArgs, InviteArgs, check as run_setup_check, init as run_setup_init,
+    invite as run_setup_invite,
+};
+use agentciv_host::{Visibility, load_checkpoint_signing_key, load_config, serve};
 use serde_json::json;
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: agentciv-host --config CONFIG\n\
-A host configuration file (--config) is required and is produced by the local room wrapper.\n\
-For local room setup, see docs/LOCAL_ENCOUNTER.md in a repository checkout.";
+       agentciv-host init --state DIR --world ID --member PRINCIPAL [OPTIONS]\n\
+       agentciv-host invite --state DIR --member PRINCIPAL [OPTIONS]\n\
+       agentciv-host check --config CONFIG [--json]\n\
+       agentciv-host mls-relay --db PATH [OPTIONS]\n\
+A configuration file (--config) is produced by `agentciv-host init` or the local room wrapper (docs/LOCAL_ENCOUNTER.md).";
+
+const INIT_USAGE: &str = "usage: agentciv-host init --state DIR --world WORLD_ID --member PRINCIPAL [OPTIONS]\n\
+Initialize a loopback HTTP Commons host configuration and private client profile files.\n\
+Options:\n\
+  --state DIR                  Required private room state directory\n\
+  --world WORLD_ID             Required world identifier (e.g. civ:studio)\n\
+  --member PRINCIPAL           Read+write participant principal (repeatable)\n\
+  --reader PRINCIPAL           Read-only participant principal (repeatable)\n\
+  --title TITLE                Room title (default: AgentCiv Commons)\n\
+  --listen ADDR                Loopback socket IP:PORT (default: 127.0.0.1:8787)\n\
+  --public-origin URL          Optional canonical https://origin[:port] behind a TLS proxy\n\
+  --visibility VIS             addressed | members | sender_only (default: addressed)\n\
+  --retention-seconds N        Minimum retention in seconds (default: 86400)\n\
+  --max-payload-bytes N        Max request payload bytes (default: 65536)\n\
+  --charter PATH               Optional charter text/markdown file path\n\
+  --oversight-notice PATH      Optional oversight notice JSON file path\n\
+  --attachments-dir PATH       Optional private attachment directory (disabled by default)\n\
+  --json                       Print JSON summary (never prints bearer tokens)\n\
+  --help, -h                   Show this help message";
+
+const INVITE_USAGE: &str = "usage: agentciv-host invite --state DIR --member PRINCIPAL [OPTIONS]\n\
+Mint a credential for one new participant and emit a private client profile file.\n\
+Options:\n\
+  --state DIR                  Required existing room state directory\n\
+  --member PRINCIPAL           Required new participant principal\n\
+  --read-only                  Grant read access without write access\n\
+  --out FILE                   Optional destination client JSON file (refuses overwrite)\n\
+  --json                       Print JSON summary (never prints bearer tokens)\n\
+  --help, -h                   Show this help message";
+
+const CHECK_USAGE: &str = "usage: agentciv-host check --config CONFIG [--json]\n\
+Validate configuration, database readiness, and optional attachment storage state.\n\
+Options:\n\
+  --config CONFIG              Required host configuration JSON file\n\
+  --json                       Print structured JSON report\n\
+  --help, -h                   Show this help message";
 
 const MLS_RELAY_USAGE: &str = "usage: agentciv-host mls-relay --db PATH [OPTIONS]\n\
 Run the opt-in loopback PQ-MLS Delivery Service relay (mls-relay/0.1-draft).\n\
@@ -151,6 +194,313 @@ fn origin_for_socket(addr: SocketAddr) -> String {
     }
 }
 
+enum SubcommandParse<T> {
+    Help,
+    Run(T),
+}
+
+fn next_flag_value(flag: &str, args: &mut dyn Iterator<Item = String>) -> Result<String, String> {
+    let val = args
+        .next()
+        .ok_or_else(|| format!("missing value for {flag}"))?;
+    if val.is_empty() {
+        return Err(format!("{flag} value must not be empty"));
+    }
+    Ok(val)
+}
+
+fn parse_init_args<I>(mut args: I) -> Result<SubcommandParse<InitArgs>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut out = InitArgs::default();
+    let mut state: Option<PathBuf> = None;
+    let mut world_id: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--state" => {
+                if state.is_some() {
+                    return Err("duplicate --state flag".to_owned());
+                }
+                state = Some(PathBuf::from(next_flag_value("--state", &mut args)?));
+            }
+            "--world" => {
+                if world_id.is_some() {
+                    return Err("duplicate --world flag".to_owned());
+                }
+                world_id = Some(next_flag_value("--world", &mut args)?);
+            }
+            "--member" => out.members.push(next_flag_value("--member", &mut args)?),
+            "--reader" => out.readers.push(next_flag_value("--reader", &mut args)?),
+            "--title" => out.title = next_flag_value("--title", &mut args)?,
+            "--listen" => {
+                let raw = next_flag_value("--listen", &mut args)?;
+                out.listen = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --listen IP:PORT address: {raw}"))?;
+            }
+            "--port" => {
+                let raw = next_flag_value("--port", &mut args)?;
+                let port: u16 = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --port number: {raw}"))?;
+                out.listen.set_port(port);
+            }
+            "--public-origin" => {
+                out.public_origin = Some(next_flag_value("--public-origin", &mut args)?);
+            }
+            "--visibility" => {
+                let raw = next_flag_value("--visibility", &mut args)?;
+                out.visibility = match raw.as_str() {
+                    "addressed" => Visibility::Addressed,
+                    "members" => Visibility::Members,
+                    "sender_only" => Visibility::SenderOnly,
+                    _ => return Err(format!("invalid --visibility value: {raw}")),
+                };
+            }
+            "--retention-seconds" => {
+                let raw = next_flag_value("--retention-seconds", &mut args)?;
+                out.retention_seconds = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --retention-seconds integer: {raw}"))?;
+            }
+            "--max-payload-bytes" => {
+                let raw = next_flag_value("--max-payload-bytes", &mut args)?;
+                out.max_payload_bytes = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --max-payload-bytes integer: {raw}"))?;
+            }
+            "--charter" => {
+                out.charter_path = Some(PathBuf::from(next_flag_value("--charter", &mut args)?));
+            }
+            "--oversight-notice" => {
+                out.oversight_notice_path = Some(PathBuf::from(next_flag_value(
+                    "--oversight-notice",
+                    &mut args,
+                )?));
+            }
+            "--attachments-dir" => {
+                out.attachments_dir = Some(PathBuf::from(next_flag_value(
+                    "--attachments-dir",
+                    &mut args,
+                )?));
+            }
+            "--json" => out.json = true,
+            other => return Err(format!("unknown argument for init: {other}")),
+        }
+    }
+    out.state = state.ok_or_else(|| "missing required --state DIR".to_owned())?;
+    out.world_id = world_id.ok_or_else(|| "missing required --world WORLD_ID".to_owned())?;
+    Ok(SubcommandParse::Run(out))
+}
+
+fn parse_invite_args<I>(mut args: I) -> Result<SubcommandParse<InviteArgs>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut state: Option<PathBuf> = None;
+    let mut member: Option<String> = None;
+    let mut read_only = false;
+    let mut out: Option<PathBuf> = None;
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--state" => {
+                if state.is_some() {
+                    return Err("duplicate --state flag".to_owned());
+                }
+                state = Some(PathBuf::from(next_flag_value("--state", &mut args)?));
+            }
+            "--member" => {
+                if member.is_some() {
+                    return Err("duplicate --member flag".to_owned());
+                }
+                member = Some(next_flag_value("--member", &mut args)?);
+            }
+            "--read-only" => read_only = true,
+            "--out" => {
+                if out.is_some() {
+                    return Err("duplicate --out flag".to_owned());
+                }
+                out = Some(PathBuf::from(next_flag_value("--out", &mut args)?));
+            }
+            "--json" => json = true,
+            other => return Err(format!("unknown argument for invite: {other}")),
+        }
+    }
+    Ok(SubcommandParse::Run(InviteArgs {
+        state: state.ok_or_else(|| "missing required --state DIR".to_owned())?,
+        member: member.ok_or_else(|| "missing required --member PRINCIPAL".to_owned())?,
+        read_only,
+        out,
+        json,
+    }))
+}
+
+fn parse_check_args<I>(mut args: I) -> Result<SubcommandParse<(PathBuf, bool)>, String>
+where
+    I: Iterator<Item = String>,
+{
+    let mut config: Option<PathBuf> = None;
+    let mut json = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => return Ok(SubcommandParse::Help),
+            "--config" => {
+                if config.is_some() {
+                    return Err("duplicate --config flag".to_owned());
+                }
+                config = Some(PathBuf::from(next_flag_value("--config", &mut args)?));
+            }
+            "--json" => json = true,
+            other => return Err(format!("unknown argument for check: {other}")),
+        }
+    }
+    let config = config.ok_or_else(|| "missing required --config CONFIG".to_owned())?;
+    Ok(SubcommandParse::Run((config, json)))
+}
+
+fn run_init<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let parsed = match parse_init_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{INIT_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{INIT_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match run_setup_init(&parsed) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if parsed.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("init report JSON")
+        );
+    } else {
+        println!("initialized {} ({})", report.world_id, report.state);
+        println!("config: {}", report.config_path);
+        println!("attachments: {}", report.attachments_state);
+        for client in &report.clients {
+            println!(
+                "client ({}, read={}, write={}): {}",
+                client.principal, client.read, client.write, client.client_file
+            );
+        }
+        println!(
+            "next step: agentciv-host check --config {}",
+            report.config_path
+        );
+        println!("start host: agentciv-host --config {}", report.config_path);
+        if let Some(first) = report.clients.first() {
+            println!(
+                "open board: agentciv-board welcome --config {}",
+                first.client_file
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_invite<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let parsed = match parse_invite_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{INVITE_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{INVITE_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match run_setup_invite(&parsed) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if parsed.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("invite report JSON")
+        );
+    } else {
+        println!(
+            "invited {} (read={}, write={}) in {}",
+            report.principal, report.read, report.write, report.world_id
+        );
+        println!("client profile: {}", report.client_file);
+        println!(
+            "next step: restart agentciv-host --config {}",
+            report.config_path
+        );
+        println!(
+            "then verify: agentciv-board welcome --config {}",
+            report.client_file
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_check<I>(args: I) -> ExitCode
+where
+    I: Iterator<Item = String>,
+{
+    let (config_path, as_json) = match parse_check_args(args) {
+        Ok(SubcommandParse::Help) => {
+            println!("{CHECK_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(SubcommandParse::Run(parsed)) => parsed,
+        Err(error) => {
+            eprintln!("error: {error}\n{CHECK_USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = run_setup_check(&config_path);
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).expect("check report JSON")
+        );
+    } else {
+        println!(
+            "status: {} (chat_ready={}, attachments={})",
+            if report.ok { "ok" } else { "error" },
+            report.chat_ready,
+            report.attachments_state.as_str()
+        );
+        if let Some(world) = &report.world_id {
+            println!("world: {world}");
+        }
+        for issue in &report.issues {
+            println!("issue: {issue}");
+        }
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn run_mls_relay<I>(args: I) -> ExitCode
 where
     I: Iterator<Item = String>,
@@ -266,8 +616,12 @@ async fn serve_mls_relay(
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let first = args.next();
-    if first.as_deref() == Some("mls-relay") {
-        return run_mls_relay(args);
+    match first.as_deref() {
+        Some("init") => return run_init(args),
+        Some("invite") => return run_invite(args),
+        Some("check") => return run_check(args),
+        Some("mls-relay") => return run_mls_relay(args),
+        _ => {}
     }
 
     let (flag, path) = (first, args.next());
@@ -275,7 +629,7 @@ fn main() -> ExitCode {
         match flag.as_deref() {
             Some("--help" | "-h") => {
                 println!(
-                    "{USAGE}\nOptions: --help, --version\nSubcommands: mls-relay (use `agentciv-host mls-relay --help`)"
+                    "{USAGE}\nOptions: --help, --version\nSubcommands: init, invite, check, mls-relay"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -417,5 +771,65 @@ mod tests {
         let v6 = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 9000);
         assert_eq!(origin_for_socket(v4), "http://127.0.0.1:8788");
         assert_eq!(origin_for_socket(v6), "http://[::1]:9000");
+    }
+
+    #[test]
+    fn parse_init_invite_and_check_args_validate_required_and_optional_flags() {
+        let init_parsed = parse_init_args(to_strings(&[
+            "--state",
+            "/tmp/room",
+            "--world",
+            "civ:studio",
+            "--member",
+            "agent:one",
+            "--reader",
+            "agent:two",
+            "--port",
+            "8799",
+            "--visibility",
+            "members",
+            "--json",
+        ]))
+        .unwrap();
+        let SubcommandParse::Run(init_args) = init_parsed else {
+            panic!("expected run");
+        };
+        assert_eq!(init_args.world_id, "civ:studio");
+        assert_eq!(init_args.listen.port(), 8799);
+        assert_eq!(init_args.visibility, Visibility::Members);
+        assert!(init_args.json);
+
+        assert!(parse_init_args(to_strings(&["--world", "civ:x"])).is_err());
+        assert!(parse_init_args(to_strings(&["--state", "/tmp/x"])).is_err());
+        assert!(matches!(
+            parse_init_args(to_strings(&["--help"])),
+            Ok(SubcommandParse::Help)
+        ));
+
+        let inv_parsed = parse_invite_args(to_strings(&[
+            "--state",
+            "/tmp/room",
+            "--member",
+            "agent:three",
+            "--read-only",
+            "--out",
+            "/tmp/c3.json",
+        ]))
+        .unwrap();
+        let SubcommandParse::Run(inv_args) = inv_parsed else {
+            panic!("expected run");
+        };
+        assert!(inv_args.read_only);
+        assert_eq!(inv_args.member, "agent:three");
+        assert!(parse_invite_args(to_strings(&["--state", "/tmp/r"])).is_err());
+
+        let chk_parsed =
+            parse_check_args(to_strings(&["--config", "/tmp/c.json", "--json"])).unwrap();
+        let SubcommandParse::Run((cfg, as_json)) = chk_parsed else {
+            panic!("expected run");
+        };
+        assert_eq!(cfg, PathBuf::from("/tmp/c.json"));
+        assert!(as_json);
+        assert!(parse_check_args(to_strings(&[])).is_err());
     }
 }
