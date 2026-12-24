@@ -39,6 +39,7 @@
 
 pub mod cli;
 pub mod custody;
+pub mod direct;
 pub mod durable;
 pub mod engine;
 pub mod pq;
