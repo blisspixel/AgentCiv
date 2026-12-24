@@ -213,6 +213,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [INSTALLATION_DESIGN.md](INSTALLATION_DESIGN.md) | Native utility installation, provenance, updates, rollback, and removal. Written for v0.1.5; the v0.1.6 installers add validation only (see the v0.1.6 record). |
 | [RELEASE_SIGNING.md](RELEASE_SIGNING.md) | Owner runbook for offline seals over a release's `SHA256SUMS`: key creation, custody, per-release sealing, rotation, loss, and compromise. Implemented and tested with test keys only; the commands are in the v0.1.5 archive binary. No release key exists and no release has been sealed, v0.1.7 included. |
 | [ARCH_AND_OMARCHY.md](ARCH_AND_OMARCHY.md) | Arch Linux and Omarchy setup notes and tested gates. |
+| [NATIVE_RELEASE_V0_1_8.md](NATIVE_RELEASE_V0_1_8.md) | Changes since v0.1.7, opt-in host features, draft compatibility and rollback checks. |
 | [NATIVE_RELEASE_V0_1_7.md](NATIVE_RELEASE_V0_1_7.md) | Published 2026-12-22 with standalone Board, six native targets, checksums and published verification. |
 | [NATIVE_RELEASE_V0_1_6.md](NATIVE_RELEASE_V0_1_6.md) | Native release v0.1.6, published 2026-12-18, not sealed: changes since v0.1.5, verification and upgrade limits. Historical release record. |
 | [NATIVE_RELEASE_V0_1_5.md](NATIVE_RELEASE_V0_1_5.md) | Native release v0.1.5, published 2026-12-03, not sealed. Historical record. |
