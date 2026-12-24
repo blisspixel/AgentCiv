@@ -83,6 +83,8 @@ pub fn package(
         research_library: include_bytes!("../../../website/research-library.json"),
         research_questions: include_bytes!("../../../website/research-questions.json"),
         research_changes: include_bytes!("../../../website/research-changes.json"),
+        research_sources: include_bytes!("../../../website/research-sources.json"),
+        research_studies: include_bytes!("../../../website/research-studies.json"),
     };
     package_with_resources(directory, &inputs, worker_directory, source_config, output)
 }

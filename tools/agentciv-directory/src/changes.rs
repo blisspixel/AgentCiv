@@ -8,15 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use url::Url;
 
-use crate::library_pages::{
-    BRAND_MARK, PRACTICE_STRIP, ResearchLibrary, allowed_sources_set,
-    targets_unlisted_research_draft,
-};
+use crate::library_pages::{BRAND_MARK, PRACTICE_STRIP, ResearchLibrary, allowed_sources_set};
 use crate::questions::{
-    ResearchQuestionsCatalog, check_text, md_inline, md_url, question_route_slug,
-    validate_record_url, verify_unique_html_ids,
+    ResearchQuestionsCatalog, check_research_site_url, check_text, md_inline, md_url,
+    question_route_slug, validate_record_url, verify_unique_html_ids,
 };
 use crate::{MAX_CATALOG_BYTES, date, escape, parse_unique_json};
 
@@ -150,57 +146,16 @@ pub fn parse_research_changes(bytes: &[u8]) -> Result<ResearchChangesCatalog, St
     Ok(catalog)
 }
 
-fn check_change_url(
-    raw: &str,
-    allowed_sources: &BTreeSet<&str>,
-    allowed_question_routes: &BTreeSet<String>,
-) -> Result<(), String> {
-    let parsed = if raw.starts_with('/') {
-        Url::parse(&format!("https://agentciv.io{raw}"))
-    } else {
-        Url::parse(raw)
-    }
-    .map_err(|error| format!("invalid URL `{raw}`: {error}"))?;
-
-    if parsed
-        .host_str()
-        .is_some_and(|host| host.eq_ignore_ascii_case("agentciv.io"))
-        && let Some(rest) = parsed.path().strip_prefix("/research/")
-    {
-        let slug = rest
-            .strip_suffix(".md")
-            .or_else(|| rest.strip_suffix(".html"))
-            .unwrap_or(rest);
-        let source = format!("{slug}.md");
-        if allowed_sources.contains(source.as_str())
-            || allowed_question_routes.contains(slug)
-            || slug == CHANGES_ROUTE_SLUG
-        {
-            return Ok(());
-        }
-        return Err(format!(
-            "research changes catalog references unlisted dossier or unknown /research route: {raw}"
-        ));
-    }
-
-    if targets_unlisted_research_draft(&parsed, allowed_sources) {
-        return Err(format!(
-            "research changes catalog references unlisted dossier URL: {raw}"
-        ));
-    }
-    Ok(())
-}
-
 /// Confirm `research/changes` does not collide with any dossier or canonical question route,
 /// and verify every entry URL points only to published dossiers, canonical question pages,
-/// `/research/changes`, or non-draft public URLs.
+/// `/research/changes`, `/research/sources`, `/research/studies`, or non-draft public URLs.
 pub fn verify_changes_against_allowlist(
     catalog: &ResearchChangesCatalog,
     library: &ResearchLibrary,
     questions: &ResearchQuestionsCatalog,
 ) -> Result<(), String> {
     let allowed_sources = allowed_sources_set(library);
-    let allowed_question_routes: BTreeSet<String> = questions
+    let mut allowed_routes: BTreeSet<String> = questions
         .questions
         .iter()
         .map(|q| question_route_slug(&q.anchor))
@@ -209,21 +164,16 @@ pub fn verify_changes_against_allowlist(
         .entries
         .iter()
         .any(|entry| entry.slug == CHANGES_ROUTE_SLUG)
-        || allowed_question_routes.contains(CHANGES_ROUTE_SLUG)
+        || allowed_routes.contains(CHANGES_ROUTE_SLUG)
     {
         return Err("changes route slug collides with existing research route".into());
     }
+    allowed_routes.insert(CHANGES_ROUTE_SLUG.to_owned());
+    allowed_routes.insert(crate::sources::SOURCES_ROUTE_SLUG.to_owned());
+    allowed_routes.insert(crate::studies::STUDIES_ROUTE_SLUG.to_owned());
     for entry in &catalog.entries {
-        check_change_url(
-            &entry.canonical_url,
-            &allowed_sources,
-            &allowed_question_routes,
-        )?;
-        check_change_url(
-            &entry.source_url,
-            &allowed_sources,
-            &allowed_question_routes,
-        )?;
+        check_research_site_url(&entry.canonical_url, &allowed_sources, &allowed_routes)?;
+        check_research_site_url(&entry.source_url, &allowed_sources, &allowed_routes)?;
     }
     Ok(())
 }

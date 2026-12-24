@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/research-studies.schema.json",
+  "title": "AgentCiv source-pinned local study register, version 1",
+  "description": "Structured inventory of offline policy comparison grids, retained local pilots, and unauthorized proposed designs keeping non-pooled units, authorization states, execution states, and mandatory disclosure gates explicit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "purpose", "ethics_and_limits", "studies"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 500},
+    "ethics_and_limits": {"type": "string", "minLength": 1, "maxLength": 600},
+    "studies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "issue_number",
+          "title",
+          "aspiration_or_shelf",
+          "question_ids",
+          "study_kind",
+          "authorization_state",
+          "execution_state",
+          "uses_model_inference",
+          "disclosure_required",
+          "case_count_note",
+          "main_comparison",
+          "observed_or_expected_outcome",
+          "remaining_uncertainty"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 13,
+            "maxLength": 91,
+            "pattern": "^aciv:study:[a-z0-9][a-z0-9-]{1,79}$"
+          },
+          "issue_number": {"type": "integer", "minimum": 1, "maximum": 1000000},
+          "title": {"type": "string", "minLength": 1, "maxLength": 180},
+          "aspiration_or_shelf": {"type": "string", "minLength": 1, "maxLength": 160},
+          "question_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 120,
+              "pattern": "^(aciv:q:[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9-]+:[A-Za-z0-9._-]+)$"
+            }
+          },
+          "study_kind": {
+            "type": "string",
+            "enum": [
+              "offline_cpu_grid",
+              "local_loopback_pilot",
+              "retrieval_check",
+              "proposed_design"
+            ]
+          },
+          "authorization_state": {
+            "type": "string",
+            "enum": [
+              "offline_no_participants",
+              "unauthorized_proposal",
+              "owner_authorized_completed"
+            ]
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "offline_step_built",
+              "observed_local_pilot"
+            ]
+          },
+          "uses_model_inference": {"type": "boolean"},
+          "disclosure_required": {"type": "boolean"},
+          "case_count_note": {"type": "string", "minLength": 1, "maxLength": 200},
+          "main_comparison": {"type": "string", "minLength": 1, "maxLength": 360},
+          "observed_or_expected_outcome": {"type": "string", "minLength": 1, "maxLength": 500},
+          "remaining_uncertainty": {"type": "string", "minLength": 1, "maxLength": 400},
+          "code_url": {"type": "string", "minLength": 10, "maxLength": 300},
+          "record_url": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    }
+  }
+}

@@ -466,6 +466,44 @@ pub(crate) fn check_url_against_allowlist(
     Ok(())
 }
 
+/// Validate a URL against published dossiers (`allowed_sources`), non-dossier
+/// static routes under `/research/<slug>` (`allowed_routes`), and draft-path rules.
+pub(crate) fn check_research_site_url(
+    raw: &str,
+    allowed_sources: &BTreeSet<&str>,
+    allowed_routes: &BTreeSet<String>,
+) -> Result<(), String> {
+    let parsed = if raw.starts_with('/') {
+        Url::parse(&format!("https://agentciv.io{raw}"))
+    } else {
+        Url::parse(raw)
+    }
+    .map_err(|error| format!("invalid URL `{raw}`: {error}"))?;
+
+    if parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("agentciv.io"))
+        && let Some(rest) = parsed.path().strip_prefix("/research/")
+    {
+        let slug = rest
+            .strip_suffix(".md")
+            .or_else(|| rest.strip_suffix(".html"))
+            .unwrap_or(rest);
+        let source = format!("{slug}.md");
+        if allowed_sources.contains(source.as_str()) || allowed_routes.contains(slug) {
+            return Ok(());
+        }
+        return Err(format!(
+            "catalog references unlisted dossier or unknown /research route: {raw}"
+        ));
+    }
+
+    if targets_unlisted_research_draft(&parsed, allowed_sources) {
+        return Err(format!("catalog references unlisted dossier URL: {raw}"));
+    }
+    Ok(())
+}
+
 /// Return the static site route slug (`/research/<slug>`) for a canonical question anchor.
 pub(crate) fn question_route_slug(anchor: &str) -> String {
     format!("q-{anchor}")
