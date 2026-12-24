@@ -245,34 +245,56 @@ fn absolutize(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), String> {
-    let mut cur = PathBuf::new();
-    let components: Vec<_> = path.components().collect();
-    for (idx, comp) in components.iter().enumerate() {
-        cur.push(comp);
-        let is_leaf = idx + 1 == components.len();
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(format!("refusing symlink in path: {}", cur.display()));
-            }
-            Ok(meta) if !meta.file_type().is_dir() => {
-                return Err(format!("expected directory at path: {}", cur.display()));
-            }
-            Ok(_) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&cur)
-                    .map_err(|_| format!("could not create directory {}", cur.display()))?;
-                #[cfg(unix)]
-                if is_leaf || idx + 2 >= components.len() {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&cur, fs::Permissions::from_mode(0o700));
+    let mut missing = Vec::new();
+    let mut probe = path;
+    let ancestor = loop {
+        match fs::symlink_metadata(probe) {
+            Ok(meta) => {
+                if missing.is_empty() {
+                    if meta.file_type().is_symlink() {
+                        return Err(format!("refusing symlink in path: {}", probe.display()));
+                    }
+                    if !meta.file_type().is_dir() {
+                        return Err(format!("expected directory at path: {}", probe.display()));
+                    }
+                } else if !probe.is_dir() {
+                    return Err(format!("expected directory at path: {}", probe.display()));
                 }
-                let _ = is_leaf;
+                break probe.to_path_buf();
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let name = probe
+                    .file_name()
+                    .ok_or_else(|| format!("invalid directory path: {}", path.display()))?;
+                missing.push(name.to_os_string());
+                probe = probe
+                    .parent()
+                    .ok_or_else(|| format!("invalid directory path: {}", path.display()))?;
             }
             Err(_) => {
-                return Err(format!("could not inspect directory {}", cur.display()));
+                return Err(format!("could not inspect directory {}", probe.display()));
+            }
+        }
+    };
+
+    if !missing.is_empty() {
+        let mut cur = fs::canonicalize(&ancestor)
+            .map_err(|_| format!("could not resolve directory {}", ancestor.display()))?;
+        if !cur.is_dir() {
+            return Err(format!("expected directory at path: {}", cur.display()));
+        }
+        for name in missing.into_iter().rev() {
+            cur.push(name);
+            fs::create_dir(&cur)
+                .map_err(|_| format!("could not create directory {}", cur.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&cur, fs::Permissions::from_mode(0o700));
             }
         }
     }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1022,5 +1044,27 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_dir_allows_symlinked_os_ancestor_but_refuses_symlink_leaf() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let real_parent = temp.path().join("real-var");
+        fs::create_dir(&real_parent).unwrap();
+        let link_parent = temp.path().join("var-link");
+        symlink(&real_parent, &link_parent).unwrap();
+
+        let nested = link_parent.join("rooms").join("private");
+        ensure_private_dir(&nested).unwrap();
+        let meta = fs::symlink_metadata(&nested).unwrap();
+        assert!(meta.file_type().is_dir() && !meta.file_type().is_symlink());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+
+        let direct_link = temp.path().join("leaf-link");
+        symlink(&real_parent, &direct_link).unwrap();
+        assert!(ensure_private_dir(&direct_link).is_err());
     }
 }
