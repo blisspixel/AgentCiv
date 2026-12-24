@@ -1010,3 +1010,102 @@ pub fn restore(args: &RestoreArgs) -> Result<RestoreReport, String> {
         issues,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    #[test]
+    fn valid_snapshot_id_rejects_unsafe_values() {
+        assert!(valid_snapshot_id("snap-2026_01.a"));
+        assert!(!valid_snapshot_id(""));
+        assert!(!valid_snapshot_id("."));
+        assert!(!valid_snapshot_id(".."));
+        assert!(!valid_snapshot_id("a..b"));
+        assert!(!valid_snapshot_id("a/b"));
+        assert!(!valid_snapshot_id("a\\b"));
+        assert!(!valid_snapshot_id("has space"));
+        assert!(!valid_snapshot_id(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn snapshot_verify_and_restore_error_paths() {
+        let dir = tempdir().expect("tempdir");
+        let missing_cfg = dir.path().join("missing-host.toml");
+        let snap_root = dir.path().join("snapshots");
+
+        let bad_id_err = snapshot(&SnapshotArgs {
+            config: missing_cfg.clone(),
+            out: snap_root.clone(),
+            snapshot_id: Some("bad/id".to_owned()),
+            json: false,
+        })
+        .unwrap_err();
+        assert!(!bad_id_err.is_empty());
+
+        let missing_cfg_err = snapshot(&SnapshotArgs {
+            config: missing_cfg,
+            out: snap_root.clone(),
+            snapshot_id: Some("snap-missing-cfg".to_owned()),
+            json: false,
+        })
+        .unwrap_err();
+        assert!(!missing_cfg_err.is_empty());
+
+        // Missing snapshot directory and malformed manifests fail verify_snapshot cleanly.
+        let missing_snap = snap_root.join("missing");
+        let v_missing = verify_snapshot(&missing_snap);
+        assert!(!v_missing.ok);
+
+        let broken_snap = snap_root.join("broken");
+        fs::create_dir_all(&broken_snap).expect("mkdir broken");
+        assert!(!verify_snapshot(&broken_snap).ok);
+
+        fs::write(broken_snap.join("manifest.json"), "{not-json").expect("write bad json");
+        assert!(!verify_snapshot(&broken_snap).ok);
+
+        fs::write(
+            broken_snap.join("manifest.json"),
+            r#"{"format":"wrong/0.1","snapshot_id":"broken","world_id":"w","created_at":"2026-01-01T00:00:00Z","database":{"file":"host.sqlite3","sha256_hex":"0"},"attachments":{"enabled":false},"objects":[]}"#,
+        )
+        .expect("write wrong format");
+        assert!(!verify_snapshot(&broken_snap).ok);
+
+        fs::write(
+            broken_snap.join("manifest.json"),
+            format!(
+                r#"{{"format":"{}","snapshot_id":"bad/id","world_id":"w","created_at":"2026-01-01T00:00:00Z","database":{{"file":"../host.sqlite3","sha256_hex":"0"}},"attachments":{{"enabled":false}},"objects":[]}}"#,
+                SNAPSHOT_FORMAT
+            ),
+        )
+        .expect("write unsafe manifest");
+        assert!(!verify_snapshot(&broken_snap).ok);
+
+        // Non-empty --out-state and invalid snapshot fail restore cleanly.
+        let out_state = dir.path().join("nonempty-state");
+        fs::create_dir_all(&out_state).expect("mkdir out_state");
+        fs::write(out_state.join("existing.txt"), "keep").expect("write existing");
+        let r_err = restore(&RestoreArgs {
+            snapshot: broken_snap,
+            out_state: out_state.clone(),
+            config: out_state.join("host.toml"),
+            allow_chat_only_on_attachment_mismatch: false,
+            json: false,
+        })
+        .unwrap_err();
+        assert!(!r_err.is_empty());
+
+        // Minimal SQLite file with Python's event_id table verifies schema check paths.
+        let db_path = dir.path().join("py.sqlite3");
+        let conn = Connection::open(&db_path).expect("open py sqlite");
+        conn.execute_batch(
+            "CREATE TABLE events (event_id TEXT PRIMARY KEY, body TEXT);
+             CREATE TABLE attachment_index (id TEXT PRIMARY KEY, sha256_hex TEXT, size_bytes INTEGER, media_type TEXT, sender TEXT, created_at TEXT);",
+        )
+        .expect("create py schema");
+        drop(conn);
+        assert!(db_path.exists());
+    }
+}

@@ -66,3 +66,15 @@ KEY is the 32 lowercase hexadecimal characters after `event:`. A missing object 
 5. With enforced expiry, a successful authoritative event deletion removes access and schedules removal of the associated object. With expiry off the reference host does not purge old events. Apply retention to backups separately. Disabling the capability hides objects, without deleting them. For emergency withdrawal disable file serving and review the authoritative record and backup policy.
 
 Run `cargo test -p agentciv-host --lib attachment_audience`, `python -m unittest implementations.http-commons-python.test_host.AttachmentTests`, `cargo test -p agentciv-attachments` and `cargo test -p agentciv-board --test attachments`. They exercise the shared offer, audience isolation, interrupted uploads, quota and chat continuity, range handling, credential revocation, mismatch refusal and expiry. They do not certify an operator's backups or external transport.
+
+On `main` (unreleased in `v0.1.8`), `agentciv-host` and `implementations/http-commons-python/host.py` also implement `snapshot`, `verify-snapshot`, and `restore` (`agentciv-host-snapshot/0.1-draft`) alongside the synthetic loopback rehearsal in [examples/operations/ops_rehearsal.py](../examples/operations/ops_rehearsal.py).
+
+```sh
+agentciv-host snapshot --config "$roomState/config.json" --out "$backupsDir" --snapshot-id gen-001 --json
+agentciv-host verify-snapshot --snapshot "$backupsDir/gen-001" --json
+agentciv-host restore --snapshot "$backupsDir/gen-001" --config "$currentConfig" --out-state "$restoredState" --json
+cargo test -p agentciv-host --test backup_and_restore --locked
+python -m unittest examples/operations/test_ops_rehearsal.py -v
+```
+
+`restore` always requires the verified current `--config` so revoked credentials stay excluded, refuses database corruption, and refuses missing/corrupted attachment objects unless `--allow-chat-only-on-attachment-mismatch` is passed explicitly to recover chat with attachments disabled. Each operator must size budgets for incompressible media payloads plus temporary staging overhead, protect backup keys separately from backup archives, and validate their actual proxy and storage setup before enabling files for real visitors.
