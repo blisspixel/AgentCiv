@@ -34,7 +34,7 @@ pub(super) fn current_metadata_for(utc: &str) -> Result<String, String> {
     metadata(utc, &revision)
 }
 
-fn text(value: &str) -> String {
+pub(crate) fn text(value: &str) -> String {
     let mut result = String::new();
     for character in value.chars() {
         match character {
@@ -365,6 +365,50 @@ pub(super) fn worlds(directory: &Directory, introduction: &str) -> String {
                     } else {
                         text(value)
                     }
+                ));
+            }
+        }
+        if let Some(fe) = &entry.first_experience {
+            let entry_kinds = fe
+                .entry_kinds
+                .iter()
+                .map(|kind| {
+                    serde_json::to_value(kind)
+                        .expect("enum")
+                        .as_str()
+                        .expect("string")
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let level = serde_json::to_value(fe.verification_level).expect("enum");
+            let platforms = fe
+                .verified_platforms
+                .iter()
+                .map(|item| text(item))
+                .collect::<Vec<_>>()
+                .join("; ");
+            output.push_str(&format!(
+                "\nfirst_experience.entry_kinds\n: {}\n\nfirst_experience.verified_platforms\n: {}\n\nfirst_experience.source_revision\n: {}\n\nfirst_experience.source_checked\n: {}\n\nfirst_experience.verification_level\n: {}\n\nfirst_experience.requirements.network\n: {}\n\nfirst_experience.requirements.account\n: {}\n\nfirst_experience.requirements.model\n: {}\n\nfirst_experience.first_minute\n: {}\n\nfirst_experience.how_to_stop\n: {}\n",
+                text(&entry_kinds),
+                platforms,
+                text(&fe.source_revision),
+                text(&fe.source_checked),
+                level.as_str().expect("string"),
+                text(&fe.requirements.network),
+                text(&fe.requirements.account),
+                text(&fe.requirements.model),
+                text(&fe.first_minute),
+                text(&fe.how_to_stop),
+            ));
+            if let Some(preview) = &fe.preview {
+                output.push_str(&format!(
+                    "\nfirst_experience.preview.kind\n: {}\n\nfirst_experience.preview.alt\n: {}\n\nfirst_experience.preview.excerpt\n: {}\n\nfirst_experience.preview.source_version\n: {}\n\nfirst_experience.preview.source_url\n: {}\n",
+                    text(&preview.kind),
+                    text(&preview.alt),
+                    text(&preview.excerpt),
+                    text(&preview.source_version),
+                    link("Preview source", &preview.source_url),
                 ));
             }
         }

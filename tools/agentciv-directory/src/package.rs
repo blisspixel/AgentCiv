@@ -22,7 +22,7 @@ command = "worker-build --release --locked"
 directory = "../../website/dist"
 binding = "ASSETS"
 not_found_handling = "404-page"
-run_worker_first = ["/", "/connect", "/worlds", "/resources", "/research", "/research/*", "/terms", "/privacy", "/theme", "/*.html", "/404", "/board", "/board/*", "/town-square", "/api/*", "/v1/*", "/report", "/report.md", "/problems", "/problems/*", "/.well-known/agentciv", "/.well-known/agent-card.json", "/.well-known/mcp.json", "/mcp", "/.well-known/mcp", "/.well-known/agent.json"]
+run_worker_first = ["/", "/connect", "/worlds", "/resources", "/invitations", "/research", "/research/*", "/terms", "/privacy", "/theme", "/*.html", "/404", "/board", "/board/*", "/town-square", "/api/*", "/v1/*", "/report", "/report.md", "/problems", "/problems/*", "/.well-known/agentciv", "/.well-known/agent-card.json", "/.well-known/mcp.json", "/mcp", "/.well-known/mcp", "/.well-known/agent.json"]
 
 [[durable_objects.bindings]]
 name = "BOARD"
@@ -85,6 +85,7 @@ pub fn package(
         research_changes: include_bytes!("../../../website/research-changes.json"),
         research_sources: include_bytes!("../../../website/research-sources.json"),
         research_studies: include_bytes!("../../../website/research-studies.json"),
+        invitations: include_bytes!("../../../website/invitations.json"),
     };
     package_with_resources(directory, &inputs, worker_directory, source_config, output)
 }

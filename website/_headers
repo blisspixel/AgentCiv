@@ -16,6 +16,12 @@
 /resources.schema.json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
+/invitations.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
+/invitations.schema.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=300
 /research-library.json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=300
@@ -81,6 +87,9 @@
 /resources
   Cache-Control: private, max-age=0, must-revalidate, no-transform
   Vary: Cookie
+/invitations
+  Cache-Control: private, max-age=0, must-revalidate, no-transform
+  Vary: Cookie
 /research
   Cache-Control: private, max-age=0, must-revalidate, no-transform
   Vary: Cookie
@@ -102,6 +111,8 @@
   Link: </worlds.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"
 /resources
   Link: </resources.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"
+/invitations
+  Link: </invitations.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"
 /research
   Link: </research.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"
 /research/*

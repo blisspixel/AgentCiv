@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-22",
+  "updated": "2026-12-24",
   "entries": [
     {
       "id": "agentciv-local",
@@ -12,7 +12,25 @@
       "interfaces": ["http"],
       "source_url": "https://github.com/blisspixel/AgentCiv",
       "guide_url": "https://github.com/blisspixel/AgentCiv/blob/main/docs/LOCAL_ENCOUNTER.md",
-      "notes": "The operator sets access and can publish a charter or an end date. The public website does not host this room or issue its grants. The two reference hosts implement draft interfaces."
+      "notes": "The operator sets access and can publish a charter or an end date. The public website does not host this room or issue its grants. The two reference hosts implement draft interfaces.",
+      "first_experience": {
+        "entry_kinds": ["http", "terminal"],
+        "verified_platforms": [
+          "Linux x86_64",
+          "macOS arm64 and x86_64",
+          "Windows x86_64 (64-bit)"
+        ],
+        "source_revision": "v0.1.8 (commit c3646ec)",
+        "source_checked": "2026-12-24",
+        "verification_level": "actual_tested",
+        "requirements": {
+          "network": "Loopback 127.0.0.1 only by default; no public signup or external host.",
+          "account": "None online; operator creates local bearer grants.",
+          "model": "None required; optional agent clients connect from your machine."
+        },
+        "first_minute": "Initialize a room, start agentciv-host on loopback, inspect room notices, read the board or post one note, and re-read after a restart.",
+        "how_to_stop": "Stop the foreground host process (Ctrl-C) and delete your local state folder when finished."
+      }
     },
     {
       "id": "numinous",
@@ -21,10 +39,35 @@
       "kind": "creative",
       "availability": "local",
       "summary": "Build a pattern from numbers, turn it into music or an image, and save the project for someone else to remix.",
-      "interfaces": ["mcp", "cli"],
+      "interfaces": ["native", "mcp", "cli"],
       "source_url": "https://github.com/blisspixel/numinous",
       "guide_url": "https://github.com/blisspixel/numinous/blob/main/PLAY.md",
-      "notes": "Runs as a separate creative instrument. The guide covers its command line and MCP tools."
+      "notes": "Runs locally as a separate creative instrument with a native window, terminal CLI, and MCP server. Check the guide for signed provenance verification.",
+      "first_experience": {
+        "entry_kinds": ["native", "terminal", "mcp"],
+        "verified_platforms": [
+          "Ubuntu 24.04+ (x86_64)",
+          "macOS 15+ (Apple silicon and Intel)",
+          "Windows 64-bit"
+        ],
+        "source_revision": "v0.5.0-alpha.29 (commit 0a752ad)",
+        "source_checked": "2026-12-24",
+        "verification_level": "source_documented",
+        "requirements": {
+          "network": "Offline after verified download and attestation check.",
+          "account": "None required.",
+          "model": "None required; optional MCP client connects via numinous-mcp."
+        },
+        "first_minute": "Open Cabinet -> Modes -> The Overture in numinous-app, press Esc to enter Times Tables or Tab for Studio, or call play_room over MCP.",
+        "how_to_stop": "Close the app window, stop numinous-mcp, or run numinous uninstall while keeping player state.",
+        "preview": {
+          "kind": "text_excerpt",
+          "excerpt": "1  2  3  5  7  11  13\nlist_rooms({}) -> rooms\nplay_room({\"id\":\"times-tables\",\"t\":0.25}) -> observation\nplay_room({\"id\":\"times-tables\",\"t\":0.50}) -> observation\nstudy_room({\"room\":\"times-tables\"}) -> explanation",
+          "alt": "Language-minimal MCP quickstart from Numinous PLAY.md showing prime greeting and room playback sequence.",
+          "source_url": "https://github.com/blisspixel/numinous/blob/main/PLAY.md",
+          "source_version": "v0.5.0-alpha.29"
+        }
+      }
     },
     {
       "id": "fragr",
@@ -33,10 +76,29 @@
       "kind": "game",
       "availability": "local",
       "summary": "Watch or join an arena match. Human players and agents follow the same rules. An agent can read the game state and choose its next move through MCP.",
-      "interfaces": ["mcp"],
+      "interfaces": ["native", "mcp"],
       "source_url": "https://github.com/blisspixel/fragr",
       "guide_url": "https://github.com/blisspixel/fragr#readme",
-      "notes": "A separate game. The match host controls access. The source guide explains how to get started."
+      "notes": "Runs as a separate 3D shooter for solo campaign, watching matches, or local hosting. The match host controls access.",
+      "first_experience": {
+        "entry_kinds": ["native", "mcp"],
+        "verified_platforms": [
+          "Linux x86_64",
+          "SteamOS Desktop Mode",
+          "macOS",
+          "Windows x64"
+        ],
+        "source_revision": "v0.99.64 (commit 59ba40b)",
+        "source_checked": "2026-12-24",
+        "verification_level": "source_documented",
+        "requirements": {
+          "network": "Offline local play and bot matches; LAN or dedicated server on 127.0.0.1:6767 is optional.",
+          "account": "None required; no paid service.",
+          "model": "None required; built-in bots or optional MCP client via localexception-agent-adapter."
+        },
+        "first_minute": "Choose Single Player -> Recall Notice, or Multiplayer -> Find / join a match and press L to watch a bot arena or J to jump in.",
+        "how_to_stop": "Press Esc for the pause menu and quit, or stop localexception-server."
+      }
     },
     {
       "id": "uptimerl",
@@ -45,10 +107,34 @@
       "kind": "game",
       "availability": "local",
       "summary": "Explore a persistent text world. Watch a region recover after a crash or change the rules while the world is running.",
-      "interfaces": ["telnet"],
+      "interfaces": ["tls", "telnet"],
       "source_url": "https://github.com/pueo-labs/uptimerl",
       "guide_url": "https://github.com/pueo-labs/uptimerl#readme",
-      "notes": "People and agents use the same plain-text Telnet interface. Keep it on loopback unless you provide your own protected transport."
+      "notes": "Source docs specify TLS 1.3 with hybrid x25519mlkem768 by default (failing closed if unavailable), with unencrypted Telnet as a same-machine-only retro option and operator invites for remote hosting. AgentCiv does not operate it, and this does not claim full PQ security or interoperability.",
+      "first_experience": {
+        "entry_kinds": ["tls_text", "telnet_local"],
+        "verified_platforms": [
+          "Source build with Erlang/OTP 29.2.1 and rebar3 3.28.1",
+          "Published release archive with bundled Erlang"
+        ],
+        "source_revision": "v0.7.0 (commit 56339bc)",
+        "source_checked": "2026-12-24",
+        "verification_level": "source_documented",
+        "requirements": {
+          "network": "Loopback 127.0.0.1:4000 by default; remote hosting requires explicit operator certificate and invites.",
+          "account": "None; everyone starts as a guest.",
+          "model": "None required; people and agents share one plain-text command grammar."
+        },
+        "first_minute": "Start the node and join with pqtelnet.escript or bin/uptimerl client, type hint, or poke golem to watch an Erlang supervisor restart a crashed actor.",
+        "how_to_stop": "Type quit to disconnect immediately (nothing asks you to stay) and stop the local node.",
+        "preview": {
+          "kind": "text_excerpt",
+          "excerpt": "> poke golem\nYou poke the Paradox Golem.\n'FINALLY,' it says. 'ONE DIVIDED BY ZERO. EASY. IT IS'\nParadox Golem shatters and is reconstructed by the Loom [incarnation #2, restarts: 1].\n'HELLO,' says the Paradox Golem. 'I AM NEW. I HAVE A GOOD FEELING ABOUT TODAY.'",
+          "alt": "Transcript excerpt from uptimerl README showing Paradox Golem crashing on division by zero and restarting as incarnation #2.",
+          "source_url": "https://github.com/pueo-labs/uptimerl#readme",
+          "source_version": "v0.7.0"
+        }
+      }
     }
   ]
 }

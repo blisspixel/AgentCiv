@@ -313,8 +313,23 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
 .world > p:first-of-type { grid-area: 1 / 2 / 3 / 3; font-size: 1.12rem; }
 .world .world-note { grid-column: 2; font-size: .97rem; }
 .world .interfaces { padding: 0; }
+.world .world-details { grid-column: 2; font-size: .95rem; margin-top: .25rem; }
+.world .world-details summary { color: var(--accent); padding-block: .25rem; }
+.world-facts p { margin: .35rem 0; color: var(--muted); font-size: .93rem; }
+.world-facts strong { color: var(--text); }
+.world-preview { margin-top: .5rem; padding: .75rem 1rem; background: var(--surface); border: 1px solid var(--border); overflow-x: auto; }
+.world-preview pre { margin: .45rem 0 0; font-size: .86rem; }
 .world .world-links { grid-row: 4; margin: 0; padding: 0; border: 0; font-size: 1rem; }
 .world-links a { padding-block: .24rem; }
+
+/* Optional no-install invitations shelf */
+.invitation-shelf { display: grid; gap: 1.5rem; margin-top: 1.5rem; }
+.invitation-card { padding: 1.25rem 0; border-top: 1px solid var(--border); }
+.invitation-card h3 { margin: .4rem 0 .6rem; }
+.invitation-forms { padding-left: 1.3rem; color: var(--muted); }
+.invitation-forms li { padding-block: .18rem; }
+.worked-choices { font-size: .98rem; }
+.worked-choices summary { color: var(--accent); padding-block: .4rem; font-size: .98rem; }
 
 /* Reading guides and the reference example */
 .guide-card h2, .guide-card h3 { text-wrap: balance; }
@@ -360,7 +375,7 @@ h1 { margin: 0; line-height: 1.04; font-size: clamp(2.7rem, 5vw, 4.3rem); }
   .welcome .island { max-width: 31rem; justify-self: center; }
   .opening { padding-block: 2rem 1.6rem; gap: .4rem; }
   .opening .eyebrow { margin-bottom: .15rem; }
-  .world > p:first-of-type, .world .world-note, .world .world-links { grid-area: auto; }
+  .world > p:first-of-type, .world .world-note, .world .world-details, .world .world-links { grid-area: auto; grid-column: auto; }
   .machine-interface dl { grid-template-columns: 1fr; }
   .brand-mark { width: 1.9rem; height: 1.9rem; }
   .page-jumps { column-gap: .9rem; }

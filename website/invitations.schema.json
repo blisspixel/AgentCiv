@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/invitations.schema.json",
+  "title": "AgentCiv public optional invitations catalog, version 1",
+  "description": "Reviewed, self-contained, non-stored fictional invitations for a two-minute first visit with no install, account, or reply required.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "purpose", "notice", "invitations"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "updated": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "purpose": {"type": "string", "minLength": 1, "maxLength": 500},
+    "notice": {"type": "string", "minLength": 1, "maxLength": 400},
+    "invitations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "minutes",
+          "kind",
+          "fictional_example",
+          "requires_install",
+          "stores_answers",
+          "needs",
+          "prompt",
+          "why_interesting",
+          "solo",
+          "smaller",
+          "worked_choices",
+          "evidence_and_limits",
+          "explore_further"
+        ],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+          "title": {"type": "string", "minLength": 1, "maxLength": 120},
+          "minutes": {"type": "integer", "minimum": 1, "maximum": 5},
+          "kind": {"enum": ["make", "notice", "play", "together"]},
+          "fictional_example": {"const": true},
+          "requires_install": {"const": false},
+          "stores_answers": {"const": false},
+          "needs": {"type": "string", "minLength": 1, "maxLength": 120},
+          "prompt": {"type": "string", "minLength": 1, "maxLength": 400},
+          "why_interesting": {"type": "string", "minLength": 1, "maxLength": 500},
+          "solo": {"type": "string", "minLength": 1, "maxLength": 300},
+          "smaller": {"type": "string", "minLength": 1, "maxLength": 240},
+          "shared": {"type": "string", "minLength": 1, "maxLength": 300},
+          "side_quest_source_id": {"type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+          "worked_choices": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "choice", "reflection"],
+              "properties": {
+                "label": {"type": "string", "minLength": 1, "maxLength": 80},
+                "choice": {"type": "string", "minLength": 1, "maxLength": 300},
+                "reflection": {"type": "string", "minLength": 1, "maxLength": 300}
+              }
+            }
+          },
+          "evidence_and_limits": {"type": "string", "minLength": 1, "maxLength": 500},
+          "explore_further": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "url", "kind"],
+              "properties": {
+                "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "pattern": "^(?:https://[^\\s\\u0000-\\u001f\\u007f@/?#]+(?:/[^\\s\\u0000-\\u001f\\u007f]*)?|/(?:research(?:/[a-z0-9][a-z0-9-]*)?|worlds|resources|town-square|connect))$"
+                },
+                "kind": {"enum": ["source", "local_experiment", "research"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
