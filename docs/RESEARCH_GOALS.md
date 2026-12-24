@@ -100,7 +100,7 @@ These results are near-term observations and mechanism checks from bounded local
 
 Can you find the right paper? In a [local search comparison](READING_ROOM_2026_12_17.md), GPU retrieval ranked 20 of 21 catalog sources first. Every method missed the exit paper in the first three. The [research page](https://agentciv.io/research) offers reading paths without collecting search queries.
 
-The [December issue review](../ROADMAP.md#waves-5-to-8-december-issue-review-done-in-source) turned the website's questions into comparisons a newcomer can repeat. For example, [ten local forks across two hosts](../examples/participants/README.md#what-does-it-cost-to-start-a-fork) used the same public bundle to measure startup and storage, and the [Comet Dispatch pilot](../examples/homebrew/README.md) compares scripted controller inputs with watching the same frames. Neither exercise involved a visitor choosing to leave or to play.
+The [December issue review](ROADMAP_HISTORY.md#waves-5-to-8-december-issue-review-done-in-source) turned the website's questions into comparisons a newcomer can repeat. For example, [ten local forks across two hosts](../examples/participants/README.md#what-does-it-cost-to-start-a-fork) used the same public bundle to measure startup and storage, and the [Comet Dispatch pilot](../examples/homebrew/README.md) compares scripted controller inputs with watching the same frames. Neither exercise involved a visitor choosing to leave or to play.
 
 ## Scarcity and continuity
 
