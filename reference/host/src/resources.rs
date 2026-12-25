@@ -22,6 +22,9 @@ pub struct Resources {
     /// Per authenticated principal, shared by all that principal's credentials.
     pub requests_per_minute: Option<u32>,
     pub search: bool,
+    pub watch: bool,
+    pub watch_max_wait_seconds: u64,
+    pub watch_max_per_principal: usize,
 }
 impl Default for Resources {
     fn default() -> Self {
@@ -32,6 +35,9 @@ impl Default for Resources {
             idle_seconds: DEFAULT_LIMITS.idle.as_secs(),
             requests_per_minute: None,
             search: false,
+            watch: false,
+            watch_max_wait_seconds: 25,
+            watch_max_per_principal: 2,
         }
     }
 }
@@ -44,6 +50,9 @@ impl Resources {
             && self
                 .requests_per_minute
                 .is_none_or(|n| (1..=1_000_000).contains(&n))
+            && (1..=60).contains(&self.watch_max_wait_seconds)
+            && (1..=16).contains(&self.watch_max_per_principal)
+            && (!self.watch || self.watch_max_wait_seconds <= self.idle_seconds)
     }
     pub(crate) fn connections(self) -> ConnectionLimits {
         ConnectionLimits {
@@ -53,11 +62,35 @@ impl Resources {
     }
 }
 
+#[derive(Default)]
+struct WatcherState {
+    total: usize,
+    per_principal: HashMap<usize, usize>,
+}
+
+/// Active watcher slot lease released automatically when the watch request finishes or drops.
+pub(crate) struct WatcherGuard {
+    admission: std::sync::Arc<Admission>,
+    index: usize,
+}
+
+impl Drop for WatcherGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.admission.watchers.lock() {
+            state.total = state.total.saturating_sub(1);
+            if let Some(count) = state.per_principal.get_mut(&self.index) {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
+}
+
 pub(crate) struct Admission {
     pub limits: Resources,
     by_token: HashMap<[u8; 32], usize>,
     by_name: HashMap<String, usize>,
     windows: Mutex<HashMap<usize, (Instant, u32)>>,
+    watchers: Mutex<WatcherState>,
 }
 impl Admission {
     pub fn new(limits: Resources, credentials: &[Credential]) -> Self {
@@ -74,7 +107,26 @@ impl Admission {
                 .map(|(i, c)| (c.principal.clone(), i))
                 .collect(),
             windows: Mutex::default(),
+            watchers: Mutex::default(),
         }
+    }
+    pub fn acquire_watcher(
+        self: &std::sync::Arc<Self>,
+        principal: &str,
+    ) -> Result<WatcherGuard, u64> {
+        let index = self.principal(principal).ok_or(5_u64)?;
+        let max_total = (self.limits.connection_slots / 2).max(1);
+        let mut state = self.watchers.lock().map_err(|_| 5_u64)?;
+        let current = state.per_principal.get(&index).copied().unwrap_or(0);
+        if state.total >= max_total || current >= self.limits.watch_max_per_principal {
+            return Err(5);
+        }
+        state.total += 1;
+        *state.per_principal.entry(index).or_insert(0) += 1;
+        Ok(WatcherGuard {
+            admission: std::sync::Arc::clone(self),
+            index,
+        })
     }
     pub fn bearer(&self, token: &str) -> Option<usize> {
         let key: [u8; 32] = Sha256::digest(token.as_bytes()).into();

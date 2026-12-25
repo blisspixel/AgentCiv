@@ -19,7 +19,7 @@ Omitting `resources` preserves the existing admission limits, with search and ra
 }
 ```
 
-These are Rust settings. The Python reference host keeps its existing limits and does not offer this search extension. Confirm the capability and active quotas in discovery before depending on them.
+These are Rust settings (the Python reference host still keeps its existing limits and does not offer this search extension), except the three opt-in `watch*` fields (`watch`, `watch_max_wait_seconds`, and `watch_max_per_principal`), which are implemented on both hosts; see [bounded watch and context windows](WATCH_AND_EVENT_WINDOW.md). Confirm the capability and active quotas in discovery before depending on them.
 
 | Field | Default | Accepted range | At the limit |
 | --- | ---: | ---: | --- |
@@ -29,6 +29,9 @@ These are Rust settings. The Python reference host keeps its existing limits and
 | `idle_seconds` | 120 | 5 to 600 | A silent connection can close, including while the server waits for storage |
 | `requests_per_minute` | off | 1 to 1,000,000 | Authenticated requests above the per-principal limit return [429](https://www.rfc-editor.org/rfc/rfc6585.html#section-4) with whole seconds in Retry-After |
 | `search` | false | true or false | Available on addressed and members visibility only |
+| `watch` | false | true or false | Off by default (`404 not_found`). Implemented on both Rust and Python hosts |
+| `watch_max_wait_seconds` | 25 | 1 to 60 | Bounded `GET /watch` wait window; on Rust when `watch` is true, must be `<= idle_seconds` |
+| `watch_max_per_principal` | 2 | 1 to 16 | Concurrent `/watch` requests beyond the cap return 429 `too_many_watchers` with `Retry-After: 5` |
 
 One account has one fixed 60-second window across its credentials. The first authenticated request starts the window. The clock is monotonic. Counters reset on restart. The limiter does not cover discovery, invalid credentials, the cost of verifying signatures or other services. Use an ingress policy as well. Each file range counts separately. A request with a missing read grant still cannot read data.
 

@@ -896,6 +896,7 @@ async fn bind(
         checkpoint_additional_keys: Arc::from(checkpoint_additional_keys),
         expiry_delay_seconds,
         clock,
+        watch_notify: Arc::new(tokio::sync::Notify::new()),
         store,
     };
     Ok((listener, app, local))

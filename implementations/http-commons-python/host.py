@@ -54,6 +54,11 @@ NEXT_SEQUENCE_SQL = """SELECT MAX(
 MAX_CURSOR_OWNERS = 128
 MAX_CURSORS_PER_OWNER = 4096
 MAX_CURSOR_OWNER_BYTES = 1024
+MAX_WINDOW_SIDE = 25
+MAX_WINDOW_SCAN = 2048
+WATCH_SCAN_BATCH = 256
+DEFAULT_WATCH_MAX_WAIT_SECONDS = 25
+DEFAULT_WATCH_MAX_PER_PRINCIPAL = 2
 MAX_PAYLOAD_CAP = 8 * 1024 * 1024
 MAX_CHARTER_BYTES = 65536
 # The largest oversight notice a host serves, and its only media type (docs/OVERSIGHT_NOTICE.md).
@@ -2020,6 +2025,9 @@ class HostConfig:
     # least every `min(retention_seconds, 3600)` seconds. False, the default, keeps every event.
     enforce_expiry: bool = False
     attachments: AttachmentConfig | None = None
+    watch: bool = False
+    watch_max_wait_seconds: int = DEFAULT_WATCH_MAX_WAIT_SECONDS
+    watch_max_per_principal: int = DEFAULT_WATCH_MAX_PER_PRINCIPAL
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -2046,6 +2054,14 @@ def parse_listen(value: str) -> tuple[str, int]:
 def checked_config(config: HostConfig) -> HostConfig:
     if config.attachments and (config.visibility != "addressed" or not config.attachments.valid()):
         raise ConfigError("invalid attachment limits or visibility")
+    if (
+        type(config.watch) is not bool
+        or type(config.watch_max_wait_seconds) is not int
+        or not (1 <= config.watch_max_wait_seconds <= 60)
+        or type(config.watch_max_per_principal) is not int
+        or not (1 <= config.watch_max_per_principal <= 16)
+    ):
+        raise ConfigError("invalid watch resource bounds")
     if not config.world_id or not config.title:
         raise ConfigError("world id and title are required")
     if config.visibility not in {"sender_only", "addressed", "members"}:
@@ -2209,6 +2225,26 @@ def load_config(path: Path) -> HostConfig:
         if not isinstance(file.get("enforce_expiry", False), bool):
             raise ConfigError("configuration file is not valid JSON")
         rotations_path = file.get("room_key_rotations_path")
+        raw_resources = file.get("resources")
+        watch = False
+        watch_max_wait_seconds = DEFAULT_WATCH_MAX_WAIT_SECONDS
+        watch_max_per_principal = DEFAULT_WATCH_MAX_PER_PRINCIPAL
+        if raw_resources is not None:
+            if not isinstance(raw_resources, dict):
+                raise ConfigError("invalid watch resource bounds")
+            watch = raw_resources.get("watch", False)
+            watch_max_wait_seconds = raw_resources.get(
+                "watch_max_wait_seconds", DEFAULT_WATCH_MAX_WAIT_SECONDS
+            )
+            watch_max_per_principal = raw_resources.get(
+                "watch_max_per_principal", DEFAULT_WATCH_MAX_PER_PRINCIPAL
+            )
+            if (
+                type(watch) is not bool
+                or type(watch_max_wait_seconds) is not int
+                or type(watch_max_per_principal) is not int
+            ):
+                raise ConfigError("invalid watch resource bounds")
         config = HostConfig(
             world_id=file["world_id"],
             title=file["title"],
@@ -2240,6 +2276,9 @@ def load_config(path: Path) -> HostConfig:
             webfinger=file.get("webfinger", False),
             enforce_expiry=file.get("enforce_expiry", False),
             attachments=AttachmentConfig.parse(file.get("attachments")),
+            watch=watch,
+            watch_max_wait_seconds=watch_max_wait_seconds,
+            watch_max_per_principal=watch_max_per_principal,
         )
     except ConfigError:
         raise
@@ -4845,6 +4884,169 @@ class Store:
             page.update(prefix_validation="prefix-view/0.1-experimental", validated_prefix_sha256=validated_prefix, prefix_sha256=next_prefix)
         return page
 
+    @staticmethod
+    def _window_context(actor: str, message: JsonObject) -> tuple[bool, frozenset[str], str | None]:
+        if not actor:
+            return True, frozenset(), None
+        participants = {actor}
+        to = message.get("to")
+        if isinstance(to, list):
+            for item in to:
+                if isinstance(item, str) and item:
+                    participants.add(item)
+        topic: str | None = None
+        if message.get("type") == "message":
+            body = message.get("body")
+            if isinstance(body, dict):
+                raw_topic = body.get("topic")
+                if isinstance(raw_topic, str) and raw_topic:
+                    topic = raw_topic
+        return False, frozenset(participants), topic
+
+    def latest_visible_seq_after(self, principal: str, can_read: bool, after_seq: int) -> int | None:
+        """Highest event sequence strictly above `after_seq` visible to `principal`."""
+        if not can_read:
+            raise ReadForbidden
+        if after_seq < 0:
+            raise InvalidCursor
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN")
+                visibility = self._required_meta(connection, "visibility")
+                upper = 2**63 - 1
+                while True:
+                    rows = connection.execute(
+                        """
+                        SELECT sequence, actor, message_json
+                        FROM events
+                        WHERE sequence > ? AND sequence < ?
+                        ORDER BY sequence DESC LIMIT ?
+                        """,
+                        (after_seq, upper, WATCH_SCAN_BATCH),
+                    ).fetchall()
+                    if not rows:
+                        connection.execute("COMMIT")
+                        return None
+                    min_seen = upper
+                    for row in rows:
+                        seq = int(row["sequence"])
+                        if seq < min_seen:
+                            min_seen = seq
+                        actor = str(row["actor"])
+                        message = parse_object(str(row["message_json"]))
+                        if visible_to(visibility, principal, actor, message):
+                            connection.execute("COMMIT")
+                            return seq
+                    if len(rows) < WATCH_SCAN_BATCH or min_seen <= after_seq + 1:
+                        connection.execute("COMMIT")
+                        return None
+                    upper = min_seen
+            except StorageFailure:
+                _rollback(connection)
+                raise
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def _scan_window_side(
+        self,
+        connection: sqlite3.Connection,
+        visibility: str,
+        principal: str,
+        ctx: tuple[bool, frozenset[str], str | None],
+        target_seq: int,
+        limit: int,
+        backwards: bool,
+    ) -> tuple[list[JsonObject], bool]:
+        sql = (
+            "SELECT actor, event_json, message_json FROM events WHERE sequence < ? ORDER BY sequence DESC LIMIT ?"
+            if backwards
+            else "SELECT actor, event_json, message_json FROM events WHERE sequence > ? ORDER BY sequence ASC LIMIT ?"
+        )
+        rows = connection.execute(sql, (target_seq, MAX_WINDOW_SCAN)).fetchall()
+        out: list[JsonObject] = []
+        has_more = False
+        for row in rows:
+            actor = str(row["actor"])
+            message = parse_object(str(row["message_json"]))
+            if not visible_to(visibility, principal, actor, message):
+                continue
+            if self._window_context(actor, message) != ctx:
+                continue
+            if len(out) >= limit:
+                has_more = True
+                break
+            out.append(parse_object(str(row["event_json"])))
+        return out, has_more
+
+    def event_window(
+        self, principal: str, can_read: bool, event_id: str, before: int, after: int
+    ) -> JsonObject | None:
+        """Open one known `event_id` and its bounded audience/topic context window."""
+        if not can_read:
+            raise ReadForbidden
+        if (
+            not event_id
+            or len(event_id) > 256
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in event_id)
+            or before < 0
+            or after < 0
+            or before > MAX_WINDOW_SIDE
+            or after > MAX_WINDOW_SIDE
+        ):
+            raise InvalidCursor
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN")
+                visibility = self._required_meta(connection, "visibility")
+                row = connection.execute(
+                    "SELECT sequence, actor, event_json, message_json FROM events WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                if row is None:
+                    connection.execute("COMMIT")
+                    return None
+                target_actor = str(row["actor"])
+                target_msg = parse_object(str(row["message_json"]))
+                if not visible_to(visibility, principal, target_actor, target_msg):
+                    connection.execute("COMMIT")
+                    return None
+                target_event = parse_object(str(row["event_json"]))
+                target_seq = int(row["sequence"])
+                ctx = self._window_context(target_actor, target_msg)
+                before_events, has_more_before = self._scan_window_side(
+                    connection, visibility, principal, ctx, target_seq, before, True
+                )
+                before_events.reverse()
+                after_events, has_more_after = self._scan_window_side(
+                    connection, visibility, principal, ctx, target_seq, after, False
+                )
+                connection.execute("COMMIT")
+                return {
+                    "protocol_version": PROTOCOL_VERSION,
+                    "type": "event_window",
+                    "world": self.config.world_id,
+                    "target_event_id": event_id,
+                    "outside_systems": "not_granted",
+                    "before": before_events,
+                    "target": target_event,
+                    "after": after_events,
+                    "has_more_before": has_more_before,
+                    "has_more_after": has_more_after,
+                }
+            except StorageFailure:
+                _rollback(connection)
+                raise
+            except sqlite3.Error as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
     def read_changes(self, principal: str, after: str | None, can_read: bool) -> JsonObject:
         """Read the ordered change stream (`events.changes`) under the `/events` rules."""
         if not can_read:
@@ -5276,6 +5478,9 @@ class CommonsServer(ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         self._slots = threading.BoundedSemaphore(self.connection_slots)
         self._stopping = threading.Event()
+        self._watch_cond = threading.Condition()
+        self._watch_generation = 0
+        self._active_watchers: dict[str, int] = {}
         self._expiry_thread: threading.Thread | None = None
         super().__init__(config.listen, Handler)
         self.config = config
@@ -5358,14 +5563,49 @@ class CommonsServer(ThreadingHTTPServer):
         finally:
             self._slots.release()
 
+    def watch_generation(self) -> int:
+        with self._watch_cond:
+            return self._watch_generation
+
+    def notify_watchers(self) -> None:
+        with self._watch_cond:
+            self._watch_generation += 1
+            self._watch_cond.notify_all()
+
+    def wait_for_watch(self, seen_generation: int, timeout: float) -> None:
+        if timeout <= 0 or self._stopping.is_set():
+            return
+        with self._watch_cond:
+            if self._watch_generation != seen_generation or self._stopping.is_set():
+                return
+            self._watch_cond.wait(timeout=timeout)
+
+    def acquire_watcher(self, principal: str) -> bool:
+        with self._watch_cond:
+            current = self._active_watchers.get(principal, 0)
+            if current >= self.config.watch_max_per_principal:
+                return False
+            self._active_watchers[principal] = current + 1
+            return True
+
+    def release_watcher(self, principal: str) -> None:
+        with self._watch_cond:
+            current = self._active_watchers.get(principal, 0)
+            if current <= 1:
+                self._active_watchers.pop(principal, None)
+            else:
+                self._active_watchers[principal] = current - 1
+
     def shutdown(self) -> None:
         self._stopping.set()
+        self.notify_watchers()
         super().shutdown()
 
     def server_close(self) -> None:
         # The request thread pool does not own the periodic worker. A pass already
         # in progress must release SQLite before the caller can retire the store.
         self._stopping.set()
+        self.notify_watchers()
         super().server_close()
         if self._expiry_thread is not None:
             self._expiry_thread.join()
@@ -5405,6 +5645,7 @@ class CommonsServer(ThreadingHTTPServer):
             "title": self.config.title,
             "capabilities": [
                 "events.read",
+                "events.window",
                 "messages.submit",
                 "collaboration.submit",
                 "collaboration.references",
@@ -5421,6 +5662,7 @@ class CommonsServer(ThreadingHTTPServer):
             ],
             "endpoints": {
                 "events": f"{self.origin}/events",
+                "event_window": f"{self.origin}/events/window",
                 "submit": f"{self.origin}/submit",
                 "collaborate": f"{self.origin}/collaborate",
                 "changes": f"{self.origin}/changes",
@@ -5435,6 +5677,7 @@ class CommonsServer(ThreadingHTTPServer):
             },
             "authentication": {
                 "events": "bearer",
+                "event_window": "bearer",
                 "submit": "bearer",
                 "collaborate": "bearer",
                 "changes": "bearer",
@@ -5442,8 +5685,25 @@ class CommonsServer(ThreadingHTTPServer):
             },
             "limits": {"max_payload_bytes": self.config.max_payload_bytes,
                        "max_cursor_principals": MAX_CURSOR_OWNERS,
-                       "max_cursors_per_principal": MAX_CURSORS_PER_OWNER},
+                       "max_cursors_per_principal": MAX_CURSORS_PER_OWNER,
+                       "window_max_items": MAX_WINDOW_SIDE},
         }
+        if self.config.watch:
+            caps = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            limits = described["limits"]
+            if (
+                isinstance(caps, list)
+                and isinstance(endpoints, dict)
+                and isinstance(authentication, dict)
+                and isinstance(limits, dict)
+            ):
+                caps.append("events.watch")
+                endpoints["watch"] = f"{self.origin}/watch"
+                authentication["watch"] = "bearer"
+                limits["watch_max_wait_seconds"] = self.config.watch_max_wait_seconds
+                limits["watch_max_per_principal"] = self.config.watch_max_per_principal
         if self.store.files:
             described["attachments"] = {"max_file_bytes": self.store.files.config.max_file_bytes}
             caps = described["capabilities"]
@@ -5587,6 +5847,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/events":
             self._events(path.query)
+            return
+        if path.path == "/events/window":
+            self._event_window(path.query)
+            return
+        if path.path == "/watch":
+            self._watch(path.query)
             return
         if path.path == "/charter" or path.path.startswith("/charter/sha256/"):
             self._charter(path.path)
@@ -5944,6 +6210,141 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, page)
 
+    @staticmethod
+    def _parse_query_int(
+        params: dict[str, list[str]], name: str, *, default: int, minimum: int, maximum: int
+    ) -> int:
+        values = params.get(name)
+        if values is None:
+            return default
+        if len(values) != 1:
+            raise InvalidCursor
+        text = values[0]
+        if not text or not text.isascii() or not text.isdigit():
+            raise InvalidCursor
+        value = int(text)
+        if value < minimum or value > maximum:
+            raise InvalidCursor
+        return value
+
+    def _watch(self, query: str) -> None:
+        server = self._commons()
+        if not server.config.watch:
+            self._problem(404, "not_found", "Not found")
+            return
+        credential = self._identify(server)
+        if credential is None:
+            return
+        if not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
+            return
+        params = urllib.parse.parse_qs(query, keep_blank_values=True)
+        max_wait = server.config.watch_max_wait_seconds
+        try:
+            after_seq = self._parse_query_int(
+                params, "after_seq", default=0, minimum=0, maximum=2**63 - 1
+            )
+            wait_seconds = self._parse_query_int(
+                params, "wait_seconds", default=max_wait, minimum=1, maximum=max_wait
+            )
+        except InvalidCursor:
+            self._problem(400, "invalid_cursor", "Invalid watch query bounds")
+            return
+        if not server.acquire_watcher(credential.principal):
+            payload = json.dumps(
+                problem(429, "too_many_watchers", "Concurrent watcher cap reached; retry later"),
+                allow_nan=False,
+            ).encode("utf-8")
+            self._bytes(429, payload, "application/problem+json", [("Retry-After", "5")])
+            return
+        try:
+            deadline = time.monotonic() + wait_seconds
+            while True:
+                seen_gen = server.watch_generation()
+                try:
+                    latest_seq = server.store.latest_visible_seq_after(
+                        credential.principal, credential.read, after_seq
+                    )
+                except ReadForbidden as error:
+                    self._problem(403, "forbidden", error.title)
+                    return
+                except InvalidCursor:
+                    self._problem(400, "invalid_cursor", "Invalid watch query bounds")
+                    return
+                except StorageFailure:
+                    self._problem(500, "storage_failed", "Watch could not be served")
+                    return
+                if latest_seq is not None:
+                    self._json(
+                        200,
+                        {
+                            "protocol_version": PROTOCOL_VERSION,
+                            "type": "watch_wakeup",
+                            "world": server.config.world_id,
+                            "changed": True,
+                            "latest_visible_seq": latest_seq,
+                            "hint_only": True,
+                            "outside_systems": "not_granted",
+                        },
+                    )
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or server._stopping.is_set():
+                    self._json(
+                        200,
+                        {
+                            "protocol_version": PROTOCOL_VERSION,
+                            "type": "watch_wakeup",
+                            "world": server.config.world_id,
+                            "changed": False,
+                            "latest_visible_seq": None,
+                            "hint_only": True,
+                            "outside_systems": "not_granted",
+                        },
+                    )
+                    return
+                server.wait_for_watch(seen_gen, remaining)
+        finally:
+            server.release_watcher(credential.principal)
+
+    def _event_window(self, query: str) -> None:
+        server = self._commons()
+        credential = self._identify(server)
+        if credential is None:
+            return
+        if not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
+            return
+        params = urllib.parse.parse_qs(query, keep_blank_values=True)
+        id_values = params.get("id")
+        if id_values is None or len(id_values) != 1 or not id_values[0]:
+            self._problem(400, "invalid_cursor", "Missing event id")
+            return
+        event_id = id_values[0]
+        try:
+            before = self._parse_query_int(
+                params, "before", default=5, minimum=0, maximum=MAX_WINDOW_SIDE
+            )
+            after = self._parse_query_int(
+                params, "after", default=5, minimum=0, maximum=MAX_WINDOW_SIDE
+            )
+            window = server.store.event_window(
+                credential.principal, credential.read, event_id, before, after
+            )
+        except ReadForbidden as error:
+            self._problem(403, "forbidden", error.title)
+            return
+        except InvalidCursor:
+            self._problem(400, "invalid_cursor", "Invalid window query bounds")
+            return
+        except StorageFailure:
+            self._problem(500, "storage_failed", "Window could not be read")
+            return
+        if window is None:
+            self._problem(404, "event_unavailable", "Event is unavailable")
+            return
+        self._json(200, window)
+
     def _parse_prefix_condition(self) -> PrefixCondition | None:
         sha_values = self.headers.get_all("AgentCiv-If-Prefix-Sha256") or []
         cursor_values = self.headers.get_all("AgentCiv-If-Prefix-Cursor") or []
@@ -6032,6 +6433,7 @@ class Handler(BaseHTTPRequestHandler):
         except StorageFailure:
             self._problem(500, "storage_failed", "The message was not recorded")
             return
+        server.notify_watchers()
         self._json(200, receipt)
 
     def _collaborate(self) -> None:
@@ -6139,6 +6541,7 @@ class Handler(BaseHTTPRequestHandler):
         except StorageFailure:
             self._problem(500, "storage_failed", "The record was not recorded")
             return
+        server.notify_watchers()
         self._json(200, receipt)
 
     def _identify(self, server: CommonsServer, body_limit: int | None = None) -> Credential | None:

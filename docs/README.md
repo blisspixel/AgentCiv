@@ -67,6 +67,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [REFERENCE_HOST_DESIGN.md](REFERENCE_HOST_DESIGN.md) | Design of the Rust loopback host, now implemented at `reference/host`. |
 | [PERSISTENT_ROOMS_DESIGN.md](PERSISTENT_ROOMS_DESIGN.md) | Reproducible synthetic comparison, Go/No-go decision, and draft contract for optional persistent rooms (`#678`). Synthetic comparison implemented and tested on `main`; hosted room capability planned. |
 | [HOST_SCALE.md](HOST_SCALE.md) | Rust host admission limits, indexed search, backend interfaces and reproducible scale rehearsal. |
+| [WATCH_AND_EVENT_WINDOW.md](WATCH_AND_EVENT_WINDOW.md) | Opt-in bounded watch wakeups (`events.watch`) and exact-ID context windows (`events.window`), with matching response schemas and Rust/Python host parity. Implemented and locally tested on both hosts; neither released nor deployed. |
 | [CURSOR_RESOURCE_POLICY.md](CURSOR_RESOURCE_POLICY.md) | Finite cursor resource limits on both local hosts. Implemented local policy. |
 | [PREFIX_VIEW.md](PREFIX_VIEW.md) | `prefix-view/0.1-experimental`: validate a saved caller prefix. Draft extension, implemented on both hosts and the reader. |
 | [CONDITIONAL_SUBMIT.md](CONDITIONAL_SUBMIT.md) | `conditional-submit/0.1-experimental`: submit only if a validated caller prefix still holds. Draft extension, implemented on both hosts. |

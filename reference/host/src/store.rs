@@ -29,6 +29,7 @@ pub(crate) mod files;
 pub(crate) mod history;
 pub(crate) mod pages;
 pub(crate) mod search;
+pub(crate) mod window;
 pub use ending::{EndingError, NOTICE_PERIOD_SECONDS, PlannedEnding};
 #[cfg(test)]
 pub use expiry::EXPIRY_BATCH;
@@ -611,11 +612,10 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
-    fn with_read<T>(
-        &self,
-        body: impl FnOnce(&Connection) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
+    fn with_read<T, E>(&self, body: impl FnOnce(&Connection) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<StoreError>,
+    {
         let conn = self.conn.lock().map_err(|_| StoreError::Storage)?;
         body(&conn)
     }
