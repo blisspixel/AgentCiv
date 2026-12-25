@@ -689,7 +689,7 @@ def _oversight_from_discovery(
     return info
 
 
-def _ending_from_discovery(document: JsonObject, advertised: set[str], now: int) -> JsonObject | None:
+def _ending_from_discovery(document: JsonObject, advertised: set[str], clock: Clock | None = None) -> JsonObject | None:
     if "world.ending" not in advertised:
         return None
     ending = document.get("ending")
@@ -712,7 +712,8 @@ def _ending_from_discovery(document: JsonObject, advertised: set[str], now: int)
         status = "removed"
     else:
         ts = _parse_rfc3339_seconds(planned_end)
-        status = "ended" if ts is not None and ts <= now else "planned"
+        now = (clock if clock is not None else Clock()).now() if ts is not None else None
+        status = "ended" if ts is not None and now is not None and ts <= now else "planned"
     return {
         "version": version,
         "planned_end": planned_end,
@@ -791,7 +792,6 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
             raise BoardError("canonical_origin_mismatch", "The board names a different signing origin. No credential was sent.")
     title = document.get("title")
     caps = frozenset(item for item in capabilities if isinstance(item, str)) if isinstance(capabilities, list) else frozenset()
-    now = (clock if clock is not None else Clock()).now()
     cap_set = set(caps)
     return World(
         world_id=client.world,
@@ -803,7 +803,7 @@ def discover(client: Client, transport: Transport | Paced, *, clock: Clock | Non
         max_payload_bytes=_integer(limits.get("max_payload_bytes")) if isinstance(limits, dict) else None,
         capabilities=caps,
         oversight=_oversight_from_discovery(document, cap_set, client, transport),
-        ending=_ending_from_discovery(document, cap_set, now),
+        ending=_ending_from_discovery(document, cap_set, clock),
         charter=_charter_from_discovery(document, cap_set),
     )
 
