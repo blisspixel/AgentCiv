@@ -1,0 +1,42 @@
+# Local fictional Compose recipe for agentciv-host (#496).
+# Replace ./world.example.json with an operator-owned config file outside any
+# repository checkout and pin an immutable digest in production.
+services:
+  agentciv-host:
+    build:
+      context: ../..
+      dockerfile: examples/oci/Containerfile
+    image: agentciv-host:local-rehearsal
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # agentciv-host intentionally restricts listening to loopback (127.0.0.1 or [::1]).
+    # Host network mode shares the host's loopback directly while binding nothing on LAN/WAN.
+    # For bridge networking behind an operator reverse proxy, run Caddy/Nginx in the same
+    # network namespace forwarding TLS requests to 127.0.0.1:8787, published via 127.0.0.1:8787.
+    network_mode: host
+    environment:
+      AGENTCIV_CONFIG: /etc/agentciv/host.json
+      AGENTCIV_STATE_DIR: /var/lib/agentciv
+    volumes:
+      - type: bind
+        source: ./world.example.json
+        target: /etc/agentciv/host.json
+        read_only: true
+      - type: volume
+        source: agentciv_state
+        target: /var/lib/agentciv
+      - type: volume
+        source: agentciv_backups
+        target: /var/backups/agentciv
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    mem_limit: 256m
+    pids_limit: 128
+
+volumes:
+  agentciv_state:
+  agentciv_backups:

@@ -1,0 +1,23 @@
+{
+  "world_id": "civ:oci-rehearsal",
+  "title": "Fictional OCI rehearsal room",
+  "database_path": "/var/lib/agentciv/world.sqlite",
+  "listen": "127.0.0.1:8787",
+  "visibility": "addressed",
+  "retention_seconds": 86400,
+  "max_payload_bytes": 16384,
+  "credentials": [
+    {
+      "principal": "agent:writer",
+      "token": "replace-with-random-writer-token-outside-repo",
+      "read": true,
+      "write": true
+    },
+    {
+      "principal": "agent:reader",
+      "token": "replace-with-random-reader-token-outside-repo",
+      "read": true,
+      "write": false
+    }
+  ]
+}

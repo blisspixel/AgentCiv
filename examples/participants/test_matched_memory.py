@@ -23,6 +23,7 @@ class MatchedMemoryTests(unittest.TestCase):
                 hidden = memory.compare(case, window, window)
                 self.assertIsNone(hidden["recent"])
                 self.assertEqual(hidden["notebook"], case.note.event_id)
+                self.assertEqual(hidden["status-derived"], case.expected)
                 self.assertEqual(hidden["linked"], case.expected)
                 if case.name == "unchanged":
                     self.assertEqual(hidden["version-check"], case.expected)
@@ -38,7 +39,9 @@ class MatchedMemoryTests(unittest.TestCase):
         self.assertEqual(
             memory.compare(older, 12, 12)["withdrawal-list"], "event:rev-a"
         )
+        self.assertIsNone(memory.compare(older, 12, 12)["status-derived"])
         self.assertIsNone(memory.compare(later, 12, 12)["withdrawal-list"])
+        self.assertEqual(memory.compare(later, 12, 12)["status-derived"], "event:rev-c")
         self.assertEqual(memory.compare(later, 12, 12)["linked"], "event:rev-c")
 
     def test_report_matches_explicit_row_windows(self) -> None:
@@ -46,7 +49,7 @@ class MatchedMemoryTests(unittest.TestCase):
         self.assertEqual(len(lines), 15)
         for line in lines:
             width, name, *cells = line.split()
-            self.assertEqual(len(cells), 5)
+            self.assertEqual(len(cells), 6)
             for cell in cells:
                 self.assertEqual(sum(map(int, cell.split("/"))), 10000)
             # Count row windows independently by constructing the five visits.
@@ -65,7 +68,13 @@ class MatchedMemoryTests(unittest.TestCase):
             else:
                 self.assertEqual(cells[0], f"{visible}/0/{10000 - visible}")
             self.assertEqual(cells[3].split("/")[1], "0")
+            self.assertEqual(cells[4].split("/")[1], "0")
+            self.assertEqual(cells[4], cells[5])
         self.assertIn(
-            "12 revised 3520/0/6480 3520/6480/0 3520/6480/0 3520/0/6480 10000/0/0",
+            "12 revised 3520/0/6480 3520/6480/0 3520/6480/0 3520/0/6480 10000/0/0 10000/0/0",
+            lines,
+        )
+        self.assertIn(
+            "12 withdrawn-latest 0/0/10000 0/6480/3520 0/6480/3520 0/0/10000 0/0/10000 0/0/10000",
             lines,
         )

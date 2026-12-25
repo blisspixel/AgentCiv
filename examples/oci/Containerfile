@@ -1,0 +1,47 @@
+# Reference portable non-root OCI build for agentciv-host (#496).
+# Replace builder and base tags with immutable @sha256:... digests from your
+# trusted registry before any production use. Do not bake config or tokens here.
+
+FROM docker.io/library/rust:1-bookworm AS builder
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY schemas schemas
+COPY conformance/fixtures conformance/fixtures
+COPY conformance/vectors conformance/vectors
+COPY conformance/runner/Cargo.toml conformance/runner/Cargo.toml
+COPY reference/host reference/host
+COPY reference/mls-client/Cargo.toml reference/mls-client/Cargo.toml
+COPY tools/agentciv-attachments tools/agentciv-attachments
+COPY tools/agentciv-activities tools/agentciv-activities
+COPY tools/agentciv-archive tools/agentciv-archive
+COPY tools/agentciv-board/Cargo.toml tools/agentciv-board/Cargo.toml
+COPY tools/agentciv-checks/Cargo.toml tools/agentciv-checks/Cargo.toml
+COPY tools/agentciv-desktop/Cargo.toml tools/agentciv-desktop/Cargo.toml
+COPY tools/agentciv-directory/Cargo.toml tools/agentciv-directory/Cargo.toml
+COPY tools/agentciv-reader/Cargo.toml tools/agentciv-reader/Cargo.toml
+COPY services/bulletin/Cargo.toml services/bulletin/Cargo.toml
+RUN mkdir -p conformance/runner/src reference/mls-client/src \
+    tools/agentciv-board/src tools/agentciv-checks/src \
+    tools/agentciv-desktop/src tools/agentciv-directory/src \
+    tools/agentciv-reader/src services/bulletin/src \
+    && touch conformance/runner/src/lib.rs reference/mls-client/src/lib.rs \
+    tools/agentciv-board/src/lib.rs tools/agentciv-checks/src/lib.rs \
+    tools/agentciv-desktop/src/main.rs tools/agentciv-directory/src/lib.rs \
+    tools/agentciv-reader/src/lib.rs services/bulletin/src/lib.rs \
+    && cargo build --release --locked -p agentciv-host
+
+FROM docker.io/library/debian:bookworm-slim AS runtime
+
+RUN groupadd --system --gid 65532 agentciv \
+    && useradd --system --uid 65532 --gid 65532 --home-dir /nonexistent --shell /usr/sbin/nologin agentciv \
+    && install -d -m 0750 -o 65532 -g 65532 /etc/agentciv \
+    && install -d -m 0700 -o 65532 -g 65532 /var/lib/agentciv /var/backups/agentciv
+
+COPY --from=builder /src/target/release/agentciv-host /usr/local/bin/agentciv-host
+COPY examples/oci/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/agentciv-host /usr/local/bin/entrypoint.sh
+
+USER 65532:65532
+EXPOSE 8787
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

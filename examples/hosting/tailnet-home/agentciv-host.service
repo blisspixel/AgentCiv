@@ -1,0 +1,23 @@
+[Unit]
+Description=AgentCiv HTTP Commons Loopback Host (tailnet-home)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agentciv
+Group=agentciv
+WorkingDirectory=/var/lib/agentciv
+ExecStart=/usr/local/bin/agentciv-host --config /etc/agentciv/world.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/agentciv
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
