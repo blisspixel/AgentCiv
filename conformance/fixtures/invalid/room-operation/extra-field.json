@@ -1,0 +1,7 @@
+{
+  "version": "0.1-draft",
+  "type": "room.create",
+  "id": "op:extra-1",
+  "name": "Lantern Studio",
+  "auto_approve": true
+}

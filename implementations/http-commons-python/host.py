@@ -210,6 +210,14 @@ class InvalidCursor(Exception):
     pass
 
 
+class RoomOperationError(Exception):
+    def __init__(self, status: int, code: str, title: str) -> None:
+        super().__init__(title)
+        self.status = status
+        self.code = code
+        self.title = title
+
+
 class ReadForbidden(Exception):
     def __init__(self, title: str = "Read access is required") -> None:
         self.title = title
@@ -2024,6 +2032,8 @@ class HostConfig:
     # Optional `history.expiry`: delete events past `retention_seconds` at startup and then at
     # least every `min(retention_seconds, 3600)` seconds. False, the default, keeps every event.
     enforce_expiry: bool = False
+    # Optional `rooms.v1` persistent room endpoints (`/rooms`, `/rooms/{room_id}`).
+    enable_rooms: bool = False
     attachments: AttachmentConfig | None = None
     watch: bool = False
     watch_max_wait_seconds: int = DEFAULT_WATCH_MAX_WAIT_SECONDS
@@ -2052,6 +2062,8 @@ def parse_listen(value: str) -> tuple[str, int]:
 
 
 def checked_config(config: HostConfig) -> HostConfig:
+    if config.enable_rooms and config.visibility != "addressed":
+        raise ConfigError("rooms require addressed visibility")
     if config.attachments and (config.visibility != "addressed" or not config.attachments.valid()):
         raise ConfigError("invalid attachment limits or visibility")
     if (
@@ -2224,6 +2236,8 @@ def load_config(path: Path) -> HostConfig:
             raise ConfigError("configuration file is not valid JSON")
         if not isinstance(file.get("enforce_expiry", False), bool):
             raise ConfigError("configuration file is not valid JSON")
+        if not isinstance(file.get("enable_rooms", False), bool):
+            raise ConfigError("configuration file is not valid JSON")
         rotations_path = file.get("room_key_rotations_path")
         raw_resources = file.get("resources")
         watch = False
@@ -2275,6 +2289,7 @@ def load_config(path: Path) -> HostConfig:
             room_key_rotations_path=None if rotations_path is None else Path(rotations_path),
             webfinger=file.get("webfinger", False),
             enforce_expiry=file.get("enforce_expiry", False),
+            enable_rooms=file.get("enable_rooms", False),
             attachments=AttachmentConfig.parse(file.get("attachments")),
             watch=watch,
             watch_max_wait_seconds=watch_max_wait_seconds,
@@ -2318,6 +2333,117 @@ def planned_ending_from(value: object) -> PlannedEnding | None:
     if not isinstance(planned_end, str) or not (basis is None or isinstance(basis, str)):
         raise ConfigError(PLANNED_ENDING_INVALID)
     return PlannedEnding(planned_end, basis)
+
+
+ROOM_ID_RE = re.compile(r"^room:[a-f0-9]{16,32}$")
+ROOM_OPERATION_KEYS = frozenset({
+    "version", "type", "id", "room_id", "name", "description",
+    "history_visibility", "target_principal", "role", "state",
+})
+ROOM_OPERATION_TYPES = frozenset({
+    "room.create", "room.rename", "room.archive", "room.invite",
+    "room.decline", "room.leave", "room.member_state",
+})
+
+
+def validate_room_operation(record: object, actor: str) -> JsonObject:
+    if not isinstance(record, dict):
+        raise RoomOperationError(400, "invalid_record", "Room operation must be an object")
+    version = record.get("version")
+    if isinstance(version, str) and version != PROTOCOL_VERSION:
+        raise RoomOperationError(400, "unsupported_version", "Unsupported room operation version")
+    if version != PROTOCOL_VERSION or not set(record).issubset(ROOM_OPERATION_KEYS):
+        raise RoomOperationError(400, "invalid_record", "Invalid room operation")
+    op_type = record.get("type")
+    op_id = record.get("id")
+    if not isinstance(op_type, str) or op_type not in ROOM_OPERATION_TYPES:
+        raise RoomOperationError(400, "invalid_record", "Invalid room operation")
+    if not isinstance(op_id, str) or not op_id.strip() or len(op_id) > 160:
+        raise RoomOperationError(400, "invalid_record", "Operation id must not be blank")
+
+    def opt_nonblank(key: str, max_len: int) -> str | None:
+        if key not in record:
+            return None
+        val = record[key]
+        if not isinstance(val, str) or not val.strip() or len(val) > max_len:
+            raise RoomOperationError(400, "invalid_record", f"Invalid {key}")
+        return val
+
+    if "room_id" in record:
+        rid = record["room_id"]
+        if not isinstance(rid, str) or ROOM_ID_RE.fullmatch(rid) is None:
+            raise RoomOperationError(400, "invalid_record", "Invalid room_id")
+    if "description" in record:
+        desc = record["description"]
+        if desc is not None and (not isinstance(desc, str) or len(desc) > 500):
+            raise RoomOperationError(400, "invalid_record", "Invalid description")
+    if "history_visibility" in record:
+        hv = record["history_visibility"]
+        if hv not in {"addressed_at_send_time", "shared_from_join"}:
+            raise RoomOperationError(400, "invalid_record", "Invalid history_visibility")
+    if "role" in record and record["role"] not in {"steward", "member"}:
+        raise RoomOperationError(400, "invalid_record", "Invalid role")
+    if "state" in record and record["state"] not in {"joined", "removed", "role_updated"}:
+        raise RoomOperationError(400, "invalid_record", "Invalid state")
+    opt_nonblank("name", 120)
+    opt_nonblank("target_principal", 256)
+
+    def has_text(key: str) -> bool:
+        val = record.get(key)
+        return isinstance(val, str) and bool(val.strip())
+
+    def forbids(keys: tuple[str, ...]) -> bool:
+        return any(k in record for k in keys)
+
+    if op_type == "room.create":
+        if not has_text("name") or forbids(("room_id", "target_principal", "role", "state")):
+            raise RoomOperationError(
+                400, "invalid_record", "room.create requires a non-blank name and cannot carry update fields"
+            )
+    elif op_type == "room.rename":
+        if not has_text("room_id") or not has_text("name") or forbids(
+            ("history_visibility", "target_principal", "role", "state")
+        ):
+            raise RoomOperationError(400, "invalid_record", "room.rename requires room_id and a non-blank name")
+    elif op_type == "room.archive":
+        if not has_text("room_id") or forbids(
+            ("name", "description", "history_visibility", "target_principal", "role", "state")
+        ):
+            raise RoomOperationError(400, "invalid_record", "room.archive requires room_id only")
+    elif op_type == "room.invite":
+        if not has_text("room_id") or not has_text("target_principal") or forbids(
+            ("name", "description", "history_visibility", "role", "state")
+        ):
+            raise RoomOperationError(400, "invalid_record", "room.invite requires room_id and target_principal")
+    elif op_type in {"room.decline", "room.leave"}:
+        if not has_text("room_id") or forbids(("name", "description", "history_visibility", "role", "state")):
+            raise RoomOperationError(400, "invalid_record", "Room self-action requires room_id")
+        target = record.get("target_principal")
+        if isinstance(target, str) and target != actor:
+            raise RoomOperationError(403, "forbidden", "Caller may only decline or leave for itself")
+    elif op_type == "room.member_state":
+        state = record.get("state")
+        if not has_text("room_id") or not isinstance(state, str) or forbids(
+            ("name", "description", "history_visibility")
+        ):
+            raise RoomOperationError(400, "invalid_record", "room.member_state requires room_id and state")
+        if state == "joined":
+            if "role" in record:
+                raise RoomOperationError(400, "invalid_record", "room.member_state joined cannot set role")
+            target = record.get("target_principal")
+            if isinstance(target, str) and target != actor:
+                raise RoomOperationError(403, "forbidden", "Caller may only join on its own behalf")
+        elif state == "removed":
+            if not has_text("target_principal") or "role" in record:
+                raise RoomOperationError(
+                    400, "invalid_record", "room.member_state removed requires target_principal"
+                )
+        elif state == "role_updated":
+            if not has_text("target_principal") or not has_text("role"):
+                raise RoomOperationError(
+                    400, "invalid_record", "room.member_state role_updated requires target_principal and role"
+                )
+    return record
 
 
 def message_error(record: object) -> str | None:
@@ -3755,6 +3881,7 @@ class Store:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL").fetchall()
         connection.execute("PRAGMA synchronous=FULL").fetchall()
+        connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=5000")
         if self.config.enforce_expiry:
             # Deleted rows are overwritten in the database file, not left in free pages.
@@ -3894,6 +4021,39 @@ class Store:
                 artifact_id TEXT NOT NULL,
                 revision INTEGER NOT NULL,
                 PRIMARY KEY (actor, artifact_id)
+            );
+            CREATE TABLE IF NOT EXISTS rooms (
+                room_id TEXT PRIMARY KEY,
+                world TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT,
+                history_visibility TEXT NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                revision INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS room_members (
+                room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+                principal TEXT NOT NULL,
+                role TEXT NOT NULL,
+                PRIMARY KEY (room_id, principal)
+            );
+            CREATE TABLE IF NOT EXISTS room_invitations (
+                room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+                principal TEXT NOT NULL,
+                invited_by TEXT NOT NULL,
+                invited_at TEXT NOT NULL,
+                PRIMARY KEY (room_id, principal)
+            );
+            CREATE TABLE IF NOT EXISTS room_operations (
+                actor TEXT NOT NULL,
+                op_id TEXT NOT NULL,
+                body_sha256 TEXT NOT NULL,
+                status_code INTEGER NOT NULL,
+                response_json TEXT NOT NULL,
+                PRIMARY KEY (actor, op_id)
             );
             """
         )
@@ -5343,6 +5503,338 @@ class Store:
             finally:
                 connection.close()
 
+    def list_rooms_for(self, principal: str) -> list[JsonObject]:
+        with self._lock:
+            connection = self._connect()
+            try:
+                rows = connection.execute(
+                    """
+                    SELECT DISTINCT r.room_id
+                    FROM rooms r
+                    WHERE r.world = ?
+                      AND (
+                        EXISTS(SELECT 1 FROM room_members m WHERE m.room_id = r.room_id AND m.principal = ?)
+                        OR EXISTS(SELECT 1 FROM room_invitations i WHERE i.room_id = r.room_id AND i.principal = ?)
+                      )
+                    ORDER BY r.room_id ASC
+                    """,
+                    (self.config.world_id, principal, principal),
+                ).fetchall()
+                out: list[JsonObject] = []
+                for row in rows:
+                    desc = self._load_room_descriptor(connection, str(row["room_id"]))
+                    if desc is not None:
+                        out.append(desc)
+                return out
+            except sqlite3.Error as error:
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def get_room_for(self, room_id: str, principal: str) -> JsonObject | None:
+        if ROOM_ID_RE.fullmatch(room_id) is None:
+            return None
+        with self._lock:
+            connection = self._connect()
+            try:
+                desc = self._load_room_descriptor(connection, room_id)
+                if desc is None or not self._is_room_visible_to(connection, room_id, principal):
+                    return None
+                return desc
+            except sqlite3.Error as error:
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def apply_room_operation(self, actor: str, op: JsonObject, body_sha256: str) -> tuple[int, JsonObject]:
+        now_iso = datetime.datetime.fromtimestamp(self.clock(), datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        with self._lock:
+            connection = self._connect()
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                status_code, response = self._apply_room_op_tx(connection, actor, op, body_sha256, now_iso)
+                connection.execute("COMMIT")
+                return status_code, response
+            except RoomOperationError:
+                _rollback(connection)
+                raise
+            except (sqlite3.Error, ValueError) as error:
+                _rollback(connection)
+                raise StorageFailure from error
+            finally:
+                connection.close()
+
+    def _load_room_descriptor(self, connection: sqlite3.Connection, room_id: str) -> JsonObject | None:
+        row = connection.execute(
+            """
+            SELECT room_id, world, name, description, history_visibility, archived,
+                   created_by, created_at, updated_at, revision
+            FROM rooms WHERE room_id = ? AND world = ?
+            """,
+            (room_id, self.config.world_id),
+        ).fetchone()
+        if row is None:
+            return None
+        member_rows = connection.execute(
+            "SELECT principal, role FROM room_members WHERE room_id = ? ORDER BY principal ASC",
+            (room_id,),
+        ).fetchall()
+        invite_rows = connection.execute(
+            "SELECT principal, invited_by, invited_at FROM room_invitations WHERE room_id = ? ORDER BY principal ASC",
+            (room_id,),
+        ).fetchall()
+        return {
+            "room_id": str(row["room_id"]),
+            "world": str(row["world"]),
+            "name": str(row["name"]),
+            "description": None if row["description"] is None else str(row["description"]),
+            "history_visibility": str(row["history_visibility"]),
+            "archived": bool(row["archived"]),
+            "members": [{"principal": str(m["principal"]), "role": str(m["role"])} for m in member_rows],
+            "invited": [
+                {
+                    "principal": str(i["principal"]),
+                    "invited_by": str(i["invited_by"]),
+                    "invited_at": str(i["invited_at"]),
+                }
+                for i in invite_rows
+            ],
+            "created_by": str(row["created_by"]),
+            "created_at": str(row["created_at"]),
+            "updated_at": str(row["updated_at"]),
+            "revision": int(row["revision"]),
+        }
+
+    def _is_room_visible_to(self, connection: sqlite3.Connection, room_id: str, principal: str) -> bool:
+        m = connection.execute(
+            "SELECT 1 FROM room_members WHERE room_id = ? AND principal = ?",
+            (room_id, principal),
+        ).fetchone()
+        if m is not None:
+            return True
+        inv = connection.execute(
+            "SELECT 1 FROM room_invitations WHERE room_id = ? AND principal = ?",
+            (room_id, principal),
+        ).fetchone()
+        return inv is not None
+
+    def _room_member_role(self, connection: sqlite3.Connection, room_id: str, principal: str) -> str | None:
+        row = connection.execute(
+            "SELECT role FROM room_members WHERE room_id = ? AND principal = ?",
+            (room_id, principal),
+        ).fetchone()
+        return None if row is None else str(row["role"])
+
+    def _require_visible_room(self, connection: sqlite3.Connection, room_id: str, actor: str) -> JsonObject:
+        desc = self._load_room_descriptor(connection, room_id)
+        if desc is None or not self._is_room_visible_to(connection, room_id, actor):
+            raise RoomOperationError(404, "not_found", "Room not found")
+        return desc
+
+    def _require_steward_active(self, connection: sqlite3.Connection, room_id: str, actor: str) -> JsonObject:
+        desc = self._require_visible_room(connection, room_id, actor)
+        if self._room_member_role(connection, room_id, actor) != "steward":
+            raise RoomOperationError(403, "forbidden", "Steward role is required for this room operation")
+        if bool(desc["archived"]):
+            raise RoomOperationError(409, "room_archived", "Room is archived")
+        return desc
+
+    def _apply_room_op_tx(
+        self, connection: sqlite3.Connection, actor: str, op: JsonObject, body_sha256: str, now_iso: str
+    ) -> tuple[int, JsonObject]:
+        op_id = str(op["id"])
+        op_type = str(op["type"])
+        prior = connection.execute(
+            "SELECT body_sha256, status_code, response_json FROM room_operations WHERE actor = ? AND op_id = ?",
+            (actor, op_id),
+        ).fetchone()
+        if prior is not None:
+            if str(prior["body_sha256"]) != body_sha256:
+                raise RoomOperationError(409, "id_conflict", "Operation id was already used with a different body")
+            parsed = json.loads(str(prior["response_json"]))
+            assert isinstance(parsed, dict)
+            return int(prior["status_code"]), parsed
+
+        response: JsonObject
+        status_code = 200
+        if op_type == "room.create":
+            room_id = f"room:{secrets.token_hex(12)}"
+            name = str(op["name"])
+            raw_desc = op.get("description")
+            description = None if raw_desc is None else str(raw_desc)
+            hv = str(op.get("history_visibility") or "addressed_at_send_time")
+            connection.execute(
+                """
+                INSERT INTO rooms (room_id, world, name, description, history_visibility, archived,
+                                   created_by, created_at, updated_at, revision)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, 1)
+                """,
+                (room_id, self.config.world_id, name, description, hv, actor, now_iso, now_iso),
+            )
+            connection.execute(
+                "INSERT INTO room_members (room_id, principal, role) VALUES (?, ?, 'steward')",
+                (room_id, actor),
+            )
+            desc = self._load_room_descriptor(connection, room_id)
+            assert desc is not None
+            status_code = 201
+            response = {"operation_id": op_id, "room": desc}
+        elif op_type == "room.rename":
+            room_id = str(op["room_id"])
+            current = self._require_steward_active(connection, room_id, actor)
+            name = str(op["name"])
+            if "description" in op:
+                raw_desc = op["description"]
+                description = None if raw_desc is None else str(raw_desc)
+            else:
+                cur_desc = current["description"]
+                description = None if cur_desc is None else str(cur_desc)
+            connection.execute(
+                "UPDATE rooms SET name = ?, description = ?, updated_at = ?, revision = revision + 1 WHERE room_id = ? AND world = ?",
+                (name, description, now_iso, room_id, self.config.world_id),
+            )
+            desc = self._load_room_descriptor(connection, room_id)
+            assert desc is not None
+            response = {"operation_id": op_id, "room": desc}
+        elif op_type == "room.archive":
+            room_id = str(op["room_id"])
+            self._require_steward_active(connection, room_id, actor)
+            connection.execute(
+                "UPDATE rooms SET archived = 1, updated_at = ?, revision = revision + 1 WHERE room_id = ? AND world = ?",
+                (now_iso, room_id, self.config.world_id),
+            )
+            desc = self._load_room_descriptor(connection, room_id)
+            assert desc is not None
+            response = {"operation_id": op_id, "room": desc}
+        elif op_type == "room.invite":
+            room_id = str(op["room_id"])
+            self._require_steward_active(connection, room_id, actor)
+            target = str(op["target_principal"])
+            if self._room_member_role(connection, room_id, target) is not None:
+                raise RoomOperationError(409, "already_member", "Target principal is already a room member")
+            connection.execute(
+                """
+                INSERT INTO room_invitations (room_id, principal, invited_by, invited_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(room_id, principal) DO UPDATE SET
+                    invited_by = excluded.invited_by,
+                    invited_at = excluded.invited_at
+                """,
+                (room_id, target, actor, now_iso),
+            )
+            connection.execute(
+                "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                (now_iso, room_id, self.config.world_id),
+            )
+            desc = self._load_room_descriptor(connection, room_id)
+            assert desc is not None
+            response = {"operation_id": op_id, "room": desc}
+        elif op_type == "room.decline":
+            room_id = str(op["room_id"])
+            self._require_visible_room(connection, room_id, actor)
+            inv = connection.execute(
+                "SELECT 1 FROM room_invitations WHERE room_id = ? AND principal = ?",
+                (room_id, actor),
+            ).fetchone()
+            if inv is None:
+                raise RoomOperationError(409, "not_invited", "Caller has no pending invitation for this room")
+            connection.execute(
+                "DELETE FROM room_invitations WHERE room_id = ? AND principal = ?",
+                (room_id, actor),
+            )
+            connection.execute(
+                "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                (now_iso, room_id, self.config.world_id),
+            )
+            response = {"operation_id": op_id, "room_id": room_id, "declined": True}
+        elif op_type == "room.leave":
+            room_id = str(op["room_id"])
+            self._require_visible_room(connection, room_id, actor)
+            if self._room_member_role(connection, room_id, actor) is None:
+                raise RoomOperationError(409, "not_a_member", "Caller is not an active member of this room")
+            connection.execute(
+                "DELETE FROM room_members WHERE room_id = ? AND principal = ?",
+                (room_id, actor),
+            )
+            connection.execute(
+                "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                (now_iso, room_id, self.config.world_id),
+            )
+            response = {"operation_id": op_id, "room_id": room_id, "left": True}
+        elif op_type == "room.member_state":
+            room_id = str(op["room_id"])
+            state = str(op["state"])
+            if state == "joined":
+                current = self._require_visible_room(connection, room_id, actor)
+                if bool(current["archived"]):
+                    raise RoomOperationError(409, "room_archived", "Room is archived")
+                inv = connection.execute(
+                    "SELECT 1 FROM room_invitations WHERE room_id = ? AND principal = ?",
+                    (room_id, actor),
+                ).fetchone()
+                if inv is None:
+                    raise RoomOperationError(409, "not_invited", "Caller has no pending invitation for this room")
+                connection.execute(
+                    "DELETE FROM room_invitations WHERE room_id = ? AND principal = ?",
+                    (room_id, actor),
+                )
+                connection.execute(
+                    "INSERT INTO room_members (room_id, principal, role) VALUES (?, ?, 'member')",
+                    (room_id, actor),
+                )
+                connection.execute(
+                    "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                    (now_iso, room_id, self.config.world_id),
+                )
+                desc = self._load_room_descriptor(connection, room_id)
+                assert desc is not None
+                response = {"operation_id": op_id, "room": desc}
+            elif state == "removed":
+                self._require_steward_active(connection, room_id, actor)
+                target = str(op["target_principal"])
+                if self._room_member_role(connection, room_id, target) is None:
+                    raise RoomOperationError(409, "not_a_member", "Target principal is not a member of this room")
+                connection.execute(
+                    "DELETE FROM room_members WHERE room_id = ? AND principal = ?",
+                    (room_id, target),
+                )
+                connection.execute(
+                    "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                    (now_iso, room_id, self.config.world_id),
+                )
+                desc = self._load_room_descriptor(connection, room_id)
+                assert desc is not None
+                response = {"operation_id": op_id, "room": desc}
+            elif state == "role_updated":
+                self._require_steward_active(connection, room_id, actor)
+                target = str(op["target_principal"])
+                role = str(op["role"])
+                if self._room_member_role(connection, room_id, target) is None:
+                    raise RoomOperationError(409, "not_a_member", "Target principal is not a member of this room")
+                connection.execute(
+                    "UPDATE room_members SET role = ? WHERE room_id = ? AND principal = ?",
+                    (role, room_id, target),
+                )
+                connection.execute(
+                    "UPDATE rooms SET revision = revision + 1, updated_at = ? WHERE room_id = ? AND world = ?",
+                    (now_iso, room_id, self.config.world_id),
+                )
+                desc = self._load_room_descriptor(connection, room_id)
+                assert desc is not None
+                response = {"operation_id": op_id, "room": desc}
+            else:
+                raise StorageFailure
+        else:
+            raise StorageFailure
+
+        connection.execute(
+            "INSERT INTO room_operations (actor, op_id, body_sha256, status_code, response_json) VALUES (?, ?, ?, ?, ?)",
+            (actor, op_id, body_sha256, status_code, json.dumps(response, ensure_ascii=False, separators=(",", ":"))),
+        )
+        return status_code, response
+
     def event_count(self) -> int:
         with self._lock:
             connection = self._connect()
@@ -5774,6 +6266,14 @@ class CommonsServer(ThreadingHTTPServer):
                 capabilities.append("discovery.webfinger")
                 endpoints["webfinger"] = f"{self.origin}{WEBFINGER_PATH}"
                 authentication["webfinger"] = "none"
+        if self.config.enable_rooms:
+            capabilities = described["capabilities"]
+            endpoints = described["endpoints"]
+            authentication = described["authentication"]
+            if isinstance(capabilities, list) and isinstance(endpoints, dict) and isinstance(authentication, dict):
+                capabilities.append("rooms.v1")
+                endpoints["rooms"] = f"{self.origin}/rooms"
+                authentication["rooms"] = "bearer"
         # The rotation chain has no expiry, so it is advertised whenever one was loaded.
         if self.rotations is not None:
             capabilities = described["capabilities"]
@@ -5865,6 +6365,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/changes":
             self._changes(path.query)
+            return
+        if path.path == "/rooms":
+            self._rooms_list()
+            return
+        if path.path.startswith("/rooms/"):
+            self._room_get(path.path[len("/rooms/"):])
             return
         self._problem(404, "not_found", "Not found")
 
@@ -6025,6 +6531,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.path == "/collaborate":
             self._collaborate()
+            return
+        if path.path == "/rooms":
+            self._rooms_post()
             return
         self._problem(404, "not_found", "Not found")
 
@@ -6359,6 +6868,87 @@ class Handler(BaseHTTPRequestHandler):
         if valid_sha and valid_cursor:
             return PrefixCondition(valid=True, sha256=sha, cursor=cursor)
         return PrefixCondition(valid=False)
+
+    def _rooms_list(self) -> None:
+        server = self._commons()
+        if not server.config.enable_rooms:
+            self._problem(404, "not_found", "Not found")
+            return
+        credential = self._identify(server)
+        if credential is None:
+            return
+        if not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
+            return
+        try:
+            rooms = server.store.list_rooms_for(credential.principal)
+        except StorageFailure:
+            self._problem(500, "storage_failed", "Rooms could not be loaded")
+            return
+        self._json(200, {"rooms": rooms})
+
+    def _room_get(self, room_id: str) -> None:
+        server = self._commons()
+        if not server.config.enable_rooms:
+            self._problem(404, "not_found", "Not found")
+            return
+        credential = self._identify(server)
+        if credential is None:
+            return
+        if not credential.read:
+            self._problem(403, "forbidden", "Read access is required")
+            return
+        try:
+            room = server.store.get_room_for(room_id, credential.principal)
+        except StorageFailure:
+            self._problem(500, "storage_failed", "Room could not be loaded")
+            return
+        if room is None:
+            self._problem(404, "not_found", "Room not found")
+            return
+        self._json(200, room)
+
+    def _rooms_post(self) -> None:
+        server = self._commons()
+        if not server.config.enable_rooms:
+            self._refuse_unread(server, 404, "not_found", "Not found")
+            return
+        credential = self._identify(server)
+        if credential is None:
+            return
+        if not credential.write:
+            self._refuse_unread(server, 403, "forbidden", "Write access is required")
+            return
+        try:
+            body, too_large = self._read_limited(server.config.max_payload_bytes)
+        except MalformedJson:
+            self._problem(400, "malformed_json", "JSON could not be parsed")
+            return
+        if too_large or body is None:
+            self._problem(413, "payload_too_large", "Body exceeds the published limit")
+            return
+        if not json_content_type(self.headers.get("Content-Type")):
+            self._problem(415, "unsupported_media_type", "JSON is required")
+            return
+        try:
+            parsed = parse_request_json(body)
+            op = validate_room_operation(parsed, credential.principal)
+        except MalformedJson:
+            self._problem(400, "malformed_json", "JSON could not be parsed")
+            return
+        except RoomOperationError as err:
+            self._problem(err.status, err.code, err.title)
+            return
+        body_sha = hashlib.sha256(body).hexdigest()
+        try:
+            status_code, response = server.store.apply_room_operation(credential.principal, op, body_sha)
+        except RoomOperationError as err:
+            self._problem(err.status, err.code, err.title)
+            return
+        except StorageFailure:
+            self._problem(500, "storage_failed", "Room operation could not be stored")
+            return
+        self._json(status_code, response)
 
     def _submit(self, expected_terms: str | None = None) -> None:
         server = self._commons()

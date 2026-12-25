@@ -53,6 +53,7 @@ fn test_config(dir: &Path, visibility: Visibility, resources: Resources) -> Host
         enforce_expiry: false,
         activities: Vec::new(),
         attachments: None,
+        enable_rooms: false,
         resources,
     }
 }

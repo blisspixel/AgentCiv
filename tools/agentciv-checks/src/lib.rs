@@ -246,6 +246,8 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "autonomy-case.schema.json"
                         | "grant-credential.schema.json"
                         | "client-fault-scenario.schema.json"
+                        | "room-descriptor.schema.json"
+                        | "room-operation.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -772,6 +774,58 @@ mod tests {
             assert!(
                 validate_with_registry(&case_schema, &bad, &registry).is_err(),
                 "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn room_descriptor_and_operation_fixtures_validate_bounds() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names = ["world", "room-descriptor", "room-operation"];
+        let paths = names
+            .iter()
+            .map(|name| root.join(format!("schemas/{name}.schema.json")))
+            .collect::<Vec<_>>();
+        let registry = schema_registry(&paths).unwrap();
+        let world_schema = read_json(&paths[0]).unwrap();
+        let descriptor_schema = read_json(&paths[1]).unwrap();
+        let operation_schema = read_json(&paths[2]).unwrap();
+
+        let descriptor =
+            read_json(&root.join("conformance/fixtures/valid/room-descriptor.json")).unwrap();
+        validate_with_registry(&descriptor_schema, &descriptor, &registry).unwrap();
+        let operation =
+            read_json(&root.join("conformance/fixtures/valid/room-operation.json")).unwrap();
+        validate_with_registry(&operation_schema, &operation, &registry).unwrap();
+
+        let mut world = read_json(&root.join("conformance/fixtures/valid/world.json")).unwrap();
+        world["authentication"]["rooms"] = Value::from("bearer");
+        validate_with_registry(&world_schema, &world, &registry).unwrap();
+        world["authentication"]["rooms"] = Value::from("none");
+        assert!(validate_with_registry(&world_schema, &world, &registry).is_err());
+
+        for name in [
+            "bad-room-id.json",
+            "bad-history-visibility.json",
+            "extra-field.json",
+        ] {
+            let invalid = read_json(&root.join(format!(
+                "conformance/fixtures/invalid/room-descriptor/{name}"
+            )))
+            .unwrap();
+            assert!(
+                validate_with_registry(&descriptor_schema, &invalid, &registry).is_err(),
+                "{name}"
+            );
+        }
+        for name in ["unknown-type.json", "missing-id.json", "extra-field.json"] {
+            let invalid = read_json(&root.join(format!(
+                "conformance/fixtures/invalid/room-operation/{name}"
+            )))
+            .unwrap();
+            assert!(
+                validate_with_registry(&operation_schema, &invalid, &registry).is_err(),
+                "{name}"
             );
         }
     }

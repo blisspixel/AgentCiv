@@ -119,6 +119,7 @@ const GRANT_PATH_REVIEW_SCHEMA: &str =
     include_str!("../../../schemas/collaboration-grant-path-review.schema.json");
 const OVERSIGHT_NOTICE_SCHEMA: &str = include_str!("../../../schemas/oversight-notice.schema.json");
 const AUTONOMY_CASE_SCHEMA: &str = include_str!("../../../schemas/autonomy-case.schema.json");
+const ROOM_OPERATION_SCHEMA: &str = include_str!("../../../schemas/room-operation.schema.json");
 
 fn registry() -> &'static jsonschema::Registry<'static> {
     static REGISTRY: OnceLock<jsonschema::Registry<'static>> = OnceLock::new();
@@ -310,6 +311,201 @@ pub(crate) fn autonomy_case_admissible(case: &Value) -> bool {
 fn withdrawal_validator() -> &'static jsonschema::Validator {
     static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
     VALIDATOR.get_or_init(|| compile_validator(WITHDRAWAL_SCHEMA))
+}
+
+fn room_operation_validator() -> &'static jsonschema::Validator {
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    VALIDATOR.get_or_init(|| compile_validator(ROOM_OPERATION_SCHEMA))
+}
+
+/// Validate a `rooms.v1` lifecycle operation against `room-operation.schema.json`
+/// and operation-specific field constraints.
+pub fn room_operation_error(
+    record: &Value,
+    actor: &str,
+) -> Result<(), (axum::http::StatusCode, &'static str, &'static str)> {
+    use axum::http::StatusCode;
+    let Some(object) = record.as_object() else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid_record",
+            "Room operation must be an object",
+        ));
+    };
+    if let Some(version) = object.get("version").and_then(Value::as_str)
+        && version != "0.1-draft"
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "unsupported_version",
+            "Unsupported room operation version",
+        ));
+    }
+    if room_operation_validator().validate(record).is_err() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid_record",
+            "Invalid room operation",
+        ));
+    }
+    if object
+        .get("id")
+        .and_then(Value::as_str)
+        .is_none_or(|id| id.trim().is_empty())
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invalid_record",
+            "Operation id must not be blank",
+        ));
+    }
+    let has_text = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    };
+    let forbids = |keys: &[&str]| keys.iter().any(|k| object.contains_key(*k));
+    let op_type = object["type"].as_str().unwrap_or_default();
+    match op_type {
+        "room.create" => {
+            if !has_text("name") || forbids(&["room_id", "target_principal", "role", "state"]) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "room.create requires a non-blank name and cannot carry update fields",
+                ));
+            }
+        }
+        "room.rename" => {
+            if !has_text("room_id")
+                || !has_text("name")
+                || forbids(&["history_visibility", "target_principal", "role", "state"])
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "room.rename requires room_id and a non-blank name",
+                ));
+            }
+        }
+        "room.archive" => {
+            if !has_text("room_id")
+                || forbids(&[
+                    "name",
+                    "description",
+                    "history_visibility",
+                    "target_principal",
+                    "role",
+                    "state",
+                ])
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "room.archive requires room_id only",
+                ));
+            }
+        }
+        "room.invite" => {
+            if !has_text("room_id")
+                || !has_text("target_principal")
+                || forbids(&["name", "description", "history_visibility", "role", "state"])
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "room.invite requires room_id and target_principal",
+                ));
+            }
+        }
+        "room.decline" | "room.leave" => {
+            if !has_text("room_id")
+                || forbids(&["name", "description", "history_visibility", "role", "state"])
+            {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "Room self-action requires room_id",
+                ));
+            }
+            if let Some(target) = object.get("target_principal").and_then(Value::as_str)
+                && target != actor
+            {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "Caller may only decline or leave for itself",
+                ));
+            }
+        }
+        "room.member_state" => {
+            let state = object
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !has_text("room_id") || forbids(&["name", "description", "history_visibility"]) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "invalid_record",
+                    "room.member_state requires room_id and state",
+                ));
+            }
+            match state {
+                "joined" => {
+                    if object.contains_key("role") {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "invalid_record",
+                            "room.member_state joined cannot set role",
+                        ));
+                    }
+                    if let Some(target) = object.get("target_principal").and_then(Value::as_str)
+                        && target != actor
+                    {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            "forbidden",
+                            "Caller may only join on its own behalf",
+                        ));
+                    }
+                }
+                "removed" => {
+                    if !has_text("target_principal") || object.contains_key("role") {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "invalid_record",
+                            "room.member_state removed requires target_principal",
+                        ));
+                    }
+                }
+                "role_updated" => {
+                    if !has_text("target_principal") || !has_text("role") {
+                        return Err((
+                            StatusCode::BAD_REQUEST,
+                            "invalid_record",
+                            "room.member_state role_updated requires target_principal and role",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "invalid_record",
+                        "Invalid room.member_state action",
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "invalid_record",
+                "Unsupported room operation type",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn message_error(record: &Value) -> Option<&'static str> {
