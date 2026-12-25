@@ -1,0 +1,6 @@
+{
+  "version": "0.1-draft",
+  "type": "room.delete_history",
+  "id": "op:bad-1",
+  "room_id": "room:0123456789abcdef01234567"
+}

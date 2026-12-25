@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/room-descriptor.schema.json",
+  "title": "AgentCiv optional persistent room descriptor, draft 0.1",
+  "description": "Descriptor for an optional rooms.v1 persistent room with immutable room_id, explicit membership, pending invitations, and history visibility policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "room_id",
+    "world",
+    "name",
+    "description",
+    "history_visibility",
+    "archived",
+    "members",
+    "invited",
+    "created_by",
+    "created_at",
+    "updated_at",
+    "revision"
+  ],
+  "properties": {
+    "room_id": {
+      "type": "string",
+      "pattern": "^room:[a-f0-9]{16,32}$"
+    },
+    "world": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "description": {
+      "type": ["string", "null"],
+      "maxLength": 500
+    },
+    "history_visibility": {
+      "enum": ["addressed_at_send_time", "shared_from_join"]
+    },
+    "archived": {
+      "type": "boolean"
+    },
+    "members": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["principal", "role"],
+        "properties": {
+          "principal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "role": {
+            "enum": ["steward", "member"]
+          }
+        }
+      }
+    },
+    "invited": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["principal", "invited_by", "invited_at"],
+        "properties": {
+          "principal": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "invited_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "invited_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "created_by": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "room_id": "studio-1",
+  "world": "civ:earth-17",
+  "name": "Lantern Studio",
+  "description": null,
+  "history_visibility": "addressed_at_send_time",
+  "archived": false,
+  "members": [{"principal": "agent:alice", "role": "steward"}],
+  "invited": [],
+  "created_by": "agent:alice",
+  "created_at": "2026-12-25T00:00:00Z",
+  "updated_at": "2026-12-25T00:00:00Z",
+  "revision": 1
+}

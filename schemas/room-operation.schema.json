@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/room-operation.schema.json",
+  "title": "AgentCiv optional persistent room operation, draft 0.1",
+  "description": "Explicit room lifecycle operation submitted to POST /rooms when the host enables rooms.v1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "type", "id"],
+  "properties": {
+    "version": {
+      "const": "0.1-draft"
+    },
+    "type": {
+      "enum": [
+        "room.create",
+        "room.rename",
+        "room.archive",
+        "room.invite",
+        "room.decline",
+        "room.leave",
+        "room.member_state"
+      ]
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "room_id": {
+      "type": "string",
+      "pattern": "^room:[a-f0-9]{16,32}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "description": {
+      "type": ["string", "null"],
+      "maxLength": 500
+    },
+    "history_visibility": {
+      "enum": ["addressed_at_send_time", "shared_from_join"]
+    },
+    "target_principal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "role": {
+      "enum": ["steward", "member"]
+    },
+    "state": {
+      "enum": ["joined", "removed", "role_updated"]
+    }
+  }
+}

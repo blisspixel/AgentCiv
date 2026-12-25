@@ -45,6 +45,7 @@ mod nonces;
 mod operator;
 pub(crate) mod private;
 mod room_keys;
+pub(crate) mod rooms;
 pub use room_keys::RotationLink;
 
 #[cfg(test)]
@@ -228,6 +229,8 @@ impl Store {
         conn.execute_batch(charter::SCHEMA)
             .map_err(|_| StoreError::Storage)?;
         conn.execute_batch(expiry::SCHEMA)
+            .map_err(|_| StoreError::Storage)?;
+        conn.execute_batch(rooms::SCHEMA)
             .map_err(|_| StoreError::Storage)?;
         // Additive migration preserves legacy opaque cursors, their quota, and legacy events.
         for (table, column, kind) in [

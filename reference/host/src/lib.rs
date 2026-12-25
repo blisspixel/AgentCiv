@@ -127,6 +127,7 @@ pub struct HostConfig {
     /// the default, keeps every event. `true` deletes events past `retention_seconds` at
     /// startup and then at least every `min(retention_seconds, 3600)` seconds.
     pub enforce_expiry: bool,
+    pub enable_rooms: bool,
     pub activities: Vec<agentciv_activities::Activity>,
     pub attachments: Option<AttachmentConfig>,
     pub resources: Resources,
@@ -197,6 +198,8 @@ struct ConfigFile {
     checkpoint_additional_keys: Vec<RoomKeyFile>,
     #[serde(default)]
     enforce_expiry: bool,
+    #[serde(default)]
+    enable_rooms: bool,
     #[serde(default)]
     activities: Vec<agentciv_activities::Activity>,
     #[serde(default)]
@@ -369,6 +372,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
         checkpoint_signing_key: file.checkpoint_signing_key_path,
         checkpoint_additional_keys,
         enforce_expiry: file.enforce_expiry,
+        enable_rooms: file.enable_rooms,
         activities: file.activities,
         attachments: file.attachments,
         resources: file.resources,
@@ -381,6 +385,11 @@ pub fn checked_config(config: HostConfig) -> Result<HostConfig, HostError> {
     {
         return Err(HostError::Config(
             "invalid resource bounds or unsupported search visibility".into(),
+        ));
+    }
+    if config.enable_rooms && config.visibility != Visibility::Addressed {
+        return Err(HostError::Config(
+            "rooms require addressed visibility".to_owned(),
         ));
     }
     if let Some(files) = &config.attachments {
@@ -888,6 +897,7 @@ async fn bind(
         room_keys: Arc::from(config.discovery.room_keys),
         referral_preference: config.discovery.referral_preference,
         webfinger: config.discovery.webfinger,
+        enable_rooms: config.enable_rooms,
         peers: served_peers.map(Arc::new),
         room_key_rotations: served_rotations.map(Arc::new),
         referral: served_referral.map(Arc::new),

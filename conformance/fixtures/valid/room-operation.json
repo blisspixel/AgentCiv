@@ -1,0 +1,8 @@
+{
+  "version": "0.1-draft",
+  "type": "room.create",
+  "id": "op:create-studio-1",
+  "name": "Lantern Studio",
+  "description": "Shared creative room with explicit membership.",
+  "history_visibility": "addressed_at_send_time"
+}

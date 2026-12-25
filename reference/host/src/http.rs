@@ -34,6 +34,7 @@ use crate::{Credential, Visibility};
 
 mod auth;
 mod files;
+mod rooms;
 use auth::identify;
 
 #[derive(Clone)]
@@ -51,6 +52,8 @@ pub struct App {
     pub referral_preference: Option<ReferralPreference>,
     /// Whether `/.well-known/webfinger` answers (`discovery.webfinger`).
     pub webfinger: bool,
+    /// Whether optional `rooms.v1` persistent room endpoints are enabled.
+    pub enable_rooms: bool,
     /// The verified peer list, when one is configured.
     pub peers: Option<Arc<ServedPeers>>,
     /// The verified room key rotation document, when one is configured.
@@ -125,6 +128,8 @@ pub fn router(app: App) -> Router {
         .route("/autonomy-case/sha256/{digest}", get(autonomy_case_version))
         .route("/changes", get(changes))
         .route("/checkpoint", get(checkpoint))
+        .route("/rooms", get(rooms::list_rooms).post(rooms::operate))
+        .route("/rooms/{room_id}", get(rooms::get_room))
         .fallback(not_found)
         .with_state(Arc::new(app))
 }
@@ -360,6 +365,15 @@ async fn discover(State(app): State<Arc<App>>) -> Response {
         authentication["referral_revocations"] = json!("none");
         descriptor["endpoints"] = endpoints.clone();
         descriptor["authentication"] = authentication.clone();
+    }
+    if app.enable_rooms {
+        endpoints["rooms"] = json!(format!("{}/rooms", app.origin));
+        authentication["rooms"] = json!("bearer");
+        descriptor["endpoints"] = endpoints.clone();
+        descriptor["authentication"] = authentication.clone();
+        if let Some(capabilities) = descriptor["capabilities"].as_array_mut() {
+            capabilities.push(json!("rooms.v1"));
+        }
     }
     if app.visibility == Visibility::Members {
         endpoints["checkpoint"] = json!(format!("{}/checkpoint", app.origin));

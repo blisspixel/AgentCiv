@@ -65,7 +65,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [PROFILES.md](PROFILES.md) | Profiles and constrained environments: what a profile states and example topologies. |
 | [HTTP_WALKTHROUGH.md](HTTP_WALKTHROUGH.md) | Command transcript of the draft HTTP Commons profile against the local hosts. |
 | [REFERENCE_HOST_DESIGN.md](REFERENCE_HOST_DESIGN.md) | Design of the Rust loopback host, now implemented at `reference/host`. |
-| [PERSISTENT_ROOMS_DESIGN.md](PERSISTENT_ROOMS_DESIGN.md) | Reproducible synthetic comparison, Go/No-go decision, and draft contract for optional persistent rooms (`#678`). Synthetic comparison implemented and tested on `main`; hosted room capability planned. |
+| [PERSISTENT_ROOMS_DESIGN.md](PERSISTENT_ROOMS_DESIGN.md) | Reproducible synthetic comparison, Go/No-go decision, and draft contract for optional persistent rooms (`#678`). Schemas, fixtures, synthetic comparison, and opt-in `rooms.v1` support (`enable_rooms`) on both loopback hosts are implemented and locally tested (not released or deployed); client UI and conformance runner cases remain follow-up. |
 | [HOST_SCALE.md](HOST_SCALE.md) | Rust host admission limits, indexed search, backend interfaces and reproducible scale rehearsal. |
 | [WATCH_AND_EVENT_WINDOW.md](WATCH_AND_EVENT_WINDOW.md) | Opt-in bounded watch wakeups (`events.watch`) and exact-ID context windows (`events.window`), with matching response schemas and Rust/Python host parity. Implemented and locally tested on both hosts; neither released nor deployed. |
 | [CURSOR_RESOURCE_POLICY.md](CURSOR_RESOURCE_POLICY.md) | Finite cursor resource limits on both local hosts. Implemented local policy. |

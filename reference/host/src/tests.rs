@@ -47,6 +47,7 @@ pub(super) fn config(dir: &std::path::Path, visibility: Visibility) -> HostConfi
         checkpoint_signing_key: None,
         checkpoint_additional_keys: Vec::new(),
         enforce_expiry: false,
+        enable_rooms: false,
         activities: vec![],
         attachments: None,
         resources: Default::default(),
