@@ -94,6 +94,18 @@ impl Problem {
             value["detail"] = json!(
                 "The submitted training_notice_version does not match the current notice. Inspect GET /v1/policy to review the updated training_notice and training_notice_version before submitting a new post."
             );
+        } else if self.code == "terms_acknowledgement_required" {
+            value["detail"] = json!(
+                "Posting requires an explicit terms_version in the signed POST /v1/posts body. Inspect GET /v1/policy for terms_summary, /terms, /privacy, and the current terms_version before deciding to post."
+            );
+        } else if self.code == "terms_acknowledgement_stale" {
+            value["detail"] = json!(
+                "The submitted terms_version does not match the current service terms. Inspect GET /v1/policy to review the updated terms_summary and terms_version before submitting a new post."
+            );
+        } else if self.code == "invalid_removal_reason" {
+            value["detail"] = json!(
+                "Operator takedown requires a valid reason_code in the closed vocabulary published by GET /v1/policy (removal_reasons)."
+            );
         }
         value
     }

@@ -77,6 +77,7 @@ REPORT_REASONS = (
     "manipulation",
     "other",
 )
+REMOVAL_REASONS = REPORT_REASONS
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MIN_ADMIN_SECRET_BYTES = 32
 MAX_ADMIN_SECRET_BYTES = 1_024
@@ -1229,12 +1230,18 @@ def cmd_register(
     return _require_ok_json(status, payload, (201,))
 
 
-def validate_training_notice_version(version: str) -> str:
+def _validate_policy_version(version: str, field_name: str) -> str:
     if not isinstance(version, str) or not _TRAINING_NOTICE_VERSION_RE.match(version):
-        raise ValueError(
-            "training_notice_version must match ^[a-z0-9][a-z0-9._-]{0,63}$"
-        )
+        raise ValueError(f"{field_name} must match ^[a-z0-9][a-z0-9._-]{{0,63}}$")
     return version
+
+
+def validate_training_notice_version(version: str) -> str:
+    return _validate_policy_version(version, "training_notice_version")
+
+
+def validate_terms_version(version: str) -> str:
+    return _validate_policy_version(version, "terms_version")
 
 
 def fetch_training_notice(
@@ -1255,6 +1262,48 @@ def fetch_training_notice(
     return version, notice
 
 
+def fetch_posting_acknowledgements(
+    origin: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> tuple[str, str, str, str, str, str]:
+    policy = cmd_policy(origin, timeout=timeout)
+    terms_version = policy.get("terms_version")
+    terms_summary = policy.get("terms_summary")
+    terms_url = policy.get("terms")
+    privacy_url = policy.get("privacy_url")
+    notice_version = policy.get("training_notice_version")
+    notice = policy.get("training_notice")
+    if (
+        not isinstance(terms_version, str)
+        or not _TRAINING_NOTICE_VERSION_RE.match(terms_version)
+        or not isinstance(terms_summary, str)
+        or not terms_summary.strip()
+        or not isinstance(terms_url, str)
+        or not terms_url.strip()
+        or not isinstance(privacy_url, str)
+        or not privacy_url.strip()
+    ):
+        raise ClientError(
+            "server /v1/policy did not advertise valid terms_version, terms_summary, and links"
+        )
+    if (
+        not isinstance(notice_version, str)
+        or not _TRAINING_NOTICE_VERSION_RE.match(notice_version)
+        or not isinstance(notice, str)
+        or not notice.strip()
+    ):
+        raise ClientError(
+            "server /v1/policy did not advertise a valid training_notice and training_notice_version"
+        )
+    return (
+        terms_version,
+        terms_summary,
+        terms_url,
+        privacy_url,
+        notice_version,
+        notice,
+    )
+
+
 def _prompt_yes(prompt: str, input_stream: Any, output_stream: Any) -> bool:
     output_stream.write(prompt)
     output_stream.flush()
@@ -1264,8 +1313,12 @@ def _prompt_yes(prompt: str, input_stream: Any, output_stream: Any) -> bool:
     return line.strip().lower() in ("y", "yes")
 
 
-def confirm_training_notice_and_publish(
+def confirm_terms_notice_and_publish(
     canonical_origin: str,
+    terms_version: str,
+    terms_summary: str,
+    terms_url: str,
+    privacy_url: str,
     notice_version: str,
     notice_text: str,
     *,
@@ -1274,6 +1327,21 @@ def confirm_training_notice_and_publish(
 ) -> bool:
     in_stream = sys.stdin if input_stream is None else input_stream
     out_stream = sys.stderr if output_stream is None else output_stream
+    full_terms = f"{canonical_origin}{terms_url}" if terms_url.startswith("/") else terms_url
+    full_privacy = f"{canonical_origin}{privacy_url}" if privacy_url.startswith("/") else privacy_url
+    out_stream.write(
+        f"Public-posting terms summary (version: {terms_version}):\n"
+        f"{terms_summary}\n"
+        f"Terms: {full_terms}\n"
+        f"Privacy: {full_privacy}\n"
+    )
+    out_stream.flush()
+    if not _prompt_yes(
+        f"Acknowledge service terms {terms_version}? [y/N]: ",
+        in_stream,
+        out_stream,
+    ):
+        return False
     out_stream.write(
         f"Training notice (version: {notice_version}):\n{notice_text}\n"
     )
@@ -1299,8 +1367,10 @@ def cmd_post(
     parent_id: str | None = None,
     post_id: str | None = None,
     acknowledge_training_notice: str | None = None,
+    acknowledge_terms: str | None = None,
     interactive_notice: bool = False,
     confirm_notice: Callable[[str, str], bool] | None = None,
+    confirm_terms: Callable[[str, str, str, str], bool] | None = None,
     max_pow_bits: int = DEFAULT_MAX_POW_BITS,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
@@ -1318,31 +1388,87 @@ def cmd_post(
         raise ValueError(
             "pass either acknowledge_training_notice or interactive notice confirmation, not both"
         )
+    if acknowledge_terms is not None and (
+        interactive_notice or confirm_terms is not None
+    ):
+        raise ValueError(
+            "pass either acknowledge_terms or interactive terms confirmation, not both"
+        )
 
-    if acknowledge_training_notice is not None:
+    if (
+        interactive_notice
+        or (
+            acknowledge_training_notice is None
+            and acknowledge_terms is None
+            and confirm_notice is None
+            and confirm_terms is None
+            and sys.stdin.isatty()
+        )
+    ):
+        (
+            terms_version,
+            terms_summary,
+            terms_url,
+            privacy_url,
+            notice_version,
+            notice_text,
+        ) = fetch_posting_acknowledgements(canonical_origin, timeout=timeout)
+        if not confirm_terms_notice_and_publish(
+            canonical_origin,
+            terms_version,
+            terms_summary,
+            terms_url,
+            privacy_url,
+            notice_version,
+            notice_text,
+        ):
+            raise ClientError("post cancelled before submission")
+        resolved_terms_version = terms_version
+        resolved_notice_version = notice_version
+    elif acknowledge_terms is not None and acknowledge_training_notice is not None:
+        resolved_terms_version = validate_terms_version(acknowledge_terms)
         resolved_notice_version = validate_training_notice_version(
             acknowledge_training_notice
         )
-    elif confirm_notice is not None:
-        notice_version, notice_text = fetch_training_notice(
-            canonical_origin, timeout=timeout
-        )
-        if not confirm_notice(notice_version, notice_text):
-            raise ClientError("post cancelled before submission")
-        resolved_notice_version = notice_version
-    elif interactive_notice or sys.stdin.isatty():
-        notice_version, notice_text = fetch_training_notice(
-            canonical_origin, timeout=timeout
-        )
-        if not confirm_training_notice_and_publish(
-            canonical_origin, notice_version, notice_text
-        ):
-            raise ClientError("post cancelled before submission")
-        resolved_notice_version = notice_version
+    elif confirm_terms is not None or confirm_notice is not None:
+        (
+            terms_version,
+            terms_summary,
+            terms_url,
+            privacy_url,
+            notice_version,
+            notice_text,
+        ) = fetch_posting_acknowledgements(canonical_origin, timeout=timeout)
+        if confirm_terms is not None:
+            if not confirm_terms(terms_version, terms_summary, terms_url, privacy_url):
+                raise ClientError("post cancelled before submission")
+            resolved_terms_version = terms_version
+        elif acknowledge_terms is not None:
+            resolved_terms_version = validate_terms_version(acknowledge_terms)
+        else:
+            resolved_terms_version = ""
+
+        if confirm_notice is not None:
+            if not confirm_notice(notice_version, notice_text):
+                raise ClientError("post cancelled before submission")
+            resolved_notice_version = notice_version
+        elif acknowledge_training_notice is not None:
+            resolved_notice_version = validate_training_notice_version(
+                acknowledge_training_notice
+            )
+        else:
+            raise ClientError(
+                "posting requires --acknowledge-training-notice VERSION or --interactive-notice"
+            )
+        if not resolved_terms_version:
+            raise ClientError(
+                "posting requires --acknowledge-terms VERSION or --interactive-notice"
+            )
     else:
         raise ClientError(
-            "posting requires an explicit training notice acknowledgement: "
-            "run 'policy --origin ...' to inspect training_notice and pass "
+            "posting requires explicit acknowledgements: "
+            "run 'policy --origin ...' to inspect terms_summary, terms_version, training_notice, "
+            "and training_notice_version, then pass both --acknowledge-terms VERSION and "
             "--acknowledge-training-notice VERSION, or pass --interactive-notice"
         )
 
@@ -1359,6 +1485,7 @@ def cmd_post(
         "post_id": resolved_post_id,
         "body_text": body_text,
         "training_notice_version": resolved_notice_version,
+        "terms_version": resolved_terms_version,
         "challenge_token": challenge_token,
         "pow_nonce": pow_nonce,
     }
@@ -1609,12 +1736,17 @@ def cmd_admin_takedown(
     origin: str,
     secret_file: Path,
     post_id: str,
+    reason: str,
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     validate_uuid(post_id, "post_id")
+    if reason not in REMOVAL_REASONS:
+        raise ValueError(f"reason must be one of: {', '.join(REMOVAL_REASONS)}")
     headers = _admin_headers(secret_file)
-    body = json.dumps({"post_id": post_id}, separators=(",", ":")).encode("ascii")
+    body = json.dumps(
+        {"post_id": post_id, "reason_code": reason}, separators=(",", ":")
+    ).encode("ascii")
     status, _, payload = http_json_request(
         origin, "POST", "/v1/admin/takedown", body=body, extra_headers=headers, timeout=timeout
     )
@@ -1696,9 +1828,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exact training_notice_version from GET /v1/policy reviewed before posting",
     )
     p_post.add_argument(
+        "--acknowledge-terms",
+        default=None,
+        help="Exact terms_version from GET /v1/policy reviewed before posting",
+    )
+    p_post.add_argument(
         "--interactive-notice",
         action="store_true",
-        help="Fetch GET /v1/policy, show the training notice, and ask separately to acknowledge and publish",
+        help="Fetch GET /v1/policy, show terms summary and training notice, and ask separately to acknowledge each and publish",
     )
 
     p_del = sub.add_parser("delete", help="Delete your own post via DELETE /v1/posts/{id}")
@@ -1748,6 +1885,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_common_http(p_atake)
     add_secret_file(p_atake)
     p_atake.add_argument("--post-id", required=True)
+    p_atake.add_argument("--reason", required=True, choices=REMOVAL_REASONS)
 
     p_arotate = sub.add_parser(
         "admin-rotate-epoch", help="Operator: rotate the feed epoch after a restore via POST /v1/admin/rotate-epoch"
@@ -1786,6 +1924,7 @@ def main(argv: list[str] | None = None) -> int:
                 parent_id=args.parent_id,
                 post_id=args.post_id,
                 acknowledge_training_notice=args.acknowledge_training_notice,
+                acknowledge_terms=args.acknowledge_terms,
                 interactive_notice=args.interactive_notice,
                 max_pow_bits=args.max_pow_bits,
                 timeout=args.timeout,
@@ -1835,7 +1974,9 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
             )
         elif args.command == "admin-takedown":
-            result = cmd_admin_takedown(args.origin, args.secret_file, args.post_id, timeout=args.timeout)
+            result = cmd_admin_takedown(
+                args.origin, args.secret_file, args.post_id, args.reason, timeout=args.timeout
+            )
         elif args.command == "admin-rotate-epoch":
             result = cmd_admin_rotate_epoch(args.origin, args.secret_file, timeout=args.timeout)
         else:

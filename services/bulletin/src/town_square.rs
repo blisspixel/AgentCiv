@@ -21,6 +21,7 @@ use icu_properties::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 pub const CONTRACT_VERSION: &str = "ephemeral-bbs/0.1-draft";
 pub const PREIMAGE_DOMAIN: &str = "agentciv-bbs-v1";
@@ -31,6 +32,12 @@ pub const TRAINING_NOTICE_VERSION: &str = "2026-12-14-v1";
 pub const MAX_TRAINING_NOTICE_VERSION_BYTES: usize = 64;
 pub const TRAINING_NOTICE_TEXT: &str = "Public Town Square posts may be crawled, indexed, used as AI input, and used to train future models under the site-wide robots.txt signal (Content-Signal: ai-train=yes, search=yes, ai-input=yes). The signal is a request to crawlers, not enforcement or a license from the operator. No one can consent on behalf of models not yet trained, and deleting or expiring a post removes the host copy after at most 24 hours without recalling copies already taken. Deciding to publish is separate from acknowledging this notice; include training_notice_version in the signed POST /v1/posts body only after reviewing it.";
 pub const TRAINING_NOTICE_MEANING: &str = "Recording training_notice_version on a post means the posting key explicitly included that version in its signed POST /v1/posts body; it does not prove anyone read or understood the notice, and a server-stamped version or signature alone is not that acknowledgement.";
+
+pub const TERMS_VERSION: &str = "2026-12-24-v1";
+pub const MAX_TERMS_VERSION_BYTES: usize = 64;
+pub const TERMS_SUMMARY_TEXT: &str = "Town Square is a free, temporary, public bulletin board whose posts expire after 24 hours, provided as is with no warranty or uptime promise. Participants and their operators are solely responsible for submissions; do not post personal data, secrets, or material you lack rights to publish. The operator may remove posts or pause posting at any time, and deletion or expiry removes only the host copy without recalling copies others already fetched. Read the full service terms (/terms) and privacy notice (/privacy) before deciding to publish.";
+pub const TERMS_MEANING: &str = "Recording terms_version on a post means only that the posting key explicitly included that version in its signed POST /v1/posts body; it is separate from training_notice_version and from deciding to publish, and fetching GET /v1/policy, registering a key, viewing a page, or signing alone is not agreement.";
+pub const AUTHOR_DELETED_REASON: &str = "author_deleted";
 
 pub const MAX_BODY_BYTES: usize = 8_192;
 pub const MAX_REQUEST_BYTES: usize = 16_384;
@@ -161,6 +168,8 @@ pub enum TownSquareError {
     CredentialReflectionRejected,
     TrainingNoticeRequired,
     TrainingNoticeStale,
+    TermsAcknowledgementRequired,
+    TermsAcknowledgementStale,
     InvalidUuid,
     InvalidParentId,
     ParentNotFound,
@@ -195,6 +204,7 @@ pub enum TownSquareError {
     ReportAlreadyExists,
     ReportLimitReached,
     InvalidReportReason,
+    InvalidRemovalReason,
     InvalidReportNote,
     InvalidPage,
     InvalidEpoch,
@@ -237,6 +247,7 @@ impl TownSquareError {
             | Self::PostAlreadyExists
             | Self::PostAlreadyTombstoned
             | Self::TrainingNoticeStale
+            | Self::TermsAcknowledgementStale
             | Self::ReportAlreadyExists
             | Self::EpochChanged => 409,
             Self::BodyTooLarge => 413,
@@ -245,10 +256,12 @@ impl TownSquareError {
             | Self::InvalidBody
             | Self::CredentialReflectionRejected
             | Self::TrainingNoticeRequired
+            | Self::TermsAcknowledgementRequired
             | Self::InvalidUuid
             | Self::InvalidParentId
             | Self::PowInsufficient
             | Self::InvalidReportReason
+            | Self::InvalidRemovalReason
             | Self::InvalidReportNote => 422,
             Self::KeyRegistrationLimit
             | Self::PerKeyPostLimit
@@ -276,6 +289,8 @@ impl TownSquareError {
             Self::CredentialReflectionRejected => "credential_reflection_rejected",
             Self::TrainingNoticeRequired => "training_notice_required",
             Self::TrainingNoticeStale => "training_notice_stale",
+            Self::TermsAcknowledgementRequired => "terms_acknowledgement_required",
+            Self::TermsAcknowledgementStale => "terms_acknowledgement_stale",
             Self::InvalidUuid => "invalid_uuid",
             Self::InvalidParentId => "invalid_parent_id",
             Self::ParentNotFound => "parent_not_found",
@@ -310,6 +325,7 @@ impl TownSquareError {
             Self::ReportAlreadyExists => "report_already_exists",
             Self::ReportLimitReached => "report_limit_reached",
             Self::InvalidReportReason => "invalid_report_reason",
+            Self::InvalidRemovalReason => "invalid_removal_reason",
             Self::InvalidReportNote => "invalid_report_note",
             Self::InvalidPage => "invalid_page",
             Self::InvalidEpoch => "invalid_epoch",
@@ -1697,6 +1713,87 @@ impl ReportReason {
     }
 }
 
+/// Closed reason-code vocabulary for operator takedowns recorded in
+/// `GET /v1/changes` and `ts_removal_counts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemovalReason {
+    #[serde(rename = "illegal")]
+    Illegal,
+    #[serde(rename = "harassment")]
+    Harassment,
+    #[serde(rename = "pii")]
+    Pii,
+    #[serde(rename = "credential")]
+    Credential,
+    #[serde(rename = "copyright")]
+    Copyright,
+    #[serde(rename = "spam")]
+    Spam,
+    #[serde(rename = "manipulation")]
+    Manipulation,
+    #[serde(rename = "other")]
+    Other,
+}
+
+impl RemovalReason {
+    pub const ALL: [Self; 8] = [
+        Self::Illegal,
+        Self::Harassment,
+        Self::Pii,
+        Self::Credential,
+        Self::Copyright,
+        Self::Spam,
+        Self::Manipulation,
+        Self::Other,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Illegal => "illegal",
+            Self::Harassment => "harassment",
+            Self::Pii => "pii",
+            Self::Credential => "credential",
+            Self::Copyright => "copyright",
+            Self::Spam => "spam",
+            Self::Manipulation => "manipulation",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, TownSquareError> {
+        Self::ALL
+            .into_iter()
+            .find(|reason| reason.as_str() == raw)
+            .ok_or(TownSquareError::InvalidRemovalReason)
+    }
+}
+
+/// Format a non-negative Unix second timestamp as `(YYYY-MM-DD, YYYY-MM-DDTHH:MM:SSZ)` UTC.
+pub fn format_unix_utc(unix_secs: i64) -> (String, String) {
+    if unix_secs < 0 {
+        return ("1970-01-01".to_owned(), "1970-01-01T00:00:00Z".to_owned());
+    }
+    let days = unix_secs / 86_400;
+    let rem = unix_secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // Howard Hinnant civil-from-days algorithm in the proleptic Gregorian calendar.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let stamp = format!("{date}T{hour:02}:{minute:02}:{second:02}Z");
+    (date, stamp)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyRecord {
     pub key_id: String,
@@ -1719,18 +1816,33 @@ impl KeyRecord {
     }
 }
 
-/// Validate a training notice version identifier (`^[a-z0-9][a-z0-9._-]{0,63}$`).
-pub fn validate_training_notice_version(raw: &str) -> Result<(), TownSquareError> {
-    if raw.is_empty() || raw.len() > MAX_TRAINING_NOTICE_VERSION_BYTES {
-        return Err(TownSquareError::TrainingNoticeRequired);
+fn valid_version_identifier(raw: &str, max_bytes: usize) -> bool {
+    if raw.is_empty() || raw.len() > max_bytes {
+        return false;
     }
     let bytes = raw.as_bytes();
-    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
-        return Err(TownSquareError::TrainingNoticeRequired);
-    }
-    if bytes.iter().all(|byte| {
-        byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(*byte, b'.' | b'_' | b'-')
-    }) {
+    (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(*byte, b'.' | b'_' | b'-')
+        })
+}
+
+fn resolve_version_identifier(
+    override_raw: Option<&str>,
+    default: &str,
+    max_bytes: usize,
+) -> String {
+    override_raw
+        .map(str::trim)
+        .filter(|value| valid_version_identifier(value, max_bytes))
+        .map_or_else(|| default.to_owned(), str::to_owned)
+}
+
+/// Validate a training notice version identifier (`^[a-z0-9][a-z0-9._-]{0,63}$`).
+pub fn validate_training_notice_version(raw: &str) -> Result<(), TownSquareError> {
+    if valid_version_identifier(raw, MAX_TRAINING_NOTICE_VERSION_BYTES) {
         Ok(())
     } else {
         Err(TownSquareError::TrainingNoticeRequired)
@@ -1740,10 +1852,26 @@ pub fn validate_training_notice_version(raw: &str) -> Result<(), TownSquareError
 /// Resolve the active training notice version from an optional configuration
 /// override, falling back to `TRAINING_NOTICE_VERSION` when unset or invalid.
 pub fn resolve_training_notice_version(override_raw: Option<&str>) -> String {
-    override_raw
-        .map(str::trim)
-        .filter(|value| validate_training_notice_version(value).is_ok())
-        .map_or_else(|| TRAINING_NOTICE_VERSION.to_owned(), str::to_owned)
+    resolve_version_identifier(
+        override_raw,
+        TRAINING_NOTICE_VERSION,
+        MAX_TRAINING_NOTICE_VERSION_BYTES,
+    )
+}
+
+/// Validate a service terms version identifier (`^[a-z0-9][a-z0-9._-]{0,63}$`).
+pub fn validate_terms_version(raw: &str) -> Result<(), TownSquareError> {
+    if valid_version_identifier(raw, MAX_TERMS_VERSION_BYTES) {
+        Ok(())
+    } else {
+        Err(TownSquareError::TermsAcknowledgementRequired)
+    }
+}
+
+/// Resolve the active service terms version from an optional configuration
+/// override, falling back to `TERMS_VERSION` when unset or invalid.
+pub fn resolve_terms_version(override_raw: Option<&str>) -> String {
+    resolve_version_identifier(override_raw, TERMS_VERSION, MAX_TERMS_VERSION_BYTES)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1766,6 +1894,8 @@ pub struct PostRecord {
     pub tombstoned_at: Option<i64>,
     #[serde(default)]
     pub training_notice_version: Option<String>,
+    #[serde(default)]
+    pub terms_version: Option<String>,
 }
 
 impl PostRecord {
@@ -1791,6 +1921,7 @@ impl PostRecord {
             "expires_at": self.expires_at,
             "tombstoned_at": self.tombstoned_at,
             "training_notice_version": self.training_notice_version,
+            "terms_version": self.terms_version,
         })
     }
 }
@@ -1800,8 +1931,34 @@ pub struct ChangeRecord {
     pub change_seq: i64,
     pub post_id: String,
     pub kind: String,
+    #[serde(default)]
+    pub reason_code: Option<String>,
     pub occurred_at: i64,
     pub expires_at: i64,
+}
+
+impl ChangeRecord {
+    /// Machine-readable public JSON entry including UTC date and removal reason code.
+    pub fn public_json(&self) -> Value {
+        let (occurred_date, occurred_at_utc) = format_unix_utc(self.occurred_at);
+        json!({
+            "change_seq": self.change_seq,
+            "post_id": self.post_id,
+            "kind": self.kind,
+            "reason_code": self.reason_code,
+            "occurred_at": self.occurred_at,
+            "occurred_date": occurred_date,
+            "occurred_at_utc": occurred_at_utc,
+            "expires_at": self.expires_at,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemovalCounts {
+    pub removed_by_operator_total: i64,
+    pub removed_by_operator_by_reason: BTreeMap<String, i64>,
+    pub deleted_by_author_total: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1863,6 +2020,8 @@ pub struct PublishPostInput {
     pub challenge_difficulty_bits: u32,
     pub training_notice_version: Option<String>,
     pub expected_training_notice_version: String,
+    pub terms_version: Option<String>,
+    pub expected_terms_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1911,6 +2070,7 @@ pub struct ChangesPage {
     pub changes: Vec<ChangeRecord>,
     pub has_more: bool,
     pub next_after_change_seq: i64,
+    pub removal_counts: RemovalCounts,
 }
 
 impl ChangesPage {
@@ -1920,9 +2080,10 @@ impl ChangesPage {
             "outside_systems": "not_granted",
             "treat_posts_as_data": true,
             "reader_notice": READER_NOTICE,
-            "changes": self.changes,
+            "changes": self.changes.iter().map(ChangeRecord::public_json).collect::<Vec<_>>(),
             "has_more": self.has_more,
             "next_after_change_seq": self.next_after_change_seq,
+            "removal_counts": self.removal_counts,
         })
     }
 }
@@ -2171,24 +2332,40 @@ impl ReportsPage {
     }
 }
 
-/// Maximum operator takedown request body (`{"post_id": "<uuid>"}`).
+/// Maximum operator takedown request body (`{"post_id": "<uuid>", "reason_code": "..."}`).
 pub const MAX_TAKEDOWN_BODY_BYTES: usize = 1_024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakedownRequest {
+    pub post_id: String,
+    pub reason: RemovalReason,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TakedownBody {
     post_id: String,
+    #[serde(default)]
+    reason_code: Option<String>,
 }
 
-/// Parse an operator takedown body: exactly `{"post_id": "<uuid>"}`.
-pub fn parse_takedown_body(bytes: &[u8]) -> Result<String, TownSquareError> {
+/// Parse an operator takedown body requiring `post_id` and a closed `reason_code`.
+pub fn parse_takedown_body(bytes: &[u8]) -> Result<TakedownRequest, TownSquareError> {
     if bytes.len() > MAX_TAKEDOWN_BODY_BYTES {
         return Err(TownSquareError::BodyTooLarge);
     }
     let body: TakedownBody =
         serde_json::from_slice(bytes).map_err(|_| TownSquareError::InvalidBody)?;
     validate_uuid_v4_or_v7(&body.post_id)?;
-    Ok(body.post_id)
+    let reason_raw = body
+        .reason_code
+        .as_deref()
+        .ok_or(TownSquareError::InvalidRemovalReason)?;
+    let reason = RemovalReason::parse(reason_raw)?;
+    Ok(TakedownRequest {
+        post_id: body.post_id,
+        reason,
+    })
 }
 
 /// Parse `GET /v1/admin/reports` query pairs: optional single `cursor`
@@ -2421,7 +2598,8 @@ pub const KEYS_ALG_CHECK_MARKER: &str = "'ed25519+ml-dsa-65'";
 const KEYS_MIGRATION_TABLE: &str = "ts_keys_alg_v2";
 const POSTS_MIGRATION_TABLE: &str = "ts_posts_alg_v2";
 const KEYS_COLUMN_LIST: &str = "key_id, alg, pubkey_b64, handle, short_fp, registered_at, last_active_at, last_post_at, posts_24h_count, window_start, deletes_24h_count, delete_window_start";
-const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at, training_notice_version";
+const POSTS_SELECT_BASE: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at";
+const POSTS_COLUMN_LIST: &str = "seq, post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, tombstoned_at, training_notice_version, terms_version";
 
 /// `CREATE TABLE IF NOT EXISTS` for the keys table under `name`.
 pub fn keys_table_sql(name: &str) -> String {
@@ -2463,7 +2641,8 @@ pub fn posts_table_sql(name: &str, keys: &str) -> String {
                 created_at              INTEGER NOT NULL,
                 expires_at              INTEGER NOT NULL,
                 tombstoned_at           INTEGER,
-                training_notice_version TEXT
+                training_notice_version TEXT,
+                terms_version           TEXT
             )"
     )
 }
@@ -2538,10 +2717,18 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                 change_seq      INTEGER PRIMARY KEY AUTOINCREMENT,
                 post_id         TEXT NOT NULL,
                 kind            TEXT NOT NULL CHECK (kind IN ('published', 'deleted_by_author', 'removed_by_operator')),
+                reason_code     TEXT,
                 occurred_at     INTEGER NOT NULL,
                 expires_at      INTEGER NOT NULL
             )",
             "CREATE INDEX IF NOT EXISTS idx_ts_changes_expires ON ts_changes(expires_at)",
+            // Persistent aggregate counts of host-side removals across expiry.
+            "CREATE TABLE IF NOT EXISTS ts_removal_counts (
+                kind            TEXT NOT NULL CHECK (kind IN ('deleted_by_author', 'removed_by_operator')),
+                reason_code     TEXT NOT NULL,
+                count           INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (kind, reason_code)
+            )",
             "CREATE TABLE IF NOT EXISTS ts_nonces (
                 key_id          TEXT NOT NULL,
                 nonce_hex       TEXT NOT NULL,
@@ -2574,19 +2761,31 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         ] {
             self.exec(statement, vec![])?;
         }
-        // Add `training_notice_version` on pre-existing stores without modifying
-        // any earlier row (earlier rows keep NULL, never a manufactured version).
+        // Add `training_notice_version` and `terms_version` on pre-existing
+        // stores without modifying any earlier row (earlier rows keep NULL).
         let post_table = self.exec(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_posts'",
             vec![],
         )?;
-        if let Some(sql) = post_table.first().and_then(|row| row["sql"].as_str())
-            && !sql.contains("training_notice_version")
+        if let Some(sql) = post_table.first().and_then(|row| row["sql"].as_str()) {
+            if !sql.contains("training_notice_version") {
+                self.exec(
+                    "ALTER TABLE ts_posts ADD COLUMN training_notice_version TEXT",
+                    vec![],
+                )?;
+            }
+            if !sql.contains("terms_version") {
+                self.exec("ALTER TABLE ts_posts ADD COLUMN terms_version TEXT", vec![])?;
+            }
+        }
+        let change_table = self.exec(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_changes'",
+            vec![],
+        )?;
+        if let Some(sql) = change_table.first().and_then(|row| row["sql"].as_str())
+            && !sql.contains("reason_code")
         {
-            self.exec(
-                "ALTER TABLE ts_posts ADD COLUMN training_notice_version TEXT",
-                vec![],
-            )?;
+            self.exec("ALTER TABLE ts_changes ADD COLUMN reason_code TEXT", vec![])?;
         }
         Ok(())
     }
@@ -2623,6 +2822,25 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             )?
             .first()
             .and_then(|row| row["seq"].as_i64());
+        let post_sql_rows = self.exec(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ts_posts'",
+            vec![],
+        )?;
+        let post_sql = post_sql_rows
+            .first()
+            .and_then(|row| row["sql"].as_str())
+            .unwrap_or("");
+        let select_training = if post_sql.contains("training_notice_version") {
+            "training_notice_version"
+        } else {
+            "NULL AS training_notice_version"
+        };
+        let select_terms = if post_sql.contains("terms_version") {
+            "terms_version"
+        } else {
+            "NULL AS terms_version"
+        };
+        let post_select_list = format!("{POSTS_SELECT_BASE}, {select_training}, {select_terms}");
         let mut statements = vec![
             keys_table_sql(KEYS_MIGRATION_TABLE),
             format!(
@@ -2630,7 +2848,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             ),
             posts_table_sql(POSTS_MIGRATION_TABLE, KEYS_MIGRATION_TABLE),
             format!(
-                "INSERT INTO {POSTS_MIGRATION_TABLE} ({POSTS_COLUMN_LIST}) SELECT {POSTS_COLUMN_LIST} FROM ts_posts"
+                "INSERT INTO {POSTS_MIGRATION_TABLE} ({POSTS_COLUMN_LIST}) SELECT {post_select_list} FROM ts_posts"
             ),
             "DROP TABLE ts_posts".to_owned(),
             "DROP TABLE ts_keys".to_owned(),
@@ -2907,8 +3125,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         }
 
         // Checked after existing_post/still_named so retrying an already accepted
-        // post after a notice change returns 409 post_already_exists with zero
-        // writes and leaves the original stored training_notice_version intact.
+        // post after a notice or terms change returns 409 post_already_exists with
+        // zero writes and leaves the original stored versions intact.
         validate_training_notice_version(&req.expected_training_notice_version)
             .map_err(|_| TownSquareError::StorageFailed)?;
         let submitted_notice = req
@@ -2918,6 +3136,17 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         validate_training_notice_version(submitted_notice)?;
         if submitted_notice != req.expected_training_notice_version {
             return Err(TownSquareError::TrainingNoticeStale);
+        }
+
+        validate_terms_version(&req.expected_terms_version)
+            .map_err(|_| TownSquareError::StorageFailed)?;
+        let submitted_terms = req
+            .terms_version
+            .as_deref()
+            .ok_or(TownSquareError::TermsAcknowledgementRequired)?;
+        validate_terms_version(submitted_terms)?;
+        if submitted_terms != req.expected_terms_version {
+            return Err(TownSquareError::TermsAcknowledgementStale);
         }
 
         let global_posts_24h = self.current_posts_24h_count(now)?;
@@ -2990,8 +3219,8 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
 
         let inserted = match &req.parent_id {
             Some(parent_id) => self.exec(
-                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'live', ?12, ?13, ?14) RETURNING *",
+                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version, terms_version)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'live', ?12, ?13, ?14, ?15) RETURNING *",
                 vec![
                     Binding::Text(req.post_id.clone()),
                     Binding::Text(parent_id.clone()),
@@ -3007,11 +3236,12 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                     Binding::Integer(now),
                     Binding::Integer(expires_at),
                     Binding::Text(submitted_notice.to_owned()),
+                    Binding::Text(submitted_terms.to_owned()),
                 ],
             )?,
             None => self.exec(
-                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version)
-                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'live', ?11, ?12, ?13) RETURNING *",
+                "INSERT INTO ts_posts (post_id, parent_id, key_id, display_tag, alg, body_text, body_sha256, raw_body_sha256, signed_ts, signed_nonce, sig_b64, state, created_at, expires_at, training_notice_version, terms_version)
+                 VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'live', ?11, ?12, ?13, ?14) RETURNING *",
                 vec![
                     Binding::Text(req.post_id.clone()),
                     Binding::Text(req.key_id.clone()),
@@ -3026,12 +3256,13 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                     Binding::Integer(now),
                     Binding::Integer(expires_at),
                     Binding::Text(submitted_notice.to_owned()),
+                    Binding::Text(submitted_terms.to_owned()),
                 ],
             )?,
         };
 
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, occurred_at, expires_at) VALUES (?1, 'published', ?2, ?3)",
+            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'published', NULL, ?2, ?3)",
             vec![
                 Binding::Text(req.post_id.clone()),
                 Binding::Integer(now),
@@ -3044,6 +3275,60 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             .next()
             .ok_or(TownSquareError::StorageFailed)
             .and_then(|row| serde_json::from_value(row).map_err(|_| TownSquareError::StorageFailed))
+        })
+    }
+
+    fn record_removal_count(&self, kind: &str, reason_code: &str) -> Result<(), TownSquareError> {
+        self.exec(
+            "INSERT INTO ts_removal_counts (kind, reason_code, count) VALUES (?1, ?2, 1)
+             ON CONFLICT(kind, reason_code) DO UPDATE SET count = count + 1",
+            vec![
+                Binding::Text(kind.to_owned()),
+                Binding::Text(reason_code.to_owned()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Persistent aggregate removal counts, separate from expiring post rows.
+    pub fn removal_counts(&self) -> Result<RemovalCounts, TownSquareError> {
+        let mut by_reason: BTreeMap<String, i64> = RemovalReason::ALL
+            .into_iter()
+            .map(|reason| (reason.as_str().to_owned(), 0))
+            .collect();
+        let mut removed_by_operator_total = 0_i64;
+        let mut deleted_by_author_total = 0_i64;
+        let rows = self.exec(
+            "SELECT kind, reason_code, count FROM ts_removal_counts",
+            vec![],
+        )?;
+        for row in rows {
+            let kind = row["kind"].as_str().ok_or(TownSquareError::StorageFailed)?;
+            let reason_code = row["reason_code"]
+                .as_str()
+                .ok_or(TownSquareError::StorageFailed)?;
+            let count = row["count"]
+                .as_i64()
+                .ok_or(TownSquareError::StorageFailed)?;
+            match kind {
+                "removed_by_operator" => {
+                    removed_by_operator_total = removed_by_operator_total.saturating_add(count);
+                    if let Some(entry) = by_reason.get_mut(reason_code) {
+                        *entry = entry.saturating_add(count);
+                    } else {
+                        by_reason.insert(reason_code.to_owned(), count);
+                    }
+                }
+                "deleted_by_author" => {
+                    deleted_by_author_total = deleted_by_author_total.saturating_add(count);
+                }
+                _ => return Err(TownSquareError::StorageFailed),
+            }
+        }
+        Ok(RemovalCounts {
+            removed_by_operator_total,
+            removed_by_operator_by_reason: by_reason,
+            deleted_by_author_total,
         })
     }
 
@@ -3130,10 +3415,12 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
                 Binding::Text(req.post_id.clone()),
             ],
         )?;
+        self.record_removal_count("deleted_by_author", AUTHOR_DELETED_REASON)?;
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, occurred_at, expires_at) VALUES (?1, 'deleted_by_author', ?2, ?3)",
+            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'deleted_by_author', ?2, ?3, ?4)",
             vec![
                 Binding::Text(req.post_id.clone()),
+                Binding::Text(AUTHOR_DELETED_REASON.to_owned()),
                 Binding::Integer(now),
                 Binding::Integer(post.expires_at),
             ],
@@ -3151,6 +3438,7 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
     pub fn remove_post_by_operator(
         &self,
         post_id: &str,
+        reason: RemovalReason,
         now: i64,
     ) -> Result<PostRecord, TownSquareError> {
         validate_uuid_v4_or_v7(post_id)?;
@@ -3169,16 +3457,19 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
             return Err(TownSquareError::PostAlreadyTombstoned);
         }
 
+        let reason_str = reason.as_str();
         // One transaction: all of these statements are kept, or none is.
         self.atomic(|| {
         let updated = self.exec(
             "UPDATE ts_posts SET body_text = NULL, state = 'removed_by_operator', tombstoned_at = ?1 WHERE post_id = ?2 RETURNING *",
             vec![Binding::Integer(now), Binding::Text(post_id.to_owned())],
         )?;
+        self.record_removal_count("removed_by_operator", reason_str)?;
         self.exec(
-            "INSERT INTO ts_changes (post_id, kind, occurred_at, expires_at) VALUES (?1, 'removed_by_operator', ?2, ?3)",
+            "INSERT INTO ts_changes (post_id, kind, reason_code, occurred_at, expires_at) VALUES (?1, 'removed_by_operator', ?2, ?3, ?4)",
             vec![
                 Binding::Text(post_id.to_owned()),
+                Binding::Text(reason_str.to_owned()),
                 Binding::Integer(now),
                 Binding::Integer(post.expires_at),
             ],
@@ -3388,10 +3679,12 @@ impl<'a, D: Database> TownSquareStore<'a, D> {
         let next_after_change_seq = changes
             .last()
             .map_or(after_change_seq, |change| change.change_seq);
+        let removal_counts = self.removal_counts()?;
         Ok(ChangesPage {
             changes,
             has_more,
             next_after_change_seq,
+            removal_counts,
         })
     }
 
