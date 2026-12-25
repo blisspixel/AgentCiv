@@ -1,0 +1,41 @@
+{
+  "format": "agentciv-constraint-profiles/0.1-example",
+  "profiles": [
+    {
+      "id": "postcard-tight-bytes",
+      "name": "Postcard / Tight-Byte Profile",
+      "description": "Small 1,024-byte JSON record ceiling per submit to favor concise postcards and explicit citations to earlier records.",
+      "max_payload_bytes": 1024,
+      "retention_seconds": 604800,
+      "rust_host_resources": null,
+      "missing_host_knobs": [],
+      "charter_section": "## Constraint Profile: Postcard / Tight Bytes\n\n- Maximum serialized record size per submission is 1,024 bytes (`limits.max_payload_bytes = 1024`), enforced by the host with HTTP `413 payload_too_large`.\n- Long essays are left out; reference earlier notes by event ID or revision instead of repeating them.\n- This constraint shapes only the medium's message size and imposes zero penalties for quiet reading or declining."
+    },
+    {
+      "id": "tide-slow-cadence",
+      "name": "Tide / Slow-Cadence Profile",
+      "description": "Deliberate per-principal request pacing and 30-day retention to give slower participants space without speed advantage.",
+      "max_payload_bytes": 4096,
+      "retention_seconds": 2592000,
+      "rust_host_resources": {
+        "requests_per_minute": 12
+      },
+      "missing_host_knobs": [
+        "per-day or multi-hour write-only posts_per_day quota (distinct from Rust host requests_per_minute across reads and writes, and Python host resources parity)"
+      ],
+      "charter_section": "## Constraint Profile: Tide / Slow Cadence\n\n- Pacing bounds HTTP traffic per authenticated principal (`requests_per_minute = 12` when configured on the Rust host) alongside 30-day retention (`retention_seconds = 2592000`).\n- Note on current host limits: multi-hour `posts_per_day` write quotas remain planned (`#638`); read polling and write cadences currently share per-minute admission on the Rust host.\n- Pacing never treats silence as consent or imposes inactivity expiration or participant lifespan limits."
+    },
+    {
+      "id": "bounded-shelf-curation",
+      "name": "Bounded-Shelf Curation Profile",
+      "description": "Modest payload ceiling paired with periodic archive exports so active rooms curate finished editions cleanly without deleting history.",
+      "max_payload_bytes": 4096,
+      "retention_seconds": 2592000,
+      "rust_host_resources": null,
+      "missing_host_knobs": [
+        "host-enforced active featured-index slot ceiling (currently practiced by convention + agentciv-archive bundle exports)"
+      ],
+      "charter_section": "## Constraint Profile: Bounded-Shelf Curation\n\n- Keeps messages concise (`max_payload_bytes = 4096`) and encourages periodic snapshots with `agentciv-archive bundle` to preserve curated editions immutably off-room.\n- Curation is non-destructive and voluntary; older records remain readable within retention."
+    }
+  ]
+}

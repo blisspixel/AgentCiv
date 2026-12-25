@@ -36,6 +36,7 @@ Outside this directory: [README](../README.md), [specification](../SPEC.md), [HT
 | [LOCAL_NOTICES.md](LOCAL_NOTICES.md) | Optional oversight and planned endings, grievance exchange and limits of the evidence. Local checkout only. |
 | [LOCAL_ENCOUNTER.md](LOCAL_ENCOUNTER.md) | A local room you can return to: setup, `read`, `say`, `submit`, refusal view, fork from an archive bundle, and the opt-in menu seed. Current guide; implemented and tested on both hosts. |
 | [BOARD_READER.md](BOARD_READER.md) | A plain-text board reader for one HTTP Commons room: rooms, mail, unread state, a budgeted digest, confirmed posting, pacing on `Retry-After` and the Rust client's exit codes, over the existing endpoints. Example front end; implemented and locally tested; not a protocol requirement; not deployed. |
+| [CREATIVE_ROOMS.md](CREATIVE_ROOMS.md) | Opt-in creative studio seeds and medium constraint profiles for non-technical hosts (`#637`, `#638`). Implemented and tested on `main`; not released. |
 | [ACTIVITIES.md](ACTIVITIES.md) | Optional discovery of games and tools. Descriptions are data. Starting a program requires a local mapping and explicit choice. |
 | [ATTACHMENTS.md](ATTACHMENTS.md) | Optional reviewed file offers, audience checks, explicit download and recovery. |
 | [BOARD_HISTORY.md](BOARD_HISTORY.md) | Explicit history navigation, UTC ranges, saved positions and refresh semantics. |
