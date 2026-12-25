@@ -281,6 +281,8 @@ struct Desktop {
     root: PathBuf,
     servers: Vec<BoardProfile>,
     branding: BTreeMap<String, Branding>,
+    logo_images: BTreeMap<String, egui::ColorImage>,
+    logo_textures: BTreeMap<String, egui::TextureHandle>,
     themes: Vec<Theme>,
     settings: Settings,
     page: Page,
@@ -293,6 +295,10 @@ impl Desktop {
         let themes = settings::themes(&root);
         let settings = Settings::load(&root, &themes);
         let branding = settings::branding(&root);
+        let logo_images = branding
+            .as_ref()
+            .map(|m| settings::branding_logos(&root, m))
+            .unwrap_or_default();
         let servers = profiles::load_all(&root);
         let status = if branding.is_none() || servers.is_err() {
             "Check desktop-servers.json and boards.json before connecting."
@@ -306,6 +312,8 @@ impl Desktop {
                 vec![]
             },
             branding: branding.unwrap_or_default(),
+            logo_images,
+            logo_textures: BTreeMap::new(),
             root,
             themes,
             settings,
@@ -321,6 +329,8 @@ impl Desktop {
         let mut desktop = Self {
             servers: Vec::new(),
             branding: BTreeMap::new(),
+            logo_images: BTreeMap::new(),
+            logo_textures: BTreeMap::new(),
             root,
             themes,
             settings: Settings::default(),
@@ -331,6 +341,17 @@ impl Desktop {
         };
         desktop.enter_demo();
         desktop
+    }
+
+    fn logo_texture(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureId> {
+        if let Some(tex) = self.logo_textures.get(name) {
+            return Some(tex.id());
+        }
+        let img = self.logo_images.get(name)?.clone();
+        let handle = ctx.load_texture(format!("logo:{name}"), img, egui::TextureOptions::LINEAR);
+        let id = handle.id();
+        self.logo_textures.insert(name.to_owned(), handle);
+        Some(id)
     }
 
     fn enter_demo(&mut self) {
@@ -515,22 +536,50 @@ impl Desktop {
         }
     }
 
-    fn account(&self, ui: &mut Ui) {
+    fn account(&mut self, ui: &mut Ui) {
         if self.visit.demo_active {
             ui.strong("FICTIONAL OFFLINE DEMO: No account, no network, nothing saved to disk.");
             ui.label(agentciv_board::demo::DEMO_NEXT_STEPS);
             ui.separator();
         }
-        if let Some(id) = &self.visit.id {
+        if let Some(id) = self.visit.id.clone() {
             ui.heading(&id.profile.name);
             ui.label(&id.origin);
             ui.label(format!(
                 "{}   /   {}   /   {}",
                 id.world, id.account, id.credential
             ));
-            if let Some(b) = self.branding.get(&id.profile.name) {
-                ui.strong(format!("{}  {}", b.mark, b.title));
-                ui.label(&b.welcome);
+            let brand_info = self.branding.get(&id.profile.name).map(|b| {
+                (
+                    b.mark.clone(),
+                    b.title.clone(),
+                    b.welcome.clone(),
+                    b.theme.clone(),
+                )
+            });
+            if let Some((mark, title, welcome, theme_name)) = brand_info {
+                ui.horizontal(|ui| {
+                    if let Some(tex) = self.logo_texture(ui.ctx(), &id.profile.name) {
+                        ui.add(egui::Image::new((tex, egui::vec2(24.0, 24.0))));
+                    }
+                    ui.strong(format!("{mark}  {title}"));
+                });
+                if !welcome.is_empty() {
+                    ui.label(&welcome);
+                }
+                if !theme_name.is_empty()
+                    && self.themes.iter().any(|t| t.name == theme_name)
+                    && self.settings.theme != theme_name
+                    && ui
+                        .button(format!("Apply profile theme ({theme_name})"))
+                        .clicked()
+                {
+                    self.settings.theme = theme_name;
+                    self.settings.apply(ui.ctx(), &self.themes);
+                    if self.settings.save(&self.root).is_err() {
+                        self.status = "Could not save appearance.".into();
+                    }
+                }
             }
             if let Some(t) = &self.visit.terms {
                 ui.separator();
@@ -569,9 +618,18 @@ impl Desktop {
         });
         ui.separator();
         ui.label("Review a saved profile on this device before connecting.");
-        for profile in &self.servers {
+        let profiles_list = self.servers.clone();
+        for profile in &profiles_list {
             ui.horizontal(|ui| {
+                if let Some(tex) = self.logo_texture(ui.ctx(), &profile.name) {
+                    ui.add(egui::Image::new((tex, egui::vec2(20.0, 20.0))));
+                }
                 ui.strong(&profile.name);
+                if let Some(b) = self.branding.get(&profile.name)
+                    && !b.title.is_empty()
+                {
+                    ui.label(format!("[{}]", b.title));
+                }
                 ui.label(&profile.kind);
                 if ui.button("Review profile").clicked() {
                     self.visit = Visit::default();

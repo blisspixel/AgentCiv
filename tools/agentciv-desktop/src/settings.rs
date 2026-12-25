@@ -1,11 +1,19 @@
 use agentciv_board::{
+    attachments,
     screen::theme::{self, Theme, Tone},
     state::replace_private,
     text::clean_line,
 };
 use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::{Component, Path},
+};
+
+const MAX_LOGO_BYTES: usize = 65_536;
+const MAX_LOGO_DIM: u32 = 256;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -13,6 +21,8 @@ pub struct Branding {
     pub title: String,
     pub welcome: String,
     pub mark: String,
+    pub logo_file: String,
+    pub theme: String,
     pub require_pq_tls: bool,
 }
 
@@ -44,6 +54,81 @@ fn file<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
         .flatten()
 }
 
+fn has_only_stripped_png_chunks(bytes: &[u8]) -> bool {
+    const SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    if bytes.len() < 8 || bytes[..8] != SIG {
+        return false;
+    }
+    let mut pos = 8usize;
+    let mut saw_ihdr = false;
+    let mut saw_idat = false;
+    let mut saw_iend = false;
+    while pos + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        let next = pos.saturating_add(12).saturating_add(len);
+        if next > bytes.len() || saw_iend {
+            return false;
+        }
+        match kind {
+            b"IHDR" if !saw_ihdr && len == 13 => saw_ihdr = true,
+            b"IDAT" if saw_ihdr => saw_idat = true,
+            b"IEND" if saw_ihdr && saw_idat && len == 0 => saw_iend = true,
+            _ => return false,
+        }
+        pos = next;
+    }
+    pos == bytes.len() && saw_iend
+}
+
+pub fn load_logo(root: &Path, logo_file: &str) -> Result<Option<egui::ColorImage>, &'static str> {
+    if logo_file.is_empty() {
+        return Ok(None);
+    }
+    if logo_file.chars().any(char::is_control)
+        || logo_file.contains("://")
+        || logo_file.starts_with('/')
+        || logo_file.starts_with('\\')
+    {
+        return Err("Logo path must be a relative filename inside the profile directory.");
+    }
+    let rel = Path::new(logo_file);
+    if !rel
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        || rel.components().any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err("Logo must be a relative .png file inside the profile directory.");
+    }
+    let canon_root = std::fs::canonicalize(root).map_err(|_| "Missing profile directory.")?;
+    let candidate = root.join(rel);
+    if std::fs::symlink_metadata(&candidate).is_err() {
+        return Err("Logo file not found.");
+    }
+    let canon_file = std::fs::canonicalize(&candidate).map_err(|_| "Logo file unreadable.")?;
+    if !canon_file.starts_with(&canon_root) {
+        return Err("Logo path escapes profile directory.");
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&canon_file)
+        .map_err(|_| "Logo file could not be opened.")?
+        .take((MAX_LOGO_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Logo file could not be read.")?;
+    if bytes.len() > MAX_LOGO_BYTES || !has_only_stripped_png_chunks(&bytes) {
+        return Err("Logo must be a stripped PNG at most 64 KiB.");
+    }
+    let img = attachments::picture(&bytes).ok_or("Invalid PNG logo.")?;
+    if !(1..=MAX_LOGO_DIM).contains(&img.width()) || !(1..=MAX_LOGO_DIM).contains(&img.height()) {
+        return Err("Logo dimensions must be between 1 and 256 pixels.");
+    }
+    Ok(Some(egui::ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        &img,
+    )))
+}
+
 pub fn branding(root: &Path) -> Option<BTreeMap<String, Branding>> {
     let path = root.join("desktop-servers.json");
     if !path.try_exists().ok()? {
@@ -52,11 +137,30 @@ pub fn branding(root: &Path) -> Option<BTreeMap<String, Branding>> {
     let map: BTreeMap<String, Branding> = file(&path)?;
     map.values()
         .all(|b| {
-            [(&b.title, 64), (&b.mark, 8), (&b.welcome, 512)]
-                .iter()
-                .all(|(v, n)| v.is_empty() || clean_line(v, *n))
+            [
+                (&b.title, 64),
+                (&b.mark, 8),
+                (&b.welcome, 512),
+                (&b.theme, 64),
+            ]
+            .iter()
+            .all(|(v, n)| v.is_empty() || clean_line(v, *n))
+                && load_logo(root, &b.logo_file).is_ok()
         })
         .then_some(map)
+}
+
+pub fn branding_logos(
+    root: &Path,
+    map: &BTreeMap<String, Branding>,
+) -> BTreeMap<String, egui::ColorImage> {
+    let mut out = BTreeMap::new();
+    for (name, item) in map {
+        if let Ok(Some(img)) = load_logo(root, &item.logo_file) {
+            out.insert(name.clone(), img);
+        }
+    }
+    out
 }
 
 pub fn themes(root: &Path) -> Vec<Theme> {

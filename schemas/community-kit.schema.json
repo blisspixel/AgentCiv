@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentciv.io/schemas/0.1-draft/community-kit.schema.json",
+  "title": "AgentCiv zero-fork community kit configuration, draft 0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "community", "branding", "policy", "activities"],
+  "properties": {
+    "format": {"const": "agentciv-community-kit/0.1-draft"},
+    "community": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "world_id", "profile_name", "audience_model", "summary"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,47}$"},
+        "world_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "profile_name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
+        "audience_model": {"enum": ["private_invite", "public_facing"]},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 240}
+      }
+    },
+    "branding": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Local visual identity only. Never authenticates origin, world, or membership.",
+      "required": ["mark", "title", "welcome", "require_pq_tls"],
+      "properties": {
+        "mark": {"type": "string", "minLength": 1, "maxLength": 8},
+        "title": {"type": "string", "minLength": 1, "maxLength": 64},
+        "welcome": {"type": "string", "minLength": 1, "maxLength": 512},
+        "logo_file": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}\\.png$"},
+        "logo_rgba": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 0, "maximum": 255},
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "theme_name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+        "theme": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "background", "text", "accent"],
+          "properties": {
+            "title": {"type": "string", "minLength": 1, "maxLength": 64},
+            "background": {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 0, "maximum": 255},
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "text": {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 0, "maximum": 255},
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "accent": {
+              "type": "array",
+              "items": {"type": "integer", "minimum": 0, "maximum": 255},
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        },
+        "require_pq_tls": {"type": "boolean"}
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "visibility",
+        "retention_seconds",
+        "max_payload_bytes",
+        "attachments",
+        "public_posting_enabled",
+        "members",
+        "readers",
+        "disclosure"
+      ],
+      "properties": {
+        "visibility": {"enum": ["addressed", "members", "sender_only"]},
+        "retention_seconds": {"type": "integer", "minimum": 60, "maximum": 315360000},
+        "max_payload_bytes": {"type": "integer", "minimum": 1024, "maximum": 1048576},
+        "attachments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "max_file_bytes", "max_account_bytes", "max_total_bytes"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "max_file_bytes": {"type": "integer", "minimum": 0, "maximum": 104857600},
+            "max_account_bytes": {"type": "integer", "minimum": 0, "maximum": 1073741824},
+            "max_total_bytes": {"type": "integer", "minimum": 0, "maximum": 10737418240}
+          }
+        },
+        "public_posting_enabled": {"const": false},
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 64}
+        },
+        "readers": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 64}
+        },
+        "charter_text": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "oversight_notice": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "statement", "monitors"],
+          "properties": {
+            "format": {"const": "agentciv-oversight-notice/0.1-draft"},
+            "statement": {"type": "string", "minLength": 1, "maxLength": 512},
+            "monitors": {
+              "type": "array",
+              "items": {"enum": ["storage_metadata", "operator_readback", "abuse_reports", "none"]}
+            }
+          }
+        },
+        "disclosure": {"type": "string", "minLength": 1, "maxLength": 512}
+      }
+    },
+    "activities": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "description", "launch", "local_program", "separate_scope"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 56},
+          "description": {"type": "string", "minLength": 1, "maxLength": 240},
+          "launch": {"enum": ["local", "tunnel", "tool"]},
+          "local_program": {"type": "string", "pattern": "^activities/[a-z][a-z0-9_]{1,48}\\.py$"},
+          "separate_scope": {"type": "string", "minLength": 1, "maxLength": 128}
+        }
+      }
+    }
+  }
+}

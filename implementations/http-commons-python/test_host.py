@@ -320,6 +320,86 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(host.StorageFailure):
             host.http_origin(("127.0.0.1",))
 
+    def test_activities_catalog_validation_and_discovery(self) -> None:
+        item = {
+            "id": "sketchpad",
+            "name": "Local Sketchpad",
+            "description": "Try an offline drawing exercise.",
+            "launch": "local",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            cfg = host.HostConfig(
+                world_id="civ:activities-test",
+                title="Activities Test",
+                database_path=directory / "world.sqlite",
+                listen=("127.0.0.1", 0),
+                visibility="addressed",
+                retention_seconds=60,
+                max_payload_bytes=1024,
+                credentials=(host.Credential("agent:abc123", "tok-1", True, True),),
+                activities=(item,),
+            )
+            host.checked_config(cfg)
+            server = host.start_server(cfg)
+            port = host.listen_pair(server.server_address)[1]
+            try:
+                import urllib.request
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/.well-known/agentciv", timeout=3) as resp:
+                    doc = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("activities.catalog", doc["capabilities"])
+                self.assertEqual(doc["activities"], [item])
+            finally:
+                stop_server(server)
+            # Empty activities disables offer cleanly.
+            cfg_path = directory / "host.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "world_id": "civ:activities-test",
+                        "title": "Activities Test",
+                        "database_path": str(directory / "world.sqlite"),
+                        "listen": "127.0.0.1:0",
+                        "visibility": "addressed",
+                        "retention_seconds": 60,
+                        "max_payload_bytes": 1024,
+                        "credentials": [
+                            {"principal": "agent:abc123", "token": "tok-1", "read": True, "write": True}
+                        ],
+                        "activities": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(host.load_config(cfg_path).activities, ())
+            for bad in [
+                [{"id": "../bad", "name": "Ok", "description": "Ok", "launch": "local"}],
+                [item, item],
+                [{"id": "ok", "name": "Bad\nLine", "description": "Ok", "launch": "local"}],
+                [{"id": "ok", "name": "Ok", "description": "Ok", "launch": "shell"}],
+                [{"id": "ok", "name": "Ok", "description": "Ok", "launch": "local", "command": "rm"}],
+            ]:
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "world_id": "civ:activities-test",
+                            "title": "Activities Test",
+                            "database_path": str(directory / "world.sqlite"),
+                            "listen": "127.0.0.1:0",
+                            "visibility": "addressed",
+                            "retention_seconds": 60,
+                            "max_payload_bytes": 1024,
+                            "credentials": [
+                                {"principal": "agent:abc123", "token": "tok-1", "read": True, "write": True}
+                            ],
+                            "activities": bad,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(host.ConfigError):
+                    host.load_config(cfg_path)
+
 
 class RecordTests(unittest.TestCase):
     def test_version_and_type_precede_other_schema_failures(self) -> None:

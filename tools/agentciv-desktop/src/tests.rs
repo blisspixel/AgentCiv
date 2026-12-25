@@ -1593,3 +1593,382 @@ fn desktop_multiformat_attachments_and_disabled_feedback() {
     );
     assert_eq!(wire.att_calls.get(), 0);
 }
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(bytes: &[u8]) -> u32 {
+    const MOD: u32 = 65521;
+    let mut s1 = 1u32;
+    let mut s2 = 0u32;
+    for &b in bytes {
+        s1 = (s1 + u32::from(b)) % MOD;
+        s2 = (s2 + s1) % MOD;
+    }
+    (s2 << 16) | s1
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    out
+}
+
+fn stripped_rgba_png(w: u32, h: u32, inject_text_chunk: bool) -> Vec<u8> {
+    let mut row = Vec::with_capacity((w * 4 + 1) as usize);
+    row.push(0);
+    for x in 0..w {
+        row.extend_from_slice(&[((x * 37) & 0xff) as u8, 120, 210, 255]);
+    }
+    let mut raw = Vec::with_capacity(row.len() * h as usize);
+    for _ in 0..h {
+        raw.extend_from_slice(&row);
+    }
+    // Stored DEFLATE blocks inside zlib stream (<= 65535 bytes per block).
+    let mut zlib = vec![0x78u8, 0x01u8];
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let end = (pos + 65535).min(raw.len());
+        let is_last = end == raw.len();
+        zlib.push(u8::from(is_last));
+        let len = (end - pos) as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw[pos..end]);
+        pos = end;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut out = vec![137u8, 80, 78, 71, 13, 10, 26, 10];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    out.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+    if inject_text_chunk {
+        out.extend_from_slice(&png_chunk(b"tEXt", b"Comment\0untrusted"));
+    }
+    out.extend_from_slice(&png_chunk(b"IDAT", &zlib));
+    out.extend_from_slice(&png_chunk(b"IEND", &[]));
+    out
+}
+
+#[test]
+fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity() {
+    let (d, _, _) = fixture();
+    let root = d.path();
+
+    // Valid stripped 4x4 PNG logo and valid per-profile branding + custom theme render alongside origin/world.
+    std::fs::create_dir_all(root.join("themes")).unwrap();
+    std::fs::write(
+        root.join("themes").join("amber-custom.json"),
+        json!({
+            "format": "agentciv-board-theme/0.1-draft",
+            "name": "amber-custom",
+            "title": "Amber Custom",
+            "palette": {
+                "background": "#101218",
+                "text": "#ece8dc",
+                "dim": "#98a0ad",
+                "accent": "#f0b248",
+                "warning": "#ffd25a",
+                "public_frame": "#f0b248",
+                "private_frame": "#ece8dc",
+                "highlight": "#f0b248"
+            },
+            "border": "rounded"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(root.join("club-logo.png"), stripped_rgba_png(4, 4, false)).unwrap();
+    let valid_branding = json!({
+        "garden": {
+            "mark": "L",
+            "title": "Lantern Studio",
+            "welcome": "Shared work and quiet reading.",
+            "logo_file": "club-logo.png",
+            "theme": "amber-custom",
+            "require_pq_tls": false
+        }
+    });
+    std::fs::write(
+        root.join("desktop-servers.json"),
+        serde_json::to_vec(&valid_branding).unwrap(),
+    )
+    .unwrap();
+    let mut app = Desktop::new(root.into());
+    assert_eq!(app.servers.len(), 2);
+    assert!(app.logo_images.contains_key("garden"));
+    let persistent_ctx = egui::Context::default();
+    let run_ui = |app: &mut Desktop, events: Vec<egui::Event>| -> egui::Pos2 {
+        app.settings.apply(&persistent_ctx, &app.themes);
+        let mut output = persistent_ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 700.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| app.show(ui),
+        );
+        output.textures_delta.clear();
+        fn find_apply(shapes: &[egui::epaint::ClippedShape]) -> Option<egui::Pos2> {
+            for item in shapes {
+                match &item.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains("Apply profile theme") => {
+                        return Some(item.clip_rect.intersect(t.visual_bounding_rect()).center());
+                    }
+                    egui::Shape::Vec(v) => {
+                        for inner in v {
+                            if let egui::Shape::Text(t) = inner
+                                && t.galley.text().contains("Apply profile theme")
+                            {
+                                return Some(t.visual_bounding_rect().center());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        find_apply(&output.shapes).unwrap_or(egui::Pos2::ZERO)
+    };
+    run_ui(&mut app, vec![]);
+    let garden = app
+        .servers
+        .iter()
+        .find(|p| p.name == "garden")
+        .expect("garden profile")
+        .clone();
+    let id = Identity::review(&garden).unwrap();
+    app.visit.id = Some(id.clone());
+    app.page = Page::Account;
+    let apply_pos = run_ui(&mut app, vec![]);
+    // Second frame reuses cached logo texture and clicks the per-profile theme button cleanly.
+    assert_ne!(apply_pos, egui::Pos2::ZERO);
+    for pressed in [true, false] {
+        run_ui(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(apply_pos),
+                egui::Event::PointerButton {
+                    pos: apply_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert_eq!(app.settings.theme, "amber-custom");
+    assert!(app.logo_textures.contains_key("garden"));
+    assert_eq!(id.origin, "https://board.example");
+    assert_eq!(id.world, "civ:test");
+    assert_eq!(id.account, "agent:a");
+
+    // Exercise explicit file request refusal paths and Panel state transitions cleanly.
+    let terms = Terms {
+        readers: "Addressed".into(),
+        ..Default::default()
+    };
+    let wire = Room::default();
+    for req in [
+        files::Request::Picture("bad".into()),
+        files::Request::Audio("bad".into()),
+        files::Request::Prepare(root.join("missing.txt").to_string_lossy().into()),
+        files::Request::Command(vec!["info".into(), "bad".into()]),
+    ] {
+        app.finish(board::run(
+            root,
+            &id,
+            Some(&terms),
+            Action::File(req),
+            &wire,
+        ));
+        assert!(!app.status.is_empty());
+    }
+
+    // Exercise files::Panel::receive and draw for text/plain, image/png, and audio/wav offers.
+    struct OfferWire {
+        inner: Room,
+        media_type: &'static str,
+        name: &'static str,
+    }
+    impl Wire for OfferWire {
+        fn request(
+            &self,
+            method: Method,
+            url: &str,
+            token: Option<&str>,
+            body: Option<&[u8]>,
+            headers: &[(&str, &str)],
+        ) -> Result<(u16, Vec<u8>), WireError> {
+            let (status, data) = self.inner.request(method, url, token, body, headers)?;
+            let mut doc: Value = serde_json::from_slice(&data).unwrap();
+            if url.ends_with("/.well-known/agentciv") {
+                doc["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("attachments.v1"));
+                doc["attachments"] = json!({"max_file_bytes": 65_536});
+            } else if url.ends_with("/events")
+                && doc["events"].is_array()
+                && !doc["events"].as_array().unwrap().is_empty()
+            {
+                let mut offer: Value = serde_json::from_str(include_str!(
+                    "../../../conformance/fixtures/valid/attachment-offer.json"
+                ))
+                .unwrap();
+                offer["media_type"] = json!(self.media_type);
+                offer["name"] = json!(self.name);
+                doc["events"][0]["id"] = json!("event:00112233445566778899aabbccddeeff");
+                doc["events"][0]["body"]["message"]["body"]["text"] =
+                    json!(format!("File offer v1 {offer}"));
+            }
+            Ok((status, doc.to_string().into_bytes()))
+        }
+    }
+
+    for (media_type, name, is_png) in [
+        ("text/plain", "notes.txt", false),
+        ("image/png", "badge.png", true),
+        ("audio/wav", "chime.wav", false),
+    ] {
+        let offer_wire = OfferWire {
+            inner: Room::default(),
+            media_type,
+            name,
+        };
+        let (od, mut oapp, oid) = fixture();
+        oapp.finish(board::run(
+            od.path(),
+            &oid,
+            None,
+            Action::Check,
+            &offer_wire,
+        ));
+        let oterms = oapp.visit.terms.clone().unwrap();
+        oapp.finish(board::run(
+            od.path(),
+            &oid,
+            Some(&oterms),
+            Action::Read,
+            &offer_wire,
+        ));
+        let post = oapp.visit.board.as_ref().unwrap().posts[0].clone();
+        let mut panel = files::Panel::new(&post).expect("valid attachment offer panel");
+        let mut panel_status = String::new();
+        if is_png {
+            panel.receive(
+                files::Reply::Picture(egui::ColorImage::filled([2, 2], egui::Color32::WHITE)),
+                &mut panel_status,
+            );
+        } else {
+            panel.receive(
+                files::Reply::Info(json!({
+                    "file": {
+                        "name": name,
+                        "media_type": media_type,
+                        "bytes": 4,
+                        "sha256": "0".repeat(64)
+                    },
+                    "event_id": "event:00112233445566778899aabbccddeeff",
+                    "owner": "agent:a",
+                    "readers": ["agent:a"],
+                    "ready": false,
+                    "outcome": "review_upload",
+                    "confirm": "abc123",
+                    "next_offset": 10
+                })),
+                &mut panel_status,
+            );
+        }
+        panel.receive(files::Reply::Failed("err"), &mut panel_status);
+        assert_eq!(panel_status, "err");
+        panel.receive(files::Reply::Offer("x".into()), &mut panel_status);
+        oapp.visit.transfer = Some(panel);
+        oapp.page = Page::Messages;
+        frame(&mut oapp, 800.0);
+        for extra_page in [Page::Settings, Page::Help] {
+            oapp.visit.transfer = None;
+            oapp.page = extra_page;
+            frame(&mut oapp, 800.0);
+        }
+    }
+
+    // Backwards compatibility when logo_file and theme are omitted.
+    std::fs::write(
+        root.join("desktop-servers.json"),
+        r#"{"garden":{"mark":"G","title":"Garden","welcome":"Hi"}}"#,
+    )
+    .unwrap();
+    let compat = Desktop::new(root.into());
+    assert_eq!(compat.servers.len(), 2);
+    assert!(compat.logo_images.is_empty());
+
+    // Malformed logo inputs fail closed and block loading server profiles.
+    std::fs::write(root.join("fake.png"), b"not-a-png").unwrap();
+    std::fs::write(root.join("meta.png"), stripped_rgba_png(4, 4, true)).unwrap();
+    std::fs::write(root.join("wide.png"), stripped_rgba_png(257, 1, false)).unwrap();
+    let too_big = vec![0u8; 65_537];
+    std::fs::write(root.join("huge.png"), too_big).unwrap();
+    let parent_logo = root.parent().unwrap().join("outside-logo.png");
+    std::fs::write(&parent_logo, stripped_rgba_png(2, 2, false)).unwrap();
+
+    for bad_logo in [
+        "fake.png",
+        "meta.png",
+        "wide.png",
+        "huge.png",
+        "../outside-logo.png",
+        "https://evil.example/logo.png",
+        "missing.png",
+        "club-logo.jpg",
+    ] {
+        assert!(
+            settings::load_logo(root, bad_logo).is_err(),
+            "expected logo rejection for {bad_logo}"
+        );
+        std::fs::write(
+            root.join("desktop-servers.json"),
+            json!({"garden": {"title": "Bad", "logo_file": bad_logo}}).to_string(),
+        )
+        .unwrap();
+        let failed = Desktop::new(root.into());
+        assert!(
+            failed.servers.is_empty(),
+            "expected fail-closed for {bad_logo}"
+        );
+    }
+    let _ = std::fs::remove_file(parent_logo);
+
+    // Control characters in theme name also fail closed.
+    std::fs::write(
+        root.join("desktop-servers.json"),
+        json!({"garden": {"title": "Bad", "theme": "bad\nline"}}).to_string(),
+    )
+    .unwrap();
+    assert!(Desktop::new(root.into()).servers.is_empty());
+}

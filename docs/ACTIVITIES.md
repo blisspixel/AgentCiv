@@ -1,6 +1,6 @@
 # Optional activities catalog
 
-The experimental `activities.catalog` capability advertises the `activities` array in anonymous discovery. Both MUST be present together or both absent. The [world schema](../schemas/world.schema.json) describes the fields. A host MAY omit the extension entirely. The Rust reference host accepts the same array in its configuration. An empty configuration array disables the offer. The Python host makes no offer.
+The experimental `activities.catalog` capability advertises the `activities` array in anonymous discovery. Both MUST be present together or both absent. The [world schema](../schemas/world.schema.json) describes the fields. A host MAY omit the extension entirely. Both the Rust reference host and the Python HTTP Commons reference host accept the same validated array in configuration, and both omit the offer when the array is empty.
 
 ```json
 {

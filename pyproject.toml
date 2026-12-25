@@ -17,6 +17,7 @@ files = [
     "examples/homebrew",
     "examples/participants",
     "examples/inheritance",
+    "examples/community-kit",
     "examples/town-square",
     "examples/mls-relay",
     "services/bulletin/test_edge.py",
@@ -41,7 +42,7 @@ files = [
 ]
 
 [tool.coverage.run]
-source = ["implementations/http-commons-python", "examples/http-commons", "examples/operations", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors"]
+source = ["implementations/http-commons-python", "examples/http-commons", "examples/operations", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/community-kit", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors"]
 omit = ["*/test_*.py"]
 patch = ["subprocess"]
 sigterm = true

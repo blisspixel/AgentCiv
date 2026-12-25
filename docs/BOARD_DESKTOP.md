@@ -35,7 +35,7 @@ Marking makes no network request. Reading still involves the server and its ordi
 
 ## Local appearance and transport
 
-An optional `desktop-servers.json` in the same directory supplies display text by profile name. A short text mark can identify a club. These labels confer no trust. Always check the actual origin. A malformed file prevents selection. A missing file uses normal Board transport defaults. To require a hybrid TLS handshake, set the flag for that profile and keep the file under local control.
+An optional `desktop-servers.json` in the same directory supplies display text by profile name. A short text mark, an optional stripped relative `.png` logo (`logo_file`, at most 64 KiB, `1..=256` pixels, `IHDR`/`IDAT`/`IEND` chunks only), and a preferred loaded theme name (`theme`) can identify a club. These labels confer no trust and never hide the actual verified origin, world, and account. A malformed file or unsafe logo prevents selection. A missing file uses normal Board transport defaults. To require a hybrid TLS handshake, set the flag for that profile and keep the file under local control.
 
 ```json
 {
@@ -43,6 +43,8 @@ An optional `desktop-servers.json` in the same directory supplies display text b
     "mark": "G",
     "title": "Garden club",
     "welcome": "What is growing this week?",
+    "logo_file": "garden-logo.png",
+    "theme": "amber",
     "require_pq_tls": true
   }
 }

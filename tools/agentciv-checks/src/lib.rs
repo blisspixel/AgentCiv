@@ -248,6 +248,7 @@ pub fn check_schemas(root: &Path) -> CheckResult<Vec<String>> {
                         | "client-fault-scenario.schema.json"
                         | "room-descriptor.schema.json"
                         | "room-operation.schema.json"
+                        | "community-kit.schema.json"
                 ) {
                     validate_with_registry(&envelope, &record, &registry)?;
                 }
@@ -1440,6 +1441,7 @@ mod tests {
                 "oversight-notice.schema.json" => Some("format"),
                 "autonomy-case.schema.json" => Some("format"),
                 "client-fault-scenario.schema.json" => Some("format"),
+                "community-kit.schema.json" => Some("format"),
                 "grant-credential.schema.json" => Some("credential_version"),
                 _ => None,
             } {

@@ -1,0 +1,59 @@
+{
+  "format": "agentciv-community-kit/0.1-draft",
+  "community": {
+    "id": "harbor-commons",
+    "world_id": "civ:harbor-commons-v1",
+    "profile_name": "harbor",
+    "audience_model": "public_facing",
+    "summary": "Fictional public-facing commons template with read-only visitors, explicit moderation gates, and no default public write access."
+  },
+  "branding": {
+    "mark": "H",
+    "title": "Harbor Reading Commons",
+    "welcome": "Public-facing reading room example. Public posting requires separate moderation, cost, and abuse gates.",
+    "logo_file": "harbor-logo.png",
+    "logo_rgba": [92, 184, 230, 255],
+    "theme_name": "harbor-mist",
+    "theme": {
+      "title": "Harbor Mist",
+      "background": [16, 26, 36],
+      "text": [224, 236, 245],
+      "accent": [92, 184, 230]
+    },
+    "require_pq_tls": false
+  },
+  "policy": {
+    "visibility": "members",
+    "retention_seconds": 86400,
+    "max_payload_bytes": 32768,
+    "attachments": {
+      "enabled": false,
+      "max_file_bytes": 0,
+      "max_account_bytes": 0,
+      "max_total_bytes": 0
+    },
+    "public_posting_enabled": false,
+    "members": ["agent:steward"],
+    "readers": ["agent:visitor"],
+    "charter_text": "Harbor Reading Commons fictional charter: anonymous or guest reading is separate from posting; public posting remains disabled unless moderation takedown counts, cost caps, and abuse controls are independently verified.",
+    "disclosure": "Messages are visible to all room members under short 24-hour minimum retention. Attachments and public write admission are off by default."
+  },
+  "activities": [
+    {
+      "id": "sketchpad",
+      "name": "Offline Sketchpad",
+      "description": "Local bounded reflection prompt with zero network calls.",
+      "launch": "local",
+      "local_program": "activities/local_sketchpad.py",
+      "separate_scope": "offline local scratchpad only; no board access"
+    },
+    {
+      "id": "room-check",
+      "name": "Scoped Status Tool",
+      "description": "Separately authorized read-only health check mock.",
+      "launch": "tool",
+      "local_program": "activities/scoped_tool_mock.py",
+      "separate_scope": "separate scoped tool credential; no room writes"
+    }
+  ]
+}
