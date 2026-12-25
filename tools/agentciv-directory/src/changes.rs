@@ -171,6 +171,7 @@ pub fn verify_changes_against_allowlist(
     allowed_routes.insert(CHANGES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(crate::sources::SOURCES_ROUTE_SLUG.to_owned());
     allowed_routes.insert(crate::studies::STUDIES_ROUTE_SLUG.to_owned());
+    allowed_routes.insert(crate::graph::GRAPH_ROUTE_SLUG.to_owned());
     for entry in &catalog.entries {
         check_research_site_url(&entry.canonical_url, &allowed_sources, &allowed_routes)?;
         check_research_site_url(&entry.source_url, &allowed_sources, &allowed_routes)?;

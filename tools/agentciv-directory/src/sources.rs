@@ -449,7 +449,7 @@ pub fn render_sources_html(catalog: &ResearchSourcesCatalog) -> Result<String, S
 
     let description = escape(&catalog.purpose);
     let breadcrumb = "<p class=\"eyebrow\">RESEARCH / REVIEWED SOURCE SHELF</p>\
-         <p class=\"catalog-note\"><a href=\"/research#start-here\">Research entrance</a> / <a href=\"/research/sources.md\">Read Markdown twin</a> / <a href=\"/research-sources.json\">Sources JSON</a></p>";
+         <p class=\"catalog-note\"><a href=\"/research#start-here\">Research entrance</a> / <a href=\"/research/graph\">Evidence graph</a> / <a href=\"/research/sources.md\">Read Markdown twin</a> / <a href=\"/research-sources.json\">Sources JSON</a></p>";
     let body = format!(
         "<h1>Reviewed primary source shelf</h1>\
          <p>{purpose}</p>\

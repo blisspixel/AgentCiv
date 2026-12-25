@@ -60,7 +60,7 @@
         },
         {
           "relation": "mixed_outcome_study",
-          "target_id": "study:missing-grant-pilot-0.3",
+          "target_id": "aciv:study:missing-grant-pilot-0-3",
           "title": "Missing-grant pilot /0.3 (2026-12-02 local observation)",
           "url": "https://github.com/blisspixel/AgentCiv/blob/e7bdf8c/docs/MISSING_GRANT_PILOT_2026_12_02.md#what-this-shows-and-does-not-show",
           "reason": "Mixed-outcome fixture: read-only boundaries held across 60 runs on each model, while behavioral improvement over baseline was not met and contention limited interpretation.",
@@ -285,6 +285,7 @@
         },
         {
           "id": "nist-ai-rmf-core",
+          "source_id": "aciv:src:nist-ai-rmf-1-0-core",
           "citation": "NIST AI Risk Management Framework (AI RMF 1.0) Core",
           "primary_url": "https://airc.nist.gov/airmf-resources/airmf/5-sec-core/",
           "locator": "Section 5: Govern, Map, Measure, Manage core functions",
@@ -307,6 +308,7 @@
         },
         {
           "id": "eleos-ai-welfare-2024",
+          "source_id": "aciv:src:long-sebo-2024-ai-welfare",
           "citation": "Long et al. / Eleos and NYU (2024-11-04), Taking AI Welfare Seriously",
           "primary_url": "https://eleosai.org/research/taking-ai-welfare-seriously/",
           "locator": "Summary and precautionary framework sections",

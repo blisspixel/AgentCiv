@@ -179,6 +179,7 @@
               ],
               "properties": {
                 "id": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+                "source_id": {"type": "string", "minLength": 11, "maxLength": 89, "pattern": "^aciv:src:[a-z0-9][a-z0-9-]{1,79}$"},
                 "citation": {"type": "string", "minLength": 1, "maxLength": 260},
                 "primary_url": {"type": "string", "minLength": 10, "maxLength": 400},
                 "locator": {"type": "string", "minLength": 1, "maxLength": 240},

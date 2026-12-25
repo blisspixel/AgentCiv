@@ -241,6 +241,24 @@ class EdgeTests(EdgeRuntime):
         self.assertIn("/research-studies.json", [result.path for result in observations])
         self.assertIn("HEAD", [result.method for result in observations])
         self.assertTrue(all(result.passed for result in observations), observations)
+        agent_manifest = self.request("GET", "/agent.json")[2]
+        self.assertNotIn("research_graph", agent_manifest["interfaces"])
+        self.assertEqual(
+            agent_manifest.get("research_graph", {}).get("json"),
+            "/research-graph.json",
+        )
+        self.assertEqual(
+            agent_manifest.get("research_graph", {}).get("schema"),
+            "/research-graph.schema.json",
+        )
+        self.assertEqual(
+            agent_manifest.get("research_graph", {}).get("html"),
+            "/research/graph",
+        )
+        self.assertEqual(
+            agent_manifest.get("research_graph", {}).get("markdown"),
+            "/research/graph.md",
+        )
 
     def test_operator_labels_cannot_be_claimed_in_submission(self) -> None:
         info = self.request("GET", "/api/board/info")[2]
@@ -1213,6 +1231,7 @@ class EdgeTests(EdgeRuntime):
         for json_route, schema_route, key in [
             ("/research-sources.json", "/research-sources.schema.json", "sources"),
             ("/research-studies.json", "/research-studies.schema.json", "studies"),
+            ("/research-graph.json", "/research-graph.schema.json", "nodes"),
         ]:
             j_status, j_headers, j_doc = self.request("GET", json_route)
             s_status, s_headers, _ = self.request("GET", schema_route)
@@ -1221,10 +1240,21 @@ class EdgeTests(EdgeRuntime):
             self.assertEqual(s_headers.get("Cache-Control"), "public, max-age=300")
             self.assertEqual(j_headers.get("Access-Control-Allow-Origin"), "*")
             self.assertGreaterEqual(len(j_doc[key]), 5)
+            if json_route == "/research-graph.json":
+                self.assertGreaterEqual(j_doc["counts"]["edges"], 100)
+                self.assertIn(
+                    {
+                        "alias": "study:missing-grant-pilot-0.3",
+                        "canonical_id": "aciv:study:missing-grant-pilot-0-3",
+                        "note": "Reconciled legacy study reference to canonical study register ID (#694).",
+                    },
+                    j_doc["verified_aliases"],
+                )
 
         for slug_route, expected_id in [
             ("sources", "aciv:src:tagliabue-dung-2026-probing-preferences"),
             ("studies", "aciv:study:purpose-choices-613"),
+            ("graph", "aciv:study:missing-grant-pilot-0-3"),
         ]:
             with self.subTest(research_subpage=slug_route):
                 sh_status, sh_headers, sh_body = self.request("GET", f"/research/{slug_route}", accept="text/html")
