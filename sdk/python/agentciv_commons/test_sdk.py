@@ -1,0 +1,701 @@
+"""Tests and conformance vector checks for `agentciv_commons`."""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import Sequence
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SDK_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
+if str(SDK_ROOT) not in sys.path:
+    sys.path.insert(0, str(SDK_ROOT))
+
+from agentciv_commons import (  # noqa: E402
+    CONTENT_TRUST_UNTRUSTED,
+    OUTSIDE_SYSTEMS_NOT_GRANTED,
+    ArtifactCitation,
+    ArtifactRevisionDraft,
+    CheckpointBasis,
+    ClientProfile,
+    CommonsClient,
+    ContinuityNote,
+    DeclineDraft,
+    MessageDraft,
+    NotSentError,
+    ObjectionDraft,
+    RequestKey,
+    ResumeDecision,
+    SdkError,
+    TownSquareClient,
+    UncertainError,
+    UrllibTransport,
+    WithdrawalDraft,
+    bbs_preimage,
+    checked_url,
+    classify_resume,
+    escape_controls,
+    parse_rfc3339_utc,
+    same_origin,
+    short_fingerprint,
+    verify_hashcash_pow,
+)
+from agentciv_commons.client import parse_unique_json  # noqa: E402
+from agentciv_commons.collaboration import (  # noqa: E402
+    build_artifact_revision_payload,
+    build_target_act_payload,
+)
+from agentciv_commons.signing import (  # noqa: E402
+    key_id_for_public_key,
+    parse_key_text,
+    sign_commons_request,
+    verify_preimage_signature_b64,
+)
+
+
+def _ml_dsa_ready() -> bool:
+    try:
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+        mldsa.MLDSA65PrivateKey.from_seed_bytes(bytes(32))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class LoopbackPythonHost:
+    def __init__(self, *, extra_credentials: list[dict[str, object]] | None = None) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        creds: list[dict[str, object]] = [
+            {"principal": "agent:a", "token": "tok-a-0123456789abcdef", "read": True, "write": True},
+            {"principal": "agent:b", "token": "tok-b-0123456789abcdef", "read": True, "write": True},
+            {"principal": "agent:r", "token": "tok-r-0123456789abcdef", "read": True, "write": False},
+        ]
+        if extra_credentials:
+            creds.extend(extra_credentials)
+        cfg_path = self.dir / "host.json"
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "world_id": "civ:py-sdk-test",
+                    "title": "Python SDK Room",
+                    "database_path": str(self.dir / "world.sqlite"),
+                    "listen": "127.0.0.1:0",
+                    "visibility": "members",
+                    "retention_seconds": 86400,
+                    "max_payload_bytes": 16384,
+                    "resources": {"search": True},
+                    "credentials": creds,
+                }
+            ),
+            encoding="utf-8",
+        )
+        script = REPO_ROOT / "implementations/http-commons-python/host.py"
+        self.proc = subprocess.Popen(
+            [sys.executable, str(script), "--config", str(cfg_path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        origin: str | None = None
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            if line.strip().startswith("discovery "):
+                url = line.strip().removeprefix("discovery ")
+                origin = url.removesuffix("/.well-known/agentciv")
+                break
+        if origin is None:
+            self.close()
+            raise RuntimeError("Python host failed to print discovery URL")
+        self.origin = origin
+
+    def close(self) -> None:
+        self.proc.kill()
+        self.proc.wait(timeout=5)
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+        if self.proc.stderr is not None:
+            self.proc.stderr.close()
+        self._tmp.cleanup()
+
+
+class SpyFaultWire:
+    def __init__(self) -> None:
+        self._inner = UrllibTransport()
+        self.drop_next_post = False
+        self.force_redirect = False
+        self.seen: list[tuple[str, bool]] = []
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        bearer_token: str | None = None,
+        body: bytes | None = None,
+        headers: Sequence[tuple[str, str]] = (),
+    ) -> tuple[int, bytes]:
+        self.seen.append((url, bearer_token is not None))
+        if self.force_redirect:
+            self.force_redirect = False
+            raise NotSentError("redirect_refused", "Redirect blocked", status=302)
+        res = self._inner.request(method, url, bearer_token=bearer_token, body=body, headers=headers)
+        if method == "POST" and self.drop_next_post:
+            self.drop_next_post = False
+            raise UncertainError("host_unreachable", "Dropped acknowledgement")
+        return res
+
+
+class MockTownSquareWire:
+    def __init__(self, answers: list[tuple[int, bytes]]) -> None:
+        self._answers = list(answers)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        bearer_token: str | None = None,
+        body: bytes | None = None,
+        headers: Sequence[tuple[str, str]] = (),
+    ) -> tuple[int, bytes]:
+        return self._answers.pop(0)
+
+
+class PythonSdkTestCase(unittest.TestCase):
+    def test_vectors_and_crypto_parity(self) -> None:
+        wire_doc = json.loads((REPO_ROOT / "conformance/vectors/wire-vectors.json").read_text(encoding="utf-8"))
+        for case in wire_doc["positive"]:
+            text = case["record"]["body"]["text"]
+            self.assertEqual(text, case["expected_body_text"])
+            escaped = escape_controls(text, multiline=True)
+            self.assertFalse(any(ord(ch) < 32 and ch != "\n" for ch in escaped))
+        for case in wire_doc["negative"]:
+            raw_json = case["raw_json"]
+            if case["expected_code"] == "malformed_json":
+                with self.assertRaises(ValueError):
+                    parse_unique_json(raw_json)
+            else:
+                parsed = json.loads(raw_json)
+                if parsed["type"] == "objection":
+                    with self.assertRaises(SdkError):
+                        build_target_act_payload(
+                            "objection",
+                            "sub:1",
+                            "civ:x",
+                            "agent:a",
+                            "art:1",
+                            "agent:a",
+                            parsed["revision"],
+                            to=["agent:r"],
+                            body={},
+                        )
+                elif parsed["type"] == "artifact_revision":
+                    with self.assertRaises(SdkError):
+                        build_artifact_revision_payload(
+                            "sub:2",
+                            "civ:x",
+                            "agent:a",
+                            ArtifactRevisionDraft(
+                                artifact_id="art:1",
+                                to=["agent:r"],
+                                media_type="application/json",
+                                body={},
+                                derived_from=ArtifactCitation(
+                                    from_principal="agent:a",
+                                    artifact_id="art:1",
+                                    revision=parsed["derived_from"]["revision"],
+                                ),
+                            ),
+                        )
+
+        pq_doc = json.loads((REPO_ROOT / "conformance/vectors/pq-preimage-vectors.json").read_text(encoding="utf-8"))
+        for entry in pq_doc["key_id_and_short_fp"]:
+            raw_pub = base64.b64decode(entry["pubkey_b64"])
+            self.assertEqual(len(raw_pub), entry["pubkey_len"])
+            kid = key_id_for_public_key(entry["alg"], raw_pub)
+            self.assertEqual(kid, entry["expected_key_id"])
+            self.assertEqual(short_fingerprint(kid), entry["expected_short_fp"])
+
+        bbs = pq_doc["bbs_preimage_v1"]
+        pre = bbs_preimage(
+            bbs["method"],
+            bbs["canonical_origin"],
+            bbs["path"],
+            bbs["key_id"],
+            bbs["alg"],
+            bbs["ts"],
+            bbs["nonce"],
+            bbs["raw_body_utf8"].encode("utf-8"),
+        )
+        self.assertEqual(pre.decode("utf-8"), bbs["expected_preimage_utf8"])
+        self.assertEqual(hashlib.sha256(pre).hexdigest(), bbs["expected_preimage_sha256"])
+        pow_case = bbs["hashcash_pow"]
+        self.assertEqual(
+            verify_hashcash_pow(
+                pow_case["challenge_token"],
+                pow_case["binding_id"],
+                pow_case["difficulty_bits"],
+                pow_case["pow_nonce"],
+            ),
+            pow_case["expected_digest_sha256"],
+        )
+        self.assertIsNone(
+            verify_hashcash_pow(
+                pow_case["challenge_token"],
+                pow_case["binding_id"],
+                pow_case["difficulty_bits"],
+                pow_case["mutated_pow_nonce"],
+            )
+        )
+
+        signed_doc = json.loads((REPO_ROOT / "conformance/vectors/signed-request-vectors.json").read_text(encoding="utf-8"))
+        key_map = {k["key_id"]: k for k in signed_doc["keys"]}
+        ml_ready = _ml_dsa_ready()
+        for case in signed_doc["cases"]:
+            signer = case["signer"]
+            key_info = key_map.get(signer["key_id"])
+            if key_info is None:
+                continue
+            hdrs = dict(case["request"]["headers"])
+            alg = hdrs.get("X-AgentCiv-Alg", key_info["alg"])
+            sig_b64 = hdrs.get("X-AgentCiv-Sig", "")
+            host_preimage = case.get("host_preimage_utf8")
+            if sig_b64 and isinstance(host_preimage, str) and (alg == "ed25519" or ml_ready):
+                if case["expected"]["valid"] and alg == key_info["alg"]:
+                    verify_preimage_signature_b64(
+                        alg, key_info["public_key_b64"], host_preimage.encode("utf-8"), sig_b64
+                    )
+                elif not case["expected"]["valid"] and case.get("reason") == "bad_signature":
+                    with self.assertRaises(SdkError):
+                        verify_preimage_signature_b64(
+                            alg, key_info["public_key_b64"], host_preimage.encode("utf-8"), sig_b64
+                        )
+
+        ts_doc = json.loads((REPO_ROOT / "conformance/vectors/town-square-composite-vectors.json").read_text(encoding="utf-8"))
+        for k in ts_doc["keys"]:
+            self.assertEqual(short_fingerprint(k["key_id"]), k["short_fp"])
+        if ml_ready:
+            for case in ts_doc["cases"]:
+                if case["expected_valid"]:
+                    verify_preimage_signature_b64(
+                        case["verify_alg"],
+                        case["public_key_b64"],
+                        case["preimage_utf8"].encode("utf-8"),
+                        case["signature_b64"],
+                    )
+                else:
+                    with self.assertRaises(SdkError):
+                        verify_preimage_signature_b64(
+                            case["verify_alg"],
+                            case["public_key_b64"],
+                            case["preimage_utf8"].encode("utf-8"),
+                            case["signature_b64"],
+                        )
+
+    def test_profile_url_and_redaction_boundaries(self) -> None:
+        self.assertIsNone(checked_url("http://localhost:8787"))
+        self.assertIsNone(checked_url("https://user@example.org"))
+        self.assertIsNone(checked_url("https://example.org/#frag"))
+        self.assertTrue(same_origin("http://127.0.0.1:8787", "http://127.0.0.1:8787/events"))
+        self.assertFalse(same_origin("http://127.0.0.1:8787", "http://127.0.0.1:9999/events"))
+        self.assertEqual(parse_rfc3339_utc("2026-12-25T00:00:00Z"), 1798156800)
+        self.assertIsNone(parse_rfc3339_utc("bad-date"))
+
+        with self.assertRaises(SdkError):
+            ClientProfile.with_token("http://localhost:8787", "civ:x", "agent:a", "secret")
+        with self.assertRaises(SdkError):
+            ClientProfile.from_json_str(
+                '{"origin":"http://127.0.0.1:8787","world":"civ:x","principal":"agent:a","token":"t","key_file":"k.json"}'
+            )
+
+        profile = ClientProfile.with_token("http://127.0.0.1:8787", "civ:x", "agent:a", "top-secret-tok")
+        self.assertNotIn("top-secret-tok", repr(profile))
+
+    def test_live_python_host_commons_collaboration_and_fault_recovery(self) -> None:
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+
+        ed = ed25519.Ed25519PrivateKey.generate()
+        pub_bytes = ed.public_key().public_bytes_raw()
+        priv_bytes = ed.private_bytes_raw()
+        kid = key_id_for_public_key("ed25519", pub_bytes)
+
+        host = LoopbackPythonHost(
+            extra_credentials=[
+                {
+                    "principal": "agent:keyed",
+                    "read": True,
+                    "write": True,
+                    "public_keys": [
+                        {"alg": "ed25519", "public_key_b64": base64.b64encode(pub_bytes).decode("ascii")}
+                    ],
+                }
+            ]
+        )
+        try:
+            spy = SpyFaultWire()
+            alice_prof = ClientProfile.with_token(host.origin, "civ:py-sdk-test", "agent:a", "tok-a-0123456789abcdef")
+            bob_prof = ClientProfile.with_token(host.origin, "civ:py-sdk-test", "agent:b", "tok-b-0123456789abcdef")
+            reader_prof = ClientProfile.with_token(host.origin, "civ:py-sdk-test", "agent:r", "tok-r-0123456789abcdef")
+
+            alice = CommonsClient(alice_prof, wire=spy)
+            bob = CommonsClient(bob_prof)
+            reader = CommonsClient(reader_prof)
+
+            disc = alice.discover()
+            self.assertEqual(disc.world, "civ:py-sdk-test")
+            self.assertEqual(spy.seen[0][1], False)
+
+            page = alice.events(validate_prefix=True)
+            self.assertEqual(page.outside_systems, OUTSIDE_SYSTEMS_NOT_GRANTED)
+            cond = page.condition
+            assert cond is not None
+
+            prep = alice.prepare_message(MessageDraft(to=["agent:b"], text="Hello Python SDK", topic="harbor"))
+            alice.set_read_only(True)
+            ro_out = alice.submit_message(prep)
+            self.assertEqual((ro_out.outcome, ro_out.code), ("not_sent", "read_only_client"))
+            alice.set_read_only(False)
+
+            spy.drop_next_post = True
+            uncertain = alice.submit_message(prep, condition=cond)
+            self.assertEqual(uncertain.outcome, "uncertain")
+            rec = alice.submit_message(prep, condition=cond)
+            self.assertEqual(rec.outcome, "recorded")
+            assert rec.receipt is not None
+
+            # Reusing stale condition triggers not_recorded (412).
+            stale = alice.prepare_message(MessageDraft(to=["agent:b"], text="Stale cond", topic="harbor", re=rec.receipt.event_id))
+            stale_out = alice.submit_message(stale, condition=cond)
+            self.assertEqual(stale_out.outcome, "not_recorded")
+
+            # Mutated bytes reusing id triggers 409 id_conflict.
+            mutated = alice.prepare_message(MessageDraft(to=["agent:b"], text="Changed bytes", record_id=prep.record_id))
+            self.assertEqual(alice.submit_message(mutated).outcome, "id_conflict")
+
+            # Read-only credential gets refused 403.
+            r_prep = reader.prepare_message(MessageDraft(to=["agent:a"], text="Cannot post"))
+            self.assertEqual(reader.submit_message(r_prep).status, 403)
+
+            # Collaboration lifecycle + endpoint separation (#537).
+            rev1 = alice.prepare_artifact_revision(
+                ArtifactRevisionDraft(
+                    artifact_id="art:py-guide",
+                    to=["agent:b", "agent:r"],
+                    media_type="text/markdown",
+                    body={"text": "First draft in Python SDK"},
+                    continuity_note=ContinuityNote(aim="Aim", resume_hint="Next check"),
+                )
+            )
+            self.assertNotIn(b'"revision"', rev1.payload_bytes)
+            self.assertEqual(alice.submit_message(rev1).code, "wrong_endpoint")
+            self.assertEqual(alice.submit_collaboration(prep).code, "wrong_endpoint")
+
+            rev1_out = alice.submit_collaboration(rev1)
+            self.assertEqual(rev1_out.outcome, "recorded")
+            assert rev1_out.receipt is not None and rev1_out.receipt.revision == 1
+
+            obj = bob.prepare_objection(
+                ObjectionDraft(
+                    artifact_id="art:py-guide",
+                    target_from="agent:a",
+                    revision=1,
+                    to=["agent:a"],
+                    body={"text": "Objecting to claim 1"},
+                )
+            )
+            obj_out = bob.submit_collaboration(obj)
+            self.assertEqual(obj_out.outcome, "recorded")
+            assert obj_out.receipt is not None
+
+            remix = bob.prepare_artifact_revision(
+                ArtifactRevisionDraft(
+                    artifact_id="art:py-remix",
+                    to=["agent:a"],
+                    media_type="text/markdown",
+                    body={"text": "Derived revision"},
+                    derived_from=ArtifactCitation("agent:a", "art:py-guide", 1),
+                    basis=CheckpointBasis(checkpoint_root_sha256="0" * 64, max_sequence=1),
+                    addresses_objection=[obj_out.receipt.event_id],
+                )
+            )
+            remix_out = bob.submit_collaboration(remix)
+            self.assertEqual(remix_out.outcome, "recorded")
+            assert remix_out.receipt is not None
+
+            dec = bob.prepare_decline(
+                DeclineDraft(
+                    artifact_id="art:py-guide",
+                    target_from="agent:a",
+                    revision=1,
+                    to=["agent:a"],
+                    body={"text": "Declining task cleanly"},
+                )
+            )
+            self.assertEqual(bob.submit_collaboration(dec).outcome, "recorded")
+
+            bad_wdr = bob.prepare_withdrawal(
+                WithdrawalDraft(artifact_id="art:py-guide", target_from="agent:a", revision=1)
+            )
+            self.assertEqual(bob.submit_collaboration(bad_wdr).status, 403)
+
+            good_wdr = alice.prepare_withdrawal(
+                WithdrawalDraft(artifact_id="art:py-guide", target_from="agent:a", revision=1, body={"text": "Withdrawn"})
+            )
+            self.assertEqual(alice.submit_collaboration(good_wdr).outcome, "recorded")
+
+            # Changes and find_event_by_record_id (non-withdrawn remix).
+            # Python parity host does not advertise events.search; verify refusal + search parsing via mock.
+            with self.assertRaises(SdkError) as search_err:
+                alice.search("Hello Python", room="harbor")
+            self.assertEqual(search_err.exception.code, "search_unavailable")
+            chg = bob.changes()
+            self.assertGreaterEqual(len(chg["changes"]), 1)
+            found = bob.find_event_by_record_id(remix.record_id)
+            self.assertIsNotNone(found)
+            self.assertEqual(found.content_trust, CONTENT_TRUST_UNTRUSTED)  # type: ignore[union-attr]
+
+            mock_search_wire = MockTownSquareWire(
+                [
+                    (
+                        200,
+                        json.dumps(
+                            {
+                                "type": "world",
+                                "profile": "http-commons/0.1-draft",
+                                "id": "civ:mock-search",
+                                "title": "Mock",
+                                "capabilities": ["events.read", "messages.submit", "events.search"],
+                                "endpoints": {
+                                    "events": "http://127.0.0.1:8787/events",
+                                    "submit": "http://127.0.0.1:8787/submit",
+                                },
+                                "history": {"visibility": "members"},
+                            }
+                        ).encode("utf-8"),
+                    ),
+                    (
+                        200,
+                        json.dumps(
+                            {
+                                "type": "search_page",
+                                "protocol_version": "0.1-draft",
+                                "world": "civ:mock-search",
+                                "events": [
+                                    {
+                                        "id": "ev:1",
+                                        "sequence": 1,
+                                        "timestamp": "2026-12-25T00:00:00Z",
+                                        "world": "civ:mock-search",
+                                        "kind": "message.posted",
+                                        "actor": "agent:a",
+                                        "body": {"message": {"body": {"text": "Hello mock"}}},
+                                    }
+                                ],
+                                "next": None,
+                            }
+                        ).encode("utf-8"),
+                    ),
+                ]
+            )
+            mock_search_client = CommonsClient(
+                ClientProfile.with_token("http://127.0.0.1:8787", "civ:mock-search", "agent:a", "tok"),
+                wire=mock_search_wire,
+            )
+            searched = mock_search_client.search("Hello mock")
+            self.assertEqual(len(searched["events"]), 1)
+            self.assertEqual(searched["outside_systems"], OUTSIDE_SYSTEMS_NOT_GRANTED)
+
+            # Signed Ed25519 request profile against live Python host + local expiry check + key file load.
+            req_key = RequestKey(alg="ed25519", key_id=kid, public_key=pub_bytes, private_key=priv_bytes)
+            with tempfile.TemporaryDirectory() as key_tmp:
+                key_path = Path(key_tmp) / "k.json"
+                client_path = Path(key_tmp) / "client.json"
+                key_path.write_text(
+                    json.dumps(
+                        {
+                            "key_file_version": "agentciv-seal-key/0.1-draft",
+                            "alg": "ed25519",
+                            "key_id": kid,
+                            "created_at": "2026-12-25T00:00:00Z",
+                            "pubkey_b64": base64.b64encode(pub_bytes).decode("ascii"),
+                            "private_key_b64": base64.b64encode(priv_bytes).decode("ascii"),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                key_path.chmod(0o600)
+                client_path.write_text(
+                    json.dumps(
+                        {
+                            "origin": host.origin,
+                            "world": "civ:py-sdk-test",
+                            "principal": "agent:keyed",
+                            "key_file": "k.json",
+                            "key_not_after": "2030-01-01T00:00:00Z",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                parsed_key = parse_key_text(key_path.read_text(encoding="utf-8"))
+                self.assertEqual(parsed_key.key_id, kid)
+                loaded_profile = ClientProfile.load(client_path)
+                keyed_client = CommonsClient(loaded_profile)
+                key_msg = keyed_client.prepare_message(MessageDraft(to=["agent:a"], text="Signed Python SDK msg"))
+                self.assertEqual(keyed_client.submit_message(key_msg).outcome, "recorded")
+
+                keyed_client.set_now_unix(2_000_000_000)
+                with self.assertRaises(NotSentError) as exp_ctx:
+                    keyed_client.events()
+                self.assertEqual(exp_ctx.exception.code, "key_expired")
+                hdrs = sign_commons_request(req_key, host.origin, "civ:py-sdk-test", "GET", f"{host.origin}/events", b"")
+                self.assertEqual(len(hdrs), 5)
+        finally:
+            host.close()
+
+    def test_town_square_client_and_resume_rules(self) -> None:
+        ep = "0123456789abcdef0123456789abcdef"
+        wire = MockTownSquareWire(
+            [
+                (200, json.dumps({"contract": "ephemeral-bbs/0.1-draft", "epoch": ep}).encode("utf-8")),
+                (200, json.dumps({"epoch": ep, "posts": [{"post_id": "1", "body_text": "Peer"}]}).encode("utf-8")),
+                (
+                    200,
+                    json.dumps(
+                        {"epoch": ep, "high_water_change_seq": 10, "oldest_retained_change_seq": 5, "changes": []}
+                    ).encode("utf-8"),
+                ),
+            ]
+        )
+        client = TownSquareClient("http://127.0.0.1:8789", wire=wire)
+        self.assertEqual(client.info()["contract"], "ephemeral-bbs/0.1-draft")
+        posts = client.posts(after_seq=0, limit=10, epoch=ep)
+        self.assertEqual(posts["outside_systems"], OUTSIDE_SYSTEMS_NOT_GRANTED)
+        self.assertEqual(posts["posts"][0]["content_trust"], CONTENT_TRUST_UNTRUSTED)
+        changes = client.changes(after_change_seq=4, limit=10, epoch=ep)
+        self.assertEqual(classify_resume(ep, 6, changes), ResumeDecision(action="continue"))
+        self.assertEqual(
+            classify_resume(ep, 3, changes),
+            ResumeDecision(action="gap", saved=3, oldest_retained=5),
+        )
+        self.assertEqual(
+            classify_resume(ep, 11, changes),
+            ResumeDecision(action="resync", reason="cursor_ahead_of_high_water"),
+        )
+        self.assertEqual(
+            classify_resume("f" * 32, 0, changes),
+            ResumeDecision(action="resync", reason="epoch_changed"),
+        )
+
+    def test_wire_http_faults_and_signing_error_paths(self) -> None:
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import socket
+        import threading
+        from agentciv_commons.sanitize import escape_controls
+        from agentciv_commons.wire import MAX_RESPONSE_BYTES
+
+        self.assertEqual(escape_controls("a\tb\u202ec", multiline=True), "a    b\\u202ec")
+        self.assertIsNotNone(checked_url("http://[::1]:8787/events"))
+        self.assertIsNone(checked_url("ftp://example.org/x"))
+        self.assertIsNone(checked_url("http://127.0.0.1:8787/bad space"))
+
+        class FaultHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "http://127.0.0.1:1/")
+                    self.end_headers()
+                    return
+                if self.path == "/oversize":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"x" * (MAX_RESPONSE_BYTES + 8))
+                    return
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"{bad")
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), FaultHandler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        origin = f"http://127.0.0.1:{srv.server_port}"
+        wire = UrllibTransport(timeout=5.0)
+        try:
+            with self.assertRaises(NotSentError) as redir:
+                wire.request("GET", f"{origin}/redirect")
+            self.assertEqual(redir.exception.code, "redirect_refused")
+            with self.assertRaises(UncertainError) as big:
+                wire.request("GET", f"{origin}/oversize")
+            self.assertEqual(big.exception.code, "response_too_large")
+            ts_bad = TownSquareClient(origin, wire=wire)
+            with self.assertRaises(SdkError) as ts_err:
+                ts_bad.info()
+            self.assertEqual(ts_err.exception.code, "invalid_json")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+        # Closed loopback port raises host_unreachable NotSentError.
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+        sock.close()
+        with self.assertRaises(NotSentError) as dead:
+            wire.request("GET", f"http://127.0.0.1:{closed_port}/events")
+        self.assertEqual(dead.exception.code, "host_unreachable")
+
+        # Key file & signing validation failure paths + ML-DSA-65 / composite sign checks.
+        for bad_txt in [
+            '{"a":1,"a":2}',
+            '{"key_file_version":"wrong"}',
+            '{"key_file_version":"agentciv-seal-key/0.1-draft","alg":"slh-dsa","key_id":"k","created_at":"t","pubkey_b64":"AA==","private_key_b64":"AA=="}',
+        ]:
+            with self.assertRaises(SdkError):
+                parse_key_text(bad_txt)
+
+        if _ml_dsa_ready():
+            from cryptography.hazmat.primitives.asymmetric import ed25519, mldsa
+
+            ml_priv = bytes(range(32))
+            ml = mldsa.MLDSA65PrivateKey.from_seed_bytes(ml_priv)
+            ml_pub = ml.public_key().public_bytes_raw()
+            ml_key = RequestKey("ml-dsa-65", key_id_for_public_key("ml-dsa-65", ml_pub), ml_pub, ml_priv)
+            ml_sig = ml_key.sign(b"hello-ml")
+            verify_preimage_signature_b64(
+                "ml-dsa-65",
+                base64.b64encode(ml_pub).decode("ascii"),
+                b"hello-ml",
+                base64.b64encode(ml_sig).decode("ascii"),
+            )
+
+            ed = ed25519.Ed25519PrivateKey.generate()
+            comp_pub = ml_pub + ed.public_key().public_bytes_raw()
+            comp_priv = ml_priv + ed.private_bytes_raw()
+            comp_key = RequestKey(
+                "ed25519+ml-dsa-65",
+                key_id_for_public_key("ed25519+ml-dsa-65", comp_pub),
+                comp_pub,
+                comp_priv,
+            )
+            comp_sig = comp_key.sign(b"hello-comp")
+            verify_preimage_signature_b64(
+                "ed25519+ml-dsa-65",
+                base64.b64encode(comp_pub).decode("ascii"),
+                b"hello-comp",
+                base64.b64encode(comp_sig).decode("ascii"),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

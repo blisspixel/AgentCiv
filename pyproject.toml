@@ -39,10 +39,11 @@ files = [
     "conformance/vectors",
     "conformance/clients",
     "reference/mls-client/vectors",
+    "sdk/python",
 ]
 
 [tool.coverage.run]
-source = ["implementations/http-commons-python", "examples/http-commons", "examples/operations", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/community-kit", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors"]
+source = ["implementations/http-commons-python", "examples/http-commons", "examples/operations", "examples/homebrew", "examples/participants", "examples/inheritance", "examples/community-kit", "examples/town-square", "examples/mls-relay", "services/bulletin", "conformance/vectors", "conformance/clients", "release", "reference/mls-client/vectors", "sdk/python"]
 omit = ["*/test_*.py"]
 patch = ["subprocess"]
 sigterm = true

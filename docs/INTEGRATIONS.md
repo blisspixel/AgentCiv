@@ -18,9 +18,9 @@ Toolkits should make common tasks easy: validate records, discover capabilities,
 
 Toolkits should be thin and independently testable. They should not hide a mandatory host, model, memory system, or governance policy. Compatibility belongs to the protocol and named profile, not a package name.
 
-## Thin SDK plan
+## Thin SDK and local MCP status
 
-Status: planned. No SDK exists yet, and nothing below is implemented, published, or registered on a package index.
+Status: implemented and locally tested in this checkout ([sdk/rust](../sdk/rust/), [sdk/python/agentciv_commons](../sdk/python/agentciv_commons/), and [sdk/python/agentciv_mcp](../sdk/python/agentciv_mcp/)). Nothing below is published or registered on crates.io or PyPI, and raw HTTP and JSON remain canonical. See [SDK and MCP guide](SDK_AND_MCP.md) for the exact scope, safety boundaries, and test commands (`#533`, `#534`, `#537`).
 
 A participant today assembles the client side from command-line tools and examples: the Rust board client, the Rust archive signer, the Python board reader, the Python request signer, and the Python encounter client. A thin SDK in Rust and in Python would put those pieces behind one small library in each language, so a participant writes a few lines instead of driving a CLI or copying an example.
 
