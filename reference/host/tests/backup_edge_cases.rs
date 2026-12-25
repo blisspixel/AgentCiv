@@ -596,3 +596,83 @@ fn enabled_attachments_verify_python_schema_and_degraded_restore() {
     .unwrap_err();
     assert!(!py_restore_err.is_empty());
 }
+
+#[test]
+fn snapshot_recovers_uncheckpointed_wal_without_shm() {
+    let dir = tempdir().expect("tempdir");
+    let src_state = dir.path().join("src-wal-state");
+    let src_cfg = run_init(&src_state, "world-wal-1", &["alice"], &[], None);
+    let src_db = src_state.join("world.sqlite");
+
+    let crashed_state = dir.path().join("crashed-wal-state");
+    let init_out = Command::new(host_bin())
+        .args(["init", "--state"])
+        .arg(&crashed_state)
+        .args([
+            "--world",
+            "world-wal-1",
+            "--member",
+            "alice",
+            "--listen",
+            "127.0.0.1:8787",
+            "--json",
+        ])
+        .output()
+        .expect("init crashed state");
+    assert!(
+        init_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let crashed_parsed: Value =
+        serde_json::from_slice(&init_out.stdout).expect("parse crashed init json");
+    let crashed_cfg = PathBuf::from(
+        crashed_parsed["config_path"]
+            .as_str()
+            .expect("crashed init config_path"),
+    );
+
+    {
+        let conn = Connection::open(&src_db).expect("open src wal db");
+        conn.execute_batch(
+            "PRAGMA wal_autocheckpoint = 0;
+             INSERT INTO events (sequence, id, actor, event_json, message_json)
+             VALUES (1, 'ev:wal-only', 'alice', '{\"id\":\"ev:wal-only\"}', '{}');",
+        )
+        .expect("write uncheckpointed wal event");
+        let src_wal = src_state.join("world.sqlite-wal");
+        assert!(
+            fs::metadata(&src_wal).map(|m| m.len() > 0).unwrap_or(false),
+            "expected non-empty WAL file with uncheckpointed frame"
+        );
+        fs::copy(&src_db, crashed_state.join("world.sqlite")).expect("copy db file");
+        fs::copy(&src_wal, crashed_state.join("world.sqlite-wal")).expect("copy wal file");
+    }
+    assert!(!crashed_state.join("world.sqlite-shm").exists());
+    let _ = fs::remove_file(&src_cfg);
+
+    let snap_root = dir.path().join("wal-snaps");
+    let rep = snapshot(&SnapshotArgs {
+        config: crashed_cfg,
+        out: snap_root.clone(),
+        snapshot_id: Some("wal-recovered".to_owned()),
+        json: false,
+    })
+    .expect("snapshot recovers uncheckpointed WAL");
+    assert_eq!(rep.snapshot_id, "wal-recovered");
+
+    let snap_dir = snap_root.join("wal-recovered");
+    let verification = verify_snapshot(&snap_dir);
+    assert!(verification.ok, "{:?}", verification.issues);
+
+    let snap_conn =
+        Connection::open(snap_dir.join("world.sqlite")).expect("open recovered snapshot db");
+    let count: i64 = snap_conn
+        .query_row(
+            "SELECT count(*) FROM events WHERE id = 'ev:wal-only'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query recovered row");
+    assert_eq!(count, 1);
+}

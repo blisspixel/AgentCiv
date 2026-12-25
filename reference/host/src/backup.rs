@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentciv_archive::checkpoint_head::valid_world_id;
 use agentciv_attachments::{MAX_BYTES, Offer, digest, key};
@@ -546,11 +546,22 @@ pub fn snapshot(args: &SnapshotArgs) -> Result<SnapshotReport, String> {
         .to_str()
         .ok_or_else(|| "staging database path must be valid UTF-8".to_owned())?;
     {
+        // Open read-write (without CREATE) so SQLite can recover an uncheckpointed WAL after an
+        // abrupt exit and wait for concurrent writers, falling back to read-only for locked
+        // read-only media.
         let src =
-            Connection::open_with_flags(&loaded.database_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|_| "could not open source SQLite database".to_owned())?;
+            Connection::open_with_flags(&loaded.database_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .or_else(|_| {
+                    Connection::open_with_flags(
+                        &loaded.database_path,
+                        OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                })
+                .map_err(|err| format!("could not open source SQLite database: {err}"))?;
+        src.busy_timeout(Duration::from_secs(5))
+            .map_err(|err| format!("could not configure SQLite busy timeout: {err}"))?;
         src.execute("VACUUM INTO ?1", [staged_db_str])
-            .map_err(|_| "SQLite VACUUM INTO snapshot failed".to_owned())?;
+            .map_err(|err| format!("SQLite VACUUM INTO snapshot failed: {err}"))?;
     }
     set_private_file_mode(&staged_db)?;
 
