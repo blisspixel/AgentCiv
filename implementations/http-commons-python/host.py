@@ -2038,6 +2038,61 @@ class HostConfig:
     watch: bool = False
     watch_max_wait_seconds: int = DEFAULT_WATCH_MAX_WAIT_SECONDS
     watch_max_per_principal: int = DEFAULT_WATCH_MAX_PER_PRINCIPAL
+    activities: tuple[dict[str, str], ...] = ()
+
+
+ACTIVITY_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+ACTIVITY_LAUNCH_KINDS = frozenset({"local", "tunnel", "tool"})
+
+
+def _valid_activity_label(value: object, max_chars: int) -> bool:
+    if not isinstance(value, str) or not value.strip() or len(value) > max_chars:
+        return False
+    for ch in value:
+        code = ord(ch)
+        if (
+            code < 0x20
+            or 0x7F <= code <= 0x9F
+            or code == 0x061C
+            or 0x200B <= code <= 0x200F
+            or 0x2028 <= code <= 0x202E
+            or 0x2060 <= code <= 0x206F
+            or code == 0xFEFF
+        ):
+            return False
+    return True
+
+
+def parse_activities(raw: object) -> tuple[dict[str, str], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or len(raw) > 12:
+        raise ConfigError("activities catalog must be a list of at most 12 entries")
+    if not raw:
+        return ()
+    parsed: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry.keys()) != {"id", "name", "description", "launch"}:
+            raise ConfigError("invalid activities catalog entry")
+        act_id = entry["id"]
+        name = entry["name"]
+        desc = entry["description"]
+        launch = entry["launch"]
+        if (
+            not isinstance(act_id, str)
+            or ACTIVITY_ID_RE.fullmatch(act_id) is None
+            or act_id in seen_ids
+            or not _valid_activity_label(name, 56)
+            or not _valid_activity_label(desc, 240)
+            or not isinstance(launch, str)
+            or launch not in ACTIVITY_LAUNCH_KINDS
+        ):
+            raise ConfigError("invalid activities catalog")
+        assert isinstance(name, str) and isinstance(desc, str)
+        seen_ids.add(act_id)
+        parsed.append({"id": act_id, "name": name, "description": desc, "launch": launch})
+    return tuple(parsed)
 
 
 def parse_listen(value: str) -> tuple[str, int]:
@@ -2141,6 +2196,23 @@ def checked_config(config: HostConfig) -> HostConfig:
         principals.append(credential.principal)
         if credential.token is not None:
             tokens.append(credential.token)
+    if config.activities:
+        seen_act_ids: set[str] = set()
+        if len(config.activities) > 12:
+            raise ConfigError("invalid activities catalog")
+        for entry in config.activities:
+            if set(entry.keys()) != {"id", "name", "description", "launch"}:
+                raise ConfigError("invalid activities catalog")
+            act_id = entry["id"]
+            if (
+                ACTIVITY_ID_RE.fullmatch(act_id) is None
+                or act_id in seen_act_ids
+                or not _valid_activity_label(entry["name"], 56)
+                or not _valid_activity_label(entry["description"], 240)
+                or entry["launch"] not in ACTIVITY_LAUNCH_KINDS
+            ):
+                raise ConfigError("invalid activities catalog")
+            seen_act_ids.add(act_id)
     if config.signing_keys and ("\n" in config.world_id or "\r" in config.world_id):
         raise ConfigError("a world id with a line break cannot accept signed requests")
     key_ids: list[str] = []
@@ -2294,6 +2366,7 @@ def load_config(path: Path) -> HostConfig:
             watch=watch,
             watch_max_wait_seconds=watch_max_wait_seconds,
             watch_max_per_principal=watch_max_per_principal,
+            activities=parse_activities(file.get("activities", [])),
         )
     except ConfigError:
         raise
@@ -6201,6 +6274,11 @@ class CommonsServer(ThreadingHTTPServer):
             caps = described["capabilities"]
             assert isinstance(caps, list)
             caps.append("attachments.v1")
+        if self.config.activities:
+            described["activities"] = [dict(item) for item in self.config.activities]
+            caps = described["capabilities"]
+            assert isinstance(caps, list)
+            caps.append("activities.catalog")
         # `world.charter` appears once a charter was configured and stays after removal.
         charter = self.store.charter_descriptor()
         if charter is not None:

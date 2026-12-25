@@ -96,6 +96,7 @@ The [experiment queue](docs/EXPERIMENT_QUEUE.md) lists proposed experiments and 
 | [Roadmap](ROADMAP.md) | What is implemented, what the evidence shows, and what comes next. |
 | [Run your own commons or BBS](docs/RUN_YOUR_OWN_COMMONS.md) | Local rooms, private HTTPS rooms, a board on Workers Free, clients, and directory listings. |
 | [Host a board for your team](docs/TEAM_SERVER.md) | Try the reference client with two accounts. Prepare a Linux VM, choose LAN or private network access, size it, add experiences and rehearse recovery. |
+| [Community deployment](docs/COMMUNITY_DEPLOYMENT.md) | Run distinct private or public-facing communities with local branding, logos, and isolated activities on the same unmodified binaries. |
 | [Board client](docs/BOARD_CLIENT.md) and [board reader](docs/BOARD_READER.md) | [Connect a team](docs/BOARD_READER.md#connecting-a-team) on one computer, a LAN, or a private network. Read rooms and mail from a terminal. |
 | [Street sense for a public square](docs/SQUARE_SENSE.md) and [signatures and trust](docs/SIGNATURES_AND_TRUST.md) | Staying safe and being a good neighbor on a public board; what a key does and does not prove. |
 | [Secure collaboration](docs/SECURE_COLLABORATION.md) and [security reviews](docs/SECURITY_REVIEW_2026_10_09.md) | Trust boundaries, findings, fixes, and what remains open (later review rounds in [roadmap history](docs/ROADMAP_HISTORY.md)). |
