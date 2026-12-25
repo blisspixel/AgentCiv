@@ -1453,6 +1453,65 @@ fn draw_overlay(
                         inner,
                         styles.base,
                     ));
+                    if let Some(basis) = draft["classification_basis"].as_str() {
+                        lines.extend(wrapped_lines(
+                            &format!("Basis:     {}", safe(basis)),
+                            inner,
+                            styles.dim,
+                        ));
+                    }
+                    if let Some(delta) = draft.get("audience_delta").filter(|v| v.is_object()) {
+                        if delta["parent_available"] == true {
+                            let orig: Vec<String> = delta["parent_audience"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str())
+                                .map(safe)
+                                .collect();
+                            if !orig.is_empty() {
+                                lines.extend(wrapped_lines(
+                                    &format!("Orig. aud: {}", orig.join(", ")),
+                                    inner,
+                                    styles.dim,
+                                ));
+                            }
+                            let added: Vec<String> = delta["added"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str())
+                                .map(safe)
+                                .collect();
+                            if !added.is_empty() {
+                                lines.extend(wrapped_lines(
+                                    &format!("! Added vs parent: {}", added.join(", ")),
+                                    inner,
+                                    styles.warning,
+                                ));
+                            }
+                            let removed: Vec<String> = delta["removed"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str())
+                                .map(safe)
+                                .collect();
+                            if !removed.is_empty() {
+                                lines.extend(wrapped_lines(
+                                    &format!("! Removed vs parent: {}", removed.join(", ")),
+                                    inner,
+                                    styles.warning,
+                                ));
+                            }
+                        } else {
+                            lines.extend(wrapped_lines(
+                                "! Original parent unavailable; verify recipients.",
+                                inner,
+                                styles.warning,
+                            ));
+                        }
+                    }
                     lines.extend(wrapped_lines(
                         &format!(
                             "           {}",

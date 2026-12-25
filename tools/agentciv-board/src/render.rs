@@ -552,7 +552,35 @@ fn draft_lines(lines: &mut Vec<String>, view: &Value) {
             text(&view["listed_under"]["label"])
         ),
     );
+    if let Some(basis) = view["classification_basis"].as_str() {
+        para(lines, &format!("classification basis: {basis}"));
+    }
     parent_line(lines, &view["parent"]);
+    if let Some(delta) = view.get("audience_delta").filter(|v| v.is_object()) {
+        if delta["parent_available"] == true {
+            para(
+                lines,
+                &format!("original sender: {}", text(&delta["parent_sender"])),
+            );
+            para(
+                lines,
+                &format!("original audience: {}", names(&delta["parent_audience"])),
+            );
+            let added = names(&delta["added"]);
+            if !added.is_empty() {
+                para(lines, &format!("added vs parent: {added}"));
+            }
+            let removed = names(&delta["removed"]);
+            if !removed.is_empty() {
+                para(lines, &format!("removed vs parent: {removed}"));
+            }
+        } else {
+            para(
+                lines,
+                "Original audience unavailable; verify recipients before sending.",
+            );
+        }
+    }
     if view["terms_revision"].is_string() {
         para(
             lines,
@@ -946,6 +974,22 @@ pub fn render(result: &Value) -> String {
             heading(&mut lines, "What's New", result);
             sync_lines(&mut lines, &result["sync"]);
             para(&mut lines, &format!("Unread: {}.", result["unread"]));
+            for notice in result["other_record_notices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                para(
+                    &mut lines,
+                    &format!(
+                        "notice ({}, seq {}): {} by {}",
+                        text(&notice["kind"]),
+                        notice["sequence"],
+                        text(&notice["event_id"]),
+                        text(&notice["author"])
+                    ),
+                );
+            }
             para(&mut lines, text(&result["reader_notice"]));
             groups(&mut lines, result);
             lines.push(String::new());
@@ -982,6 +1026,22 @@ pub fn render(result: &Value) -> String {
                 &mut lines,
                 &format!("Other records in your view: {}.", result["other_records"]),
             );
+            for notice in result["other_record_notices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                para(
+                    &mut lines,
+                    &format!(
+                        "notice ({}, seq {}): {} by {}",
+                        text(&notice["kind"]),
+                        notice["sequence"],
+                        text(&notice["event_id"]),
+                        text(&notice["author"])
+                    ),
+                );
+            }
         }
         "room" | "mail" | "read" => {
             let title = match command {

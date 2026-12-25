@@ -125,6 +125,50 @@ impl Editor {
                 "Policy checked at discovery only."
             });
             ui.label(p.view["who_can_read"].as_str().unwrap_or_default());
+            if let Some(basis) = p.view["classification_basis"].as_str() {
+                ui.small(plain(basis, false));
+            }
+            if let Some(delta) = p.view.get("audience_delta").filter(|v| v.is_object()) {
+                if delta["parent_available"] == true {
+                    if let Some(sender) = delta["parent_sender"].as_str() {
+                        ui.small(format!("Original sender: {}", plain(sender, false)));
+                    }
+                    let orig: Vec<String> = delta["parent_audience"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| plain(s, false))
+                        .collect();
+                    if !orig.is_empty() {
+                        ui.small(format!("Original audience: {}", orig.join(", ")));
+                    }
+                    for (field, heading) in [
+                        ("added", "Added vs parent"),
+                        ("removed", "Removed vs parent"),
+                    ] {
+                        let diff: Vec<String> = delta[field]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v.as_str())
+                            .map(|s| plain(s, false))
+                            .collect();
+                        if !diff.is_empty() {
+                            ui.label(
+                                RichText::new(format!("{heading}   {}", diff.join(", "))).strong(),
+                            );
+                        }
+                    }
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "Original audience unavailable; verify recipients before sending.",
+                        )
+                        .strong(),
+                    );
+                }
+            }
             for key in [
                 "audience_warnings",
                 "sensitive_warnings",

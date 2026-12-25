@@ -1299,11 +1299,34 @@ def _mark(session: Session, posts: Sequence[Post], peek: bool) -> bool:
     return True
 
 
+def _other_record_notices(session: Session) -> list[JsonObject]:
+    """Return bounded non-message notices (withdrawals, revisions, charter, oversight changes)."""
+    notices: list[JsonObject] = []
+    for post in session.ordered():
+        if post.kind == MESSAGE_KIND:
+            continue
+        notices.append({
+            "event_id": plain(post.event_id),
+            "sequence": post.sequence,
+            "kind": plain(post.kind),
+            "author": plain(post.author),
+        })
+        if len(notices) >= 20:
+            break
+    return notices
+
+
 def cmd_new(session: Session, peek: bool = False) -> JsonObject:
     report = session.sync()
     posts = [post for post in session.ordered() if session.unread(post)]
     result = session.base("new")
-    result.update({"count": len(posts), "groups": _groups(session, posts), "rooms_notice": ROOMS_NOTICE, **report})
+    result.update({
+        "count": len(posts),
+        "groups": _groups(session, posts),
+        "other_record_notices": _other_record_notices(session),
+        "rooms_notice": ROOMS_NOTICE,
+        **report,
+    })
     result["marked_read"] = _mark(session, posts, peek)
     return result
 
@@ -1465,6 +1488,7 @@ def cmd_rooms(session: Session) -> JsonObject:
         "roster_known": session.client.roster_known,
         "mail_unread": mail_unread,
         "other_records": other,
+        "other_record_notices": _other_record_notices(session),
         **report,
     })
     return result
@@ -1700,10 +1724,46 @@ def _audience_warnings(session: Session, draft: Draft) -> list[str]:
     return warnings
 
 
+def _audience_delta(session: Session, draft: Draft) -> JsonObject | None:
+    if draft.re is None:
+        return None
+    proposed = [plain(item) for item in draft.to]
+    parent = session.state().posts.get(draft.re)
+    if parent and parent.kind == MESSAGE_KIND and parent.author and parent.to:
+        parent_aud = [plain(item) for item in parent.audience()]
+        added = [name for name in proposed if name not in parent_aud]
+        removed = [name for name in parent_aud if name not in proposed]
+        return {
+            "parent_event_id": plain(draft.re),
+            "parent_available": True,
+            "parent_sender": plain(parent.author),
+            "parent_audience": parent_aud,
+            "proposed_audience": proposed,
+            "added": added,
+            "removed": removed,
+            "roster_at_send_time_known": False,
+        }
+    return {
+        "parent_event_id": plain(draft.re),
+        "parent_available": False,
+        "parent_sender": None,
+        "parent_audience": None,
+        "proposed_audience": proposed,
+        "added": [],
+        "removed": [],
+        "roster_at_send_time_known": False,
+    }
+
+
 def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) -> JsonObject:
     client, world = session.client, session.world()
     probe = Post("", 0, "", MESSAGE_KIND, client.principal, None, draft.to, draft.room, draft.re, draft.text)
     kind, _, label = conversation(probe, client)
+    basis = (
+        "Matched against current local client roster; roster at send time is unknown."
+        if client.roster_known
+        else "Exact addressed principals; no local roster configured."
+    )
     parent: JsonObject | None = None
     if draft.re is not None:
         found = session.state().posts.get(draft.re)
@@ -1719,8 +1779,14 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
         "who_can_read": visibility_words(world.visibility),
         "room": plain(draft.room) if draft.room is not None else None,
         "room_note": "The room is a label only. It does not change who can read this post.",
-        "listed_under": {"kind": kind, "label": plain(label)},
+        "listed_under": {
+            "kind": kind,
+            "label": plain(label),
+        },
+        "classification_basis": basis,
+        "roster_at_send_time_known": False,
         "parent": parent,
+        "audience_delta": _audience_delta(session, draft),
         "text": plain(draft.text, multiline=True),
         "if_unchanged": draft.if_unchanged,
         "condition_note": (
@@ -1731,6 +1797,30 @@ def _draft_view(session: Session, draft: Draft, condition: JsonObject | None) ->
         "audience_warnings": _audience_warnings(session, draft),
         "sensitive_warnings": _sensitive_warnings(client.origin, (draft.text, draft.room, draft.re, *draft.to)),
     }
+
+
+def _preview_next_steps(draft: Draft, code: str) -> list[JsonObject]:
+    argv = ["post", "--text", draft.text]
+    for reader in draft.to:
+        argv.extend(["--to", reader])
+    if draft.room is not None:
+        argv.extend(["--room", draft.room])
+    if draft.re is not None:
+        argv.extend(["--re", draft.re])
+    if draft.if_unchanged:
+        argv.append("--if-unchanged")
+    argv.extend(["--confirm", code])
+    return [
+        _build_next_step("post", argv, "confirm and record this exact preview"),
+        _build_next_step("post", ["post", "--discard"], "discard the pending preview locally"),
+    ]
+
+
+def _uncertain_next_steps() -> list[JsonObject]:
+    return [
+        _build_next_step("post", ["post", "--retry"], "retry delivering the same message id and bytes"),
+        _build_next_step("post", ["post", "--discard"], "drop the pending post locally"),
+    ]
 
 
 def _post_result(session: Session, outcome: str) -> JsonObject:
@@ -1784,6 +1874,7 @@ def preview(session: Session, draft: Draft) -> JsonObject:
         "request_bytes": len(str(pending["request_utf8"]).encode("utf-8")),
         "confirm": code,
         "sent": False,
+        "next": _preview_next_steps(draft, code),
         "message": "Nothing was sent. To record this exact post, repeat the command with --confirm " + code + ".",
     })
     return result
@@ -1896,6 +1987,7 @@ def send_pending(session: Session) -> JsonObject:
         receipt = _valid_receipt(response, message_id, world.world_id)
         if receipt is None:
             result["message"] = "The host answered without a usable receipt. It is not known whether this post was recorded. Run post --retry."
+            result["next"] = _uncertain_next_steps()
             return result
         state.pending = None
         state.seen.add(receipt[0])
@@ -1929,7 +2021,7 @@ def send_pending(session: Session) -> JsonObject:
         # The board asked this reader to wait. It most likely recorded nothing, but this
         # reader does not assume so: the post keeps its id and bytes for post --retry.
         left = _seconds_left(hold[1], session.clock.now()) if hold is not None else None
-        result.update({"code": code, "retry_after_seconds": left, "message": (
+        result.update({"code": code, "retry_after_seconds": left, "next": _uncertain_next_steps(), "message": (
             f"The board asked this client to wait (HTTP {status})"
             + (f" for {left} seconds" if left is not None else "")
             + ". It is not known for certain whether this post was recorded. Run post --retry"
@@ -1937,7 +2029,7 @@ def send_pending(session: Session) -> JsonObject:
             + " to send the same id and bytes again. Do not write it as a new post."
         )})
         return result
-    result.update({"code": code, "message": (
+    result.update({"code": code, "next": _uncertain_next_steps(), "message": (
         f"The host answered with HTTP status {status}. It is not known whether this post was recorded. "
         "Run post --retry to send the same bytes again."
     )})
@@ -2099,7 +2191,21 @@ def _draft_lines(view: JsonObject) -> list[str]:
     lines.append("  Who can read it:")
     lines.extend(_note(view["who_can_read"], "    "))
     lines.extend(_para(f"Will be listed under: {listed['kind']} {listed['label']}"))
+    basis = view.get("classification_basis")
+    if isinstance(basis, str) and basis:
+        lines.extend(_para(f"Classification basis: {basis}"))
     lines.extend(_parent_lines(view["parent"]) or ["  Reply to: (none)"])
+    delta = view.get("audience_delta")
+    if isinstance(delta, dict):
+        if delta.get("parent_available"):
+            lines.extend(_para(f"Original sender: {delta['parent_sender']}"))
+            lines.extend(_para(f"Original audience: {_names(delta['parent_audience'])}"))
+            if delta.get("added"):
+                lines.extend(_para(f"Added vs parent: {_names(delta['added'])}"))
+            if delta.get("removed"):
+                lines.extend(_para(f"Removed vs parent: {_names(delta['removed'])}"))
+        else:
+            lines.extend(_para("Original audience unavailable; verify recipients before sending."))
     if view["condition_note"] is not None:
         lines.extend(_note(f"Condition: {view['condition_note']}"))
     if view["recipients_not_in_roster"]:
@@ -2195,6 +2301,8 @@ def render(result: JsonObject) -> str:
         lines.extend(_heading(f"What's New  {result['world']}  you: {result['principal']}"))
         lines.extend(_sync_lines(result))
         lines.append(f"  Unread: {result['count']}.")
+        for notice in _items(result.get("other_record_notices")):
+            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
         lines.extend(_note(result["reader_notice"]))
         for group in _items(result["groups"]):
             lines.append("")
@@ -2215,6 +2323,8 @@ def render(result: JsonObject) -> str:
         for index, room in enumerate(rooms, 1):
             lines.extend(_para(f"{index:>3}. {room['name']}   posts: {room['posts']}   unread: {room['unread']}"))
         lines.append(f"  Unread in Mail: {result['mail_unread']}.  Other records not shown here: {result['other_records']}.")
+        for notice in _items(result.get("other_record_notices")):
+            lines.extend(_para(f"notice ({notice['kind']}, seq {notice['sequence']}): {notice['event_id']} by {notice['author']}"))
     elif command in ("room", "mail") and "posts" in result:
         title = f"Room {result['name']}" if command == "room" else f"Conversation with exactly: {_names(result['audience'])}"
         lines.extend(_heading(title))
@@ -2559,6 +2669,43 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("leave", (("", "exit; sends nothing"),), "nothing", False, False, (EXIT_DONE, EXIT_USAGE)),
 )
 COMMAND_TABLE = {spec.name: spec for spec in COMMANDS}
+
+
+def validate_next_argv(argv: Sequence[str]) -> None:
+    """Validate a suggested next command vector against COMMAND_TABLE and GLOBAL_FLAGS."""
+    if not argv:
+        raise BoardError("invalid_next", "Suggested next command argv is empty.")
+    cmd_name = str(argv[0])
+    spec = COMMAND_TABLE.get(cmd_name)
+    if spec is None:
+        raise BoardError("invalid_next", f"Unknown command in next step: {cmd_name}")
+    allowed_flags = {flag.name: flag for flag in (*spec.flags, *GLOBAL_FLAGS)}
+    positional = 0
+    idx = 1
+    while idx < len(argv):
+        arg = str(argv[idx])
+        if arg.startswith("--"):
+            flag_spec = allowed_flags.get(arg)
+            if flag_spec is None:
+                raise BoardError("invalid_next", f"Unsupported flag {arg} for command {cmd_name}.")
+            if flag_spec.value is not None:
+                idx += 1
+                if idx >= len(argv):
+                    raise BoardError("invalid_next", f"Missing value for {arg} on command {cmd_name}.")
+        else:
+            positional += 1
+        idx += 1
+    least = sum(1 for item in spec.positional if item.required)
+    most = len(spec.positional)
+    if positional < least or positional > most:
+        raise BoardError("invalid_next", f"Positional count {positional} out of bounds for {cmd_name}.")
+
+
+def _build_next_step(command: str, argv: list[str], reason: str) -> JsonObject:
+    if not argv or argv[0] != command:
+        raise BoardError("invalid_next", "Next step argv[0] must match command name.")
+    validate_next_argv(argv)
+    return {"command": command, "argv": argv, "reason": reason}
 
 
 def describe_commands() -> JsonObject:

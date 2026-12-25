@@ -821,6 +821,23 @@ impl<'a> Session<'a> {
         result
     }
 
+    /// Compact non-message notices (withdrawals, revisions, charter, oversight changes) (#521).
+    pub fn other_record_notices(&self) -> Vec<Value> {
+        self.ordered()
+            .into_iter()
+            .filter(|post| !post.is_message())
+            .take(20)
+            .map(|post| {
+                json!({
+                    "event_id": plain(&post.event_id, false),
+                    "sequence": post.sequence,
+                    "kind": plain(&post.kind, false),
+                    "author": plain(&post.author, false),
+                })
+            })
+            .collect()
+    }
+
     /// Unread posts by others, oldest first, grouped by the view they are listed under.
     pub fn new_posts(&mut self, peek: bool) -> Result<Value> {
         let sync = self.sync()?;
@@ -839,6 +856,7 @@ impl<'a> Session<'a> {
         result["sync"] = sync;
         result["unread"] = json!(posts.len());
         result["groups"] = Value::Array(groups);
+        result["other_record_notices"] = json!(self.other_record_notices());
         result["marked_read"] = json!(marked);
         Ok(result)
     }
@@ -1055,6 +1073,7 @@ impl<'a> Session<'a> {
         result["rooms"] = json!(pick("room"));
         result["conversations"] = json!(pick("other"));
         result["other_records"] = json!(other);
+        result["other_record_notices"] = json!(self.other_record_notices());
         result["rooms_notice"] = json!(ROOMS_NOTICE);
         result["roster_known"] = json!(self.client.roster_known());
         Ok(result)

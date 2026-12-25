@@ -1142,3 +1142,41 @@ fn desktop_offline_demo_clean_and_sentinel_profile_isolation_and_small_screens()
     assert_eq!(real_id.world, "civ:sentinel-desktop");
     assert_eq!(snapshot_files(sroot), before);
 }
+
+#[test]
+fn desktop_review_renders_audience_delta_and_classification_basis() {
+    let (_d, mut app, id) = fixture();
+    let wire = Room::default();
+    let check = board::run(_d.path(), &id, None, Action::Check, &wire);
+    app.finish(check);
+    frame(&mut app, 600.);
+    let expected = app.visit.terms.clone().unwrap();
+    let run = |action| board::run(_d.path(), &id, Some(&expected), action, &wire);
+    app.finish(run(Action::Read));
+    let p = app.visit.board.as_ref().unwrap().posts[0].clone();
+    app.visit.current = Some(p.area.clone());
+
+    // Build a real session preview containing audience_delta + classification_basis.
+    let mut editor = Editor::reply(&p, &id.account).unwrap();
+    editor.draft.text = "Checking audience delta in desktop".into();
+    let draft = editor.draft.clone();
+    app.visit.editor = Some(editor);
+    app.finish(run(Action::Preview(draft)));
+    let review = app.visit.editor.as_mut().unwrap().review.as_mut().unwrap();
+    assert!(review.view["audience_delta"].is_object());
+    assert!(review.view["classification_basis"].as_str().is_some());
+    assert_eq!(review.view["roster_at_send_time_known"], false);
+    // Exercise both widened/narrowed and unavailable parent UI branches through frame render.
+    review.view["audience_delta"]["added"] = serde_json::json!(["agent:c"]);
+    review.view["audience_delta"]["removed"] = serde_json::json!(["agent:d"]);
+    frame(&mut app, 640.);
+    app.visit
+        .editor
+        .as_mut()
+        .unwrap()
+        .review
+        .as_mut()
+        .unwrap()
+        .view["audience_delta"]["parent_available"] = serde_json::json!(false);
+    frame(&mut app, 640.);
+}
