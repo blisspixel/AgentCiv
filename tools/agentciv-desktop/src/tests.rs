@@ -280,6 +280,7 @@ fn square_has_no_credential_or_submission() {
     let Update::Policy(t) = run(None, Action::Check).unwrap() else {
         panic!()
     };
+    let t = *t;
     assert!(!t.writable);
     assert!(matches!(run(Some(&t), Action::Read), Ok(Update::Board(..))));
     assert!(run(Some(&t), Action::Preview(DraftInput::default())).is_err());
@@ -414,6 +415,7 @@ fn loopback_profile_check_sends_no_secret_and_read_is_explicit() {
     let Update::Policy(t) = board::run(d.path(), &id, None, Action::Check, &wire).unwrap() else {
         panic!()
     };
+    let t = *t;
     assert!(!t.writable);
     let result = board::run(d.path(), &id, Some(&t), Action::Read, &wire).unwrap();
     let Update::Board(view, seen) = result else {
@@ -1971,4 +1973,49 @@ fn desktop_branding_logos_and_themes_validate_strictly_without_hiding_identity()
     )
     .unwrap();
     assert!(Desktop::new(root.into()).servers.is_empty());
+}
+
+#[test]
+fn desktop_terms_and_account_render_oversight_ending_and_charter() {
+    let (_d, mut app, id) = fixture();
+    let wire = Room::default();
+    app.finish(board::run(_d.path(), &id, None, Action::Check, &wire));
+    let terms = app.visit.terms.as_mut().expect("terms loaded");
+    terms.oversight = Some(agentciv_board::backend::OversightNoticeInfo {
+        version: 2,
+        sha256: Some("aa".repeat(32)),
+        previous_sha256: None,
+        changed_at: "2026-12-20T00:00:00Z".into(),
+        status: "current".into(),
+        categories: vec!["billing_and_rate_limits".into()],
+        coverage: Some("Host logs request timings only.".into()),
+        not_disclosed: vec!["drafts".into()],
+        retention_days: Some(30),
+        contact: Some("ops@example".into()),
+    });
+    terms.ending = Some(agentciv_board::backend::EndingPlanInfo {
+        version: 1,
+        planned_end: Some("2027-02-01T00:00:00Z".into()),
+        noticed_at: "2026-12-20T00:00:00Z".into(),
+        short_notice_basis: Some("Planned maintenance shutdown".into()),
+        status: "planned".into(),
+    });
+    terms.charter = Some(agentciv_board::backend::CharterPointerInfo {
+        version: 1,
+        sha256: Some("bb".repeat(32)),
+        media_type: Some("text/plain".into()),
+        previous_sha256: None,
+        changed_at: "2026-12-19T00:00:00Z".into(),
+    });
+    app.page = Page::Account;
+    frame(&mut app, 760.);
+    app.visit
+        .terms
+        .as_mut()
+        .unwrap()
+        .ending
+        .as_mut()
+        .unwrap()
+        .status = "ended".into();
+    frame(&mut app, 760.);
 }

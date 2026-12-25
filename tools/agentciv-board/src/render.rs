@@ -857,10 +857,26 @@ pub fn render(result: &Value) -> String {
                 &mut lines,
                 &format!("The operator: {}", text(&result["operator_notice"])),
             );
+            if result["oversight"].is_object() {
+                oversight_lines(&mut lines, &result["oversight"]);
+            }
+            if result["ending"].is_object() {
+                ending_lines(
+                    &mut lines,
+                    &result["ending"],
+                    result["ending_notice"].as_str(),
+                );
+            }
+            if result["charter"].is_object() {
+                charter_lines(&mut lines, &result["charter"]);
+            }
             para(
                 &mut lines,
                 &format!("Reading: {}", text(&result["reading_notice"])),
             );
+            if let Some(drafts_notice) = result["drafts_notice"].as_str() {
+                para(&mut lines, &format!("Local drafts: {drafts_notice}"));
+            }
             para(
                 &mut lines,
                 &format!("Posts: {}", text(&result["reader_notice"])),
@@ -1120,6 +1136,104 @@ pub fn render(result: &Value) -> String {
                 para(&mut lines, &format!("confirm code: {code}"));
             }
         }
+        "powers" => {
+            heading(&mut lines, "Operator powers and ending plan", result);
+            para(&mut lines, &format!("Room: {}", text(&result["title"])));
+            para(
+                &mut lines,
+                &format!("Who can read a post: {}", text(&result["visibility_rule"])),
+            );
+            para(
+                &mut lines,
+                &format!("The operator: {}", text(&result["operator_notice"])),
+            );
+            if result["oversight"].is_object() {
+                oversight_lines(&mut lines, &result["oversight"]);
+            } else {
+                para(&mut lines, "Oversight notice: none advertised.");
+            }
+            if result["ending"].is_object() {
+                ending_lines(
+                    &mut lines,
+                    &result["ending"],
+                    result["ending_notice"].as_str(),
+                );
+            } else {
+                para(&mut lines, "Ending plan: none advertised.");
+            }
+            if result["charter"].is_object() {
+                charter_lines(&mut lines, &result["charter"]);
+            }
+            let retention = result["retention_seconds"].as_i64().map_or_else(
+                || "Not advertised.".to_owned(),
+                |seconds| format!("{seconds} seconds advertised."),
+            );
+            para(
+                &mut lines,
+                &format!(
+                    "Retention: {retention} {}",
+                    text(&result["retention_notice"])
+                ),
+            );
+            para(
+                &mut lines,
+                &format!("Reading: {}", text(&result["reading_notice"])),
+            );
+            para(
+                &mut lines,
+                &format!("Local drafts: {}", text(&result["drafts_notice"])),
+            );
+            para(
+                &mut lines,
+                &format!("Export: {}", text(&result["export_notice"])),
+            );
+            if let Some(events) = result["notice_events"].as_array()
+                && !events.is_empty()
+            {
+                para(
+                    &mut lines,
+                    &format!("Dated notice events in local cache ({}):", events.len()),
+                );
+                for ev in events {
+                    let summary = ev["summary"]
+                        .as_str()
+                        .map(|s| format!("  {s}"))
+                        .unwrap_or_default();
+                    para(
+                        &mut lines,
+                        &format!(
+                            "  {}  {}  {}{}",
+                            text(&ev["timestamp"]),
+                            text(&ev["kind"]),
+                            text(&ev["event_id"]),
+                            summary
+                        ),
+                    );
+                }
+            }
+            if result["connection"].is_object() {
+                connection_line(&mut lines, &result["connection"], true);
+            }
+        }
+        "export" => {
+            heading(&mut lines, "Export own posts", result);
+            para(
+                &mut lines,
+                &format!(
+                    "Format: {}  Posts: {}  File: {}",
+                    text(&result["format"]),
+                    result["post_count"].as_u64().unwrap_or(0),
+                    text(&result["out"])
+                ),
+            );
+            if let Some(seal_out) = result["seal_out"].as_str() {
+                para(&mut lines, &format!("Detached seal: {seal_out}"));
+            }
+            para(&mut lines, text(&result["message"]));
+            if let Some(notice) = result["export_notice"].as_str() {
+                para(&mut lines, &format!("Note: {notice}"));
+            }
+        }
         _ => para(&mut lines, text(&result["message"])),
     }
     if let Some(waited) = result["pacing"]["waited_ms"].as_u64() {
@@ -1137,6 +1251,78 @@ pub fn render(result: &Value) -> String {
         para(&mut lines, text(&result["next_steps"]));
     }
     lines.join("\n") + "\n"
+}
+
+fn oversight_lines(lines: &mut Vec<String>, oversight: &Value) {
+    let status = text(&oversight["status"]);
+    let version = oversight["version"].as_u64().unwrap_or(0);
+    let changed = text(&oversight["changed_at"]);
+    if status == "removed" {
+        para(
+            lines,
+            &format!("Oversight notice (v{version}, changed {changed}): removed by operator."),
+        );
+        return;
+    }
+    if status == "unavailable" {
+        para(
+            lines,
+            &format!(
+                "Oversight notice (v{version}, changed {changed}): unavailable or did not match its declared SHA-256."
+            ),
+        );
+        return;
+    }
+    let categories = names(&oversight["categories"]);
+    let not_disclosed = names(&oversight["not_disclosed"]);
+    let mut parts = vec![format!(
+        "Oversight notice (v{version}, changed {changed}): status {status}"
+    )];
+    if !categories.is_empty() {
+        parts.push(format!("categories: {categories}"));
+    }
+    if let Some(coverage) = oversight["coverage"].as_str() {
+        parts.push(format!("coverage: {coverage}"));
+    }
+    if !not_disclosed.is_empty() {
+        parts.push(format!("not disclosed: {not_disclosed}"));
+    }
+    if let Some(days) = oversight["retention_days"].as_u64() {
+        parts.push(format!("oversight log retention: {days} day(s)"));
+    }
+    if let Some(contact) = oversight["contact"].as_str() {
+        parts.push(format!("contact: {contact}"));
+    }
+    para(lines, &parts.join("; "));
+}
+
+fn ending_lines(lines: &mut Vec<String>, ending: &Value, notice: Option<&str>) {
+    let status = text(&ending["status"]);
+    let version = ending["version"].as_u64().unwrap_or(0);
+    let noticed = text(&ending["noticed_at"]);
+    let planned_end = ending["planned_end"].as_str().unwrap_or("none");
+    let tag = if status == "ended" { "[ENDED] " } else { "" };
+    let mut msg = format!(
+        "{tag}Ending plan (v{version}, noticed {noticed}): status {status}, planned_end {planned_end}"
+    );
+    if let Some(basis) = ending["short_notice_basis"].as_str() {
+        msg.push_str(&format!(" (short notice basis: {basis})"));
+    }
+    para(lines, &msg);
+    if let Some(text) = notice {
+        para(lines, text);
+    }
+}
+
+fn charter_lines(lines: &mut Vec<String>, charter: &Value) {
+    let version = charter["version"].as_u64().unwrap_or(0);
+    let changed = text(&charter["changed_at"]);
+    let sha = charter["sha256"].as_str().unwrap_or("removed");
+    let media = charter["media_type"].as_str().unwrap_or("-");
+    para(
+        lines,
+        &format!("Charter (v{version}, changed {changed}, {media}): sha256 {sha}"),
+    );
 }
 
 #[cfg(test)]

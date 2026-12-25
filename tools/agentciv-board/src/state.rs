@@ -59,6 +59,9 @@ pub struct Post {
     /// Why the text is not shown, for example `over_board_limit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withheld: Option<String>,
+    /// Short non-message summary for operator notices (`oversight.changed`, `ending.noticed`, `charter.changed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_summary: Option<String>,
 }
 
 /// One author key this client has seen, on a board with signed authorship. It holds no

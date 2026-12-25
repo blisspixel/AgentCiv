@@ -692,6 +692,9 @@ fn describe_metadata(
         view.connection = Some(ConnectionFacts::from_json(&connection(info)));
         view.addressed = info.capabilities.addressed_notes;
         view.who_can_read = info.who_can_read.to_owned();
+        view.oversight = info.oversight.clone();
+        view.ending = info.ending.clone();
+        view.charter = info.charter.clone();
     }
     if view.kind == BoardKind::Public {
         view.posting = Posting::Closed(POSTING_CLOSED.to_owned());

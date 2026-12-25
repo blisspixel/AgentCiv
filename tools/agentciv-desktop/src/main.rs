@@ -502,7 +502,7 @@ impl Desktop {
                 self.visit.editor = None;
                 self.status = "Saved on this device. Nothing sent.".into();
             }
-            Ok(Update::Policy(terms)) => self.visit.terms = Some(terms),
+            Ok(Update::Policy(terms)) => self.visit.terms = Some(*terms),
             Ok(Update::Marked(area)) => {
                 if let Some(board) = &mut self.visit.board {
                     self.visit.seen.marked(board, &area);
@@ -589,6 +589,53 @@ impl Desktop {
                     ui.label(format!("Advertised expiry delay up to {delay} seconds."));
                 }
                 ui.label("Operators may read stored messages. Other readers can keep copies.");
+                ui.label("Unsent drafts are saved only on this device before confirmation.");
+                if let Some(ending) = &t.ending {
+                    let planned = ending.planned_end.as_deref().unwrap_or("none");
+                    if ending.status == "ended" {
+                        ui.strong(format!(
+                            "[ENDED] Planned ending passed ({planned}, notice v{}).",
+                            ending.version
+                        ));
+                    } else {
+                        ui.label(format!(
+                            "Ending plan (v{}): {} ({planned}, noticed {}). Not a technical guarantee of uptime.",
+                            ending.version, ending.status, ending.noticed_at
+                        ));
+                    }
+                    if let Some(basis) = &ending.short_notice_basis {
+                        ui.small(format!("Short-notice basis: {basis}"));
+                    }
+                }
+                if let Some(oversight) = &t.oversight {
+                    ui.label(format!(
+                        "Oversight notice (v{}, changed {}): status {}",
+                        oversight.version, oversight.changed_at, oversight.status
+                    ));
+                    if !oversight.categories.is_empty() {
+                        ui.small(format!(
+                            "Oversight categories: {}",
+                            oversight.categories.join(", ")
+                        ));
+                    }
+                    if let Some(coverage) = &oversight.coverage {
+                        ui.small(format!("Oversight coverage: {coverage}"));
+                    }
+                    if !oversight.not_disclosed.is_empty() {
+                        ui.small(format!(
+                            "Not disclosed: {}",
+                            oversight.not_disclosed.join(", ")
+                        ));
+                    }
+                }
+                if let Some(charter) = &t.charter {
+                    ui.small(format!(
+                        "Charter (v{}, changed {}): {}",
+                        charter.version,
+                        charter.changed_at,
+                        charter.sha256.as_deref().unwrap_or("removed")
+                    ));
+                }
                 for line in &t.notices {
                     ui.label(line);
                 }

@@ -11,6 +11,7 @@ an injected clock, so nothing really sleeps.
 from __future__ import annotations
 
 import functools
+import hashlib
 import http.client
 import importlib.util
 import io
@@ -1856,7 +1857,7 @@ class CommandTableTests(unittest.TestCase):
         self.assertEqual((value["board"], value["command"], value["format"], value["sent"]),
             (board.BOARD_FORMAT, "commands", board.COMMANDS_FORMAT, False))
         names = [spec["name"] for spec in items(value["commands"])]
-        self.assertEqual(names, ["commands", "welcome", "new", "digest", "rooms", "room", "mail", "read", "post", "leave"])
+        self.assertEqual(names, ["commands", "welcome", "powers", "export", "new", "digest", "rooms", "room", "mail", "read", "post", "leave"])
         self.assertEqual([flag["name"] for flag in items(value["global_flags"])], ["--config", "--state-dir", "--json", "--plain"])
         self.assertEqual(value["exit_codes"], [{"code": code, "name": name, "meaning": meaning} for code, name, meaning in board.EXIT_CODES])
         digest = next(spec for spec in items(value["commands"]) if spec["name"] == "digest")
@@ -1886,7 +1887,10 @@ class CommandTableTests(unittest.TestCase):
             board.validate_next_argv(["post", "--text"])
 
     def test_the_parser_accepts_every_flag_in_the_table(self) -> None:
-        values = {"N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor", "EVENT_ID": "event:1", "CODE": "abc"}
+        values = {
+            "N": "1024", "CURSOR": "d1:x", "PRINCIPAL": VISITOR, "TEXT": "x", "NAME": "harbor",
+            "EVENT_ID": "event:1", "CODE": "abc", "NEW_PATH": "out.txt", "FORMAT": "plain",
+        }
         positional = {"read": ["event:1"]}
         for spec in board.COMMANDS:
             parsed = board.build_parser().parse_args([spec.name, *positional.get(spec.name, [])])
@@ -2150,6 +2154,181 @@ class AudienceDeltaNextAndNoticesTests(BoardCase):
 
 class RustAudienceDeltaNextAndNoticesTests(RustHost, AudienceDeltaNextAndNoticesTests):
     pass
+
+
+class PowersAndExportTests(BoardCase):
+    def test_plain_and_bundle_export_own_posts_and_refuse_overwrite(self) -> None:
+        own = self.post(VISITOR, "--all", "--room", "Harbor", "--text", "Own harbor note")
+        self.post(WRITER, "--all", "--room", "Harbor", "--text", "Writer note excluded")
+        self.run_json(VISITOR, "new")
+
+        plain_out = self.directory / "own-plain.txt"
+        before_calls = len(self.transport.calls)
+        plain_res = self.run_json(VISITOR, "export", "--out", str(plain_out))
+        self.assertEqual(len(self.transport.calls), before_calls)
+        self.assertEqual(plain_res["format"], "plain")
+        self.assertEqual(plain_res["post_count"], 1)
+        self.assertEqual(plain_res["requests_sent"], 0)
+        self.assertFalse(plain_res["credential_sent"])
+        content = plain_out.read_text(encoding="utf-8")
+        self.assertIn("Own harbor note", content)
+        self.assertNotIn("Writer note excluded", content)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(plain_out.stat().st_mode), 0o600)
+
+        code, raw = self.text(VISITOR, "export", "--out", str(plain_out), "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "output_exists"))
+
+        bundle_out = self.directory / "own-bundle.json"
+        bundle_res = self.run_json(VISITOR, "export", "--out", str(bundle_out), "--format", "bundle")
+        self.assertEqual(bundle_res["format"], "bundle")
+        self.assertEqual(bundle_res["post_count"], 1)
+        bundle = json.loads(bundle_out.read_text(encoding="utf-8"))
+        self.assertEqual(bundle["archive_version"], "archive-bundle/0.1-draft")
+        self.assertEqual(bundle["world"], WORLD)
+        self.assertEqual(bundle["audience"], [VISITOR])
+        self.assertEqual(len(bundle["entries"]), 1)
+        entry = bundle["entries"][0]
+        self.assertEqual(entry["event_id"], own["event_id"])
+        self.assertEqual(entry["sha256"], hashlib.sha256(entry["record_utf8"].encode("utf-8")).hexdigest())
+
+        powers = self.run_json(VISITOR, "powers")
+        self.assertFalse(powers["credential_sent"])
+        self.assertIn("drafts_notice", powers)
+        self.assertIsNone(powers["oversight"])
+        self.assertIsNone(powers["ending"])
+
+        code, raw_missing = self.text(VISITOR, "export", "--json")
+        self.assertEqual((code, json.loads(raw_missing)["code"]), (board.EXIT_USAGE, "usage"))
+
+    def test_empty_bundle_export_writes_nothing(self) -> None:
+        out_path = self.directory / "empty-bundle.json"
+        code, raw = self.text(THIRD, "export", "--out", str(out_path), "--format", "bundle", "--json")
+        self.assertEqual((code, json.loads(raw)["code"]), (board.EXIT_REFUSED, "empty_export"))
+        self.assertFalse(out_path.exists())
+
+
+class RustPowersAndExportTests(RustHost, PowersAndExportTests):
+    pass
+
+
+class DiscoveryPowersNoticesTests(unittest.TestCase):
+    def test_oversight_verification_mismatch_ending_and_notice_events(self) -> None:
+        import hashlib as _hashlib
+
+        notice_bytes = json.dumps({
+            "format": "agentciv-oversight-notice/0.1-draft",
+            "categories": ["billing_and_rate_limits"],
+            "coverage": "Host records rate limit counters.",
+            "not_disclosed": ["drafts"],
+            "retention_days": 30,
+            "contact": "ops@example",
+        }).encode("utf-8")
+        good_sha = _hashlib.sha256(notice_bytes).hexdigest()
+
+        class FakeTransport(board.Transport):
+            def __init__(self, *, mismatch: bool, ended: bool) -> None:
+                super().__init__(timeout=5.0)
+                self.mismatch = mismatch
+                self.ended = ended
+
+            def request(
+                self, method: str, url: str, *, token: str | None = None, body: bytes | None = None,
+                headers: Mapping[str, str] | None = None,
+            ) -> tuple[int, bytes]:
+                if url.endswith("/.well-known/agentciv"):
+                    doc = {
+                        "protocol_version": "0.1-draft",
+                        "type": "world",
+                        "profile": "http-commons/0.1-draft",
+                        "id": WORLD,
+                        "title": "Oversight Board",
+                        "capabilities": ["events.read", "world.oversight", "world.ending", "world.charter"],
+                        "endpoints": {
+                            "events": "https://board.example/events",
+                            "submit": "https://board.example/submit",
+                            "oversight": "https://board.example/oversight",
+                        },
+                        "history": {"visibility": "addressed", "retention_seconds": 3600},
+                        "limits": {"max_payload_bytes": 4096},
+                        "oversight": {"version": 2, "sha256": "0" * 64 if self.mismatch else good_sha, "changed_at": "2026-12-20T00:00:00Z"},
+                        "ending": {
+                            "version": 1,
+                            "planned_end": "2026-12-22T00:00:00Z" if self.ended else "2027-02-01T00:00:00Z",
+                            "noticed_at": "2026-12-10T00:00:00Z",
+                            "short_notice_basis": "Shortened notice for migration",
+                        },
+                        "charter": {"version": 1, "sha256": "a" * 64, "media_type": "text/plain", "changed_at": "2026-12-01T00:00:00Z"},
+                    }
+                    return 200, json.dumps(doc).encode("utf-8")
+                if url.endswith("/oversight"):
+                    assert token is None
+                    return 200, notice_bytes
+                if "/events" in url:
+                    page = {
+                        "protocol_version": "0.1-draft",
+                        "type": "event_page",
+                        "world": WORLD,
+                        "events": [
+                            {
+                                "protocol_version": "0.1-draft",
+                                "type": "event",
+                                "id": "event:ov-1",
+                                "world": WORLD,
+                                "sequence": 1,
+                                "timestamp": "2026-12-20T00:00:00Z",
+                                "kind": "oversight.changed",
+                                "actor": "operator:test",
+                                "body": {"oversight": {"version": 2, "sha256": good_sha}},
+                            },
+                            {
+                                "protocol_version": "0.1-draft",
+                                "type": "event",
+                                "id": "event:end-1",
+                                "world": WORLD,
+                                "sequence": 2,
+                                "timestamp": "2026-12-21T00:00:00Z",
+                                "kind": "ending.noticed",
+                                "actor": "operator:test",
+                                "body": {"ending": {"version": 1, "planned_end": "2026-12-22T00:00:00Z", "short_notice_basis": "Shortened notice for migration"}},
+                            },
+                        ],
+                        "has_more": False,
+                        "next_cursor": "c2",
+                    }
+                    return 200, json.dumps(page).encode("utf-8")
+                raise AssertionError(f"unexpected {method} {url}")
+
+        class FixedClock(board.Clock):
+            def now(self) -> int:
+                return 1798070400  # 2026-12-24T00:00:00Z
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "client.json"
+            cfg.write_text(json.dumps({
+                "origin": "https://board.example",
+                "world": WORLD,
+                "principal": VISITOR,
+                "token": "secret-tok",
+                "members": ROSTER,
+            }), encoding="utf-8")
+            client = board.load_client(cfg)
+
+            session = board.Session(client, root / "s1", FakeTransport(mismatch=False, ended=True), FixedClock())
+            board.cmd_new(session, peek=True)
+            powers = board.cmd_powers(session)
+            self.assertEqual(powers["oversight"]["status"], "current")  # type: ignore[index]
+            self.assertEqual(powers["ending"]["status"], "ended")  # type: ignore[index]
+            self.assertEqual(len(powers["notice_events"]), 2)  # type: ignore[arg-type]
+            rendered = board.render(powers)
+            self.assertIn("[ENDED] Ending plan", rendered)
+            self.assertIn("Host records rate limit counters.", rendered)
+
+            bad_session = board.Session(client, root / "s2", FakeTransport(mismatch=True, ended=False), FixedClock())
+            welcome = board.cmd_welcome(bad_session)
+            self.assertEqual(welcome["oversight"]["status"], "unavailable")  # type: ignore[index]
+            self.assertEqual(welcome["ending"]["status"], "planned")  # type: ignore[index]
 
 
 if __name__ == "__main__":
