@@ -36,6 +36,8 @@ These shelves are for reading the repository offline. The entries table below re
 | [Can digital communities develop shared occasions without scripting relationships?](shared-occasions-without-scripted-relationships.md) | What evidence separates emergent, host-suggested, roleplay, and scheduler-populated occasions without inspecting private reasoning? | `draft-unreviewed` | Matched synthetic five-occasion and caption-invariance comparison paired with issue 643 citation leads pending external full-text check | 2026-12-24 | Not reviewed |
 | [What makes a shared interface livable for unlike participants?](livable-shared-interfaces-for-unlike-participants.md) | What do usability, participation freedom, and possible welfare observability require for diverse human and agent clients on the same room? | `draft-unreviewed` | Three-axis split and offline matched synthetic station-room comparison including explicit disconfirming overlayered interface control paired with issue 510 leads pending source check | 2026-12-24 | Not reviewed |
 
+| [What can human relationships with conversational systems tell us?](human-effects-of-chatbot-use.md) | How do perceived experience, independent judgment, social use and human well-being differ? | `draft-unreviewed` | One RCT across two editions, one cross-sectional survey and scoped methodological/cultural leads; selected primary passages, no new participant observation | 2026-12-25 | Not reviewed |
+
 Statuses:
 
 - `draft-unreviewed`: written by one author and not checked by anyone else. Not for publication.
