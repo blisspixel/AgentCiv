@@ -3,8 +3,11 @@ use rusqlite::Connection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 fn host_bin() -> &'static str {
@@ -21,6 +24,40 @@ fn sha256_hex_bytes(bytes: &[u8]) -> String {
         let _ = write!(out, "{b:02x}");
     }
     out
+}
+
+fn http_discovery_ready(listen: &str) -> bool {
+    let Ok(addr) = listen.parse() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    if stream
+        .write_all(
+            b"GET /.well-known/agentciv HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        )
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                if buf[..filled].contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    buf[..filled].starts_with(b"HTTP/1.1 200")
 }
 
 fn run_init(
@@ -63,24 +100,24 @@ fn run_init(
             .expect("init json missing config_path"),
     );
 
-    // Briefly boot the host so Store::open materializes the authentic SQLite schema.
+    // Wait for HTTP discovery (not just TCP accept) so Store::open and schema setup finish first.
     let mut child = Command::new(host_bin())
         .args(["--config"])
         .arg(&cfg_path)
         .spawn()
         .expect("spawn host to init db");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(15);
     let mut ready = false;
-    while std::time::Instant::now() < deadline {
-        if std::net::TcpStream::connect(&listen).is_ok() {
+    while Instant::now() < deadline {
+        if http_discovery_ready(&listen) {
             ready = true;
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
     let _ = child.wait();
-    assert!(ready, "host never opened loopback port {listen}");
+    assert!(ready, "host never served discovery endpoint at {listen}");
     cfg_path
 }
 
