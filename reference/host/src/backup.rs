@@ -329,6 +329,7 @@ fn verify_sqlite_file(db_path: &Path, expected_world: &str) -> Result<(), String
             ));
         }
     }
+    events_id_column(&conn)?;
     Ok(())
 }
 

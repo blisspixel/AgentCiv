@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -26,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -6069,6 +6070,45 @@ class HistoryExpiryTests(HostDirectoryCase):
                 host.restore_snapshot(
                     snap_dir, revoked_cfg, root / "corrupt-db-py", allow_chat_only_on_attachment_mismatch=True
                 )
+
+    def test_verify_snapshot_requires_events_table_without_attachment_index(self) -> None:
+        with self.storage() as temporary:
+            root = Path(temporary)
+            cfg_path = root / "host.json"
+            cfg_doc: dict[str, object] = {
+                "world_id": "civ:py-no-att",
+                "title": "Py No Att",
+                "database_path": str(root / "world.sqlite"),
+                "listen": "127.0.0.1:0",
+                "visibility": "members",
+                "retention_seconds": 60,
+                "max_payload_bytes": 4096,
+                "credentials": [{"principal": "agent:a", "token": "py-tok-alice-999", "read": True, "write": True}],
+            }
+            cfg_path.write_text(json.dumps(cfg_doc), encoding="utf-8")
+            server = host.start_server(host.load_config(cfg_path))
+            server.shutdown()
+            server.server_close()
+
+            backups = root / "backups"
+            rc = host.main(["snapshot", "--config", str(cfg_path), "--out", str(backups), "--snapshot-id", "clean-no-att"])
+            self.assertEqual(rc, 0)
+            clean_snap = backups / "clean-no-att"
+            self.assertTrue(host.verify_snapshot(clean_snap)["ok"])
+
+            no_events_snap = backups / "no-events-no-att"
+            shutil.copytree(clean_snap, no_events_snap)
+            with closing(sqlite3.connect(no_events_snap / "world.sqlite")) as conn:
+                conn.execute("DROP TABLE events;")
+                conn.commit()
+            db_bytes = (no_events_snap / "world.sqlite").read_bytes()
+            manifest = json.loads((no_events_snap / "manifest.json").read_text(encoding="utf-8"))
+            manifest["database"]["bytes"] = len(db_bytes)
+            manifest["database"]["sha256"] = hashlib.sha256(db_bytes).hexdigest()
+            (no_events_snap / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            report = host.verify_snapshot(no_events_snap)
+            self.assertFalse(report["ok"], report)
+            self.assertFalse(report["database_ok"], report)
 
 
 if __name__ == "__main__":

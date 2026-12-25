@@ -6477,6 +6477,7 @@ def _verify_sqlite_file(db_path: Path, expected_world: str) -> None:
                     raise ValueError(
                         f"snapshot SQLite world_id mismatch: expected {expected_world}, found {world_row[0]}"
                     )
+            _events_id_column(conn)
     except sqlite3.Error as error:
         raise ValueError(f"snapshot SQLite database could not be opened: {error}") from error
 
